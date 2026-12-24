@@ -5,7 +5,7 @@ use crate::folder::Packs;
 use crate::open_folder::{OpenFolder, done};
 use crate::restore::is_hole;
 use repository::{Content, Id, Index, open_tree, plan};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 
 /// Whether a restore first compares what it will write with what is free.
@@ -26,7 +26,7 @@ pub(crate) struct Extent {
 #[derive(Clone, Copy)]
 pub(crate) struct Free {
     bytes: Option<u64>,
-    entries: Option<u64>,
+    entries: u64,
 }
 
 struct Folder {
@@ -45,19 +45,23 @@ const INODES: usize = 40;
 const FREE_INODES: usize = 48;
 const LEAST_ENTRY_BYTES: u64 = 32;
 
+/// No restore makes more entries, also where the file system does not say how many it takes: it would never end.
+const MOST_ENTRIES: u64 = 1 << 32;
+
 impl Extent {
     fn plus(self, other: Extent) -> Extent {
         Extent { entries: self.entries.saturating_add(other.entries), bytes: self.bytes.saturating_add(other.bytes) }
     }
 
-    /// What a restore of this tree makes at least. Trees may repeat each other, so that a repository of a few bytes has more
-    /// paths than any disk could hold. Each tree is read once here, however many paths lead to it.
-    pub(crate) fn of(root: &Id, index: &Index, reader: &mut Packs) -> Extent {
+    /// What a restore of this tree makes at least, with the folder that it goes into: a file system also needs room to say where
+    /// things are. Trees may repeat each other, so that a repository of a few bytes has more paths than any disk could hold.
+    /// Each tree is read once here, however many paths lead to it. Those that can't be read are added to `unread`.
+    pub(crate) fn of(root: &Id, index: &Index, reader: &mut Packs, unread: &mut BTreeSet<Id>) -> Extent {
         let mut folders: BTreeMap<Id, Folder> = BTreeMap::new();
         let mut waiting = vec![*root];
         while let Some(&tree) = waiting.last() {
             let Some(folder) = folders.get(&tree) else {
-                let folder = Folder::read(&tree, index, reader);
+                let folder = Folder::read(&tree, index, reader, unread);
                 waiting.extend(folder.below.iter().filter(|below| !folders.contains_key(*below)));
                 folders.insert(tree, folder);
                 continue;
@@ -70,14 +74,12 @@ impl Extent {
                 folders.get_mut(&tree).unwrap().total = Some(total);
             }
         }
-        folders.get(root).and_then(|folder| folder.total).unwrap_or_default()
+        folders.get(root).and_then(|folder| folder.total).unwrap_or_default().plus(Extent { entries: 1, bytes: 0 })
     }
 
     pub(crate) fn fits(self, free: Free, room: Room) -> Result<(), Error> {
-        if let Some(entries) = free.entries
-            && self.entries > entries
-        {
-            return Err(Error::TooManyEntries(self.entries, entries));
+        if self.entries > free.entries {
+            return Err(Error::TooManyEntries(self.entries, free.entries));
         }
         if let Some(bytes) = free.bytes
             && self.bytes > bytes
@@ -95,32 +97,38 @@ impl Free {
         let mut statistics = [0; STATFS_BYTES];
         done(std::os::linux::fstatfs(folder.descriptor(), &mut statistics))?;
         let number = |place: usize| u64::from_le_bytes(statistics[place..place + 8].try_into().unwrap());
-        if number(BLOCKS) == 0 {
-            return Ok(Free { bytes: None, entries: None });
-        }
-        let bytes = number(FREE_BLOCKS).saturating_mul(number(BLOCK_BYTES));
-        // Some make inodes as they need them, and say that there are none.
-        let entries = if number(INODES) > 0 { number(FREE_INODES) } else { bytes / LEAST_ENTRY_BYTES };
-        Ok(Free { bytes: Some(bytes), entries: Some(entries) })
+        let bytes = (number(BLOCKS) > 0).then(|| number(FREE_BLOCKS).saturating_mul(number(BLOCK_BYTES)));
+        let entries = if number(INODES) > 0 {
+            number(FREE_INODES)
+        } else {
+            // Some make inodes as they need them, and say that there are none.
+            bytes.map_or(MOST_ENTRIES, |bytes| bytes / LEAST_ENTRY_BYTES)
+        };
+        Ok(Free { bytes, entries: entries.min(MOST_ENTRIES) })
     }
 }
 
 impl Folder {
     /// What can't be read is not restored, and so takes no room.
-    fn read(tree: &Id, index: &Index, reader: &mut Packs) -> Folder {
-        let nodes = open_tree(reader, index, tree).unwrap_or_default();
-        let mut own = Extent { entries: nodes.len() as u64, bytes: 0 };
+    fn read(tree: &Id, index: &Index, reader: &mut Packs, unread: &mut BTreeSet<Id>) -> Folder {
+        let nodes = open_tree(reader, index, tree).unwrap_or_else(|_| {
+            unread.insert(*tree);
+            Vec::new()
+        });
+        let mut own = Extent::default();
         let mut below = Vec::new();
         for node in &nodes {
             match &node.content {
+                Content::Special => continue,
                 Content::Folder(tree) => below.push(*tree),
                 Content::File(blobs) => {
                     let pieces = plan(blobs, index).unwrap_or_else(|unplaced| unplaced.before);
                     let written = pieces.iter().filter(|piece| !is_hole(piece)).map(|piece| piece.length as u64);
                     own.bytes = written.fold(own.bytes, u64::saturating_add);
                 }
-                _ => {}
+                Content::Link(_) => {}
             }
+            own.entries += 1;
         }
         Folder { own, below, total: None }
     }

@@ -8,15 +8,16 @@ use repository::{
     open_blob, open_header, open_key_file, read_index, read_snapshot,
 };
 use std::collections::BTreeSet;
-use std::fs::{self, File};
-use std::io;
-use std::os::unix::fs::FileExt;
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, Read};
+use std::os::unix::fs::{FileExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use unpacking::open_file;
 
 /// The size of the number at a pack's end, which says how long its header is.
 const TAIL: u64 = 4;
 const ID_DIGITS: usize = 64;
+const O_NONBLOCK: i32 = 0o4000;
 
 pub struct Repository {
     pub(crate) folder: PathBuf,
@@ -32,6 +33,8 @@ pub struct Found {
 /// The snapshots that can be read, the oldest first, and what is wrong with the others.
 pub struct Snapshots {
     pub found: Vec<Found>,
+    /// Those that can't be read have names too, and a name that is cut short must not be taken for another.
+    pub ids: Vec<String>,
     pub faults: Vec<Error>,
 }
 
@@ -77,14 +80,16 @@ impl Repository {
     pub fn snapshots(&self) -> Snapshots {
         let mut faults = Vec::new();
         let mut found = Vec::new();
-        for name in self.names("snapshots", &mut faults) {
+        let names = self.names("snapshots", &mut faults);
+        let ids = names.iter().map(|name| hex(name)).collect();
+        for name in names {
             match self.named_file("snapshots", &name, read_snapshot) {
                 Ok(snapshot) => found.push(Found { id: hex(&name), snapshot }),
                 Err(fault) => faults.push(fault),
             }
         }
         found.sort_by_key(|found| (found.snapshot.time.seconds, found.snapshot.time.nanoseconds));
-        Snapshots { found, faults }
+        Snapshots { found, ids, faults }
     }
 
     /// The names of all snapshots and index files. If they differ later, another program added or removed something.
@@ -232,11 +237,13 @@ impl<'a> Packs<'a> {
         if offset > open.length || length as u64 > open.length - offset {
             return Err(Error::Damaged(path, "it is shorter than its index file says"));
         }
-        let mut bytes = vec![0; length as usize];
-        match open.file.read_exact_at(&mut bytes, offset) {
-            Ok(()) => Ok(bytes),
-            Err(error) => Err(Error::File(path, error)),
-        }
+        let read = || {
+            let mut bytes = with_room(length as u64)?;
+            bytes.resize(length as usize, 0);
+            open.file.read_exact_at(&mut bytes, offset)?;
+            Ok(bytes)
+        };
+        read().map_err(|error| Error::File(path, error))
     }
 
     fn open_pack(&mut self, pack: &Id) -> Result<&OpenPack, Error> {
@@ -246,7 +253,7 @@ impl<'a> Packs<'a> {
         };
         if !is_open {
             let path = self.repository.pack_path(pack);
-            let opened = File::open(&path).and_then(|file| {
+            let opened = open_file_at(&path).and_then(|file| {
                 let length = file.metadata()?.len();
                 Ok(OpenPack { id: *pack, file, length })
             });
@@ -295,6 +302,27 @@ pub(crate) fn names(folder: &Path) -> Result<Names, Error> {
     read().map_err(|error| Error::File(folder.to_path_buf(), error))
 }
 
+/// The whole file. How large it is, is read first, so that a file that grows does not fill the memory.
 fn read(path: &Path) -> Result<Vec<u8>, Error> {
-    fs::read(path).map_err(|error| Error::File(path.to_path_buf(), error))
+    let read = || {
+        let file = open_file_at(path)?;
+        let length = file.metadata()?.len();
+        let mut bytes = with_room(length)?;
+        file.take(length).read_to_end(&mut bytes)?;
+        Ok(bytes)
+    };
+    read().map_err(|error| Error::File(path.to_path_buf(), error))
+}
+
+/// Does not wait, as opening a pipe would, and gives nothing but a file.
+fn open_file_at(path: &Path) -> io::Result<File> {
+    let file = OpenOptions::new().read(true).custom_flags(O_NONBLOCK).open(path)?;
+    if file.metadata()?.is_file() { Ok(file) } else { Err(io::Error::other("it is no regular file")) }
+}
+
+/// An empty list that can take so many bytes.
+fn with_room(length: u64) -> io::Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    let is_there = usize::try_from(length).is_ok_and(|length| bytes.try_reserve_exact(length).is_ok());
+    if is_there { Ok(bytes) } else { Err(io::Error::other(format!("there is not enough memory for {length} bytes of it"))) }
 }

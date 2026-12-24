@@ -11,6 +11,7 @@ import random
 import signal
 import subprocess
 import tempfile
+import time
 
 from forge import Forged, node
 from helpers import PASSWORD, PROGRAM, contents, expect, program, remove
@@ -115,8 +116,80 @@ def check_small_disks(repository, parent):
     run = on_disk("size=2m", "--skip-space-check")
     expect("a disk that gets full", (run.returncode, os.strerror(errno.ENOSPC).encode() in run.stderr), (2, True))
     expect("what is there then", run.stdout.endswith(b"\ntarget.incomplete\n"), True)
-    run = on_disk("size=9m,nr_inodes=3", "--skip-space-check")
-    expect("too few entries", (run.returncode, b"3 files, folders and links" in run.stderr), (2, True))
+    # Three entries and the target itself. The disk's own folder is an inode too.
+    for inodes, status in ((4, 2), (5, 0)):
+        for flags in ([], ["--skip-space-check"]):
+            run = on_disk(f"size=9m,nr_inodes={inodes}", *flags)
+            expect(f"{inodes} inodes", (run.returncode, b"has 4 files, folders and links" in run.stderr), (status, status == 2))
+    # A disk that does not say how large it is may still say how many entries it takes.
+    run = on_disk("size=0,nr_inodes=4")
+    expect("no size, but too few inodes", (run.returncode, b"has 4 files, folders and links" in run.stderr), (2, True))
+
+
+def check_pipes(parent):
+    """Pipes are not made, so they need no room."""
+    it = Forged(parent / "repository", PASSWORD)
+    it.finish(it.tree([node(str(i), "fifo") for i in range(10)]))
+    script = f'mount -t tmpfs -o size=1m,nr_inodes=2 none "{parent}/disk" && "$@"'
+    (parent / "disk").mkdir()
+    before = ["unshare", "--user", "--map-root-user", "--mount", "sh", "-c", script, "sh"]
+    run = program("restore", it.folder, "latest", parent / "disk" / "target", before=before)
+    expect("pipes on a disk for one entry", (run.returncode, run.stdout.count(b"\nleft out: ")), (0, 10))
+    for name in names(parent):
+        remove(parent / name)
+
+
+def check_later_tree(parent):
+    """A tree that could not be read when the room was looked at, and can be read then, is measured before it is unpacked."""
+    it = Forged(parent / "repository", PASSWORD)
+    tree = it.tree([])
+    for _ in range(60):
+        tree = it.tree([node("a", "dir", subtree=tree), node("b", "dir", subtree=tree)])
+    below = it.close_pack()
+    it.finish(it.tree([node("a", "dir", subtree=tree)]))
+    [index] = (it.folder / "index").iterdir()
+    path, aside = it.pack_path(below), parent / "aside"
+
+    def lose_then_find(process, folder, name, *_):
+        name = text_at(process, name)
+        if name == os.fsencode(index) and path.exists():
+            path.rename(aside)
+        if name.endswith(b"target.incomplete") and aside.exists():
+            aside.rename(path)
+    run = restore_watched(it.folder, parent / "target", OPENAT, lose_then_find)
+    said = b"files, folders and links" in run.stderr, b"the restore stopped" in run.stderr
+    expect("a tree that is found later", (run.returncode, *said, len(contents(parent / "target.incomplete"))), (2, True, True, 1))
+    for name in names(parent):
+        remove(parent / name)
+
+
+def check_odd_files(parent):
+    """A pipe or a folder in place of a file, and too little memory, are told."""
+    repository = make_repository(parent)
+    [snapshot], [index], [pack] = (list((repository / name).glob("**/" + "?" * 64)) for name in ("snapshots", "index", "data"))
+    for file, commands in [(repository / "config", ["check"]), (snapshot, ["check", "restore"]), (index, ["check", "restore"]),
+                           (pack, ["check", "restore"])]:
+        kept = parent / "kept"
+        for make in (lambda: os.mkfifo(file), file.mkdir):
+            file.rename(kept)
+            make()
+            for command in commands:
+                run = program(command, repository, *(["latest", parent / "target"] if command == "restore" else []))
+                output = run.stdout + run.stderr
+                expect(f"{command} with a pipe for {file.parent.name}", (run.returncode in (1, 2), b"it is no regular file" in output), (True, True))
+                for name in {"target", "target.incomplete"} & set(names(parent)):
+                    remove(parent / name)
+            file.unlink() if file.is_fifo() else file.rmdir()
+            kept.rename(file)
+
+    large = repository / "index" / ("a" * 64)
+    with open(large, "wb") as file:
+        file.truncate(3 << 30)
+    limit = lambda size: ["sh", "-c", f'ulimit -v {size >> 10} && exec "$@"', "sh"]
+    run = program("check", repository, before=limit(2 << 30))
+    expect("a file larger than the memory", (run.returncode, b"there is not enough memory" in run.stdout), (1, True))
+    for name in names(parent):
+        remove(parent / name)
 
 
 def check_targets(repository, parent):
@@ -190,6 +263,13 @@ def check_prune(parent):
         remove(parent / name)
 
 
+def is_running(process):
+    try:
+        return pathlib.Path(f"/proc/{process}/stat").read_text().rsplit(")")[1].split()[0] not in "ZX"
+    except (FileNotFoundError, ProcessLookupError):
+        return False
+
+
 def check_stops(repository, parent):
     """Kills the program at each write, at the renaming and at each wait for the disk. The target is whole or not there."""
     run = program("restore", repository, "latest", parent / "target")
@@ -204,6 +284,9 @@ def check_stops(repository, parent):
                 met.append(process)
                 if len(met) == count + 1:
                     os.kill(process, signal.SIGKILL)
+                    # An answer that comes before its end would let the call go on.
+                    while is_running(process):
+                        time.sleep(0.001)
             run = restore_watched(repository, parent / "target", call, kill)
             expect(f"killed at call {call} number {count}", run.returncode, -signal.SIGKILL)
             is_renamed = (call, count) == (SYNCFS, 1)
@@ -224,7 +307,11 @@ with tempfile.TemporaryDirectory() as folder:
     check_moves(repository, parent)
     check_small_disks(repository, parent)
     check_targets(repository, parent)
+    check_pipes(parent)
+    check_later_tree(parent)
+    check_odd_files(parent)
     check_closed_output(repository, parent)
     check_prune(parent)
     check_stops(repository, parent)
-print("failing calls, renamed folders, small disks, taken targets, missing rights, a prune and a kill: none gives a wrong target")
+print("failing calls, renamed folders, small disks, taken targets, missing rights, odd files, little memory,"
+      " a prune and a kill: none gives a wrong target")

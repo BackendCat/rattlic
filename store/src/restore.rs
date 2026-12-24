@@ -4,7 +4,7 @@ use crate::open_folder::OpenFolder;
 use crate::room::{Extent, Free, Room};
 use crate::work::in_parallel;
 use repository::{Content, Id, Index, Kind, Piece, Time, Unplaced, open_tree, plan, size_of};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{OsStr, OsString};
 use std::fs::{File, Permissions};
 use std::io;
@@ -141,6 +141,9 @@ struct Target {
 struct Root<'a> {
     folder: OpenFolder,
     path: &'a Path,
+    room: Room,
+    /// Trees that could not be read when it was looked how much room the restore needs.
+    unmeasured: BTreeSet<Id>,
 }
 
 impl Repository {
@@ -156,14 +159,15 @@ impl Repository {
         let unlisted = self.described(&self.unlisted_packs(&listed, &mut faults), &mut unread);
         let unlisted_packs = unlisted.len();
         let index = self.index(&listed.into_iter().chain(unlisted).collect::<Vec<_>>(), &mut faults);
-        let free = Free::around(&target.parent).map_err(|error| in_file(&target.path, error))?;
-        Extent::of(&found.snapshot.tree, &index, &mut Packs::new(self)).fits(free, room)?;
+        let mut unmeasured = BTreeSet::new();
+        let extent = Extent::of(&found.snapshot.tree, &index, &mut Packs::new(self), &mut unmeasured);
+        extent.fits(Free::around(&target.parent).map_err(|error| in_file(&target.path, error))?, room)?;
 
         let path = &target.incomplete;
         target.parent.make_folder(name_of(path)).map_err(|error| in_file(path, error))?;
         // `sync` tells of all writes that fail from here on.
         let folder = target.parent.folder(name_of(path)).map_err(|error| in_file(path, error))?;
-        let root = Root { folder, path };
+        let root = Root { folder, path, room, unmeasured };
         let mut restored = Restored::new(path, faults, unlisted_packs);
         self.write(&index, &found.snapshot.tree, &root, &mut restored)
             .map_err(|error| Error::Stopped(path.clone(), Box::new(error)))?;
@@ -248,6 +252,10 @@ impl Repository {
                     continue;
                 }
             };
+            if root.unmeasured.contains(&tree) {
+                let free = Free::around(&root.folder).map_err(|error| in_file(root.path, error))?;
+                Extent::of(&tree, index, &mut reader, &mut BTreeSet::new()).fits(free, root.room)?;
+            }
             for node in nodes {
                 let path = folder.join(OsStr::from_bytes(&node.name));
                 let finish = Finish { permissions: node.permissions, modified: node.modified };

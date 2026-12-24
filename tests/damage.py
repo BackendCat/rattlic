@@ -213,7 +213,7 @@ def check_hostile(parent):
     it.finish(tree)
     expect("check of 2^60 paths", program("check", it.folder).returncode, 0)
     run = program("restore", it.folder, "latest", parent / "target")
-    expect("restore of 2^60 paths", (run.returncode, str(2**61 - 2).encode() in run.stderr), (2, True))
+    expect("restore of 2^60 paths", (run.returncode, str(2**61 - 1).encode() in run.stderr), (2, True))
     expect("what is there after 2^60 paths", [path.name for path in parent.iterdir()], ["wide"])
     remove(it.folder)
 
