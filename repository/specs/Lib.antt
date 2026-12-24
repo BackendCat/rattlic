@@ -17,6 +17,8 @@ pub from Rattle.json.specs use WritesAll
 
 -- What each function may do besides computing: also to be read and trusted.
 pub mod Allows
+-- Theorems about the definitions. AnTT checks them, so a reader can skip their proofs.
+pub mod Lemmas
 
 -- ---- "Keys, Encryption and MAC"
 

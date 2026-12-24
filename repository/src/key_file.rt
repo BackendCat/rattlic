@@ -94,7 +94,7 @@ fn key<const N: usize>(value: &Value, name: &[u8]) -> Option<[u8; N]>
 }
 
 fn read(text: &[u8]) -> Option<Value>
-    ensures { (value : _) → result ≡ Some value → specs.Writes value text.now }
+    ensures { (value : _) → result ≡ Some value → specs.WritesAll value text.now }
 {
     json::read(str::from_utf8(text).ok()?)
 }

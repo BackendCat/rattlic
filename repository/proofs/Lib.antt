@@ -1,6 +1,240 @@
 from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
-from Rattle.core.specs.Lemmas.Auto use with_elements
-from std.List use append-nil, append_assoc
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌≤◌
+from Rattle.aes.specs.Aes128 use cipher
+from Rattle.core.specs.Lemmas.Auto use with_elements, with_lists
+from Rattle.encoding.specs use AreBytes, to_base64
+from Rattle.json.specs use IsLastNamed, WritesAll, members_of
+from Rattle.json.types use Text, value-Value
+from Rattle.kdf.specs.Scrypt use scrypt
+from Rattle.poly1305.specs use poly1305
+from Rattle.repository.crate.needs use
+    key_file-key-returns-goal, key_file-open_key_file-returns-else-unseal-clause-refused-goal,
+    key_file-open_key_file-split-keys-requires-goal, key_file-settings-returns-goal,
+    sealed-unseal-returns-clause-read-goal, sealed-unseal-returns-clause-refused-goal,
+    sealed-unseal-returns-in_err-encrypted-clause-refused-goal
+from Rattle.repository.specs use
+    AreSettings, AreSplit, DerivesKeys, HasBytes, HasMember, IsSealed, IsSplit
+from Rattle.repository.specs.Lemmas.Sealed use drop-front, in_parts, parts-of, take-front
+from Rattle.repository.types use key_file-Settings
+from native.List use
+    drop, length, length-take, lengths, replicate, take, take-append-drop, take_of_length-le
+from native.Nat use min-eq_left
+from std.Bool use true
+from std.List use List, [], append-nil, append_assoc, ◌++◌
+from std.Logic use inl, inr
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
 pub ruleset default_tactic = (with_elements, append-nil, append_assoc)
+
+tag-length : (key message : List ℕ) → length (poly1305 key message) ≡ 16
+unfolding poly1305
+tag-length key message = refl
+
+-- `r` and then `s`, written into 32 zeros.
+one_time_key : (new half r s : List ℕ)
+    → half ≡ r ++ drop 16 (replicate 32 0)
+    → length r ≡ 16
+    → new ≡ take 16 half ++ s
+    → new ≡ r ++ s
+one_time_key new half r s is_half whole is_new =
+    is_new
+    ∙ ap (λ front. front ++ s)
+        (ap (take 16) is_half ∙ take-front r (drop 16 (replicate 32 0)) 16 whole)
+
+-- What the code takes out of the bytes, for a sealed text whose parts are known.
+taken : (sealed nonce encrypted tag rest front behind last : List ℕ)
+    → sealed ≡ nonce ++ (encrypted ++ tag)
+    → length nonce ≡ 16
+    → length tag ≡ 16
+    → front ≡ take 16 sealed
+    → rest ≡ drop 16 sealed
+    → behind ≡ take (length rest - 16) rest
+    → last ≡ drop (length rest - 16) rest
+    → (front ≡ nonce) × (behind ≡ encrypted) × (last ≡ tag)
+taken sealed nonce encrypted tag rest front behind last is_sealed whole_nonce whole_tag is_front
+      is_rest is_behind is_last =
+    let parts = parts-of nonce encrypted tag whole_nonce whole_tag in
+    let same : rest ≡ drop 16 (nonce ++ (encrypted ++ tag)) = is_rest ∙ ap (drop 16) is_sealed in
+    (is_front ∙ ap (take 16) is_sealed ∙ parts.0,
+      is_behind ∙ ap (λ rest. take (length rest - 16) rest) same ∙ parts.1,
+      is_last ∙ ap (λ rest. drop (length rest - 16) rest) same ∙ parts.2)
+
+pub sealed-unseal-returns-in_err-encrypted-clause-refused {𝓁} :
+    sealed-unseal-returns-in_err-encrypted-clause-refused-goal {𝓁}
+sealed-unseal-returns-in_err-encrypted-clause-refused known none (nonce, encrypted, is_sealed) =
+    let tag =
+      poly1305 (known.args.keys.now.r ++ cipher known.args.keys.now.nonce nonce) encrypted in
+    let long : 32 ≤ length known.args.sealed.now =
+      subst (λ sealed. 32 ≤ length sealed) (sym (is_sealed.0 ∙ append_assoc nonce encrypted tag))
+        (parts-of nonce encrypted tag is_sealed.1 (tag-length _ encrypted)).3 in
+    let got : known.in_ok-nonce.field-0.1.now ≡ drop 16 known.args.sealed.now =
+      grind (known.split_first_chunk-nonce.ensures.value, known.in_ok-nonce.is) in
+    grind (known.split_last_chunk-encrypted.ensures.value, known.in_err-encrypted.is, got, lengths,
+      long)
+
+pub sealed-unseal-returns-clause-read {𝓁} : sealed-unseal-returns-clause-read-goal {𝓁}
+sealed-unseal-returns-clause-read known text is_text =
+    let keys = known.args.keys.now in
+    let sealed = known.args.sealed.now in
+    let nonce = known.in_ok-nonce.field-0.0.now in
+    let rest = known.in_ok-nonce.field-0.1.now in
+    let encrypted = known.in_ok-encrypted.field-0.0.now in
+    let first : (16 ≤ length sealed) × (nonce ≡ take 16 sealed) × (rest ≡ drop 16 sealed) =
+      grind (known.split_first_chunk-nonce.ensures.value, known.in_ok-nonce.is) in
+    let last : (16 ≤ length rest)
+        × (encrypted ≡ take (length rest - 16) rest)
+        × (known.in_ok-encrypted.field-0.1.now ≡ drop (length rest - 16) rest) =
+      grind (known.split_last_chunk-encrypted.ensures.value, known.in_ok-encrypted.is) in
+    let one_time : known.borrow-index-2.new ≡ keys.r ++ cipher keys.nonce nonce =
+      one_time_key known.borrow-index-2.new known.borrow-index.new keys.r (cipher keys.nonce nonce)
+        (known.index.ensures.value.1
+          ∙ ap (λ front. front ++ drop 16 (replicate 32 0)) known.copy_from_slice.ensures.value)
+        (grind known.ranges)
+        (known.index-2.ensures.value.1
+          ∙ ap (λ back. take 16 known.borrow-index.new ++ back)
+              (known.copy_from_slice-2.ensures.value ∙ known.aes128_block.ensures.value)) in
+    elim known.if-verify.branch [
+      | inl way ↦
+          let is_tag : known.in_ok-encrypted.field-0.1.now ≡ poly1305
+                (keys.r ++ cipher keys.nonce nonce) encrypted =
+            known.verify.ensures.value.0 way.if-verify.is
+            ∙ ap (λ key. poly1305 key encrypted) one_time in
+          let joined : sealed ≡ nonce ++ (encrypted ++ known.in_ok-encrypted.field-0.1.now) =
+            in_parts sealed nonce rest encrypted _ (length rest - 16) first.1 first.2 last.1
+              last.2 in
+          (nonce, encrypted,
+            (joined
+                ∙ ap (λ tag. nonce ++ (encrypted ++ tag)) is_tag
+                ∙ sym (append_assoc nonce encrypted _),
+              ap length first.1 ∙ length-take 16 sealed ∙ min-eq_left first.0),
+            grind (way.value-is, is_text, way.aes256_ctr.ensures.value))
+      | inr way ↦ absurd (grind (way.value-is, is_text))
+    ]
+
+pub sealed-unseal-returns-clause-refused {𝓁} : sealed-unseal-returns-clause-refused-goal {𝓁}
+sealed-unseal-returns-clause-refused known none (nonce, encrypted, is_sealed) =
+    let keys = known.args.keys.now in
+    let sealed = known.args.sealed.now in
+    let tag = poly1305 (keys.r ++ cipher keys.nonce nonce) encrypted in
+    let first : (16 ≤ length sealed)
+        × (known.in_ok-nonce.field-0.0.now ≡ take 16 sealed)
+        × (known.in_ok-nonce.field-0.1.now ≡ drop 16 sealed) =
+      grind (known.split_first_chunk-nonce.ensures.value, known.in_ok-nonce.is) in
+    let rest = known.in_ok-nonce.field-0.1.now in
+    let last : (16 ≤ length rest)
+        × (known.in_ok-encrypted.field-0.0.now ≡ take (length rest - 16) rest)
+        × (known.in_ok-encrypted.field-0.1.now ≡ drop (length rest - 16) rest) =
+      grind (known.split_last_chunk-encrypted.ensures.value, known.in_ok-encrypted.is) in
+    let parts =
+      taken sealed nonce encrypted tag rest _ _ _ (is_sealed.0 ∙ append_assoc nonce encrypted tag)
+        is_sealed.1 (tag-length _ encrypted) first.1 first.2 last.1 last.2 in
+    let one_time : known.borrow-index-2.new ≡ keys.r ++ cipher keys.nonce nonce =
+      one_time_key known.borrow-index-2.new known.borrow-index.new keys.r (cipher keys.nonce nonce)
+        (known.index.ensures.value.1
+          ∙ ap (λ front. front ++ drop 16 (replicate 32 0)) known.copy_from_slice.ensures.value)
+        (grind known.ranges)
+        (known.index-2.ensures.value.1
+          ∙ ap (λ back. take 16 known.borrow-index.new ++ back)
+              (known.copy_from_slice-2.ensures.value
+                ∙ known.aes128_block.ensures.value
+                ∙ ap (cipher keys.nonce) parts.0)) in
+    let is_tag : known.in_ok-encrypted.field-0.1.now ≡ poly1305 known.borrow-index-2.new
+          known.in_ok-encrypted.field-0.0.now =
+      parts.2 ∙ rw (sym one_time, sym parts.1) refl in
+    let accepted : known.verify.result ≡ true = known.verify.ensures.value.1 is_tag in
+    elim known.if-verify.branch [
+      | inl way ↦ grind (way.value-is, none)
+      | inr way ↦ grind (way.if-verify.is, accepted)
+    ]
+
+pub key_file-open_key_file-split-keys-requires {𝓁} :
+    key_file-open_key_file-split-keys-requires-goal {𝓁}
+key_file-open_key_file-split-keys-requires known = grind known.scrypt.ensures.length
+
+pub key_file-key-returns {𝓁} : key_file-key-returns-goal {𝓁}
+key_file-key-returns generics known it is_it = elim known.if-len.branch [
+  | inl way ↦
+      let size : length known.in_ok-bytes.field-0 ≡ generics.N =
+        sym known.len.ensures.value ∙ way.if-len.is in
+      let all : it ≡ known.in_ok-bytes.field-0 = grind (way.value-is, is_it,
+        way.deref.ensures.value, way.first_chunk.ensures.value, way.copied.ensures.value, size,
+        take_of_length-le known.in_ok-bytes.field-0 {i = generics.N} (omega size)) in
+      let is_text : known.in_ok-member.field-0.now ≡ Text known.in_ok-as_text.field-0.now =
+        (known.as_text.ensures.value known.in_ok-as_text.field-0).0 known.in_ok-as_text.is in
+      let written : known.in_ok-as_text.field-0.now ≡ to_base64 it =
+        sym (known.from_base64-bytes.ensures.read known.in_ok-bytes.field-0 known.in_ok-bytes.is)
+        ∙ ap to_base64 (sym all) in
+      ((subst (IsLastNamed known.args.name.now (members_of known.args.value.now))
+            (is_text ∙ ap Text written)
+            (known.member.ensures.found known.in_ok-member.field-0 known.in_ok-member.is),
+          subst AreBytes (sym all)
+            λ i byte is_byte. grind (way.deref.range-items, way.deref.ensures.value, is_byte)),
+        ap length all ∙ size)
+  | inr way ↦ absurd (grind (way.value-is, is_it))
+]
+
+bytes-member : (object value : value-Value) (name written bytes : List ℕ)
+    → HasMember object name value
+    → value ≡ Text written
+    → to_base64 bytes ≡ written
+    → AreBytes bytes
+    → HasBytes object name bytes
+bytes-member object value name written bytes has is_text is_written are_bytes =
+    (subst (HasMember object name) (is_text ∙ ap Text (sym is_written)) has, are_bytes)
+
+pub key_file-settings-returns {𝓁} : key_file-settings-returns-goal {𝓁}
+key_file-settings-returns known it is_it =
+    let object = known.args.file.now in
+    let settings : key_file-Settings = record {
+      function = known.to_vec.result;
+      n = known.in_ok-as_u64.field-0;
+      r = known.in_ok-as_u64-2.field-0;
+      p = known.in_ok-as_u64-3.field-0;
+      salt = known.in_ok-from_base64.field-0;
+      sealed = known.in_ok-from_base64-2.field-0;
+    } in
+    subst (AreSettings object) (let same : settings ≡ it = cc in same)
+      (subst (HasMember object _)
+          ((known.as_text.ensures.value known.in_ok-as_text.field-0).0 known.in_ok-as_text.is
+            ∙ ap Text (grind (with_elements, known.to_vec.ensures.value)))
+          (known.member.ensures.found _ known.in_ok-member.is),
+        (known.in_ok-member-2.field-0.now, known.member-2.ensures.found _ known.in_ok-member-2.is,
+          known.as_u64.ensures.value _ known.in_ok-as_u64.is),
+        (known.in_ok-member-3.field-0.now, known.member-3.ensures.found _ known.in_ok-member-3.is,
+          known.as_u64-2.ensures.value _ known.in_ok-as_u64-2.is),
+        (known.in_ok-member-4.field-0.now, known.member-4.ensures.found _ known.in_ok-member-4.is,
+          known.as_u64-3.ensures.value _ known.in_ok-as_u64-3.is),
+        bytes-member object _ _ _ _ (known.member-5.ensures.found _ known.in_ok-member-5.is)
+          ((known.as_text-2.ensures.value known.in_ok-as_text-2.field-0).0 known.in_ok-as_text-2.is)
+          (known.from_base64.ensures.read _ known.in_ok-from_base64.is)
+          known.ranges-value-field-0-6.value-facts.1,
+        bytes-member object _ _ _ _ (known.member-6.ensures.found _ known.in_ok-member-6.is)
+          ((known.as_text-3.ensures.value known.in_ok-as_text-3.field-0).0 known.in_ok-as_text-3.is)
+          (known.from_base64-2.ensures.read _ known.in_ok-from_base64-2.is)
+          known.ranges-value-field-0-8.value-facts.1)
+
+pub key_file-open_key_file-returns-else-unseal-clause-refused {𝓁} :
+    key_file-open_key_file-returns-else-unseal-clause-refused-goal {𝓁}
+key_file-open_key_file-returns-else-unseal-clause-refused known refused =
+    let settings = known.in-Some-settings.field-0 in
+    let params = known.in-Some-new.field-0 in
+    let checked = known.new-params.ensures.value params known.in-Some-new.is in
+    let sealed_is : known.deref-3.result.now ≡ settings.sealed =
+      grind known.deref-3.ensures.value in
+    let split : AreSplit
+        (scrypt known.args.password.now settings.salt settings.n settings.r settings.p 64)
+        known.split-keys.result =
+      subst (λ bytes. AreSplit bytes known.split-keys.result)
+        (grind known.deref-2.ensures.value
+          ∙ known.scrypt.ensures.value
+          ∙ rw (checked.0, checked.1, checked.2, known.deref.ensures.value) refl)
+        known.split-keys.ensures.value in
+    (known.split-keys.result, settings.sealed, (known.in-Some.field-0, settings,
+        known.read-file.ensures.value _ known.in-Some.is,
+        known.settings-settings.ensures.value _ known.in-Some-settings.is,
+        grind
+          (with_lists, known.eq.ensures.value, known.as_slice.ensures.value, known.if-not-eq.is),
+        checked.3, refl, split),
+      subst (λ sealed. IsSealed known.split-keys.result sealed → ⊥) sealed_is
+        (known.unseal-text.ensures.refused known.in-None-unseal.is))

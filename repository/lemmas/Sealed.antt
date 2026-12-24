@@ -1,0 +1,51 @@
+-- Taking a sealed text apart again.
+
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌≤◌
+from native.List use
+    drop, drop-append_of_le, drop_of_length-le, length, length-append, lengths, take,
+    take-append-drop, take-append_of_le, take_of_length-le
+from std.List use List, [], ◌++◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+pub take-front : (front back : List ℕ) (n : ℕ) → length front ≡ n → take n (front ++ back) ≡ front
+take-front front back n size =
+    take-append_of_le n front back (omega size) ∙ take_of_length-le front {i = n} (omega size)
+
+pub drop-front : (front back : List ℕ) (n : ℕ) → length front ≡ n → drop n (front ++ back) ≡ back
+drop-front front back n size =
+    drop-append_of_le n front back (omega size)
+    ∙ ap (λ none. none ++ back) (drop_of_length-le front {i = n} (omega size))
+
+pub in_parts : (sealed nonce rest encrypted tag : List ℕ) (middle : ℕ)
+    → nonce ≡ take 16 sealed
+    → rest ≡ drop 16 sealed
+    → encrypted ≡ take middle rest
+    → tag ≡ drop middle rest
+    → sealed ≡ nonce ++ (encrypted ++ tag)
+in_parts sealed nonce rest encrypted tag middle is_nonce is_rest is_encrypted is_tag =
+    let split : rest ≡ encrypted ++ tag =
+      sym (take-append-drop middle rest) ∙ rw (sym is_encrypted, sym is_tag) refl in
+    sym (take-append-drop 16 sealed)
+    ∙ rw (sym is_nonce, sym is_rest) (ap (λ rest. nonce ++ rest) split)
+
+-- What is between the first and the last sixteen bytes, and those last ones.
+pub parts-of : (nonce encrypted tag : List ℕ)
+    → length nonce ≡ 16
+    → length tag ≡ 16
+    → let sealed = nonce ++ (encrypted ++ tag) in
+      let middle = length (drop 16 sealed) - 16 in
+      (take 16 sealed ≡ nonce)
+      × (take middle (drop 16 sealed) ≡ encrypted)
+      × (drop middle (drop 16 sealed) ≡ tag)
+      × (32 ≤ length sealed)
+parts-of nonce encrypted tag whole_nonce whole_tag =
+    let sealed = nonce ++ (encrypted ++ tag) in
+    let rest : drop 16 sealed ≡ encrypted ++ tag =
+      drop-front nonce (encrypted ++ tag) 16 whole_nonce in
+    let middle : length encrypted ≡ length (drop 16 sealed) - 16 =
+      omega (ap length rest, length-append encrypted tag, whole_tag) in
+    (take-front nonce (encrypted ++ tag) 16 whole_nonce,
+      ap (take (length (drop 16 sealed) - 16)) rest ∙ take-front encrypted tag _ middle,
+      ap (drop (length (drop 16 sealed) - 16)) rest ∙ drop-front encrypted tag _ middle,
+      omega (length-append nonce (encrypted ++ tag), length-append encrypted tag, whole_nonce,
+        whole_tag))
