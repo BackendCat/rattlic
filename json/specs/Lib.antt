@@ -17,6 +17,7 @@ from std.Path use ◌≡◌
 
 -- What each function may do besides computing: also to be read and trusted.
 pub mod Allows
+pub mod Lemmas
 
 -- ---- Section 2: spaces
 

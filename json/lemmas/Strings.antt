@@ -1,6 +1,6 @@
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 from Rattle.core.specs.Text.Utf8 use encode
-from Rattle.json.crate.proofs.Units use escape-prefix, extend-escape, same-escape
+from Rattle.json.specs.Lemmas.Units use escape-prefix, extend-escape, same-escape
 from Rattle.json.specs use StartsWithEscape, WritesText, WritesTextIn
 from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
 from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
@@ -14,7 +14,7 @@ Step chunk text rest =
         × (text ≡ 92 ∷ after)
         × StartsWithEscape c after rest)
 
-unique : (x y text a b : List ℕ) → Step x text a → Step y text b → (x ≡ y) × (a ≡ b)
+pub unique : (x y text a b : List ℕ) → Step x text a → Step y text b → (x ≡ y) × (a ≡ b)
 unique x y text a b l r = elim l [
   | inl byte ↦ elim r [
     | inl d ↦ (grind only (byte.1, byte.2, d.1, d.2), grind only (byte.2, d.2))
@@ -72,7 +72,7 @@ Next content text back =
         × Step chunk text (left ++ 34 ∷ back)
         × WritesText more left)
 
-inspect : (n : ℕ) (xs body text back : List ℕ)
+pub inspect : (n : ℕ) (xs body text back : List ℕ)
     → text ≡ body ++ 34 ∷ back
     → WritesTextIn n xs body
     → Next xs text back

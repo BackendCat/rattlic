@@ -1,11 +1,7 @@
 from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
-pub mod Digits
 pub mod Member
-pub mod Padding
 pub mod Series
-pub mod Strings
-pub mod Units
 from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 from Rattle.core.specs.Lemmas.Auto use with_elements, with_lists
 from Rattle.core.specs.Lemmas.Traits.Clone use equal_clones
@@ -17,19 +13,19 @@ use Rattle.json.crate.needs as needs
 from Rattle.json.crate.needs use
     value-after_word-returns-clause-read-goal, value-read-returns-clause-refused-goal,
     value-read-returns-in_err-value-clause-refused-goal
-from Rattle.json.crate.proofs.Digits use
-    cut, digits-found, end-digit, exponent-stop, first, fraction-stop, marker-at-end, signed,
-    snoc-digit, suffix, whole-start
 from Rattle.json.crate.proofs.Member use assemble, unpack
-from Rattle.json.crate.proofs.Padding use
-    Token, array-case, expose, false-case, null-case, number-case, object-case, pad, select,
-    skipped, text-case, true-case
 use Rattle.json.crate.proofs.Series as series
-from Rattle.json.crate.proofs.Strings use advance, next
-from Rattle.json.crate.proofs.Units use low-follows, same-unit, unit-bound
 from Rattle.json.specs use
     AllDigits, Ends, Follows, HasNone, IsDigit, IsExponentSign, IsWhole, StartsNoDigit, WritesAll,
     WritesText, decimal, depth, members_of, name_of, without_spaces
+from Rattle.json.specs.Lemmas.Digits use
+    cut, digits-found, end-digit, exponent-stop, first, fraction-stop, marker-at-end, signed,
+    snoc-digit, suffix, whole-start
+from Rattle.json.specs.Lemmas.Padding use
+    Token, array-case, expose, false-case, null-case, number-case, object-case, pad, select,
+    skipped, text-case, true-case
+from Rattle.json.specs.Lemmas.Strings use advance, next
+from Rattle.json.specs.Lemmas.Units use low-follows, same-unit, unit-bound
 from Rattle.json.types use
     Number, make, value-Member, value-Member-list-back, value-Member-list-view-back, value-Value,
     value-Value-list-back

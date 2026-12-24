@@ -1,0 +1,607 @@
+-- A text of JSON can be read in one way only: `Writes` gives it one value.
+
+from Prim.Native.Nat use suc, zero, ℕ
+from Rattle.core.specs.Text.Utf8 use encode
+from Rattle.json.specs use
+    AllDigits, AreSpaces, Ends, Follows, IsDigit, IsExponent, IsFraction, IsMinus, IsNumber,
+    IsSpace, IsWholePart, Padded, Writes, WritesAll, WritesItems, WritesMember, WritesMembers,
+    WritesString, WritesText, WritesTextIn, without_spaces
+from Rattle.json.specs.Lemmas.Padding use Tag, end-after, lead, leading-byte, strip, strip-to
+from Rattle.json.specs.Lemmas.Strings use Step, inspect, unique
+from Rattle.json.specs.Lemmas.Units use extend-escape
+from Rattle.json.types use
+    Array, Bool, Null, Number, Object, Text, make, value-Member, value-Member-list,
+    value-Member-list-cons, value-Member-list-nil, value-Value, value-Value-list,
+    value-Value-list-cons, value-Value-list-nil
+from std.Bool use false, true
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- Numbers: none of their bytes may follow one
+
+abbrev pub IsNumberByte : ℕ → Type 0
+IsNumberByte byte =
+    IsDigit byte ⊎ (byte ≡ 45) ⊎ (byte ≡ 43) ⊎ (byte ≡ 46) ⊎ (byte ≡ 101) ⊎ (byte ≡ 69)
+
+abbrev pub AreNumberBytes : List ℕ → Type 0
+AreNumberBytes [] = Unit {0}
+AreNumberBytes (byte ∷ rest) = IsNumberByte byte × AreNumberBytes rest
+
+digits : (text : List ℕ) → AllDigits text → AreNumberBytes text
+digits [] _ = tt
+digits (_ ∷ rest) (digit, more) = (inl digit, digits rest more)
+
+both : (xs ys : List ℕ) → AreNumberBytes xs → AreNumberBytes ys → AreNumberBytes (xs ++ ys)
+both [] _ _ more = more
+both (_ ∷ xs) ys (byte, rest) more = (byte, both xs ys rest more)
+
+minus : (text : List ℕ) → IsMinus text → AreNumberBytes text
+minus text is = elim is [ inl none ↦ rw none tt | inr sign ↦ rw sign (inr (inl refl), tt) ]
+
+whole : (text : List ℕ) → IsWholePart text → AreNumberBytes text
+whole text is = elim is [
+  | inl nought ↦ rw nought (inl (omega, omega), tt)
+  | inr some_digits ↦ digits text some_digits.0.1
+]
+
+fraction : (text : List ℕ) → IsFraction text → AreNumberBytes text
+fraction text is = elim is [
+  | inl none ↦ rw none tt
+  | inr point ↦ rw point.1 (inr (inr (inr (inl refl))), digits point.0 point.2.1)
+]
+
+exponent : (text : List ℕ) → IsExponent text → AreNumberBytes text
+exponent text is = elim is [
+  | inl none ↦ rw none tt
+  | inr power ↦
+      let marker : IsNumberByte power.0 = elim power.4 [
+        | inl small ↦ inr (inr (inr (inr (inl small))))
+        | inr large ↦ inr (inr (inr (inr (inr large))))
+      ] in
+      let sign : AreNumberBytes power.1 = elim power.5 [
+        | inl none ↦ rw none tt
+        | inr given ↦ elim given [
+          | inl plus ↦ rw plus (inr (inr (inl refl)), tt)
+          | inr less ↦ rw less (inr (inl refl), tt)
+        ]
+      ] in
+      rw power.3 (marker, both power.1 power.2 sign (digits power.2 power.6.1))
+]
+
+number_bytes : (text : List ℕ) → IsNumber text → AreNumberBytes text
+number_bytes text (sign, before, point, power, is, is_minus, is_whole, is_fraction, is_exponent) =
+    rw is (
+      both ((sign ++ before) ++ point) power
+        (both (sign ++ before) point
+          (both sign before (minus sign is_minus) (whole before is_whole))
+          (fraction point is_fraction))
+        (exponent power is_exponent))
+
+no_end : (byte : ℕ) (rest : List ℕ) → IsNumberByte byte → Ends (byte ∷ rest) → ⊥
+no_end byte rest is stop = grind only (is, stop)
+
+same_number : (one another back behind : List ℕ)
+    → AreNumberBytes one
+    → AreNumberBytes another
+    → one ++ back ≡ another ++ behind
+    → Ends back
+    → Ends behind
+    → (one ≡ another) × (back ≡ behind)
+same_number [] [] _ _ _ _ same _ _ = (refl, same)
+same_number [] (byte ∷ more) back behind _ are same stop _ =
+    absurd (no_end byte (more ++ behind) are.0 (subst Ends same stop))
+same_number (byte ∷ more) [] back behind are _ same _ stop =
+    absurd (no_end byte (more ++ back) are.0 (subst Ends (sym same) stop))
+same_number (byte ∷ more) (byte_too ∷ more_too) back behind are are_too same stop stop_too =
+    let rest =
+      same_number more more_too back behind are.1 are_too.1 (grind only same) stop stop_too in
+    (grind only (same, rest.0), rest.1)
+
+-- ---- Strings
+
+-- What `inspect` gives, with the number of steps that are left.
+abbrev pub StartsIn : (steps : ℕ) (content text back : List ℕ) → Type 0
+StartsIn steps content text back =
+    (chunk more left : List ℕ) × (content ≡ chunk ++ more)
+    × Step chunk text (left ++ 34 ∷ back)
+    × WritesTextIn steps more left
+
+step_in : (steps : ℕ) (content body text back : List ℕ)
+    → text ≡ body ++ 34 ∷ back
+    → WritesTextIn (suc steps) content body
+    → ((content ≡ []) × (text ≡ 34 ∷ back)) ⊎ StartsIn steps content text back
+step_in steps content body text back is writes = elim writes [
+  | inl none ↦ inl (none.0, grind only (is, none.1))
+  | inr step ↦ inr (elim step [
+    | inl d ↦ ([ d.0 ], d.1, d.2, d.3, inl (d.0, refl, rw (is, d.4) refl, d.5, d.6, d.7), d.8)
+    | inr e ↦ (encode e.0, e.1, e.3, e.4,
+        inr (e.0, e.2 ++ 34 ∷ back, refl, rw (is, e.5) refl,
+          extend-escape e.0 e.2 e.3 (34 ∷ back) e.6),
+        e.7)
+  ])
+]
+
+no_step : (chunk text rest back : List ℕ) → text ≡ 34 ∷ back → Step chunk text rest → ⊥
+no_step chunk text rest back is step = elim step [
+  | inl byte ↦ byte.4 (grind only (is, byte.2))
+  | inr escape ↦ grind only (is, escape.3)
+]
+
+ended : (another body_too text back behind : List ℕ)
+    → text ≡ 34 ∷ back
+    → text ≡ body_too ++ 34 ∷ behind
+    → WritesText another body_too
+    → ([] ≡ another) × (back ≡ behind)
+ended another body_too text back behind is is_too (steps, writes) =
+    elim (inspect steps another body_too text behind is_too writes) [
+      | inl done ↦ (sym done.0, grind only (is, done.1))
+      | inr more ↦ absurd (no_step more.0 text (more.2 ++ 34 ∷ behind) back is more.4)
+    ]
+
+same_body : (steps : ℕ) (one another body body_too text back behind : List ℕ)
+    → text ≡ body ++ 34 ∷ back
+    → text ≡ body_too ++ 34 ∷ behind
+    → WritesTextIn steps one body
+    → WritesText another body_too
+    → (one ≡ another) × (back ≡ behind)
+same_body zero one another body body_too text back behind is is_too (none, no_body) writes =
+    let rest = ended another body_too text back behind (rw is (rw no_body refl)) is_too writes in
+    (none ∙ rest.0, rest.1)
+same_body (suc bound) one another body body_too text back behind is is_too writes writes_too =
+    elim (step_in bound one body text back is writes) [
+      | inl done ↦
+          let rest = ended another body_too text back behind done.1 is_too writes_too in
+          (done.0 ∙ rest.0, rest.1)
+      | inr more ↦ elim (inspect writes_too.0 another body_too text behind is_too writes_too.1) [
+        | inl done ↦ absurd (no_step more.0 text (more.2 ++ 34 ∷ back) behind done.1 more.4)
+        | inr more_too ↦
+            let first =
+              unique more.0 more_too.0 text (more.2 ++ 34 ∷ back) (more_too.2 ++ 34 ∷ behind) more.4
+                more_too.4 in
+            let rest =
+              same_body bound more.1 more_too.1 more.2 more_too.2 (more.2 ++ 34 ∷ back) back behind
+                refl first.1 more.5 more_too.5 in
+            (more.3 ∙ (λ i. first.0 i ++ rest.0 i) ∙ sym more_too.3, rest.1)
+      ]
+    ]
+
+same_string : (one another text text_too back behind : List ℕ)
+    → WritesString one text
+    → WritesString another text_too
+    → text ++ back ≡ text_too ++ behind
+    → (one ≡ another) × (back ≡ behind)
+same_string one another text text_too back behind (body, is, writes) (body_too, is_too, writes_too)
+      same =
+    let start : body ++ 34 ∷ back ≡ body_too ++ 34 ∷ behind =
+      grind only (is, is_too, same, append_assoc) in
+    same_body writes.0 one another body body_too (body ++ 34 ∷ back) back behind refl start writes.1
+      writes_too
+
+-- ---- Spaces around something
+
+-- With no space, and no bracket that closes.
+abbrev pub StartsWithToken : (P : List ℕ → Type 0) → Type 0
+StartsWithToken P =
+    (text : List ℕ)
+    → P text
+    → (byte : ℕ) × (rest : List ℕ) × (text ≡ byte ∷ rest)
+      × (¬ IsSpace byte)
+      × (byte ≢ 93)
+      × (byte ≢ 125)
+
+unpadded : (P : List ℕ → Type 0) (text back : List ℕ)
+    → StartsWithToken P
+    → (padded : Padded P text) → without_spaces (text ++ back) ≡ padded.1 ++ padded.2 ++ back
+unpadded P text back starts (before, inside, after, is, spaces, holds, _) =
+    let (byte, rest, is_inside, no_space, _, _) = starts inside holds in
+    let split : text ++ back ≡ before ++ byte ∷ (rest ++ after ++ back) =
+      grind only (is, is_inside, append_assoc) in
+    rw split (
+      strip-to before byte (rest ++ after ++ back) spaces no_space
+      ∙ grind only (is_inside, append_assoc))
+
+-- `Q` says what the two texts have in common if they stand before the same.
+same_padded : {Q : Type 0} (P P_too : List ℕ → Type 0) (text text_too back behind : List ℕ)
+    → StartsWithToken P
+    → StartsWithToken P_too
+    → without_spaces back ≡ back
+    → without_spaces behind ≡ behind
+    → ((inside inside_too after after_too : List ℕ)
+        → P inside
+        → P_too inside_too
+        → AreSpaces after
+        → AreSpaces after_too
+        → inside ++ (after ++ back) ≡ inside_too ++ (after_too ++ behind)
+        → Q × (after ++ back ≡ after_too ++ behind))
+    → Padded P text
+    → Padded P_too text_too
+    → text ++ back ≡ text_too ++ behind
+    → Q × (back ≡ behind)
+same_padded P P_too text text_too back behind starts starts_too stays stays_too agree padded
+      padded_too same =
+    let inner = unpadded P text back starts padded in
+    let inner_too = unpadded P_too text_too behind starts_too padded_too in
+    let (found, rest) =
+      agree padded.1 padded_too.1 padded.2 padded_too.2 padded.5 padded_too.5 padded.6 padded_too.6
+        (grind only (inner, inner_too, same, append_assoc)) in
+    (found,
+      sym stays
+        ∙ sym (strip padded.2 back padded.6)
+        ∙ ap without_spaces rest
+        ∙ strip padded_too.2 behind padded_too.6
+        ∙ stays_too)
+
+not_closed : (P : List ℕ → Type 0) (text back rest : List ℕ) (close : ℕ)
+    → (close ≡ 93) ⊎ (close ≡ 125)
+    → StartsWithToken P
+    → Padded P text
+    → without_spaces (text ++ back) ≢ close ∷ rest
+not_closed P text back rest close closes starts padded same =
+    let (byte, more, is, _, no_bracket, no_brace) = starts padded.1 padded.5 in
+    let first : byte ≡ close = grind only (is, unpadded P text back starts padded, same) in
+    elim closes [
+      | inl bracket ↦ no_bracket (first ∙ bracket)
+      | inr brace ↦ no_brace (first ∙ brace)
+    ]
+
+value_starts : (value : value-Value) → StartsWithToken (Writes value)
+value_starts value text writes =
+    let (byte, rest, is, tag) = lead value text writes in
+    let (no_space, no_bracket, no_brace) = leading-byte byte value tag in
+    (byte, rest, is, no_space, no_bracket, no_brace)
+
+string_starts : (content : List ℕ) → StartsWithToken (WritesString content)
+string_starts content text (body, is, _) = (34, body ++ [ 34 ], is, grind, grind, grind)
+
+-- ---- Values
+
+-- A text that `value` writes is written by no other value, whatever stands behind it.
+abbrev pub ReadsOnce : (value : value-Value) → Type 0
+ReadsOnce value =
+    (another : value-Value) (text text_too back behind : List ℕ)
+    → Writes value text
+    → Writes another text_too
+    → text ++ back ≡ text_too ++ behind
+    → Ends back
+    → Ends behind
+    → (value ≡ another) × (back ≡ behind)
+
+abbrev pub Separates : (back : List ℕ) → Type 0
+Separates back = (without_spaces back ≡ back) × Follows back
+
+separator :
+    (byte : ℕ) (rest : List ℕ) → (byte ≡ 44) ⊎ (byte ≡ 93) ⊎ (byte ≡ 125) → Separates (byte ∷ rest)
+separator byte rest is = (grind only is, is)
+
+same_item : (value another : value-Value) (text text_too back behind : List ℕ)
+    → ReadsOnce value
+    → Padded (Writes value) text
+    → Padded (Writes another) text_too
+    → text ++ back ≡ text_too ++ behind
+    → Separates back
+    → Separates behind
+    → (value ≡ another) × (back ≡ behind)
+same_item value another text text_too back behind once padded padded_too same stop stop_too =
+    same_padded (Writes value) (Writes another) text text_too back behind (value_starts value)
+      (value_starts another) stop.0 stop_too.0
+      (λ inside inside_too after after_too writes writes_too spaces spaces_too joined.
+        once another inside inside_too (after ++ back) (after_too ++ behind) writes writes_too
+          joined (end-after after back spaces stop.1)
+          (end-after after_too behind spaces_too stop_too.1))
+      padded padded_too same
+
+same_member :
+    (name : List ℕ) (value : value-Value) (another : value-Member)
+    (text text_too back behind : List ℕ)
+    → ReadsOnce value
+    → WritesMember (make name value) text
+    → WritesMember another text_too
+    → text ++ back ≡ text_too ++ behind
+    → Separates back
+    → Separates behind
+    → (make name value ≡ another) × (back ≡ behind)
+same_member name value (make name_too value_too) text text_too back behind once
+      (first, rest, is, named, holds) (first_too, rest_too, is_too, named_too, holds_too) same stop
+      stop_too =
+    let (same_name, behind_name) =
+      same_padded (WritesString name) (WritesString name_too) first first_too (58 ∷ rest ++ back)
+        (58 ∷ rest_too ++ behind) (string_starts name) (string_starts name_too) grind grind
+        (λ inside inside_too after after_too writes writes_too _ _ joined.
+          same_string name name_too inside inside_too (after ++ (58 ∷ rest ++ back))
+            (after_too ++ (58 ∷ rest_too ++ behind)) writes writes_too joined)
+        named named_too (grind only (is, is_too, same, append_assoc)) in
+    let (same_value, end) =
+      same_item value value_too rest rest_too back behind once holds holds_too
+        (grind only behind_name) stop stop_too in
+    (λ i. make (same_name i) (same_value i), end)
+
+abbrev pub IsItemsRest : (more : value-Value-list) (text rest : List ℕ) → Type 0
+IsItemsRest value-Value-list-nil text rest = text ≡ 93 ∷ rest
+IsItemsRest (value-Value-list-cons next more) text rest =
+    (inner : List ℕ) × (text ≡ 44 ∷ (inner ++ 93 ∷ rest))
+    × WritesItems (value-Value-list-cons next more) inner
+
+abbrev pub ItemsOnce : (items : value-Value-list) → Type 0
+ItemsOnce items =
+    (another : value-Value-list) (text text_too rest rest_too : List ℕ)
+    → WritesItems items text
+    → WritesItems another text_too
+    → text ++ 93 ∷ rest ≡ text_too ++ 93 ∷ rest_too
+    → (items ≡ another) × (rest ≡ rest_too)
+
+first_item : (item : value-Value) (more : value-Value-list) (text rest : List ℕ)
+    → WritesItems (value-Value-list-cons item more) text
+    → (first back : List ℕ) × (text ++ 93 ∷ rest ≡ first ++ back)
+      × Padded (Writes item) first
+      × IsItemsRest more back rest
+first_item _ value-Value-list-nil text rest writes = (text, 93 ∷ rest, refl, writes, refl)
+first_item _ (value-Value-list-cons _ _) text rest (first, behind, is, one, others) = (first,
+    44 ∷ (behind ++ 93 ∷ rest), rw is (append_assoc first (44 ∷ behind) (93 ∷ rest)), one, (behind,
+    refl, others))
+
+items_separate :
+    (more : value-Value-list) (text rest : List ℕ) → IsItemsRest more text rest → Separates text
+items_separate value-Value-list-nil text rest is =
+    subst Separates (sym is) (separator 93 rest (inr (inl refl)))
+items_separate (value-Value-list-cons _ _) text rest (inner, is, _) =
+    subst Separates (sym is) (separator 44 (inner ++ 93 ∷ rest) (inl refl))
+
+same_items_rest : (more another : value-Value-list) (text rest rest_too : List ℕ)
+    → ItemsOnce more
+    → IsItemsRest more text rest
+    → IsItemsRest another text rest_too
+    → (more ≡ another) × (rest ≡ rest_too)
+same_items_rest value-Value-list-nil value-Value-list-nil text rest rest_too _ is is_too =
+    (refl, grind only (is, is_too))
+same_items_rest value-Value-list-nil (value-Value-list-cons _ _) text rest rest_too _ is
+      (_, is_too, _) =
+    absurd (grind only (is, is_too))
+same_items_rest (value-Value-list-cons _ _) value-Value-list-nil text rest rest_too _ (_, is, _)
+      is_too =
+    absurd (grind only (is, is_too))
+same_items_rest (value-Value-list-cons _ _) (value-Value-list-cons next more) text rest rest_too
+      once (inner, is, writes) (inner_too, is_too, writes_too) =
+    once (value-Value-list-cons next more) inner inner_too rest rest_too writes writes_too
+      (grind only (is, is_too))
+
+empty_items : (item : value-Value) (more : value-Value-list) (text text_too rest rest_too : List ℕ)
+    → AreSpaces text
+    → WritesItems (value-Value-list-cons item more) text_too
+    → text ++ 93 ∷ rest ≢ text_too ++ 93 ∷ rest_too
+empty_items item more text text_too rest rest_too spaces writes same =
+    let (first, back, is, one, _) = first_item item more text_too rest_too writes in
+    not_closed (Writes item) first back rest 93 (inl refl) (value_starts item) one (
+      ap without_spaces (sym is)
+      ∙ ap without_spaces (sym same)
+      ∙ strip-to text 93 rest spaces grind)
+
+abbrev pub IsMembersRest : (more : value-Member-list) (text rest : List ℕ) → Type 0
+IsMembersRest value-Member-list-nil text rest = text ≡ 125 ∷ rest
+IsMembersRest (value-Member-list-cons next more) text rest =
+    (inner : List ℕ) × (text ≡ 44 ∷ (inner ++ 125 ∷ rest))
+    × WritesMembers (value-Member-list-cons next more) inner
+
+abbrev pub MembersOnce : (members : value-Member-list) → Type 0
+MembersOnce members =
+    (another : value-Member-list) (text text_too rest rest_too : List ℕ)
+    → WritesMembers members text
+    → WritesMembers another text_too
+    → text ++ 125 ∷ rest ≡ text_too ++ 125 ∷ rest_too
+    → (members ≡ another) × (rest ≡ rest_too)
+
+first_member : (member : value-Member) (more : value-Member-list) (text rest : List ℕ)
+    → WritesMembers (value-Member-list-cons member more) text
+    → (first back : List ℕ) × (text ++ 125 ∷ rest ≡ first ++ back)
+      × WritesMember member first
+      × IsMembersRest more back rest
+first_member _ value-Member-list-nil text rest writes = (text, 125 ∷ rest, refl, writes, refl)
+first_member _ (value-Member-list-cons _ _) text rest (first, behind, is, one, others) = (first,
+    44 ∷ (behind ++ 125 ∷ rest), rw is (append_assoc first (44 ∷ behind) (125 ∷ rest)), one,
+    (behind, refl, others))
+
+members_separate :
+    (more : value-Member-list) (text rest : List ℕ) → IsMembersRest more text rest → Separates text
+members_separate value-Member-list-nil text rest is =
+    subst Separates (sym is) (separator 125 rest (inr (inr refl)))
+members_separate (value-Member-list-cons _ _) text rest (inner, is, _) =
+    subst Separates (sym is) (separator 44 (inner ++ 125 ∷ rest) (inl refl))
+
+same_members_rest : (more another : value-Member-list) (text rest rest_too : List ℕ)
+    → MembersOnce more
+    → IsMembersRest more text rest
+    → IsMembersRest another text rest_too
+    → (more ≡ another) × (rest ≡ rest_too)
+same_members_rest value-Member-list-nil value-Member-list-nil text rest rest_too _ is is_too =
+    (refl, grind only (is, is_too))
+same_members_rest value-Member-list-nil (value-Member-list-cons _ _) text rest rest_too _ is
+      (_, is_too, _) =
+    absurd (grind only (is, is_too))
+same_members_rest (value-Member-list-cons _ _) value-Member-list-nil text rest rest_too _ (_, is, _)
+      is_too =
+    absurd (grind only (is, is_too))
+same_members_rest (value-Member-list-cons _ _) (value-Member-list-cons next more) text rest rest_too
+      once (inner, is, writes) (inner_too, is_too, writes_too) =
+    once (value-Member-list-cons next more) inner inner_too rest rest_too writes writes_too
+      (grind only (is, is_too))
+
+empty_members :
+    (member : value-Member) (more : value-Member-list) (text text_too rest rest_too : List ℕ)
+    → AreSpaces text
+    → WritesMembers (value-Member-list-cons member more) text_too
+    → text ++ 125 ∷ rest ≢ text_too ++ 125 ∷ rest_too
+empty_members (make name value) more text text_too rest rest_too spaces writes same =
+    let (first, back, is, (named, held, is_first, padded, _), _) =
+      first_member (make name value) more text_too rest_too writes in
+    let around : named ++ (58 ∷ held ++ back) ≡ text ++ 125 ∷ rest =
+      grind only (is, is_first, same, append_assoc) in
+    not_closed (WritesString name) named (58 ∷ held ++ back) rest 125 (inr refl)
+      (string_starts name) padded (ap without_spaces around ∙ strip-to text 125 rest spaces grind)
+
+-- The first byte tells which kind of value it is.
+abbrev pub IsKindOf : (value another : value-Value) → Type 0
+IsKindOf Null another = another ≡ Null
+IsKindOf (Bool is) another = another ≡ Bool is
+IsKindOf (Number _) another = (text : List ℕ) × (another ≡ Number text)
+IsKindOf (Text _) another = (content : List ℕ) × (another ≡ Text content)
+IsKindOf (Array _) another = (items : value-Value-list) × (another ≡ Array items)
+IsKindOf (Object _) another = (members : value-Member-list) × (another ≡ Object members)
+
+past : {A B : Type 0} {byte other : ℕ} → byte ≢ other → ((byte ≡ other) × A) ⊎ B → B
+past differ tag = elim tag [ inl found ↦ absurd (differ found.0) | inr rest ↦ rest ]
+
+here : {A B : Type 0} {byte other : ℕ} → (B → ⊥) → ((byte ≡ other) × A) ⊎ B → A
+here differ tag = elim tag [ inl found ↦ found.1 | inr rest ↦ absurd (differ rest) ]
+
+kind_of : (value another : value-Value) (byte : ℕ)
+    → Tag byte value
+    → Tag byte another
+    → IsKindOf value another
+kind_of Null another byte tag tag_too =
+    let is : byte ≡ 110 = grind only tag in here (λ rest. grind only (is, rest)) tag_too
+kind_of (Bool true) another byte tag tag_too =
+    let is : byte ≡ 116 = grind only tag in
+    here (λ rest. grind only (is, rest)) (past (grind only is) tag_too)
+kind_of (Bool false) another byte tag tag_too =
+    let is : byte ≡ 102 = grind only tag in
+    here (λ rest. grind only (is, rest)) (past (grind only is) (past (grind only is) tag_too))
+kind_of (Text _) another byte tag tag_too =
+    let is : byte ≡ 34 = grind only tag in
+    here (λ rest. grind only (is, rest))
+      (past (grind only is) (past (grind only is) (past (grind only is) tag_too)))
+kind_of (Array _) another byte tag tag_too =
+    let is : byte ≡ 91 = grind only tag in
+    here (λ rest. grind only (is, rest))
+      (past (grind only is)
+        (past (grind only is) (past (grind only is) (past (grind only is) tag_too))))
+kind_of (Object _) another byte tag tag_too =
+    let is : byte ≡ 123 = grind only tag in
+    here (λ rest. grind only (is, rest))
+      (past (grind only is) (
+        past (grind only is)
+          (past (grind only is) (past (grind only is) (past (grind only is) tag_too)))))
+kind_of (Number _) another byte tag tag_too =
+    let is : (byte ≡ 45) ⊎ IsDigit byte = grind only tag in
+    (past (grind only is) (
+      past (grind only is) (
+        past (grind only is)
+          (past (grind only is) (past (grind only is) (past (grind only is) tag_too)))))).1
+
+same_kind : (value another : value-Value) (text text_too back behind : List ℕ)
+    → Writes value text
+    → Writes another text_too
+    → text ++ back ≡ text_too ++ behind
+    → IsKindOf value another
+same_kind value another text text_too back behind writes writes_too same =
+    let (byte, rest, is, tag) = lead value text writes in
+    let (byte_too, rest_too, is_too, tag_too) = lead another text_too writes_too in
+    let agree : byte_too ≡ byte = grind only (is, is_too, same) in
+    kind_of value another byte tag (subst (λ it. Tag it another) agree tag_too)
+
+mutual
+  once : (value : value-Value) → ReadsOnce value
+  once Null another text text_too back behind writes writes_too same _ _ =
+      let is = same_kind Null another text text_too back behind writes writes_too same in
+      let writes_same = subst (λ it. Writes it text_too) is writes_too in
+      (sym is, grind only (writes, writes_same, same))
+  once (Bool true) another text text_too back behind writes writes_too same _ _ =
+      let is = same_kind (Bool true) another text text_too back behind writes writes_too same in
+      let writes_same = subst (λ it. Writes it text_too) is writes_too in
+      (sym is, grind only (writes, writes_same, same))
+  once (Bool false) another text text_too back behind writes writes_too same _ _ =
+      let is = same_kind (Bool false) another text text_too back behind writes writes_too same in
+      let writes_same = subst (λ it. Writes it text_too) is writes_too in
+      (sym is, grind only (writes, writes_same, same))
+  once (Number digits) another text text_too back behind writes writes_too same stop stop_too =
+      let (digits_too, is) =
+        same_kind (Number digits) another text text_too back behind writes writes_too same in
+      let (is_text, is_number) = subst (λ it. Writes it text_too) is writes_too in
+      let (same_digits, end) =
+        same_number digits digits_too back behind (number_bytes digits writes.1)
+          (number_bytes digits_too is_number) (grind only (writes.0, is_text, same)) stop
+          stop_too in
+      (ap Number same_digits ∙ sym is, end)
+  once (Text content) another text text_too back behind writes writes_too same _ _ =
+      let (content_too, is) =
+        same_kind (Text content) another text text_too back behind writes writes_too same in
+      let (same_content, end) =
+        same_string content content_too text text_too back behind writes
+          (subst (λ it. Writes it text_too) is writes_too) same in
+      (ap Text same_content ∙ sym is, end)
+  once (Array items) another text text_too back behind writes writes_too same _ _ =
+      let (items_too, is) =
+        same_kind (Array items) another text text_too back behind writes writes_too same in
+      let (inside_too, is_text, others) = subst (λ it. Writes it text_too) is writes_too in
+      let (same_items, end) =
+        items_once items items_too writes.0 inside_too back behind writes.2 others
+          (grind only (writes.1, is_text, same, append_assoc)) in
+      (ap Array same_items ∙ sym is, end)
+  once (Object members) another text text_too back behind writes writes_too same _ _ =
+      let (members_too, is) =
+        same_kind (Object members) another text text_too back behind writes writes_too same in
+      let (inside_too, is_text, others) = subst (λ it. Writes it text_too) is writes_too in
+      let (same_members, end) =
+        members_once members members_too writes.0 inside_too back behind writes.2 others
+          (grind only (writes.1, is_text, same, append_assoc)) in
+      (ap Object same_members ∙ sym is, end)
+
+  items_once : (items : value-Value-list) → ItemsOnce items
+  items_once value-Value-list-nil value-Value-list-nil text text_too rest rest_too spaces spaces_too
+        same =
+      (refl,
+        grind only (same, strip-to text 93 rest spaces grind,
+          strip-to text_too 93 rest_too spaces_too grind))
+  items_once value-Value-list-nil (value-Value-list-cons item more) text text_too rest rest_too
+        spaces writes same =
+      absurd (empty_items item more text text_too rest rest_too spaces writes same)
+  items_once (value-Value-list-cons item more) value-Value-list-nil text text_too rest rest_too
+        writes spaces same =
+      absurd (empty_items item more text_too text rest_too rest spaces writes (sym same))
+  items_once (value-Value-list-cons item more) (value-Value-list-cons item_too more_too) text
+        text_too rest rest_too writes writes_too same =
+      let (first, back, is, one, others) = first_item item more text rest writes in
+      let (first_too, back_too, is_too, one_too, others_too) =
+        first_item item_too more_too text_too rest_too writes_too in
+      let (same_first, same_back) =
+        same_item item item_too first first_too back back_too (once item) one one_too
+          (sym is ∙ same ∙ is_too) (items_separate more back rest others)
+          (items_separate more_too back_too rest_too others_too) in
+      let (same_more, end) =
+        same_items_rest more more_too back rest rest_too (items_once more) others
+          (subst (λ it. IsItemsRest more_too it rest_too) (sym same_back) others_too) in
+      (λ i. value-Value-list-cons (same_first i) (same_more i), end)
+
+  members_once : (members : value-Member-list) → MembersOnce members
+  members_once value-Member-list-nil value-Member-list-nil text text_too rest rest_too spaces
+        spaces_too same =
+      (refl,
+        grind only (same, strip-to text 125 rest spaces grind,
+          strip-to text_too 125 rest_too spaces_too grind))
+  members_once value-Member-list-nil (value-Member-list-cons member more) text text_too rest
+        rest_too spaces writes same =
+      absurd (empty_members member more text text_too rest rest_too spaces writes same)
+  members_once (value-Member-list-cons member more) value-Member-list-nil text text_too rest
+        rest_too writes spaces same =
+      absurd (empty_members member more text_too text rest_too rest spaces writes (sym same))
+  members_once (value-Member-list-cons (make name value) more)
+        (value-Member-list-cons member_too more_too) text text_too rest rest_too writes writes_too
+        same =
+      let (first, back, is, one, others) = first_member (make name value) more text rest writes in
+      let (first_too, back_too, is_too, one_too, others_too) =
+        first_member member_too more_too text_too rest_too writes_too in
+      let (same_first, same_back) =
+        same_member name value member_too first first_too back back_too (once value) one one_too
+          (sym is ∙ same ∙ is_too) (members_separate more back rest others)
+          (members_separate more_too back_too rest_too others_too) in
+      let (same_more, end) =
+        same_members_rest more more_too back rest rest_too (members_once more) others
+          (subst (λ it. IsMembersRest more_too it rest_too) (sym same_back) others_too) in
+      (λ i. value-Member-list-cons (same_first i) (same_more i), end)
+
+pub one_reading : (value another : value-Value) (text : List ℕ)
+    → WritesAll value text
+    → WritesAll another text
+    → value ≡ another
+one_reading value another text writes writes_too =
+    (same_item value another text text [] [] (once value) writes writes_too refl (refl, tt)
+      (refl, tt)).0

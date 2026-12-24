@@ -2,7 +2,7 @@ from RattleGenerated.Prelude use ThisTarget
 mod Series ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use max, ℕ, ◌<◌, ◌≤◌
 from Rattle.json.crate.invariants use WritesFirstItems, WritesFirstMembers
-from Rattle.json.crate.proofs.Padding use expose, leading-byte, strip-to
+from Rattle.json.specs.Lemmas.Padding use expose, leading-byte, strip-to
 from Rattle.json.specs use
     AreSpaces, Follows, WritesAll, WritesItems, WritesMember, WritesMembers, deepest,
     deepest_member, depth, depth_of_member, without_spaces

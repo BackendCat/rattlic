@@ -1,5 +1,5 @@
 from Prim.Native.Nat use suc, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
-from Rattle.json.crate.proofs.Digits use whole-start
+from Rattle.json.specs.Lemmas.Digits use whole-start
 from Rattle.json.specs use
     AreSpaces, Ends, Follows, IsDigit, IsNumber, IsSpace, StartsWith, Writes, WritesAll,
     WritesItems, WritesMembers, WritesText, deepest, deepest_member, depth, without_spaces
@@ -35,12 +35,12 @@ pub strip-to : (before : List ℕ) (x : ℕ) (xs : List ℕ)
     → without_spaces (before ++ x ∷ xs) ≡ x ∷ xs
 strip-to before x xs spaces other = strip before (x ∷ xs) spaces ∙ grind only other
 
-end-after : (after back : List ℕ) → AreSpaces after → Follows back → Ends (after ++ back)
+pub end-after : (after back : List ℕ) → AreSpaces after → Follows back → Ends (after ++ back)
 end-after [] [] spaces follows = tt
 end-after [] (x ∷ xs) spaces follows = inr follows
 end-after (x ∷ xs) back spaces follows = inl spaces.0
 
-leave : (back : List ℕ) → Follows back → without_spaces back ≡ back
+pub leave : (back : List ℕ) → Follows back → without_spaces back ≡ back
 leave [] follows = refl
 leave (x ∷ xs) follows = grind only follows
 
