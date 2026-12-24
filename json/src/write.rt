@@ -1,0 +1,115 @@
+//! Writing values, with the escapes that Go chooses, so that the same value has the same text as from restic.
+
+use super::number::number;
+use super::value::{Member, Value};
+
+/// The value's text, without spaces. `None` if one of its numbers is not written as the standard wants it.
+pub fn write(value: &Value) -> Option<Vec<u8>>
+    ensures { (text : _) → result ≡ Some text → specs.WritesAll value.now text }
+{
+    let mut text = Vec::new();
+    push_value(&mut text, value)?;
+    Some(text)
+}
+
+fn push_value(text: &mut Vec<u8>, value: &Value) -> Option<()>
+    ensures { result ≡ Some tt → specs.Adds (specs.Writes value.now) text.old text.new }
+{
+    match value {
+        Value::Null => text.extend_from_slice(b"null"),
+        Value::Bool(true) => text.extend_from_slice(b"true"),
+        Value::Bool(false) => text.extend_from_slice(b"false"),
+        Value::Number(digits) => {
+            let (_, rest) = number(digits)?;
+            if !rest.is_empty() {
+                return None;
+            }
+            text.extend_from_slice(digits);
+        }
+        Value::Text(content) => push_string(text, content),
+        Value::Array(items) => push_items(text, items)?,
+        Value::Object(members) => push_members(text, members)?,
+    }
+    Some(())
+}
+
+fn push_items(text: &mut Vec<u8>, items: &[Value]) -> Option<()>
+    ensures {
+        result ≡ Some tt → specs.Adds (specs.Writes (types.Array (types.value-Value-list-back items.now))) text.old text.new
+    }
+{
+    text.push(b'[');
+    let mut rest = items;
+    while let Some((item, after)) = rest.split_first() {
+        push_value(text, item)?;
+        if !after.is_empty() {
+            text.push(b',');
+        }
+        rest = after;
+    }
+    text.push(b']');
+    Some(())
+}
+
+fn push_members(text: &mut Vec<u8>, members: &[Member]) -> Option<()>
+    ensures {
+        result ≡ Some tt → specs.Adds (specs.Writes (types.Object (types.value-Member-list-back members.now))) text.old text.new
+    }
+{
+    text.push(b'{');
+    let mut rest = members;
+    while let Some((member, after)) = rest.split_first() {
+        push_string(text, &member.name);
+        text.push(b':');
+        push_value(text, &member.value)?;
+        if !after.is_empty() {
+            text.push(b',');
+        }
+        rest = after;
+    }
+    text.push(b'}');
+    Some(())
+}
+
+fn push_string(text: &mut Vec<u8>, content: &[u8])
+    ensures { specs.Adds (specs.WritesString content.now) text.old text.new }
+{
+    text.push(b'"');
+    for &byte in content {
+        push_byte(text, byte);
+    }
+    text.push(b'"');
+}
+
+/// A byte of a string. Those of a character beyond ASCII stand for themselves.
+fn push_byte(text: &mut Vec<u8>, byte: u8)
+    ensures { specs.Adds (specs.WritesText [ byte ]) text.old text.new }
+{
+    let symbol = match byte {
+        b'"' | b'\\' => byte,
+        0x08 => b'b',
+        0x0c => b'f',
+        b'\n' => b'n',
+        b'\r' => b'r',
+        b'\t' => b't',
+        0..=0x1f | b'<' | b'>' | b'&' => {
+            text.extend_from_slice(b"\\u00");
+            text.push(hex_digit(byte / 16));
+            text.push(hex_digit(byte % 16));
+            return;
+        }
+        _ => {
+            text.push(byte);
+            return;
+        }
+    };
+    text.push(b'\\');
+    text.push(symbol);
+}
+
+fn hex_digit(value: u8) -> u8
+    requires { value < 16 }
+    ensures { specs.hex_value result ≡ Some value }
+{
+    if value < 10 { b'0' + value } else { b'a' + (value - 10) }
+}

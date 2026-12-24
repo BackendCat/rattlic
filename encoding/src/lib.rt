@@ -45,6 +45,45 @@ fn hex_value(digit: u8) -> Option<u8>
     }
 }
 
+const BASE64_SYMBOLS: [u8; 64] = *b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+/// Four symbols for three bytes. The last group is filled up with `=`.
+pub fn to_base64(bytes: &[u8]) -> Vec<u8>
+    ensures { result ≡ specs.to_base64 bytes.now }
+{
+    let mut text = Vec::new();
+    let mut rest = bytes;
+    while let Some((&[a, b, c], after)) = rest.split_first_chunk::<3>() {
+        text.push(base64_symbol(a / 4));
+        text.push(base64_symbol(a % 4 * 16 + b / 16));
+        text.push(base64_symbol(b % 16 * 4 + c / 64));
+        text.push(base64_symbol(c % 64));
+        rest = after;
+    }
+    match *rest {
+        [] => {}
+        [a] => {
+            text.push(base64_symbol(a / 4));
+            text.push(base64_symbol(a % 4 * 16));
+            text.extend_from_slice(b"==");
+        }
+        [a, b, ..] => {
+            text.push(base64_symbol(a / 4));
+            text.push(base64_symbol(a % 4 * 16 + b / 16));
+            text.push(base64_symbol(b % 16 * 4));
+            text.push(b'=');
+        }
+    }
+    text
+}
+
+fn base64_symbol(value: u8) -> u8
+    requires { value < 64 }
+    ensures { result ≡ specs.base64_symbol value }
+{
+    BASE64_SYMBOLS[value as usize]
+}
+
 /// `None` if the text is not the Base64 of some bytes, with its padding and nothing else, not even a line break.
 pub fn from_base64(text: &[u8]) -> Option<Vec<u8>>
     ensures read { (bytes : _) → result ≡ Some bytes → specs.to_base64 bytes ≡ text.now }

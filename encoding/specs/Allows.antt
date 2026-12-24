@@ -10,6 +10,7 @@ allowances = [
   ("", no_more),
   ("to_hex", allocations),
   ("from_hex", allocations),
+  ("to_base64", allocations),
   ("from_base64", allocations),
   ("with_last_group", allocations),
 ]

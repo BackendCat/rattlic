@@ -1,4 +1,4 @@
-//! A reader of JSON, RFC 8259.
+//! A reader and a writer of JSON, RFC 8259.
 //!
 //! A number is kept as it is written, since the standard does not say how large or exact one may be. An object keeps all
 //! its members in their order, also two with the same name.
@@ -9,5 +9,7 @@
 mod number;
 mod string;
 mod value;
+mod write;
 
 pub use value::{Member, Value, read};
+pub use write::write;
