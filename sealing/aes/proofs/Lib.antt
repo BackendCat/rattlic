@@ -1,6 +1,13 @@
 from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
-from native.Bits use test_bit
+pub mod Circuit
+from Rattle.aes.crate.proofs.Circuit use toggle, input, plus, times, substitute
+from Rattle.aes.crate.proofs.Bytes use Table, lookup, read-byte, byte-small
+from Rattle.aes.crate.needs use sbox-flip-returns-goal, sbox-sub_bytes-returns-goal
+from Rattle.aes.specs.Lemmas.Flipped use sbox-byte
+from Rattle.fips197.specs.Aes use sbox
+from std.List use map
+from native.Bits use test_bit, bit_xor-lt-two-pow
 pub mod Bytes
 from Rattle.aes.crate.proofs.Bytes use lane-eq, xor-byte
 from Rattle.aes.crate.needs use state-add_round_key-returns-goal
@@ -385,3 +392,161 @@ state-add_round_key-returns known lane inside =
     lane-eq c lane (λ j. bit_xor (byte_at a j) (byte_at b j)) inside
       λ j lt. xor-byte a b c j j λ p small.
         ap (λ w. test_bit w j) (known.loop-p.invariant p (omega known.loop-p-test.is))
+
+pub sbox-sub_bytes-returns {𝓁} : sbox-sub_bytes-returns-goal {𝓁}
+unfolding block_of map
+sbox-sub_bytes-returns known lane inside =
+    let s = known.args.state.now in
+    let out = [ known.s7.result, known.s6.result, known.s5.result, known.s4.result, known.s3.result, known.s2.result, known.s1.result, known.s0.result ] in
+    lane-eq out lane (λ j. bit_xor (sbox (byte_at s j)) 0x63) inside λ j lt.
+      let u7 = input s j 0 _ omega (at_place s 0 _ 0 known.element-state.is) in
+      let u6 = input s j 1 _ omega (at_place s 1 _ 0 known.element-state-2.is) in
+      let u5 = input s j 2 _ omega (at_place s 2 _ 0 known.element-state-3.is) in
+      let u4 = input s j 3 _ omega (at_place s 3 _ 0 known.element-state-4.is) in
+      let u3 = input s j 4 _ omega (at_place s 4 _ 0 known.element-state-5.is) in
+      let u2 = input s j 5 _ omega (at_place s 5 _ 0 known.element-state-6.is) in
+      let u1 = input s j 6 _ omega (at_place s 6 _ 0 known.element-state-7.is) in
+      let u0 = input s j 7 _ omega (at_place s 7 _ 0 known.element-state-8.is) in
+      let y14 = plus known.y14.is u3 u5 in
+      let y13 = plus known.y13.is u0 u6 in
+      let y12 = plus known.y12.is y13 y14 in
+      let t1 = plus known.t1.is u4 y12 in
+      let y15 = plus known.y15.is t1 u5 in
+      let t2 = times known.t2.is y12 y15 in
+      let y6 = plus known.y6.is y15 u7 in
+      let y20 = plus known.y20.is t1 u1 in
+      let y9 = plus known.y9.is u0 u3 in
+      let y11 = plus known.y11.is y20 y9 in
+      let t12 = times known.t12.is y9 y11 in
+      let y7 = plus known.y7.is u7 y11 in
+      let y8 = plus known.y8.is u0 u5 in
+      let t0 = plus known.t0.is u1 u2 in
+      let y10 = plus known.y10.is y15 t0 in
+      let y17 = plus known.y17.is y10 y11 in
+      let t13 = times known.t13.is y14 y17 in
+      let t14 = plus known.t14.is t13 t12 in
+      let y19 = plus known.y19.is y10 y8 in
+      let t15 = times known.t15.is y8 y10 in
+      let t16 = plus known.t16.is t15 t12 in
+      let y16 = plus known.y16.is t0 y11 in
+      let y21 = plus known.y21.is y13 y16 in
+      let t7 = times known.t7.is y13 y16 in
+      let y18 = plus known.y18.is u0 y16 in
+      let y1 = plus known.y1.is t0 u7 in
+      let y4 = plus known.y4.is y1 u3 in
+      let t5 = times known.t5.is y4 u7 in
+      let t6 = plus known.t6.is t5 t2 in
+      let t18 = plus known.t18.is t6 t16 in
+      let t22 = plus known.t22.is t18 y19 in
+      let y2 = plus known.y2.is y1 u0 in
+      let t10 = times known.t10.is y2 y7 in
+      let t11 = plus known.t11.is t10 t7 in
+      let t20 = plus known.t20.is t11 t16 in
+      let t24 = plus known.t24.is t20 y18 in
+      let y5 = plus known.y5.is y1 u6 in
+      let t8 = times known.t8.is y5 y1 in
+      let t9 = plus known.t9.is t8 t7 in
+      let t19 = plus known.t19.is t9 t14 in
+      let t23 = plus known.t23.is t19 y21 in
+      let y3 = plus known.y3.is y5 y8 in
+      let t3 = times known.t3.is y3 y6 in
+      let t4 = plus known.t4.is t3 t2 in
+      let t17 = plus known.t17.is t4 y20 in
+      let t21 = plus known.t21.is t17 t14 in
+      let t26 = times known.t26.is t21 t23 in
+      let t27 = plus known.t27.is t24 t26 in
+      let t31 = plus known.t31.is t22 t26 in
+      let t25 = plus known.t25.is t21 t22 in
+      let t28 = times known.t28.is t25 t27 in
+      let t29 = plus known.t29.is t28 t22 in
+      let z14 = times known.z14.is t29 y2 in
+      let z5 = times known.z5.is t29 y7 in
+      let t30 = plus known.t30.is t23 t24 in
+      let t32 = times known.t32.is t31 t30 in
+      let t33 = plus known.t33.is t32 t24 in
+      let t35 = plus known.t35.is t27 t33 in
+      let t36 = times known.t36.is t24 t35 in
+      let t38 = plus known.t38.is t27 t36 in
+      let t39 = times known.t39.is t29 t38 in
+      let t40 = plus known.t40.is t25 t39 in
+      let t43 = plus known.t43.is t29 t40 in
+      let z3 = times known.z3.is t43 y16 in
+      let tc12 = plus known.tc12.is z3 z5 in
+      let z12 = times known.z12.is t43 y13 in
+      let z13 = times known.z13.is t40 y5 in
+      let z4 = times known.z4.is t40 y1 in
+      let tc6 = plus known.tc6.is z3 z4 in
+      let t34 = plus known.t34.is t23 t33 in
+      let t37 = plus known.t37.is t36 t34 in
+      let t41 = plus known.t41.is t40 t37 in
+      let z8 = times known.z8.is t41 y10 in
+      let z17 = times known.z17.is t41 y8 in
+      let t44 = plus known.t44.is t33 t37 in
+      let z0 = times known.z0.is t44 y15 in
+      let z9 = times known.z9.is t44 y12 in
+      let z10 = times known.z10.is t37 y3 in
+      let z1 = times known.z1.is t37 y6 in
+      let tc5 = plus known.tc5.is z1 z0 in
+      let tc11 = plus known.tc11.is tc6 tc5 in
+      let z11 = times known.z11.is t33 y4 in
+      let t42 = plus known.t42.is t29 t33 in
+      let t45 = plus known.t45.is t42 t41 in
+      let z7 = times known.z7.is t45 y17 in
+      let tc8 = plus known.tc8.is z7 tc6 in
+      let z16 = times known.z16.is t45 y14 in
+      let z6 = times known.z6.is t42 y11 in
+      let tc16 = plus known.tc16.is z6 tc8 in
+      let z15 = times known.z15.is t42 y9 in
+      let tc20 = plus known.tc20.is z15 tc16 in
+      let tc1 = plus known.tc1.is z15 z16 in
+      let tc2 = plus known.tc2.is z10 tc1 in
+      let tc21 = plus known.tc21.is tc2 z11 in
+      let tc3 = plus known.tc3.is z9 tc2 in
+      let s0 = plus known.s0.is tc3 tc16 in
+      let s3 = plus known.s3.is tc3 tc11 in
+      let s1 = plus known.s1.is s3 tc16 in
+      let tc13 = plus known.tc13.is z13 tc1 in
+      let z2 = times known.z2.is t33 u7 in
+      let tc4 = plus known.tc4.is z0 z2 in
+      let tc7 = plus known.tc7.is z12 tc4 in
+      let tc9 = plus known.tc9.is z8 tc7 in
+      let tc10 = plus known.tc10.is tc8 tc9 in
+      let tc17 = plus known.tc17.is z14 tc10 in
+      let s5 = plus known.s5.is tc21 tc17 in
+      let tc26 = plus known.tc26.is tc17 tc20 in
+      let s2 = plus known.s2.is tc26 z17 in
+      let tc14 = plus known.tc14.is tc4 tc12 in
+      let tc18 = plus known.tc18.is tc13 tc14 in
+      let s6 = plus known.s6.is tc10 tc18 in
+      let s7 = plus known.s7.is z12 tc18 in
+      let s4 = plus known.s4.is tc14 s3 in
+      substitute (byte_at s j) j out (byte-small s j) (sbox-byte (byte_at s j))
+        (s0.1, (s1.1, (s2.1, (s3.1, (s4.1, (s5.1, (s6.1, (s7.1, tt))))))))
+
+pub sbox-flip-returns {𝓁} : sbox-flip-returns-goal {𝓁}
+unfolding block_of map test_bit
+sbox-flip-returns known lane inside =
+    let s = known.args.state.now in
+    let out = [
+      2 ^ 64 - 1 - known.element-state.value,
+      2 ^ 64 - 1 - known.element-state-2.value,
+      known.element-state-3.value,
+      known.element-state-4.value,
+      known.element-state-5.value,
+      2 ^ 64 - 1 - known.element-state-6.value,
+      2 ^ 64 - 1 - known.element-state-7.value,
+      known.element-state-8.value
+    ] in
+    lane-eq out lane (λ j. bit_xor (byte_at s j) 0x63) inside λ j lt.
+      let P : ℕ → Type 0 = λ p.
+        test_bit (at out p) j ≡ test_bit (bit_xor (byte_at s j) 0x63) p in
+      let all : Table 8 P =
+        (toggle s j 7 _ lt omega known.ranges-w7.w7 (at_place s 7 _ 0 known.element-state-8.is),
+        (toggle s j 6 _ lt omega known.ranges-w6.w6 (at_place s 6 _ 0 known.element-state-7.is),
+        (toggle s j 5 _ lt omega known.ranges-w5.w5 (at_place s 5 _ 0 known.element-state-6.is),
+        (toggle s j 4 _ lt omega known.ranges-w4.w4 (at_place s 4 _ 0 known.element-state-5.is),
+        (toggle s j 3 _ lt omega known.ranges-w3.w3 (at_place s 3 _ 0 known.element-state-4.is),
+        (toggle s j 2 _ lt omega known.ranges-w2.w2 (at_place s 2 _ 0 known.element-state-3.is),
+        (toggle s j 1 _ lt omega known.ranges-w1.w1 (at_place s 1 _ 0 known.element-state-2.is),
+        (toggle s j 0 _ lt omega known.ranges-w0.w0 (at_place s 0 _ 0 known.element-state.is), tt)))))))) in
+      read-byte out j _ (bit_xor-lt-two-pow 8 _ _ (byte-small s j) omega) (lookup 8 P all)

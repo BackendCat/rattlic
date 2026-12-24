@@ -1,4 +1,5 @@
 -- A byte in a bitsliced state, viewed one digit at a time.
+from std.Bool use Bool, true, ◌&&◌
 from Prim.Native.Nat use bit_xor, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
 from Rattle.aes.specs.State use bit_at, byte_at, block_of
 from Rattle.fips197.specs.Aes use byte
@@ -72,3 +73,13 @@ unfolding block_of
 lane-eq s l f inside same =
     vector-eq (λ i. byte_at s (place l i)) (λ i. f (place l i))
       λ i lt. same (place l i) omega
+
+-- For closed, small truth tables, check the entries by evaluation.
+
+abbrev pub every : ℕ → (ℕ → Bool) → Bool
+every zero f = true
+every (suc n) f = f n && every n f
+
+pub checked : (n : ℕ) (f : ℕ → Bool) → every n f ≡ true → (i : ℕ) → i < n → f i ≡ true
+checked zero f all i lt = absurd omega
+checked (suc n) f all i lt = grind (checked n f)

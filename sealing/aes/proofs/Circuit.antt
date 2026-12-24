@@ -1,0 +1,190 @@
+-- Each gate applied to words acts independently at each place j.
+from Prim.Native.Nat use bit_and, bit_xor, ℕ, ◌-◌, ◌<◌, ◌^◌
+from Rattle.aes.crate.proofs.Bytes use Table, lookup, byte-bit, byte-small, checked, every, read-byte
+from Rattle.aes.specs.State use byte_at
+from Rattle.fips197.specs.Aes use byte, sbox, inv
+from native.Bits use
+    bit_xor-lt-two-pow, test_bit, test_bit-bit_and, test_bit-bit_xor, test_bit-bit_not, bit_not_of_lt
+from native.List use get_or
+from std.Bool use Bool, cond, beq, false, not, true, ◌&&◌
+from std.List use List, [], ◌∷◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+abbrev pub Wire : ℕ → ℕ → Type 0
+Wire j word = (b : Bool) × (test_bit word j ≡ b)
+
+abbrev pub input : (s : List ℕ) (j p w : ℕ) → p < 8 → byte s p ≡ w → Wire j w
+input s j p w lt is =
+    (test_bit (byte_at s j) p, ap (λ x. test_bit x j) (sym is) ∙ sym (byte-bit s j p lt))
+
+abbrev xor : Bool → Bool → Bool
+xor a b = not (beq a b)
+
+abbrev pub plus : {j a b w : ℕ} → w ≡ bit_xor a b → Wire j a → Wire j b → Wire j w
+plus {j} {a} {b} {w} is x y =
+    (xor x.0 y.0, ap (λ z. test_bit z j) is ∙ test_bit-bit_xor a b j ∙ rw (x.1, y.1) refl)
+
+abbrev pub times : {j a b w : ℕ} → w ≡ bit_and a b → Wire j a → Wire j b → Wire j w
+times {j} {a} {b} {w} is x y =
+    (x.0 && y.0, ap (λ z. test_bit z j) is ∙ test_bit-bit_and a b j ∙ rw (x.1, y.1) refl)
+
+-- Evaluate the same network on a single byte.
+abbrev pub circuit : ℕ → List Bool
+circuit b =
+    let u7 = test_bit b 0 in
+    let u6 = test_bit b 1 in
+    let u5 = test_bit b 2 in
+    let u4 = test_bit b 3 in
+    let u3 = test_bit b 4 in
+    let u2 = test_bit b 5 in
+    let u1 = test_bit b 6 in
+    let u0 = test_bit b 7 in
+    let y14 = xor u3 u5 in
+    let y13 = xor u0 u6 in
+    let y12 = xor y13 y14 in
+    let t1 = xor u4 y12 in
+    let y15 = xor t1 u5 in
+    let t2 = y12 && y15 in
+    let y6 = xor y15 u7 in
+    let y20 = xor t1 u1 in
+    let y9 = xor u0 u3 in
+    let y11 = xor y20 y9 in
+    let t12 = y9 && y11 in
+    let y7 = xor u7 y11 in
+    let y8 = xor u0 u5 in
+    let t0 = xor u1 u2 in
+    let y10 = xor y15 t0 in
+    let y17 = xor y10 y11 in
+    let t13 = y14 && y17 in
+    let t14 = xor t13 t12 in
+    let y19 = xor y10 y8 in
+    let t15 = y8 && y10 in
+    let t16 = xor t15 t12 in
+    let y16 = xor t0 y11 in
+    let y21 = xor y13 y16 in
+    let t7 = y13 && y16 in
+    let y18 = xor u0 y16 in
+    let y1 = xor t0 u7 in
+    let y4 = xor y1 u3 in
+    let t5 = y4 && u7 in
+    let t6 = xor t5 t2 in
+    let t18 = xor t6 t16 in
+    let t22 = xor t18 y19 in
+    let y2 = xor y1 u0 in
+    let t10 = y2 && y7 in
+    let t11 = xor t10 t7 in
+    let t20 = xor t11 t16 in
+    let t24 = xor t20 y18 in
+    let y5 = xor y1 u6 in
+    let t8 = y5 && y1 in
+    let t9 = xor t8 t7 in
+    let t19 = xor t9 t14 in
+    let t23 = xor t19 y21 in
+    let y3 = xor y5 y8 in
+    let t3 = y3 && y6 in
+    let t4 = xor t3 t2 in
+    let t17 = xor t4 y20 in
+    let t21 = xor t17 t14 in
+    let t26 = t21 && t23 in
+    let t27 = xor t24 t26 in
+    let t31 = xor t22 t26 in
+    let t25 = xor t21 t22 in
+    let t28 = t25 && t27 in
+    let t29 = xor t28 t22 in
+    let z14 = t29 && y2 in
+    let z5 = t29 && y7 in
+    let t30 = xor t23 t24 in
+    let t32 = t31 && t30 in
+    let t33 = xor t32 t24 in
+    let t35 = xor t27 t33 in
+    let t36 = t24 && t35 in
+    let t38 = xor t27 t36 in
+    let t39 = t29 && t38 in
+    let t40 = xor t25 t39 in
+    let t43 = xor t29 t40 in
+    let z3 = t43 && y16 in
+    let tc12 = xor z3 z5 in
+    let z12 = t43 && y13 in
+    let z13 = t40 && y5 in
+    let z4 = t40 && y1 in
+    let tc6 = xor z3 z4 in
+    let t34 = xor t23 t33 in
+    let t37 = xor t36 t34 in
+    let t41 = xor t40 t37 in
+    let z8 = t41 && y10 in
+    let z17 = t41 && y8 in
+    let t44 = xor t33 t37 in
+    let z0 = t44 && y15 in
+    let z9 = t44 && y12 in
+    let z10 = t37 && y3 in
+    let z1 = t37 && y6 in
+    let tc5 = xor z1 z0 in
+    let tc11 = xor tc6 tc5 in
+    let z11 = t33 && y4 in
+    let t42 = xor t29 t33 in
+    let t45 = xor t42 t41 in
+    let z7 = t45 && y17 in
+    let tc8 = xor z7 tc6 in
+    let z16 = t45 && y14 in
+    let z6 = t42 && y11 in
+    let tc16 = xor z6 tc8 in
+    let z15 = t42 && y9 in
+    let tc20 = xor z15 tc16 in
+    let tc1 = xor z15 z16 in
+    let tc2 = xor z10 tc1 in
+    let tc21 = xor tc2 z11 in
+    let tc3 = xor z9 tc2 in
+    let s0 = xor tc3 tc16 in
+    let s3 = xor tc3 tc11 in
+    let s1 = xor s3 tc16 in
+    let tc13 = xor z13 tc1 in
+    let z2 = t33 && u7 in
+    let tc4 = xor z0 z2 in
+    let tc7 = xor z12 tc4 in
+    let tc9 = xor z8 tc7 in
+    let tc10 = xor tc8 tc9 in
+    let tc17 = xor z14 tc10 in
+    let s5 = xor tc21 tc17 in
+    let tc26 = xor tc17 tc20 in
+    let s2 = xor tc26 z17 in
+    let tc14 = xor tc4 tc12 in
+    let tc18 = xor tc13 tc14 in
+    let s6 = xor tc10 tc18 in
+    let s7 = xor z12 tc18 in
+    let s4 = xor tc14 s3 in
+    [ s7, s6, s5, s4, s3, s2, s1, s0 ]
+
+abbrev result : ℕ → ℕ
+result b = bit_xor (sbox b) 0x63
+
+abbrev agrees : ℕ → Bool
+agrees b =
+    let outputs = circuit b in
+    let expected = result b in
+    every 8 (λ p. beq (get_or outputs p false) (test_bit expected p))
+
+correct : every 256 agrees ≡ true
+unfolding sbox inv test_bit
+correct = refl
+
+same-bit : (a b : Bool) → beq a b ≡ true → a ≡ b
+same-bit a b holds = grind_qf
+
+pub substitute : (b j : ℕ) (out : List ℕ)
+    → b < 256 → sbox b < 256
+    → Table 8 (λ p. test_bit (byte out p) j ≡ get_or (circuit b) p false)
+    → byte_at out j ≡ bit_xor (sbox b) 0x63
+substitute b j out small bound bits =
+    read-byte out j _ (bit_xor-lt-two-pow 8 _ _ bound omega)
+      λ p lt. lookup 8 (λ q. test_bit (byte out q) j ≡ get_or (circuit b) q false) bits p lt
+        ∙ same-bit _ _ (checked 8 (λ q. beq (get_or (circuit b) q false) (test_bit (result b) q))
+            (checked 256 agrees correct b small) p lt)
+
+-- The four complemented words put back the constant of the affine map.
+pub toggle : (s : List ℕ) (j p w : ℕ) → j < 64 → p < 8 → w < 2 ^ 64 → byte s p ≡ w
+    → test_bit (cond (test_bit 0x63 p) (2 ^ 64 - 1 - w) w) j
+      ≡ test_bit (bit_xor (byte_at s j) 0x63) p
+toggle s j p w lt small bound is =
+    let bit = (input s j p w small is).1 in
+    rw (test_bit-bit_xor, ← bit, ← bit_not_of_lt 64 w bound)
+      (grind_qf (test_bit-bit_not 64 w j))
