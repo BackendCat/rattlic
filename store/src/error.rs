@@ -12,6 +12,8 @@ pub enum Error {
     Damaged(PathBuf, &'static str),
     /// The same for a blob in this pack.
     DamagedBlob(PathBuf, String, &'static str),
+    /// This file of the repository has a name that restic gives to none, such as a hash in capitals.
+    OddName(PathBuf),
     /// No index file names a pack that holds this blob.
     Unlisted(&'static str, String),
     /// A file needs this blob, and no pack has it undamaged.
@@ -26,6 +28,8 @@ pub enum Error {
     Changed,
     /// The folder has no `config`.
     NoRepository(PathBuf),
+    /// The folder has no key file, so no password can be right.
+    NoKeys(PathBuf),
     /// The password opens none of the key files.
     WrongPassword,
     /// The config names a version of the format other than 1 and 2.
@@ -89,6 +93,9 @@ impl fmt::Display for Error {
             Error::DamagedBlob(pack, blob, reason) => {
                 write!(f, "blob {blob} in {} is damaged: {reason}", pack.display())
             }
+            Error::OddName(path) => {
+                write!(f, "{} was not read: its name is not one that restic gives, which has 64 digits and small letters", path.display())
+            }
             Error::Unlisted(kind, blob) => write!(f, "{kind} blob {blob} is missing: no index file names it"),
             Error::Unseen(blob) => write!(f, "data blob {blob} is lost: a file needs it, and no pack has it undamaged"),
             Error::BadTree(tree) => {
@@ -102,6 +109,7 @@ impl fmt::Display for Error {
                 write!(f, "the repository was changed while it was read, which may be the cause: try again when nothing else uses it")
             }
             Error::NoRepository(path) => write!(f, "{} is no repository: it has no file `config`", path.display()),
+            Error::NoKeys(path) => write!(f, "{} has no key file, so no password can open the repository", path.display()),
             Error::WrongPassword => write!(f, "the password opens none of the repository's keys"),
             Error::UnknownVersion => write!(f, "the repository has a version of the format other than 1 and 2"),
             Error::TargetExists(path) => {

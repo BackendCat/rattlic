@@ -68,7 +68,7 @@ impl Repository {
                 continue;
             }
             match names(&entry.path()) {
-                Ok(names) => count += names.iter().filter(|name| !listed.contains(*name)).count(),
+                Ok(names) => count += names.ids.iter().filter(|name| !listed.contains(*name)).count(),
                 Err(fault) => faults.push(fault),
             }
         }

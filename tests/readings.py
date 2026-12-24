@@ -24,13 +24,14 @@ def files(folder):
             for at, _, names in os.walk(root) for name in names if not os.path.islink(os.path.join(at, name))}
 
 
-def expect_restore(what, it, wanted, missing=(), snapshot="latest"):
-    """`wanted` are the bytes of each file, `missing` what the lines say that start so."""
+def expect_restore(what, it, wanted, missing=(), snapshot="latest", faults=0):
+    """`wanted` are the bytes of each file, `missing` what the lines say that start so, `faults` how many others there are."""
     target = it.folder.parent / "target"
     run = program("restore", it.folder, snapshot, target)
     folder = target.with_name("target.incomplete") if missing else target
     found = [line.removeprefix("missing: ") for line in run.stdout.decode().splitlines() if line.startswith("missing: ")]
-    expect(f"{what}: the status", (run.returncode, run.stderr), (int(bool(missing)), b""))
+    expect(f"{what}: the status", (run.returncode, run.stderr), (int(bool(missing or faults)), b""))
+    expect(f"{what}: the faults", run.stdout.count(b"\nfault: "), faults)
     for line, start in zip(found, missing, strict=True):
         expect(f"{what}: {line!r} starts with {start!r}", line.startswith(start), True)
     expect(f"{what}: the files", files(folder), wanted)
@@ -62,7 +63,54 @@ def check_times(parent):
             remove(it.folder)
 
 
+def with_file(it, text):
+    """Closes the repository with a snapshot of one file."""
+    it.finish(it.tree([node("a", "file", content=[it.blob("data", text)])]))
+
+
+def check_names(parent):
+    """A file with a name that restic does not give is told. If it may be the latest snapshot, no other one is taken."""
+    it = forged(parent)
+    with_file(it, b"old")
+    [old] = (it.folder / "snapshots").iterdir()
+    new = it.snapshot(it.tree([node("a", "file", content=[it.blob("data", b"new")])]), time="2026-02-02T03:04:05Z")
+    it.index([it.close_pack()])
+    new = it.folder / "snapshots" / new
+    for name in (new.name.upper(), new.name[:63], new.name + "0", "x"):
+        odd = new.rename(new.with_name(name))
+        for command in (["snapshots"], ["check"], ["check", "--read-data"]):
+            run = program(*command, it.folder)
+            said = f"fault: {odd} was not read".encode() in run.stdout
+            expect(f"{command} with a snapshot called {name}", (run.returncode, said), (1, True))
+        run = program("restore", it.folder, "latest", parent / "target")
+        expect(f"the latest beside {name}", (run.returncode, name.encode() in run.stderr), (2, True))
+        folder = expect_restore("the other one by its name", it, {b"a": b"old"}, snapshot=old.name, faults=1)
+        remove(folder)
+        odd.rename(new)
+    for folder in ("keys", "index"):
+        [file, *_] = (it.folder / folder).iterdir()
+        (file.with_name(file.name.upper())).write_bytes(b"")
+        run = program("check", it.folder)
+        expect(f"check with a name in capitals in {folder}", (run.returncode, file.name.upper().encode() in run.stdout), (1, True))
+        (file.with_name(file.name.upper())).unlink()
+    for end in ("-tmp-123456", "-restic-temp-0011223344556677", ".rest-server-temp123", ".partial"):
+        (new.with_name(new.name + end)).write_bytes(b"cut off")
+    folder = expect_restore("the latest beside files that were cut off", it, {b"a": b"new"})
+    expect("check beside them", program("check", "--read-data", it.folder).returncode, 0)
+    remove(folder)
+
+    [key] = (it.folder / "keys").iterdir()
+    key = key.rename(key.with_name(key.name.upper()))
+    run = program("check", it.folder)
+    expect("a key file in capitals", (run.returncode, key.name.encode() in run.stderr), (2, True))
+    key.unlink()
+    run = program("check", it.folder)
+    expect("no key file", (run.returncode, b"has no key file" in run.stderr), (2, True))
+    remove(it.folder)
+
+
 with tempfile.TemporaryDirectory() as folder:
     parent = pathlib.Path(folder)
     check_times(parent)
+    check_names(parent)
 print("what the repositories have is restored, and what is wrong with them is told")

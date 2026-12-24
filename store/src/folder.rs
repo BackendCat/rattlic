@@ -14,6 +14,7 @@ use unpacking::open_file;
 
 /// The size of the number at a pack's end, which says how long its header is.
 const TAIL: u64 = 4;
+const ID_DIGITS: usize = 64;
 
 pub struct Repository {
     pub(crate) folder: PathBuf,
@@ -33,7 +34,7 @@ pub struct Snapshots {
 }
 
 impl Repository {
-    /// Tries the password on each key file. A damaged one only matters if no other can be opened.
+    /// Tries the password on each key file. One that is damaged or has an odd name only matters if no other can be opened.
     pub fn open(folder: &Path, password: &[u8]) -> Result<Repository, Error> {
         let config = folder.join("config");
         if let Err(error) = config.symlink_metadata() {
@@ -41,8 +42,12 @@ impl Repository {
             return Err(if is_missing { Error::NoRepository(folder.to_path_buf()) } else { Error::File(config, error) });
         }
 
-        let mut problem = None;
-        for name in names(&folder.join("keys"))? {
+        let keys = names(&folder.join("keys"))?;
+        let mut problem = keys.others.into_iter().next().map(Error::OddName);
+        if keys.ids.is_empty() {
+            return Err(problem.unwrap_or(Error::NoKeys(folder.join("keys"))));
+        }
+        for name in keys.ids {
             match open_key(&folder.join("keys").join(hex(&name)), password) {
                 Ok(Some(keys)) => {
                     let repository = Repository { folder: folder.to_path_buf(), keys };
@@ -110,11 +115,18 @@ impl Repository {
         packs
     }
 
+    /// The ids in this folder. Each other name is a fault, since a file that lost its name is one that nobody finds.
     fn names(&self, folder: &str, faults: &mut Vec<Error>) -> Vec<Id> {
-        names(&self.folder.join(folder)).unwrap_or_else(|fault| {
-            faults.push(fault);
-            Vec::new()
-        })
+        match names(&self.folder.join(folder)) {
+            Ok(names) => {
+                faults.extend(names.others.into_iter().map(Error::OddName));
+                names.ids
+            }
+            Err(fault) => {
+                faults.push(fault);
+                Vec::new()
+            }
+        }
     }
 
     fn named_file<T>(&self, folder: &str, name: &Id, read_text: fn(&[u8]) -> Option<T>) -> Result<T, Error> {
@@ -233,18 +245,32 @@ impl Store for Packs<'_> {
     }
 }
 
-/// The names in a folder that are hashes. A backup that was cut off may leave files with other names, and nothing refers to
-/// those.
-pub(crate) fn names(folder: &Path) -> Result<Vec<Id>, Error> {
-    let read = || -> io::Result<Vec<Id>> {
-        let mut names = Vec::new();
+/// What the files in a folder are called.
+#[derive(Default)]
+pub(crate) struct Names {
+    pub(crate) ids: Vec<Id>,
+    /// Neither an id nor what a backup that was cut off leaves behind.
+    pub(crate) others: Vec<PathBuf>,
+}
+
+/// What restic, its server and rclone put behind an id until a file is whole.
+const TEMPORARY: [&[u8]; 4] = [b"-tmp-", b"-restic-temp-", b".rest-server-temp", b".partial"];
+
+pub(crate) fn names(folder: &Path) -> Result<Names, Error> {
+    let read = || -> io::Result<Names> {
+        let mut names = Names::default();
         for entry in fs::read_dir(folder)? {
-            let name = from_hex(entry?.file_name().as_encoded_bytes());
-            if let Some(id) = name.and_then(|bytes| <Id>::try_from(bytes.as_slice()).ok()) {
-                names.push(id);
+            let entry = entry?;
+            let name = entry.file_name();
+            let (start, end) = name.as_encoded_bytes().split_at_checked(ID_DIGITS).unwrap_or_default();
+            match from_hex(start).and_then(|bytes| <Id>::try_from(bytes.as_slice()).ok()) {
+                Some(id) if end.is_empty() => names.ids.push(id),
+                Some(_) if TEMPORARY.iter().any(|temporary| end.starts_with(temporary)) => {}
+                _ => names.others.push(entry.path()),
             }
         }
-        names.sort();
+        names.ids.sort();
+        names.others.sort();
         Ok(names)
     };
     read().map_err(|error| Error::File(folder.to_path_buf(), error))
