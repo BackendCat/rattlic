@@ -1,0 +1,76 @@
+//! Going through all trees that belong to a snapshot, each tree once.
+
+use super::blob::Id;
+use super::index::Index;
+use super::pack::Kind;
+use super::tree::{Content, Node};
+use std::collections::BTreeSet;
+
+/// The trees that were met so far. Each of them is waiting or was given out by `next`.
+#[derive(Drop)]
+pub struct Walk {
+    met: BTreeSet<Id>,
+    waiting: Vec<Id>,
+}
+
+impl Walk {
+    pub fn new() -> Walk
+        ensures { (tree : _) → ¬ specs.IsMet tree result }
+    {
+        Walk { met: BTreeSet::new(), waiting: Vec::new() }
+    }
+
+    pub fn add(&mut self, tree: &Id)
+        ensures met { (other : _) → specs.IsMet other self.new ↔ specs.IsMet other self.old ⊎ (other ≡ tree.now) }
+        ensures given { (other : _) → specs.IsGiven other self.new → specs.IsGiven other self.old }
+    {
+        if self.met.insert(*tree) {
+            self.waiting.push(*tree);
+        }
+    }
+
+    /// Adds the trees of the folders in this one.
+    pub fn follow(&mut self, nodes: &[Node])
+        ensures old { (tree : _) → specs.IsMet tree self.old → specs.IsMet tree self.new }
+        ensures all { (tree : _) → specs.HasFolder tree nodes.now → specs.IsMet tree self.new }
+        ensures given { (tree : _) → specs.IsGiven tree self.new → specs.IsGiven tree self.old }
+    {
+        for node in nodes {
+            if let Content::Folder(tree) = &node.content {
+                self.add(tree);
+            }
+        }
+    }
+
+    /// The next tree to read. After `None`, all that were met have been given out.
+    pub fn next(&mut self) -> Option<Id>
+        ensures some {
+            (tree : _) → result ≡ Some tree
+            → (other : _) → specs.IsGiven other self.new → specs.IsGiven other self.old ⊎ (other ≡ tree)
+        }
+        ensures none { result ≡ None → (tree : _) → specs.IsMet tree self.new → specs.IsGiven tree self.old }
+        ensures met { (tree : _) → specs.IsMet tree self.new ↔ specs.IsMet tree self.old }
+    {
+        self.waiting.pop()
+    }
+}
+
+/// The blobs of these files that no index file names.
+pub fn missing(nodes: &[Node], index: &Index) -> Vec<Id>
+    ensures all {
+        (blob : _) → specs.HasBlob blob nodes.now
+        → specs.IsAmong blob result ⊎ (place : _) × specs.IsPlaceOf index.now types.Data blob place
+    }
+{
+    let mut missing = Vec::new();
+    for node in nodes {
+        if let Content::File(blobs) = &node.content {
+            for blob in blobs {
+                if index.find(Kind::Data, blob).is_empty() {
+                    missing.push(*blob);
+                }
+            }
+        }
+    }
+    missing
+}

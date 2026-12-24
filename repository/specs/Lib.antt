@@ -10,8 +10,8 @@ from Rattle.json.types use Array, Null, Text, value-Value, value-Value-list-view
 from Rattle.kdf.specs.Scrypt use IsPowerOfTwo, scrypt
 from Rattle.poly1305.specs use poly1305
 from Rattle.repository.types use
-    Data, File, Folder, Link, Special, Tree, index-Index, index-Pack, index-Place, key_file-Settings, pack-Blob, pack-Kind,
-    sealed-Keys, tree-Content, tree-Node
+    Data, File, Folder, Link, Special, Tree, index-Index, index-Pack, index-Place, key_file-Settings, pack-Blob, pack-Kind, plan-Piece,
+    sealed-Keys, tree-Content, tree-Node, walk-Walk
 from native.List use get_elem?, length
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Logic use ◌≢◌, ◌↔◌
@@ -214,3 +214,27 @@ IsPlainPart name =
 
 abbrev pub HavePlainNames : (nodes : List tree-Node) → Type 0
 HavePlainNames nodes = (i : ℕ) (node : tree-Node) → get_elem? nodes i ≡ some node → IsPlainPart node.name
+
+-- ---- Going through the trees
+
+abbrev pub IsMet : (tree : List ℕ) (walk : walk-Walk) → Type 0
+IsMet tree walk = IsAmong (tree, tt) walk.met
+
+abbrev pub IsGiven : (tree : List ℕ) (walk : walk-Walk) → Type 0
+IsGiven tree walk = IsMet tree walk × ¬ IsAmong tree walk.waiting
+
+abbrev pub HasFolder : (tree : List ℕ) (nodes : List tree-Node) → Type 0
+HasFolder tree nodes = (node : tree-Node) × IsAmong node nodes × (node.content ≡ Folder tree)
+
+abbrev pub HasBlob : (blob : List ℕ) (nodes : List tree-Node) → Type 0
+HasBlob blob nodes =
+    (node : tree-Node) × (blobs : List (List ℕ)) × IsAmong node nodes × (node.content ≡ File blobs) × IsAmong blob blobs
+
+-- ---- Restoring a file
+
+-- The pieces are the content's blobs in their order, and lie one behind the other from `offset` on.
+abbrev pub IsPlan : (offset : ℕ) (content : List (List ℕ)) (pieces : List plan-Piece) → Type 0
+IsPlan offset [] pieces = pieces ≡ []
+IsPlan offset (blob ∷ more) [] = ⊥
+IsPlan offset (blob ∷ more) (piece ∷ rest) =
+    (piece.blob ≡ blob) × (piece.offset ≡ offset) × IsPlan (offset + piece.length) more rest

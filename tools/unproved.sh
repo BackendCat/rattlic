@@ -22,10 +22,10 @@ below=core,std
 roots=()
 for crate in "$@"; do
   name=$(basename "$crate")
-  roots+=("$name=$crate/src/lib.rt,$below")
+  roots+=("$name=$(ls "$crate"/src/lib.r[st]),$below")
   below+=,$name
 done
 
 "${RATTLE_COMPILER:-$upstream/build/rattle}" build --unproved -O3 --whole-program --crate-name "$program" \
   --output "$out/$program" --library-crates "$(IFS=,; echo "${library[*]}")" "${interfaces[@]}" \
-  "${roots[@]}" "$program=$folder/src/main.rt,$below"
+  "${roots[@]}" "$program=$(ls "$folder"/src/main.r[st]),$below"

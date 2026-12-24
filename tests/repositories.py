@@ -1,6 +1,6 @@
 """Opens repositories that the installed restic makes, and compares what is read with what restic says.
 
-Usage: tests/repositories.py DRIVER OPEN_REPOSITORY. The repositories are made in a temporary folder.
+Usage: tests/repositories.py DRIVER SNAPSHOT_STORE. The repositories are made in a temporary folder.
 """
 
 import base64
@@ -12,7 +12,7 @@ import subprocess
 import sys
 import tempfile
 
-DRIVER, OPEN_REPOSITORY = sys.argv[1:]
+DRIVER, SNAPSHOT_STORE = sys.argv[1:]
 PASSWORDS = ["right horse", "пароль с пробелом", "x" * 200]
 
 
@@ -31,9 +31,17 @@ def expect(what, found, wanted):
         sys.exit(f"{what}: wanted {wanted}, found {found}")
 
 
-def expect_opens(folder, password, code):
-    run = subprocess.run([OPEN_REPOSITORY, str(folder)], input=password + "\n", capture_output=True, text=True)
-    expect(f"{folder.name} with {password[:20]!r}", run.returncode, code)
+def program(*arguments, password=PASSWORDS[0]):
+    environment = {name: value for name, value in os.environ.items() if not name.startswith("RESTIC_")}
+    command = [SNAPSHOT_STORE, *map(str, arguments)]
+    return subprocess.run(command, env=environment, input=password + "\n", capture_output=True, text=True)
+
+
+def expect_opens(folder, password, answer):
+    run = program("snapshots", folder, password=password)
+    refused = run.returncode == 2 and "opens none" in run.stderr
+    found = "opens" if run.returncode == 0 else "refused" if refused else "damaged" if run.returncode == 2 else run.returncode
+    expect(f"{folder.name} with {password[:20]!r}", found, answer)
 
 
 def replace_key(folder, change):
@@ -84,9 +92,9 @@ def check_version(parent, version):
         restic(folder, PASSWORDS[0], "key", "add", "--new-password-file", str(new))
 
     for password in PASSWORDS:
-        expect_opens(folder, password, 0)
+        expect_opens(folder, password, "opens")
     for password in ["wrong horse", "right hors", "right horse ", ""]:
-        expect_opens(folder, password, 1)
+        expect_opens(folder, password, "refused")
 
     master = json.loads(restic(folder, PASSWORDS[0], "cat", "masterkey"))
     parts = [base64.b64decode(text).hex() for text in (master["encrypt"], master["mac"]["k"], master["mac"]["r"])]
@@ -118,9 +126,9 @@ def check_version(parent, version):
         damaged = parent / "damaged"
         subprocess.run(["cp", "-r", str(folder), str(damaged)], check=True)
         replace_key(damaged, change)
-        expect_opens(damaged, PASSWORDS[0], 2)
+        expect_opens(damaged, PASSWORDS[0], "damaged")
         next((damaged / "keys").iterdir()).write_bytes(b"{}")
-        expect_opens(damaged, PASSWORDS[0], 2)
+        expect_opens(damaged, PASSWORDS[0], "damaged")
         subprocess.run(["rm", "-r", str(damaged)], check=True)
     print(f"version {version}: passwords, keys, config, index, packs and blobs agree with restic")
 

@@ -1,0 +1,16 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+rattle_binary(
+    name = "driver",
+    deps = [
+        "//encoding",
+        "//hashing/kdf",
+        "//hashing/sha256",
+        "//json",
+        "//repository",
+        "//sealing/aes",
+        "//sealing/poly1305",
+        "//third_party/zstd_decoder",
+        "@rattle//library/std",
+    ],
+)
