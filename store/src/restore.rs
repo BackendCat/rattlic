@@ -1,22 +1,18 @@
 use crate::error::Error;
 use crate::folder::{Found, Packs, Repository};
-use crate::room::{Extent, Room};
+use crate::open_folder::OpenFolder;
+use crate::room::{Extent, Free, Room};
 use crate::work::in_parallel;
 use repository::{Content, Id, Index, Kind, Piece, Time, open_tree, plan, size_of};
 use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
-use std::fs::{self, DirBuilder, File, OpenOptions, Permissions};
+use std::fs::{File, Permissions};
 use std::io;
-use std::os::fd::AsRawFd;
 use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::{DirBuilderExt, FileExt, MetadataExt, OpenOptionsExt, PermissionsExt, symlink};
+use std::os::unix::fs::{FileExt, MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, UNIX_EPOCH};
-
-/// `open`'s flags to get a link itself, and not what it leads to.
-const O_PATH: i32 = 0o10000000;
-const O_NOFOLLOW: i32 = 0o400000;
 
 /// A thread takes about this many bytes of a file at once.
 const PART_BYTES: u64 = 16 << 20;
@@ -127,89 +123,110 @@ struct Work {
     links: Vec<(PathBuf, Vec<u8>, Time)>,
 }
 
+/// Where the restored folder will be. Its names are looked up in the folder that was open from the start, so nothing is made
+/// elsewhere if another program renames things above it.
+struct Target {
+    parent: OpenFolder,
+    path: PathBuf,
+    incomplete: PathBuf,
+}
+
+/// The folder that a restore writes to, and the path that it had at first, for messages.
+struct Root<'a> {
+    folder: OpenFolder,
+    path: &'a Path,
+}
+
 impl Repository {
     /// Restores into the folder `target`, which must not exist. It appears under this name only when all is restored and the
     /// system says that it is on the disk. Until then it has the name `target.incomplete`, and keeps that if something is
     /// missing or an error stops the restore. Every byte that is written had the hash that names it.
     pub fn restore(&self, found: &Found, target: &Path, room: Room) -> Result<Restored, Error> {
-        let (parent, incomplete) = self.places(target)?;
+        let target = self.target(target)?;
         let listing = self.listing();
         let mut faults = Vec::new();
         let index = Index::new(&self.readable_packs(&mut faults));
-        Extent::of(&found.snapshot.tree, &index, &mut Packs::new(self)).fits(&parent, room)?;
+        let free = Free::around(&target.parent).map_err(|error| in_file(&target.path, error))?;
+        Extent::of(&found.snapshot.tree, &index, &mut Packs::new(self)).fits(free, room)?;
 
-        make_folder(&incomplete).map_err(|error| in_file(&incomplete, error))?;
-        // Opened first, since `syncfs` only tells of failed writes from then on.
-        let root = File::open(&incomplete).map_err(|error| in_file(&incomplete, error))?;
-        let owner = root.metadata().map(|it| (it.uid(), it.gid())).map_err(|error| in_file(&incomplete, error))?;
-        let mut restored = Restored::new(&incomplete, faults);
-        let work = self.make_entries(&index, &found.snapshot.tree, owner, &mut restored)?;
-        self.fill(&index, &work, &mut restored)?;
-
-        // No link is there before all files are written, so none can lead a write out of the folder.
-        for (path, leads_to, modified) in work.links {
-            if let Err(error) = symlink(OsStr::from_bytes(&leads_to), &path) {
-                restored.miss(&path, error, Missing::Entry)?;
-                continue;
-            }
-            restored.links += 1;
-            if let Err(error) = mark_link(&path, modified) {
-                restored.miss(&path, error, Missing::Marks)?;
-            }
-        }
-        // The last were made inside the first, and their times change with what is made in them.
-        for (path, finish) in work.folders.into_iter().rev() {
-            if let Err(error) = File::open(&path).and_then(|folder| finish.apply(&folder)) {
-                restored.miss(&path, error, Missing::Marks)?;
-            }
-        }
-        sync(&root).map_err(|error| in_file(&incomplete, error))?;
+        let path = &target.incomplete;
+        target.parent.make_folder(name_of(path)).map_err(|error| in_file(path, error))?;
+        // `sync` tells of all writes that fail from here on.
+        let folder = target.parent.folder(name_of(path)).map_err(|error| in_file(path, error))?;
+        let root = Root { folder, path };
+        let mut restored = Restored::new(path, faults);
+        self.write(&index, &found.snapshot.tree, &root, &mut restored)
+            .map_err(|error| Error::Stopped(path.clone(), Box::new(error)))?;
 
         if restored.missing.is_empty() {
-            fs::rename(&incomplete, target).map_err(|error| in_file(target, error))?;
-            sync(&root).map_err(|error| in_file(target, error))?;
-            restored.folder = target.to_path_buf();
+            target.publish(&root.folder)?;
+            restored.folder = target.path;
         } else if self.listing() != listing {
             restored.faults.push(Error::Changed);
         }
         Ok(restored)
     }
 
-    /// The folder in which the target will be, and the target's name until it is complete.
-    fn places(&self, target: &Path) -> Result<(PathBuf, PathBuf), Error> {
-        let is_there = |path: &Path| match path.symlink_metadata() {
-            Ok(_) => Ok(true),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
-            Err(error) => Err(in_file(path, error)),
-        };
-        let Some(name) = target.file_name() else { return Err(Error::TargetExists(target.to_path_buf())) };
-        if is_there(target)? {
-            return Err(Error::TargetExists(target.to_path_buf()));
-        }
+    fn target(&self, path: &Path) -> Result<Target, Error> {
+        let Some(name) = path.file_name() else { return Err(Error::TargetExists(path.to_path_buf())) };
         let mut longer = OsString::from(name);
         longer.push(".incomplete");
-        let incomplete = target.with_file_name(longer);
-        if is_there(&incomplete)? {
-            return Err(Error::Leftover(incomplete));
-        }
-
-        let parent = match target.parent() {
+        let above = match path.parent() {
             Some(parent) if !parent.as_os_str().is_empty() => parent,
             _ => Path::new("."),
         };
-        let real = |path: &Path| path.canonicalize().map_err(|error| in_file(path, error));
-        let parent = real(parent)?;
-        if parent.starts_with(real(&self.folder)?) {
-            return Err(Error::InsideRepository(target.to_path_buf()));
+        let parent = OpenFolder::at(above).map_err(|error| in_file(above, error))?;
+        let target = Target { parent, path: path.to_path_buf(), incomplete: path.with_file_name(longer) };
+        for path in [&target.path, &target.incomplete] {
+            if target.parent.has(name_of(path)).map_err(|error| in_file(path, error))? {
+                return Err(Error::TargetExists(path.clone()));
+            }
         }
-        Ok((parent, incomplete))
+        let own = self.folders()?;
+        if target.parent.lies_in(|folder| own.contains(&folder)).map_err(|error| in_file(above, error))? {
+            return Err(Error::InsideRepository(target.path));
+        }
+        Ok(target)
+    }
+
+    /// Writes all that the tree has, waits until it is on the disk, and lists what is missing.
+    fn write(&self, index: &Index, tree: &Id, root: &Root, restored: &mut Restored) -> Result<(), Error> {
+        let metadata = root.folder.as_file().metadata().map_err(|error| in_file(root.path, error))?;
+        let work = self.make_entries(index, tree, root, (metadata.uid(), metadata.gid()), restored)?;
+        self.fill(index, &work, root, restored)?;
+
+        // No link is there before all files are written, so none can lead a write out of the folder.
+        for (path, leads_to, modified) in work.links {
+            if let Err(error) = root.folder.make_link(&leads_to, &path) {
+                restored.miss(root, &path, error, Missing::Entry)?;
+                continue;
+            }
+            restored.links += 1;
+            if let Err(error) = root.folder.entry(&path).and_then(|link| set_modified(&link, modified)) {
+                restored.miss(root, &path, error, Missing::Marks)?;
+            }
+        }
+        // The last were made inside the first, and their times change with what is made in them.
+        for (path, finish) in work.folders.into_iter().rev() {
+            if let Err(error) = root.folder.folder(&path).and_then(|folder| finish.apply(folder.as_file())) {
+                restored.miss(root, &path, error, Missing::Marks)?;
+            }
+        }
+        root.folder.sync().map_err(|error| in_file(root.path, error))
     }
 
     /// Makes all folders, and all files without their content.
-    fn make_entries(&self, index: &Index, root: &Id, owner: (u32, u32), restored: &mut Restored) -> Result<Work, Error> {
+    fn make_entries(
+        &self,
+        index: &Index,
+        tree: &Id,
+        root: &Root,
+        owner: (u32, u32),
+        restored: &mut Restored,
+    ) -> Result<Work, Error> {
         let mut reader = Packs::new(self);
         let mut work = Work::default();
-        let mut waiting = vec![(restored.folder.clone(), *root)];
+        let mut waiting = vec![(PathBuf::new(), *tree)];
         while let Some((folder, tree)) = waiting.pop() {
             let nodes = match open_tree(&mut reader, index, &tree) {
                 Ok(nodes) => nodes,
@@ -228,13 +245,13 @@ impl Repository {
                 };
                 let made = match node.content {
                     Content::File(blobs) => match plan(&blobs, index) {
-                        Ok(pieces) => make_file(&path).map(|()| work.add_file(path.clone(), pieces, node.size, finish)),
+                        Ok(pieces) => root.folder.make_file(&path).map(|()| work.add_file(path.clone(), pieces, node.size, finish)),
                         Err(blob) => {
                             restored.add_missing(&path, Missing::Content(Error::unlisted(Kind::Data, &blob)));
                             continue;
                         }
                     },
-                    Content::Folder(tree) => make_folder(&path).map(|()| {
+                    Content::Folder(tree) => root.folder.make_folder(&path).map(|()| {
                         restored.folders += 1;
                         work.folders.push((path.clone(), finish));
                         waiting.push((path.clone(), tree));
@@ -247,20 +264,20 @@ impl Repository {
                 };
                 match made {
                     Ok(()) => restored.list(&path, extras, is_special, owner),
-                    Err(error) => restored.miss(&path, error, Missing::Entry)?,
+                    Err(error) => restored.miss(root, &path, error, Missing::Entry)?,
                 }
             }
         }
         Ok(work)
     }
 
-    fn fill(&self, index: &Index, work: &Work, restored: &mut Restored) -> Result<(), Error> {
+    fn fill(&self, index: &Index, work: &Work, root: &Root, restored: &mut Restored) -> Result<(), Error> {
         let has_failed = AtomicBool::new(false);
         let ends = in_parallel(&work.parts, || Packs::new(self), |reader, part| {
             if has_failed.load(Ordering::Relaxed) {
                 return Ok(PartEnd::default());
             }
-            let end = work.files[part.file].fill(reader, index, part);
+            let end = work.files[part.file].fill(reader, index, root, part);
             if end.is_err() {
                 has_failed.store(true, Ordering::Relaxed);
             }
@@ -278,6 +295,30 @@ impl Repository {
         }
         Ok(())
     }
+}
+
+impl Target {
+    /// Gives the restored folder its name, if it is still the one with the other name.
+    fn publish(&self, restored: &OpenFolder) -> Result<(), Error> {
+        let name = name_of(&self.path);
+        let incomplete = name_of(&self.incomplete);
+        let is_restored = |name: &Path| Ok(self.parent.folder(name)?.identity()? == restored.identity()?);
+        let unnamed = |error| Error::Unnamed(self.incomplete.clone(), self.path.clone(), error);
+        if !is_restored(incomplete).map_err(unnamed)? {
+            return Err(Error::Moved(self.incomplete.clone()));
+        }
+        self.parent.rename(incomplete, name).map_err(unnamed)?;
+        // Between the look and the renaming, another folder could still have come to that name.
+        if !is_restored(name).map_err(|error| Error::Unsure(self.path.clone(), error))? {
+            return Err(Error::Moved(self.path.clone()));
+        }
+        restored.sync().map_err(|error| Error::Unsure(self.path.clone(), error))
+    }
+}
+
+/// The last part of a path that has one.
+fn name_of(path: &Path) -> &Path {
+    Path::new(path.file_name().unwrap_or_default())
 }
 
 impl Work {
@@ -299,8 +340,11 @@ impl Work {
 }
 
 impl FileToFill {
-    fn fill(&self, reader: &mut Packs, index: &Index, part: &Part) -> Result<PartEnd, Error> {
-        let file = OpenOptions::new().write(true).open(&self.path).map_err(|error| in_file(&self.path, error))?;
+    fn fill(&self, reader: &mut Packs, index: &Index, root: &Root, part: &Part) -> Result<PartEnd, Error> {
+        let if_it_is_the_file = |error: io::Error| {
+            if is_about_one_entry(&error) { Ok(error) } else { Err(in_file(&root.path.join(&self.path), error)) }
+        };
+        let file = root.folder.file(&self.path).map_err(|error| in_file(&root.path.join(&self.path), error))?;
         let mut end = PartEnd::default();
         for piece in &self.pieces[part.start..part.end] {
             if is_hole(piece) {
@@ -309,7 +353,7 @@ impl FileToFill {
             match reader.piece(index, piece) {
                 Ok(blob) => {
                     if let Err(error) = file.write_all_at(blob.bytes(), piece.offset) {
-                        end.unwritten = Some(self.if_it_is_the_file(error)?);
+                        end.unwritten = Some(if_it_is_the_file(error)?);
                         break;
                     }
                 }
@@ -322,17 +366,13 @@ impl FileToFill {
         if self.parts_left.fetch_sub(1, Ordering::AcqRel) == 1 {
             // Pieces that were not written may be the last.
             if let Err(error) = file.set_len(size_of(&self.pieces)) {
-                end.unwritten = Some(self.if_it_is_the_file(error)?);
+                end.unwritten = Some(if_it_is_the_file(error)?);
             }
             if let Err(error) = self.finish.apply(&file) {
-                end.unmarked = Some(self.if_it_is_the_file(error)?);
+                end.unmarked = Some(if_it_is_the_file(error)?);
             }
         }
         Ok(end)
-    }
-
-    fn if_it_is_the_file(&self, error: io::Error) -> Result<io::Error, Error> {
-        if is_about_one_entry(&error) { Ok(error) } else { Err(in_file(&self.path, error)) }
     }
 }
 
@@ -372,20 +412,16 @@ impl Restored {
     }
 
     /// Lists what is missing because of this error, or gives the error back if it would stop every other entry too.
-    fn miss(&mut self, path: &Path, error: io::Error, what: fn(io::Error) -> Missing) -> Result<(), Error> {
+    fn miss(&mut self, root: &Root, path: &Path, error: io::Error, what: fn(io::Error) -> Missing) -> Result<(), Error> {
         if !is_about_one_entry(&error) {
-            return Err(in_file(path, error));
+            return Err(in_file(&root.path.join(path), error));
         }
         self.add_missing(path, what(error));
         Ok(())
     }
 
     fn add_missing(&mut self, path: &Path, what: Missing) {
-        self.missing.push((self.inner(path), what));
-    }
-
-    fn inner(&self, path: &Path) -> PathBuf {
-        path.strip_prefix(&self.folder).unwrap_or(path).to_path_buf()
+        self.missing.push((path.to_path_buf(), what));
     }
 
     fn add_file(&mut self, file: &FileToFill, end: PartEnd) {
@@ -417,7 +453,7 @@ impl Restored {
             (extras.special_bits && !is_special, LeftOut::SpecialBits),
         ] {
             if is_there {
-                self.left_out.push((self.inner(path), what));
+                self.left_out.push((path.to_path_buf(), what));
             }
         }
         if let Some(other) = extras.owner
@@ -442,20 +478,6 @@ fn in_file(path: &Path, error: io::Error) -> Error {
     Error::File(path.to_path_buf(), error)
 }
 
-fn make_folder(path: &Path) -> io::Result<()> {
-    DirBuilder::new().mode(0o700).create(path)
-}
-
-fn make_file(path: &Path) -> io::Result<()> {
-    OpenOptions::new().write(true).create_new(true).mode(0o600).open(path)?;
-    Ok(())
-}
-
-fn mark_link(path: &Path, modified: Time) -> io::Result<()> {
-    let link = OpenOptions::new().read(true).custom_flags(O_PATH | O_NOFOLLOW).open(path)?;
-    set_modified(&link, modified)
-}
-
 /// Fails also if the system says that it was done, but the file system has no such time and took another.
 fn set_modified(file: &File, time: Time) -> io::Result<()> {
     let seconds = Duration::from_secs(time.seconds.unsigned_abs());
@@ -467,10 +489,4 @@ fn set_modified(file: &File, time: Time) -> io::Result<()> {
         return Err(io::Error::other("the file system can't keep this time, and has another in its place"));
     }
     Ok(())
-}
-
-/// Waits until all that was written to the file system of `file` is on the disk.
-fn sync(file: &File) -> io::Result<()> {
-    let answer = std::os::linux::syncfs(file.as_raw_fd() as u32);
-    if answer < 0 { Err(io::Error::from_raw_os_error(-answer as i32)) } else { Ok(()) }
 }

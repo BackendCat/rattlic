@@ -1,4 +1,22 @@
 from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
-
+from Prim.Native.Nat use suc, zero, ℕ
 pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic
+from Rattle.std.specs.System.Linux use ends_at_first_zero
+from Rattle.store.crate.needs use path_text-path_text-loop-byte-preserved-goal
+from std.List use List, [], append_assoc, ◌++◌, ◌∷◌
+from std.Path use ap, refl, ◌∙◌, ◌≡◌
+
+passes_over : (byte : ℕ) (after : List ℕ)
+    → (byte ≡ 0 → ⊥)
+    → ends_at_first_zero (byte ∷ after) ≡ ends_at_first_zero after
+passes_over zero after not_zero = absurd (not_zero refl)
+passes_over (suc _) after not_zero = refl
+
+pub path_text-path_text-loop-byte-preserved {𝓁} : path_text-path_text-loop-byte-preserved-goal {𝓁}
+path_text-path_text-loop-byte-preserved known after =
+    let byte = known.in-Some.field-0.now in
+    ap (λ text. ends_at_first_zero (text ++ after)) known.push.ensures.value
+    ∙ ap ends_at_first_zero (append_assoc known.loop-byte.text [ byte ] after)
+    ∙ known.loop-byte.invariant (byte ∷ after)
+    ∙ passes_over byte after known.if-byte-eq0.is

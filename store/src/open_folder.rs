@@ -1,0 +1,139 @@
+//! An open folder, and what is made in it. Paths start in the folder that was opened, whatever name it has by now.
+
+use crate::path_text::path_text;
+use std::fs::{File, Metadata, OpenOptions};
+use std::io;
+use std::os::fd::{AsRawFd, FromRawFd};
+use std::os::linux;
+use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+use std::path::Path;
+
+/// Flags of `open`. Each call here has the last two: no terminal takes the program over, and no other program gets the file.
+const O_WRONLY: u32 = 0o1;
+const O_CREAT: u32 = 0o100;
+const O_EXCL: u32 = 0o200;
+const O_DIRECTORY: u32 = 0o200000;
+const O_NOFOLLOW: u32 = 0o400000;
+const O_PATH: u32 = 0o10000000;
+const O_NOCTTY: u32 = 0o400;
+const O_CLOEXEC: u32 = 0o2000000;
+
+const RENAME_NOREPLACE: u32 = 1;
+
+pub(crate) struct OpenFolder {
+    file: File,
+}
+
+/// Which folder it is on this machine, by whatever path one gets to it.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct Identity {
+    device: u64,
+    inode: u64,
+}
+
+impl Identity {
+    pub(crate) fn of(folder: &Metadata) -> Identity {
+        Identity { device: folder.dev(), inode: folder.ino() }
+    }
+}
+
+impl OpenFolder {
+    pub(crate) fn at(path: &Path) -> io::Result<OpenFolder> {
+        let file = OpenOptions::new().read(true).custom_flags(O_DIRECTORY as i32).open(path)?;
+        Ok(OpenFolder { file })
+    }
+
+    pub(crate) fn folder(&self, path: &Path) -> io::Result<OpenFolder> {
+        let answer = linux::openat(self.descriptor(), &path_text(path.as_os_str().as_bytes())?, O_DIRECTORY | O_NOFOLLOW | O_NOCTTY | O_CLOEXEC, 0);
+        Ok(OpenFolder { file: opened(answer)? })
+    }
+
+    /// The folder that this one lies in. It is this one itself at the top.
+    fn above(&self) -> io::Result<OpenFolder> {
+        let answer = linux::openat(self.descriptor(), b"..\0", O_PATH | O_DIRECTORY | O_NOCTTY | O_CLOEXEC, 0);
+        Ok(OpenFolder { file: opened(answer)? })
+    }
+
+    /// Whether `is_one` holds for this folder or for one that it lies in.
+    pub(crate) fn lies_in(&self, is_one: impl Fn(Identity) -> bool) -> io::Result<bool> {
+        let mut identity = self.identity()?;
+        let mut above = self.above()?;
+        loop {
+            if is_one(identity) {
+                return Ok(true);
+            }
+            let next = above.identity()?;
+            if next == identity {
+                return Ok(false);
+            }
+            identity = next;
+            above = above.above()?;
+        }
+    }
+
+    pub(crate) fn identity(&self) -> io::Result<Identity> {
+        Ok(Identity::of(&self.file.metadata()?))
+    }
+
+    /// Whether something has this name, be it a link that leads nowhere.
+    pub(crate) fn has(&self, name: &Path) -> io::Result<bool> {
+        match self.entry(name) {
+            Ok(_) => Ok(true),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+            Err(error) => Err(error),
+        }
+    }
+
+    /// What has this name, and not what it leads to. Only its marks can be read and set.
+    pub(crate) fn entry(&self, path: &Path) -> io::Result<File> {
+        opened(linux::openat(self.descriptor(), &path_text(path.as_os_str().as_bytes())?, O_PATH | O_NOFOLLOW | O_NOCTTY | O_CLOEXEC, 0))
+    }
+
+    pub(crate) fn make_folder(&self, path: &Path) -> io::Result<()> {
+        done(linux::mkdirat(self.descriptor(), &path_text(path.as_os_str().as_bytes())?, 0o700))
+    }
+
+    pub(crate) fn make_file(&self, path: &Path) -> io::Result<()> {
+        let flags = O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_NOCTTY | O_CLOEXEC;
+        opened(linux::openat(self.descriptor(), &path_text(path.as_os_str().as_bytes())?, flags, 0o600)).map(|_| ())
+    }
+
+    /// A file that was made before, to write to it.
+    pub(crate) fn file(&self, path: &Path) -> io::Result<File> {
+        opened(linux::openat(self.descriptor(), &path_text(path.as_os_str().as_bytes())?, O_WRONLY | O_NOFOLLOW | O_NOCTTY | O_CLOEXEC, 0))
+    }
+
+    pub(crate) fn make_link(&self, leads_to: &[u8], path: &Path) -> io::Result<()> {
+        done(linux::symlinkat(&path_text(leads_to)?, self.descriptor(), &path_text(path.as_os_str().as_bytes())?))
+    }
+
+    /// Fails if something has the new name.
+    pub(crate) fn rename(&self, old: &Path, new: &Path) -> io::Result<()> {
+        done(linux::renameat2(self.descriptor(), &path_text(old.as_os_str().as_bytes())?, self.descriptor(), &path_text(new.as_os_str().as_bytes())?, RENAME_NOREPLACE))
+    }
+
+    /// Waits until all that was written to this file system is on the disk. It tells of any write that failed since this folder was
+    /// opened.
+    pub(crate) fn sync(&self) -> io::Result<()> {
+        done(linux::syncfs(self.descriptor()))
+    }
+
+    pub(crate) fn as_file(&self) -> &File {
+        &self.file
+    }
+
+    pub(crate) fn descriptor(&self) -> u32 {
+        self.file.as_raw_fd() as u32
+    }
+}
+
+pub(crate) fn done(answer: isize) -> io::Result<()> {
+    if answer < 0 { Err(io::Error::from_raw_os_error(-answer as i32)) } else { Ok(()) }
+}
+
+fn opened(answer: isize) -> io::Result<File> {
+    done(answer)?;
+    // The call gave this descriptor to nobody else.
+    Ok(unsafe { File::from_raw_fd(answer as i32) })
+}

@@ -1,0 +1,21 @@
+//! Paths as the system takes them.
+
+use std::io;
+
+/// Its number for a path that is too long. One that has a zero is no path either, and no repository gives one.
+const ENAMETOOLONG: i32 = 36;
+
+/// The path with a zero at its end.
+pub(crate) fn path_text(path: &[u8]) -> io::Result<Vec<u8>>
+    ensures { (text : _) → result ≡ Ok text → specs.is_string text ≡ true }
+{
+    let mut text = Vec::new();
+    for &byte in path {
+        if byte == 0 {
+            return Err(io::Error::from_raw_os_error(ENAMETOOLONG));
+        }
+        text.push(byte);
+    }
+    text.push(0);
+    if text.len() <= 4096 { Ok(text) } else { Err(io::Error::from_raw_os_error(ENAMETOOLONG)) }
+}

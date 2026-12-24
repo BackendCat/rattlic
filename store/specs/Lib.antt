@@ -1,0 +1,2 @@
+-- The system takes a path of at most 4096 bytes, of which the last and no other is zero.
+pub from Rattle.std.specs.System.Linux use is_string

@@ -1,11 +1,13 @@
 //! The repository's folder: opening it, and reading its files and blobs.
 
 use crate::error::{Error, hex};
+use crate::open_folder::Identity;
 use encoding::from_hex;
 use repository::{
     Blob, Damage, Id, Index, KeyError, Keys, Kind, Named, Pack, Piece, Place, Snapshot, Store, is_known_version, is_named,
     open_blob, open_header, open_key_file, read_index, read_snapshot,
 };
+use std::collections::BTreeSet;
 use std::fs::{self, File};
 use std::io;
 use std::os::unix::fs::FileExt;
@@ -90,6 +92,24 @@ impl Repository {
         let mut listing = self.names("snapshots", &mut Vec::new());
         listing.extend(self.names("index", &mut Vec::new()));
         listing
+    }
+
+    /// The folders that the repository's files lie in. Each may be a link to another place.
+    pub(crate) fn folders(&self) -> Result<BTreeSet<Identity>, Error> {
+        let mut paths = vec![self.folder.clone()];
+        paths.extend(["data", "index", "keys", "locks", "snapshots"].map(|name| self.folder.join(name)));
+        let data = self.folder.join("data");
+        let packs = fs::read_dir(&data).and_then(|entries| entries.map(|entry| Ok(entry?.path())).collect::<io::Result<Vec<_>>>());
+        paths.extend(packs.map_err(|error| Error::File(data, error))?);
+        let mut folders = BTreeSet::new();
+        for path in paths {
+            match fs::metadata(&path) {
+                Ok(metadata) => folders.insert(Identity::of(&metadata)),
+                Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+                Err(error) => return Err(Error::File(path, error)),
+            };
+        }
+        Ok(folders)
     }
 
     /// Key files that don't have the hash that is their name.

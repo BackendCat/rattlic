@@ -2,13 +2,11 @@
 
 use crate::error::Error;
 use crate::folder::Packs;
+use crate::open_folder::{OpenFolder, done};
 use crate::restore::is_hole;
 use repository::{Content, Id, Index, open_tree, plan};
 use std::collections::BTreeMap;
-use std::fs::File;
 use std::io;
-use std::os::fd::AsRawFd;
-use std::path::Path;
 
 /// Whether a restore first compares what it will write with what is free.
 #[derive(Clone, Copy, PartialEq)]
@@ -22,6 +20,13 @@ pub enum Room {
 pub(crate) struct Extent {
     entries: u64,
     bytes: u64,
+}
+
+/// What a file system has room for, as far as it tells.
+#[derive(Clone, Copy)]
+pub(crate) struct Free {
+    bytes: Option<u64>,
+    entries: Option<u64>,
 }
 
 struct Folder {
@@ -68,23 +73,35 @@ impl Extent {
         folders.get(root).and_then(|folder| folder.total).unwrap_or_default()
     }
 
-    /// `folder` is on the file system that is asked. One that does not tell its size has room.
-    pub(crate) fn fits(self, folder: &Path, room: Room) -> Result<(), Error> {
-        let statistics = statistics(folder).map_err(|error| Error::File(folder.to_path_buf(), error))?;
-        let number = |place: usize| u64::from_le_bytes(statistics[place..place + 8].try_into().unwrap());
-        if number(BLOCKS) == 0 {
-            return Ok(());
+    pub(crate) fn fits(self, free: Free, room: Room) -> Result<(), Error> {
+        if let Some(entries) = free.entries
+            && self.entries > entries
+        {
+            return Err(Error::TooManyEntries(self.entries, entries));
         }
-        let free_bytes = number(FREE_BLOCKS).saturating_mul(number(BLOCK_BYTES));
-        // Some file systems make inodes as they need them, and say that there are none.
-        let free_entries = if number(INODES) > 0 { number(FREE_INODES) } else { free_bytes / LEAST_ENTRY_BYTES };
-        if self.entries > free_entries {
-            return Err(Error::TooManyEntries(self.entries, free_entries));
-        }
-        if self.bytes > free_bytes && room == Room::Checked {
-            return Err(Error::NoRoom(self.bytes, free_bytes));
+        if let Some(bytes) = free.bytes
+            && self.bytes > bytes
+            && room == Room::Checked
+        {
+            return Err(Error::NoRoom(self.bytes, bytes));
         }
         Ok(())
+    }
+}
+
+impl Free {
+    /// Of the file system that the folder is on.
+    pub(crate) fn around(folder: &OpenFolder) -> io::Result<Free> {
+        let mut statistics = [0; STATFS_BYTES];
+        done(std::os::linux::fstatfs(folder.descriptor(), &mut statistics))?;
+        let number = |place: usize| u64::from_le_bytes(statistics[place..place + 8].try_into().unwrap());
+        if number(BLOCKS) == 0 {
+            return Ok(Free { bytes: None, entries: None });
+        }
+        let bytes = number(FREE_BLOCKS).saturating_mul(number(BLOCK_BYTES));
+        // Some make inodes as they need them, and say that there are none.
+        let entries = if number(INODES) > 0 { number(FREE_INODES) } else { bytes / LEAST_ENTRY_BYTES };
+        Ok(Free { bytes: Some(bytes), entries: Some(entries) })
     }
 }
 
@@ -107,11 +124,4 @@ impl Folder {
         }
         Folder { own, below, total: None }
     }
-}
-
-fn statistics(folder: &Path) -> io::Result<[u8; STATFS_BYTES]> {
-    let folder = File::open(folder)?;
-    let mut statistics = [0; STATFS_BYTES];
-    let answer = std::os::linux::fstatfs(folder.as_raw_fd() as u32, &mut statistics);
-    if answer < 0 { Err(io::Error::from_raw_os_error(-answer as i32)) } else { Ok(statistics) }
 }

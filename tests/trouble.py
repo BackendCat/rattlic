@@ -9,16 +9,13 @@ import os
 import pathlib
 import random
 import signal
-import subprocess
-import sys
 import tempfile
-import time
 
 from forge import Forged, node
 from helpers import PASSWORD, PROGRAM, contents, expect, program, remove
+from watched import text_at, watched
 
-OPENAT, PWRITE64, FCHMOD, SYNCFS, UTIMENSAT = 257, 18, 91, 306, 280
-FAILING_CALL = pathlib.Path(__file__).with_name("failing_call.py")
+PWRITE64, FCHMOD, OPENAT, UTIMENSAT, SYNCFS, RENAMEAT2 = 18, 91, 257, 280, 306, 316
 
 
 def make_repository(parent):
@@ -33,26 +30,77 @@ def names(folder):
     return sorted(path.name for path in folder.iterdir())
 
 
+def restore_watched(repository, target, number, action):
+    command = [PROGRAM, "restore", repository, "latest", target]
+    return watched(command, number, action, PASSWORD.encode())
+
+
 def check_failing_calls(repository, parent):
     # The call, its error, the argument that must be at least so much, how the program ends, and what it says.
     for call, error, argument, least, status, said in [
-        (PWRITE64, errno.ENOSPC, 3, 1_400_000, 2, "target.incomplete/a"),
+        (PWRITE64, errno.ENOSPC, 3, 1_400_000, 2, "the restore stopped, and what it wrote is in"),
         (PWRITE64, errno.EIO, 3, 0, 2, "target.incomplete/a"),
         (PWRITE64, errno.EFBIG, 3, 0, 1, "missing: the end of a: "),
         (FCHMOD, errno.EPERM, 1, 0, 1, "missing: the permissions or the time of a: "),
         (UTIMENSAT, errno.EPERM, 0, 0, 1, "missing: the permissions or the time of b: "),
-        (SYNCFS, errno.EIO, 0, 0, 2, "target.incomplete"),
+        (SYNCFS, errno.EIO, 0, 0, 2, "the restore stopped, and what it wrote is in"),
+        (RENAMEAT2, errno.EINVAL, 0, 0, 2, "could not be renamed"),
     ]:
-        before = [sys.executable, FAILING_CALL, *map(str, (call, error, argument, least))]
-        run = program("restore", repository, "latest", parent / "target", before=before)
+        fail = lambda process, *arguments: error if arguments[argument] & 0xFFFFFFFF >= least else None
+        run = restore_watched(repository, parent / "target", call, fail)
         output = (run.stderr if status == 2 else run.stdout).decode()
         expect(f"system call {call} fails with {error}", (run.returncode, said in output, os.strerror(error) in output),
                (status, True, True))
         expect(f"what is there after system call {call} failed", names(parent), ["target.incomplete"])
 
         run = program("restore", repository, "latest", parent / "target")
-        expect("a second try", (run.returncode, b"did not end well" in run.stderr), (2, True))
+        expect("a second try", (run.returncode, b"target.incomplete is there already" in run.stderr), (2, True))
         remove(parent / "target.incomplete")
+
+
+def check_moves(repository, parent):
+    """Another program renames folders while the restore writes. What was restored must not be mistaken for something else."""
+    target, incomplete, aside = parent / "target", parent / "target.incomplete", parent / "aside"
+    run = program("restore", repository, "latest", target)
+    wanted = contents(target)
+    remove(target)
+
+    def swap():
+        incomplete.rename(aside)
+        incomplete.mkdir()
+
+    def once(what):
+        left = [what]
+        return lambda *_: left.pop()() if left else None
+
+    for what, call, act, said, found in [
+        ("swapped while it writes", PWRITE64, swap, b"target.incomplete is not the restored folder", {"aside": wanted, "target.incomplete": {}}),
+        ("swapped before it is renamed", RENAMEAT2, swap, b"target is not the restored folder", {"aside": wanted, "target": {}}),
+        ("a target meanwhile", PWRITE64, target.mkdir, b"could not be renamed", {"target": {}, "target.incomplete": wanted}),
+    ]:
+        run = restore_watched(repository, target, call, once(lambda: act() and None))
+        expect(what, (run.returncode, said in run.stderr), (2, True))
+        expect(f"what is there after: {what}", {name: contents(parent / name) for name in names(parent)}, found)
+        for name in names(parent):
+            remove(parent / name)
+
+    calls = []
+    fail_second = lambda *_: calls.append(1) or (errno.EIO if len(calls) == 2 else None)
+    run = restore_watched(repository, target, SYNCFS, fail_second)
+    expect("the last sync fails", (run.returncode, b"does not confirm its name" in run.stderr), (2, True))
+    expect("the target then", contents(target), wanted)
+    remove(target)
+
+    # The folder above gets another name, and another folder gets its name.
+    (parent / "above").mkdir()
+
+    def swap_above():
+        (parent / "above").rename(aside)
+        (parent / "above").mkdir()
+    run = restore_watched(repository, parent / "above" / "target", PWRITE64, once(swap_above))
+    expect("the folder above was renamed", (run.returncode, names(parent / "above"), contents(aside / "target")), (0, [], wanted))
+    for name in names(parent):
+        remove(parent / name)
 
 
 def check_small_disks(repository, parent):
@@ -81,7 +129,27 @@ def check_targets(repository, parent):
     before = contents(repository)
     run = program("restore", repository, "latest", repository / "data" / "target")
     expect("a target in the repository", (run.returncode, b"in the repository itself" in run.stderr), (2, True))
+
+    # The same folder by other paths: a link, a second mount, and packs that lie elsewhere.
+    script = 'mount --bind "$1/data" "$2" && shift 2 && "$@"'
+    second = parent / "second"
+    second.mkdir()
+    before_it = ["unshare", "--user", "--map-root-user", "--mount", "sh", "-c", script, "sh", repository, second]
+    run = program("restore", repository, "latest", second / "target", before=before_it)
+    expect("a target in a second mount", (run.returncode, b"in the repository itself" in run.stderr), (2, True))
+    second.rmdir()
+    second.symlink_to(repository / "index")
+    run = program("restore", repository, "latest", second / "target")
+    expect("a target behind a link", (run.returncode, b"in the repository itself" in run.stderr), (2, True))
+    second.unlink()
     expect("the repository after that", contents(repository), before)
+    (repository / "data").rename(second)
+    (repository / "data").symlink_to(second)
+    [folder] = second.iterdir()
+    run = program("restore", repository, "latest", folder / "target")
+    expect("a target among packs that lie elsewhere", (run.returncode, b"in the repository itself" in run.stderr), (2, True))
+    (repository / "data").unlink()
+    second.rename(repository / "data")
 
     run = program("restore", repository, "latest", parent / "no" / "target")
     expect("no folder for the target", (run.returncode, run.stderr != b"", names(parent)), (2, True, []))
@@ -92,54 +160,44 @@ def check_targets(repository, parent):
 
 
 def check_prune(parent):
-    """Changes the repository as `restic prune` does, at the moment when the restore has read the index and opens a pack."""
+    """Another program changes the repository when the restore has read the index and opens a pack."""
     repository = make_repository(parent)
     [pack] = (repository / "data").glob("*/*")
-    pack.unlink()
-    os.mkfifo(pack)
-    command = [PROGRAM, "restore", repository, "latest", parent / "target"]
-    run = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
-    run.stdin.write(PASSWORD.encode())
-    run.stdin.close()
-    while pathlib.Path(f"/proc/{run.pid}/wchan").read_text() != "wait_for_partner":
-        expect("the restore, before it opens a pack", run.poll(), None)
-        time.sleep(0.01)
     [index] = (repository / "index").iterdir()
-    index.rename(index.with_name("0" * 64))
-    with open(pack, "wb"):
-        pack.unlink()
 
-    output = run.stdout.read().decode()
-    said = "missing: what was in the snapshot: " in output, "fault: the repository was changed while it was read" in output
-    expect("a prune meanwhile", (run.wait(timeout=60), *said, names(parent)), (1, True, True, ["repository", "target.incomplete"]))
+    def prune(process, folder, path, *_):
+        if text_at(process, path) == os.fsencode(pack) and pack.exists():
+            index.rename(index.with_name("0" * 64))
+            pack.unlink()
+    run = restore_watched(repository, parent / "target", OPENAT, prune)
+    said = b"missing: what was in the snapshot: " in run.stdout, b"fault: the repository was changed while it was read" in run.stdout
+    expect("a prune meanwhile", (run.returncode, *said, names(parent)), (1, True, True, ["repository", "target.incomplete"]))
     for name in names(parent):
         remove(parent / name)
 
 
 def check_stops(repository, parent):
-    """Stops the program at any moment. The target is there and whole, or is not there."""
-    whole = partial = 0
-    for attempt in range(40):
-        command = [PROGRAM, "restore", repository, "latest", parent / "target"]
-        run = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        run.stdin.write(PASSWORD.encode())
-        run.stdin.close()
-        if attempt > 0:
-            time.sleep(random.uniform(0, longest * 1.1))
-            run.send_signal(signal.SIGKILL)
-            run.wait()
-        else:
-            start = time.monotonic()
-            expect("a restore that nobody stops", run.wait(), 0)
-            longest = time.monotonic() - start
-            wanted = contents(parent / "target")
-        if (parent / "target").exists():
-            expect("a target that is there", contents(parent / "target"), wanted)
-            whole += 1
-        partial += (parent / "target.incomplete").exists()
-        for name in names(parent):
-            remove(parent / name)
-    print(f"stopped at 39 moments: {whole - 1} targets were there and whole, {partial} still had the other name")
+    """Kills the program at each write, at the renaming and at each wait for the disk. The target is whole or not there."""
+    run = program("restore", repository, "latest", parent / "target")
+    expect("a restore that nobody stops", run.returncode, 0)
+    wanted = contents(parent / "target")
+    remove(parent / "target")
+    for call, counts in ((PWRITE64, range(4)), (FCHMOD, range(2)), (SYNCFS, range(2)), (RENAMEAT2, range(1))):
+        for count in counts:
+            met = []
+
+            def kill(process, *_):
+                met.append(process)
+                if len(met) == count + 1:
+                    os.kill(process, signal.SIGKILL)
+            run = restore_watched(repository, parent / "target", call, kill)
+            expect(f"killed at call {call} number {count}", run.returncode, -signal.SIGKILL)
+            is_renamed = (call, count) == (SYNCFS, 1)
+            expect("what is there then", names(parent), ["target" if is_renamed else "target.incomplete"])
+            if is_renamed:
+                expect("the target", contents(parent / "target"), wanted)
+            for name in names(parent):
+                remove(parent / name)
 
 
 random.seed(1)
@@ -149,8 +207,9 @@ with tempfile.TemporaryDirectory() as folder:
     parent = folder / "parent"
     parent.mkdir()
     check_failing_calls(repository, parent)
+    check_moves(repository, parent)
     check_small_disks(repository, parent)
     check_targets(repository, parent)
     check_prune(parent)
     check_stops(repository, parent)
-print("failing writes, small disks, taken targets, missing rights and a prune are all told")
+print("failing calls, renamed folders, small disks, taken targets, missing rights, a prune and a kill: none gives a wrong target")

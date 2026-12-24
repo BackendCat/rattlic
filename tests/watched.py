@@ -1,0 +1,68 @@
+"""Runs a command, and does something at the moment when it makes a certain system call."""
+
+import ctypes
+import fcntl
+import os
+import select
+import socket
+import struct
+import subprocess
+
+NO_NEW_PRIVILEGES, SECCOMP, SET_FILTER, NEW_LISTENER = 38, 317, 1, 8
+LOAD, JUMP_IF_EQUAL, RETURN = 0x20, 0x15, 0x06
+ALLOW, NOTIFY = 0x7FFF0000, 0x7FC00000
+RECEIVE, ANSWER, GO_ON = 0xC0502100, 0xC0182101, 1
+
+libc = ctypes.CDLL(None, use_errno=True)
+
+
+def listen(number):
+    """From here on, this process waits at each such call for an answer by the descriptor that this gives."""
+    steps = [(LOAD, 0, 0, 0), (JUMP_IF_EQUAL, 0, 1, number), (RETURN, 0, 0, NOTIFY), (RETURN, 0, 0, ALLOW)]
+    code = ctypes.create_string_buffer(b"".join(struct.pack("HBBI", *step) for step in steps))
+    program = ctypes.create_string_buffer(struct.pack("HxxxxxxP", len(steps), ctypes.addressof(code)))
+    libc.prctl(NO_NEW_PRIVILEGES, 1, 0, 0, 0)
+    listener = libc.syscall(SECCOMP, SET_FILTER, NEW_LISTENER, program)
+    if listener < 0:
+        raise OSError(ctypes.get_errno(), "the filter is refused")
+    return listener
+
+
+def text_at(process, address):
+    """The string that an argument of the call points to."""
+    with open(f"/proc/{process}/mem", "rb") as memory:
+        memory.seek(address)
+        return memory.read1(4096).split(b"\0")[0]
+
+
+def watched(command, number, action, given=b""):
+    """`action` gets the process and the call's six arguments. It gives the number of the error that the call shall end with, or
+    None if it shall go on. The answer is that of `subprocess.run`."""
+    ours, its = socket.socketpair()
+
+    def start():
+        listener = listen(number)
+        socket.send_fds(its, [b"x"], [listener])
+        os.close(listener)
+
+    with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, preexec_fn=start) as run:
+        its.close()
+        [listener] = socket.recv_fds(ours, 1, 1)[1]
+        ours.close()
+        # What it gets is small, so that no pipe fills up.
+        run.stdin.write(given)
+        run.stdin.close()
+        poll = select.poll()
+        poll.register(listener, select.POLLIN)
+        while poll.poll()[0][1] & select.POLLIN:
+            call = bytearray(80)
+            try:
+                fcntl.ioctl(listener, RECEIVE, call)
+                notice, process = struct.unpack_from("QI", call)
+                error = action(process, *struct.unpack_from("6Q", call, 32))
+                fcntl.ioctl(listener, ANSWER, struct.pack("QqiI", notice, 0, -(error or 0), GO_ON if error is None else 0))
+            except FileNotFoundError:
+                pass  # The process was killed meanwhile.
+        os.close(listener)
+        output, errors = run.stdout.read(), run.stderr.read()
+    return subprocess.CompletedProcess(command, run.returncode, output, errors)

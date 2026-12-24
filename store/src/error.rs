@@ -38,13 +38,19 @@ pub enum Error {
     UnknownVersion,
     /// Nothing is restored to a place where something is.
     TargetExists(PathBuf),
-    /// This is there from a restore that did not end well.
-    Leftover(PathBuf),
     InsideRepository(PathBuf),
     /// The bytes that are needed, and those that are free for the target.
     NoRoom(u64, u64),
     /// The same for files, folders and links.
     TooManyEntries(u64, u64),
+    /// The restore ended because of the error, and what it had written is in this folder.
+    Stopped(PathBuf, Box<Error>),
+    /// All was restored into the first folder, and that could not get the second name.
+    Unnamed(PathBuf, PathBuf, io::Error),
+    /// Another program gave this name to another folder than the restored one.
+    Moved(PathBuf),
+    /// All was restored into this folder, but the system does not confirm that its name is on the disk.
+    Unsure(PathBuf, io::Error),
 }
 
 impl Error {
@@ -120,10 +126,7 @@ impl fmt::Display for Error {
             Error::WrongPassword => write!(f, "the password opens none of the repository's keys"),
             Error::UnknownVersion => write!(f, "the repository has a version of the format other than 1 and 2"),
             Error::TargetExists(path) => {
-                write!(f, "{} is there already: name a folder that does not exist yet", path.display())
-            }
-            Error::Leftover(path) => {
-                write!(f, "{} is there from a restore that did not end well: remove it, or name another target", path.display())
+                write!(f, "{} is there already: keep it, and name another target", path.display())
             }
             Error::InsideRepository(path) => write!(f, "{} lies in the repository itself", path.display()),
             Error::NoRoom(needed, free) => {
@@ -131,6 +134,20 @@ impl fmt::Display for Error {
             }
             Error::TooManyEntries(needed, free) => {
                 write!(f, "the snapshot has {needed} files, folders and links, and the target's file system has room for {free}")
+            }
+            Error::Stopped(folder, error) => {
+                write!(f, "the restore stopped, and what it wrote is in {}: {error}", folder.display())
+            }
+            Error::Unnamed(folder, target, error) => {
+                let (folder, target) = (folder.display(), target.display());
+                write!(f, "all was restored and is on the disk in {folder}, but that could not be renamed to {target}: {error}")
+            }
+            Error::Moved(path) => {
+                let path = path.display();
+                write!(f, "{path} is not the restored folder: another program renamed that one, and all was restored into it")
+            }
+            Error::Unsure(folder, error) => {
+                write!(f, "all was restored into {}, but the system does not confirm its name: {error}", folder.display())
             }
         }
     }

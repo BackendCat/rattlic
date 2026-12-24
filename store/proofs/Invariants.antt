@@ -1,0 +1,14 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ℕ
+from Rattle.std.specs.System.Linux use ends_at_first_zero
+from Rattle.store.crate.given use path_text-path_text-given
+from std.List use List, ◌++◌
+from std.Path use ◌≡◌
+
+-- What was taken so far has no zero, so whatever comes after it decides.
+abbrev pub path_text-path_text {𝓁} : path_text-path_text-given {𝓁, _}
+path_text-path_text = record {
+  loop-byte =
+      λ now. (after : List ℕ) → ends_at_first_zero (now.text ++ after) ≡ ends_at_first_zero after;
+}

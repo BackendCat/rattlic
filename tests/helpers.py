@@ -34,30 +34,27 @@ def expect_ends_well(what, run, codes):
         sys.exit(f"{what}: ended with {run.returncode}\n{run.stdout[-500:]}\n{run.stderr[-500:]}")
 
 
-def described(path):
-    status = os.lstat(path)
+def described(name, folder):
+    """What is called so in the open folder."""
+    status = os.lstat(name, dir_fd=folder)
     mode = stat.S_IMODE(status.st_mode) & 0o777
     if stat.S_ISLNK(status.st_mode):
-        return ("link", os.readlink(path), status.st_mtime_ns)
+        return ("link", os.readlink(name, dir_fd=folder), status.st_mtime_ns)
     if stat.S_ISDIR(status.st_mode):
         return ("folder", mode, status.st_mtime_ns)
     if stat.S_ISREG(status.st_mode):
-        with open(path, "rb") as file:
+        with open(os.open(name, os.O_RDONLY, dir_fd=folder), "rb") as file:
             return ("file", mode, status.st_mtime_ns, status.st_size, hashlib.file_digest(file, "sha256").hexdigest())
     return ("special",)
 
 
 def contents(folder):
-    """All that lies in the folder, by its path."""
+    """All that lies in the folder, by its path. The path from the top may be longer than the system takes."""
     root = os.fsencode(folder)
-    found = {}
-    waiting = [root]
-    while waiting:
-        for entry in os.scandir(waiting.pop()):
-            found[entry.path[len(root):]] = described(entry.path)
-            if entry.is_dir(follow_symlinks=False):
-                waiting.append(entry.path)
-    return found
+    return {
+        os.path.join(above[len(root):], b"/" + name if above == root else name): described(name, open_folder)
+        for above, folders, files, open_folder in os.fwalk(root) for name in folders + files
+    }
 
 
 def expect_same(what, found, wanted):
