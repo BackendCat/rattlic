@@ -1,0 +1,36 @@
+#!/bin/bash
+# Prints the licences of all code by others that a built program contains.
+# Usage: tools/licenses.sh
+# Rattle's library is linked into each program. Not every part of it is in this one, but all its licences are given, since
+# that is simpler to keep true than a choice.
+set -euo pipefail
+shopt -s nullglob
+
+cd "$(dirname "$0")/.."
+upstream=.cache/upstream
+
+echo "The program is under the MIT license, in the file LICENSE beside this one."
+echo "It contains code by others, under the licenses below."
+
+print() {
+  printf '\n%s\n%s\n\n' "$(printf '=%.0s' {1..80})" "$1"
+  cat "$2"
+}
+print "RustCrypto, from which the cryptography was ported: hmac" hashing/licenses/hmac-MIT
+for crate in pbkdf2 salsa20 scrypt sha2; do print "RustCrypto: $crate" "hashing/licenses/$crate-MIT"; done
+for crate in aes ctr poly1305; do print "RustCrypto: $crate" "sealing/licenses/$crate-MIT"; done
+print "zstd-decoder, https://github.com/olivetty/zstd-decoder" third_party/zstd_decoder/LICENSE
+print "zstd-decoder: the parts that follow libzstd" third_party/zstd_decoder/LICENSE-LIBZSTD
+print "Rattle, https://github.com/anthropics/rattle" $upstream/LICENSE
+print "Rattle: NOTICE" $upstream/NOTICE
+print "Rattle: rattle/NOTICE" $upstream/rattle/NOTICE
+
+# The same text often lies in several folders.
+declare -A printed
+while IFS= read -r -d '' file; do
+  hash=$(sha256sum < "$file")
+  [[ -z ${printed[$hash]:-} ]] || continue
+  printed[$hash]=1
+  print "Rattle: ${file#"$upstream/"}" "$file"
+done < <(find $upstream/rattle/library -type f -path '*/third_party/*' ! -name '*.rt' \
+  \( -iname '*license' -o -iname 'license*' -o -iname 'copying*' -o -iname 'copyright*' -o -iname 'notice*' \) -print0 | LC_ALL=C sort -z)
