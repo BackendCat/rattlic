@@ -10,8 +10,8 @@
            | encrypted bytes          ^ texts and pieces             | "open the      ^ next tree,
            v                          | that have their name         |  pack here"    | faults, plan
     +----------------------------------------------+   +---------------------------------------------+
-    |  unpacking       open_blob, open_file        |   |  repository    check, index, trees, plan    |
-    |                  PROVED                      |   |                snapshots, key files PROVED  |
+    |  unpacking       open_blob          PROVED   |   |  repository    check, find, plan    PROVED  |
+    |                  open_file          TESTED   |   |                index, times, links  TESTED  |
     +----------------------------------------------+   +---------------------------------------------+
            |                          |                    |            |              |
            v                          v                    v            v              v
@@ -21,6 +21,10 @@
     |  PROVED: no    |   |  PROVED            |   |  PROVED    |   | Base64   |   |  PROVED            |
     |  overflow      |   |                    |   |            |   | PROVED   |   |                    |
     +----------------+   +--------------------+   +------------+   +----------+   +--------------------+
+
+TESTED inside a proved crate means that these functions compute, keep their arithmetic in range, and promise nothing of
+their result. In `repository` those are `read_index`, the reading of escaped names (`unquoted`), of times and of the
+targets of links. "How far the promises go", below, says what holds of the others.
 
 One rule shapes this: what decides does no input or output, and what does input or output decides as little as
 possible. Rattle can prove things about functions from values to values. About a disk it can only say which call was
@@ -56,7 +60,7 @@ tree once. It gets its bytes through the trait `Store`, which may answer anythin
 it ends with an empty list of faults, then there is a list of tree ids that has the root of each snapshot that was
 given, and for each of them
 
-- a text with that hash, which is a folder listing in the sense of `WritesTree`,
+- a text with that hash, which is a folder listing in the sense of `WritesTree`: each of its entries was read,
 - the trees of all folders in it are in the list too,
 - each piece of each file has a place in the given index, and
 - if a list of `Seen` was given, its id is among them. A `Seen` can only be made from bytes that had the hash.
@@ -71,9 +75,13 @@ They have the same folders in the same order, with the same bytes in the regular
 differ and have one SHA-256. Links and special files are one thing there. Names, rights, times, sizes and the targets
 of links are not in the statement, nor is the folder that was once backed up.
 
+**`read_tree`** (`repository/src/tree.rt`) goes on behind an entry that it can't read. `ReadsTree` says that each entry is
+one of the nodes or one of the odd ones, both in their order, so none is dropped without a word. `restore` lists the
+odd ones as missing, and `check` has a fault for them. Which name and number an odd one is given is only tested.
+
 **`find`** (`repository/src/find.rt`) gives an entry only if `IsAtPath` holds: the first name is in a listing with the
 hash of the snapshot's tree, the next one in a listing with the hash that this entry has, and so on. It refuses a name
-that is in a listing twice, and that is only tested.
+that is in a listing twice, or that an odd entry has, and that is only tested.
 
 **`open_blob`** (`unpacking/src/lib.rt`) gives bytes only if they have the hash, and the length if one was given. It
 does not say that it succeeds for every sound input, or that it ends. `open_file`, for index and snapshot files,
@@ -105,6 +113,22 @@ refused by `repository/src/fields.rt`, since other readers choose differently th
 
 Between the last look at `TARGET.incomplete` and that call, someone who may write to the folder around it can still
 exchange it. The program looks again afterwards, and says so.
+
+## Where a restore goes
+
+**Room** is estimated before anything is written, and the restore stops if there is less. That also stops a forged
+repository of a few kilobytes that unfolds into more files than any disk can hold. With `--skip-space-check`, files,
+folders and links are still counted. If a path of the snapshot is too long for the system, restore a deeper folder with
+`--path`.
+
+**Rights.** If the folder around the target has a default access list, new files get it: look at the rights before you
+share them. Someone who may write to the folder around the target can move or replace it while the restore runs.
+
+**The repository** is never written to. The target must not lie in it. That is checked by device and inode, which some
+network and overlay mounts hide. If `restic prune` runs at the same time, the restore says what is missing, and often,
+but not always, that the repository changed.
+
+**Threads.** Each holds one piece of a file, or one pack during `check --read-data`.
 
 ## Why the crates are cut like this
 
