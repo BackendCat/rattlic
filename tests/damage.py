@@ -8,6 +8,7 @@ import json
 import os
 import pathlib
 import random
+import re
 import shutil
 import sys
 import tempfile
@@ -21,34 +22,69 @@ from helpers import PASSWORD, contents, expect, expect_ends_well, expect_same, p
 # ---- Damage
 
 
-def make_repository(parent, version):
-    """A repository of restic with a key file that opens fast, and what its two snapshots restore."""
-    source, repository = parent / "source", parent / "repository"
-    (source / "folder").mkdir(parents=True)
-    for i in range(12):
-        (source / "folder" / str(i)).write_bytes(random.choice([random.randbytes, lambda n: b"a line\n" * (n // 7)])(i * 300))
-    (source / "larger").write_bytes(random.randbytes(1_500_000))
-    os.symlink("larger", source / "link")
-    restic(repository, "init", "--repository-version", version)
-    restic(repository, "backup", "source", cwd=parent)
-    (source / "folder" / "3").write_bytes(b"changed")
-    restic(repository, "backup", "source", cwd=parent)
+class Backup:
+    """A repository of restic with a key file that opens fast. What its two snapshots must restore is taken from the source, and
+    where the pieces of a file lie from restic."""
 
-    names = [snapshot["id"] for snapshot in json.loads(restic(repository, "snapshots", "--json"))]
-    master = json.loads(restic(repository, "cat", "masterkey"))
-    keys = b"".join(map(base64.b64decode, (master["encrypt"], master["mac"]["k"], master["mac"]["r"])))
-    shutil.rmtree(repository / "keys")
-    fast = key_file(PASSWORD, keys)
-    (repository / "keys").mkdir()
-    (repository / "keys" / name_of(fast)).write_bytes(fast)
+    def __init__(self, parent, version):
+        source, self.repository = parent / "source", parent / "repository"
+        (source / "folder").mkdir(parents=True)
+        for i in range(12):
+            (source / "folder" / str(i)).write_bytes(random.choice([random.randbytes, lambda n: b"a line\n" * (n // 7)])(i * 300))
+        (source / "larger").write_bytes(random.randbytes(5_000_000))
+        os.symlink("larger", source / "link")
+        restic(self.repository, "init", "--repository-version", version)
+        # By the snapshots' names: what lies at each path, the folders' trees, and the names and the bytes of the files' pieces.
+        self.wanted, self.trees, self.pieces = {}, {}, {}
+        for change in (b"", b"changed"):
+            (source / "folder" / "3").write_bytes(change)
+            restic(self.repository, "backup", "source", cwd=parent)
+            name = json.loads(restic(self.repository, "snapshots", "--json"))[-1]["id"]
+            self.read_index()
+            self.wanted[name] = {path: entry for path, entry in contents(parent).items() if path.startswith(b"/source")}
+            self.trees[name], self.pieces[name] = {}, {}
+            self.read_tree(name, b"", json.loads(restic(self.repository, "cat", "snapshot", name))["tree"], parent)
+        remove(source)
 
-    restored = {}
-    for name in names:
-        run = program("restore", repository, name, parent / "right")
-        expect("the restore", run.returncode, 0)
-        restored[name] = contents(parent / "right")
-        remove(parent / "right")
-    return repository, restored
+        master = json.loads(restic(self.repository, "cat", "masterkey"))
+        keys = b"".join(map(base64.b64decode, (master["encrypt"], master["mac"]["k"], master["mac"]["r"])))
+        shutil.rmtree(self.repository / "keys")
+        fast = key_file(PASSWORD, keys)
+        (self.repository / "keys").mkdir()
+        (self.repository / "keys" / name_of(fast)).write_bytes(fast)
+
+    def read_index(self):
+        self.packs, self.lengths = {}, {}
+        for name in restic(self.repository, "list", "index").split():
+            for pack in json.loads(restic(self.repository, "cat", "index", name))["packs"]:
+                self.packs[pack["id"]] = {blob["id"] for blob in pack["blobs"]}
+                for blob in pack["blobs"]:
+                    self.lengths[blob["id"]] = blob.get("uncompressed_length", blob["length"] - 32)
+
+    def read_tree(self, name, path, tree, parent):
+        self.trees[name][path] = tree
+        for entry in json.loads(restic(self.repository, "cat", "blob", tree))["nodes"]:
+            below = path + b"/" + entry["name"].encode()
+            if entry["type"] == "dir":
+                self.read_tree(name, below, entry["subtree"], parent)
+            elif entry["type"] == "file":
+                rest = pathlib.Path(os.fsdecode(os.fsencode(parent) + below)).read_bytes()
+                self.pieces[name][below] = []
+                for blob in entry["content"]:
+                    self.pieces[name][below].append((blob, rest[: self.lengths[blob]]))
+                    rest = rest[self.lengths[blob]:]
+                expect(f"what follows the pieces of {below}", rest, b"")
+
+    def uses(self, name, blobs):
+        """The folders of the snapshot whose tree is one of these blobs, and the pieces of files that are."""
+        pieces = {(path, i) for path, pieces in self.pieces[name].items() for i, (blob, _) in enumerate(pieces) if blob in blobs}
+        return {(path, None) for path, tree in self.trees[name].items() if tree in blobs} | pieces
+
+
+def seen(uses):
+    """Those that a restore misses if none of them can be read. It can't know what else is below a folder."""
+    folders = [path for path, piece in uses if piece is None]
+    return {(path, piece) for path, piece in uses if not any(path.startswith(folder + b"/") for folder in folders)}
 
 
 def damaged(content, others, is_pack):
@@ -63,64 +99,106 @@ def damaged(content, others, is_pack):
     return kind, random.choice(others) if others else b""
 
 
-def expect_right_or_missing(what, run, target, wanted):
-    """Every entry is as it was, or a line says that it or a folder above it is not."""
-    lines = run.stdout.decode(errors="surrogateescape").splitlines()
-    missing = [line for line in lines if line.startswith("missing: ")]
+def expect_right_or_missing(what, backup, name, run, target):
+    """Every entry is as it was, but for exactly those pieces and folders that a line tells of. Gives these."""
+    missing = [line for line in run.stdout.splitlines() if line.startswith(b"missing: ")]
     folder = target.with_name(target.name + ".incomplete") if missing else target
-    found = contents(folder)
-    for path in sorted(found.keys() | wanted.keys()):
-        above = [path.decode()[1:].rsplit("/", count)[0] for count in range(path.count(b"/"))]
-        is_told = any(f" {name}: " in line or f" {name}, " in line for line in missing for name in [*above, "the snapshot"])
-        if not is_told:
-            expect(f"{what}, {path!r}", found.get(path), wanted.get(path))
+    expect(f"{what}: what is there", sorted(path.name for path in folder.parent.iterdir()), sorted(["repository", folder.name]))
+    wanted, found = dict(backup.wanted[name]), contents(folder)
+    lacking = set()
+    for line in missing:
+        if match := re.match(rb"missing: what was in (\S+|the snapshot): ", line):
+            path = b"" if match[1] == b"the snapshot" else b"/" + match[1]
+            expect(f"{what}: a folder {path} was backed up", path in backup.trees[name], True)
+            lacking.add((path, None))
+            wanted = {entry: wanted[entry] for entry in wanted if not entry.startswith(path + b"/")}
+        elif match := re.match(rb"missing: (\d+) of the (\d+) pieces of (\S+), which has zeros there: ", line):
+            path = b"/" + match[3]
+            pieces = backup.pieces[name][path]
+            offset, zeros = 0, set()
+            content = pathlib.Path(os.fsdecode(os.fsencode(folder) + path)).read_bytes()
+            for i, (_, piece) in enumerate(pieces):
+                if content[offset:offset + len(piece)] != piece:
+                    expect(f"{what}: piece {i} of {path} is empty", content[offset:offset + len(piece)].strip(b"\0"), b"")
+                    zeros.add((path, i))
+                offset += len(piece)
+            expect(f"{what}: {line}", (len(zeros), len(pieces), len(content)), (int(match[1]), int(match[2]), offset))
+            lacking |= zeros
+            # The bytes were compared, and what remains is the rest of the entry.
+            wanted[path] = (*wanted[path][:-1], found[path][-1])
+        else:
+            sys.exit(f"{what}: no damage should give the line {line}")
+    expect_same(what, found, wanted)
+    return lacking
 
 
-def try_damaged(parent, repository, restored, file, content):
-    """Returns how check and restore ended."""
+# How a deep check, a short one and a restore may end if a file of this kind is damaged. A lost one may give another end.
+KEY_ENDS = {2, 12}
+ENDS = {
+    "keys": (KEY_ENDS, KEY_ENDS, KEY_ENDS), "config": ({2}, {2}, {2}), "snapshots": ({1}, {1}, {1, 2}),
+    "index": ({1}, {1}, {1}), "data": ({1}, {0, 1}, {0, 1}),
+}
+LOST_ENDS = {"keys": ({2}, {2}, {2}), "config": ({10}, {10}, {10}), "index": ({1}, {1}, {0}), "data": ({1}, {1}, {0, 1})}
+
+
+def try_damaged(parent, backup, file, how, content):
+    """Gives for each snapshot whether its restore was whole, partial or refused."""
     folder = pathlib.Path(tempfile.mkdtemp(dir=parent))
     copy = folder / "repository"
-    shutil.copytree(repository, copy, copy_function=os.link)
+    shutil.copytree(backup.repository, copy, copy_function=os.link)
     (copy / file).unlink()
     if content is not None:
         (copy / file).write_bytes(content)
 
-    everything = program("check", "--read-data", copy)
-    expect_ends_well(f"check of damaged {file}", everything, {1, 2, 10, 12})
-    expect_ends_well(f"short check of damaged {file}", program("check", copy), {0, 1, 2, 10, 12})
-    codes = []
-    for name, wanted in restored.items():
+    kind, what = file.parts[0], f"{file}, {how}"
+    deep, short, restored = (LOST_ENDS if content is None else ENDS)[kind]
+    expect_ends_well(f"deep check, {what}", program("check", "--read-data", copy), deep)
+    expect_ends_well(f"short check, {what}", program("check", copy), short)
+    results = []
+    for name in backup.wanted:
         run = program("restore", copy, name, folder / name)
-        expect_ends_well(f"restore with damaged {file}", run, {0, 1, 2, 10, 12})
-        if run.returncode in (0, 1):
-            expect_right_or_missing(f"restored with damaged {file}", run, folder / name, wanted)
-        codes.append(run.returncode)
+        # A snapshot that can't be read is refused, and the other one is whole.
+        expect_ends_well(f"restore, {what}", run, restored if kind != "snapshots" else {2} if file.name == name else {1})
+        if run.returncode == 2 or kind in ("keys", "config"):
+            expect(f"what is there, {what}", [path.name for path in folder.iterdir()], ["repository"])
+            results.append("refused")
+            continue
+        lacking = expect_right_or_missing(f"restore, {what}", backup, name, run, folder / name)
+        in_pack = backup.uses(name, backup.packs[file.name]) if kind == "data" else set()
+        expect(f"no more is missing than the file had, {what}", lacking - in_pack, set())
+        if kind == "data":
+            expect(f"the status, {what}", run.returncode, int(bool(lacking)))
+        if how in ("lost", "other"):
+            expect(f"no less is missing than the file had, {what}", seen(in_pack) - lacking, set())
+        results.append("partial" if lacking else "whole")
+        remove(folder / (f"{name}.incomplete" if lacking else name))
     remove(folder)
-    return everything.returncode, tuple(codes)
+    return results
 
 
 def check_damage(parent, version, count):
-    repository, restored = make_repository(parent, version)
-    files = [path.relative_to(repository) for path in repository.rglob("*") if path.is_file()]
+    backup = Backup(parent, version)
+    files = [path.relative_to(backup.repository) for path in backup.repository.rglob("*") if path.is_file()]
     trials = []
     for kind in ("keys", "config", "snapshots", "index", "data"):
         own = [file for file in files if file.parts[0] == kind]
         for i in range(count):
             file = own[i % len(own)]
-            others = [(repository / other).read_bytes() for other in own if other != file]
-            trials.append((kind, file, *damaged((repository / file).read_bytes(), others, kind == "data")))
+            others = [(backup.repository / other).read_bytes() for other in own if other != file]
+            trials.append((file, *damaged((backup.repository / file).read_bytes(), others, kind == "data")))
         if kind != "snapshots":
             # Nothing else in a repository tells of a snapshot, so its loss can't be seen.
-            trials += [(kind, file, "lost", None) for file in own]
+            trials += [(file, "lost", None) for file in own]
 
     with ThreadPoolExecutor(12) as pool:
-        ends = list(pool.map(lambda trial: try_damaged(parent, repository, restored, trial[1], trial[3]), trials))
-    print(f"version {version}, {len(trials)} damaged repositories: always the right files or an error")
-    for (kind, how), number in sorted(Counter((trial[0], trial[2]) for trial in trials).items()):
-        restores = [code for trial, end in zip(trials, ends) if (trial[0], trial[2]) == (kind, how) for code in end[1]]
-        print(f"  {kind}, {how}: {number} times, check saw each, {restores.count(0)} of {len(restores)} restores still right")
-    remove(repository)
-    remove(parent / "source")
+        ends = list(pool.map(lambda trial: try_damaged(parent, backup, *trial), trials))
+    print(f"version {version}, {len(trials)} damaged repositories: what is missing is told, and all else is as it was in the source")
+    results = {}
+    for (file, how, _), end in zip(trials, ends):
+        results.setdefault((file.parts[0], how), Counter()).update(end)
+    for (kind, how), counts in sorted(results.items()):
+        print(f"  {kind}, {how}: {counts['whole']} restores whole, {counts['partial']} partial, {counts['refused']} refused")
+    remove(backup.repository)
 
 
 # ---- Hostile repositories
@@ -193,13 +271,13 @@ def check_hostile(parent):
         (folder / "outside").mkdir()
         it = Forged(folder / "repository", PASSWORD)
         it.finish(*write(it))
-        before = {path: entry for path, entry in contents(folder).items()}
+        before, outputs = contents(folder), (b"target", b"target.incomplete")
         # Whether a path is too long only shows when it is made.
         is_seen = code == 1 and "too long" not in what
         expect_ends_well(f"check of {what}", program("check", "--read-data", it.folder), {int(is_seen)})
         run = program("restore", it.folder, "latest", folder / "target")
         expect_ends_well(f"restore of {what}", run, {code})
-        after = {path: entry for path, entry in contents(folder).items() if not path.startswith(b"/target")}
+        after = {path: entry for path, entry in contents(folder).items() if path.split(b"/")[1] not in outputs}
         expect_same(f"beside the target, {what}", after, before)
         remove(folder)
         count += 1
