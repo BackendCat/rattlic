@@ -1,5 +1,12 @@
 from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
+pub mod Slices
+from Rattle.aes.crate.proofs.Slices use from-rows, packed, reverse, unpack, next-row
+from Rattle.aes.crate.needs use state-bitslice-returns-goal, state-unbitslice-returns-goal,
+    state-unbitslice-loop-row-preserved-goal
+pub mod Transpose
+from Rattle.aes.crate.proofs.Transpose use Layer, upper, lower, transpose, singles, pairs, halves
+from Rattle.aes.crate.needs use state-swaps-returns-goal
 pub mod Columns
 from Rattle.aes.crate.proofs.Columns use combine, straight, unshifted
 from Rattle.aes.crate.proofs.Moves use rotate-bit
@@ -694,3 +701,120 @@ columns-combined-returns known =
       (rw (at_place b 0 _ 0 known.element-below.is, at_place c 0 _ 0 known.element-opposite.is,
            at_place s 7 _ 0 known.element-sum.is) refl,
       tt))))))))
+
+pub state-swaps-returns {𝓁} : state-swaps-returns-goal {𝓁}
+state-swaps-returns known =
+    let words = known.args.words.now in
+    let a = [
+      known.element-words.value,
+      known.element-words-2.value,
+      known.element-words-3.value,
+      known.element-words-4.value,
+      known.element-words-5.value,
+      known.element-words-6.value,
+      known.element-words-7.value,
+      known.element-words-8.value
+    ] in
+    let b = [
+      known.swap-t1.result.1, known.swap-t1.result.0,
+      known.swap-t3.result.1, known.swap-t3.result.0,
+      known.swap-t5.result.1, known.swap-t5.result.0,
+      known.swap-t7.result.1, known.swap-t7.result.0
+    ] in
+    let step1 : Layer 1 singles a b =
+      (upper a 7 6 1 singles _ known.swap-t7.ensures.value.0,
+      (lower a 7 6 1 singles _ known.swap-t7.ensures.value.1,
+      (upper a 5 4 1 singles _ known.swap-t5.ensures.value.0,
+      (lower a 5 4 1 singles _ known.swap-t5.ensures.value.1,
+      (upper a 3 2 1 singles _ known.swap-t3.ensures.value.0,
+      (lower a 3 2 1 singles _ known.swap-t3.ensures.value.1,
+      (upper a 1 0 1 singles _ known.swap-t1.ensures.value.0,
+      (lower a 1 0 1 singles _ known.swap-t1.ensures.value.1, tt)))))))) in
+    let c = [
+      known.swap-t2.result.1, known.swap-t3-2.result.1,
+      known.swap-t2.result.0, known.swap-t3-2.result.0,
+      known.swap-t6.result.1, known.swap-t7-2.result.1,
+      known.swap-t6.result.0, known.swap-t7-2.result.0
+    ] in
+    let step2 : Layer 2 pairs b c =
+      (upper b 7 5 2 pairs _ known.swap-t7-2.ensures.value.0,
+      (upper b 6 4 2 pairs _ known.swap-t6.ensures.value.0,
+      (lower b 7 5 2 pairs _ known.swap-t7-2.ensures.value.1,
+      (lower b 6 4 2 pairs _ known.swap-t6.ensures.value.1,
+      (upper b 3 1 2 pairs _ known.swap-t3-2.ensures.value.0,
+      (upper b 2 0 2 pairs _ known.swap-t2.ensures.value.0,
+      (lower b 3 1 2 pairs _ known.swap-t3-2.ensures.value.1,
+      (lower b 2 0 2 pairs _ known.swap-t2.ensures.value.1, tt)))))))) in
+    let t = [
+      known.swap-t4.result.1, known.swap-t5-2.result.1,
+      known.swap-t6-2.result.1, known.swap-t7-3.result.1,
+      known.swap-t4.result.0, known.swap-t5-2.result.0,
+      known.swap-t6-2.result.0, known.swap-t7-3.result.0
+    ] in
+    let step4 : Layer 4 halves c t =
+      (upper c 7 3 4 halves _ known.swap-t7-3.ensures.value.0,
+      (upper c 6 2 4 halves _ known.swap-t6-2.ensures.value.0,
+      (upper c 5 1 4 halves _ known.swap-t5-2.ensures.value.0,
+      (upper c 4 0 4 halves _ known.swap-t4.ensures.value.0,
+      (lower c 7 3 4 halves _ known.swap-t7-3.ensures.value.1,
+      (lower c 6 2 4 halves _ known.swap-t6-2.ensures.value.1,
+      (lower c 5 1 4 halves _ known.swap-t5-2.ensures.value.1,
+      (lower c 4 0 4 halves _ known.swap-t4.ensures.value.1, tt)))))))) in
+    let same : Table 8 (λ p. at words p ≡ at a p) =
+      (at_place words 7 _ 0 known.element-words-8.is,
+      (at_place words 6 _ 0 known.element-words-7.is,
+      (at_place words 5 _ 0 known.element-words-6.is,
+      (at_place words 4 _ 0 known.element-words-5.is,
+      (at_place words 3 _ 0 known.element-words-4.is,
+      (at_place words 2 _ 0 known.element-words-3.is,
+      (at_place words 1 _ 0 known.element-words-2.is,
+      (at_place words 0 _ 0 known.element-words.is, tt)))))))) in
+    λ k w p kl wl pl. transpose a b c t step1 step2 step4 k w p kl wl pl
+      ∙ ap (λ v. test_bit v (8 * k + w)) (sym (lookup 8 (λ q. at words q ≡ at a q) same p pl))
+
+pub state-bitslice-returns {𝓁} : state-bitslice-returns-goal {𝓁}
+state-bitslice-returns known =
+    let blocks = known.args.blocks.now in
+    let words = [
+      known.read.result, known.read-2.result, known.read-3.result, known.read-4.result,
+      known.read-5.result, known.read-6.result, known.read-7.result, known.read-8.result
+    ] in
+    from-rows known.swaps.result words blocks known.ranges.blocks-length known.swaps.ensures.value
+      (packed blocks words
+        (λ j lt. known.ranges.blocks-items j (at blocks j)
+          (get_elem?-eq-get_or blocks 0 {n = j} (omega known.ranges.blocks-length)))
+        (known.read-8.ensures.value, (known.read-7.ensures.value,
+        (known.read-6.ensures.value, (known.read-5.ensures.value,
+        (known.read-4.ensures.value, (known.read-3.ensures.value,
+        (known.read-2.ensures.value, (known.read.ensures.value, tt)))))))))
+
+pub state-unbitslice-returns {𝓁} : state-unbitslice-returns-goal {𝓁}
+state-unbitslice-returns known =
+    let s = known.args.state.now in
+    let w = known.swaps-words.result in
+    from-rows s w known.loop-lane.blocks known.ranges-loop-lane.blocks-length
+      (reverse s w known.swaps-words.ensures.value)
+      λ l r lt rt. known.loop-lane.invariant l r (omega known.loop-lane-test.is) rt
+
+pub state-unbitslice-loop-row-preserved {𝓁} : state-unbitslice-loop-row-preserved-goal {𝓁}
+state-unbitslice-loop-row-preserved known =
+    let w = known.swaps-words.result in
+    let l = known.loop-lane.lane in
+    let r = known.loop-row.row in
+    let even = known.to_le_bytes.result in
+    let odd = known.to_le_bytes-2.result in
+    let first = at_place w l _ 0 known.element-words.is in
+    let last = at_place w (l + 4) _ 0 known.element-words-2.is in
+    let rt = known.loop-row-test.is in
+    next-row w known.loop-row.blocks l r ((r + 1) % address_space known.target)
+      known.element-even.value known.element-even-2.value known.element-odd.value known.element-odd-2.value
+      known.ranges-loop-row.blocks-length known.loop-lane-test.is rt grind
+      (sym (at_place even _ _ 0 known.element-even.is)
+        ∙ rw (first, known.to_le_bytes.ensures.value) (unpack _ (2 * r) omega))
+      (sym (at_place even _ _ 0 known.element-even-2.is)
+        ∙ rw (first, known.to_le_bytes.ensures.value) (unpack _ (2 * r + 1) omega))
+      (sym (at_place odd _ _ 0 known.element-odd.is)
+        ∙ rw (last, known.to_le_bytes-2.ensures.value) (unpack _ (2 * r) omega))
+      (sym (at_place odd _ _ 0 known.element-odd-2.is)
+        ∙ rw (last, known.to_le_bytes-2.ensures.value) (unpack _ (2 * r + 1) omega))
+      known.loop-row.invariant.0 known.loop-row.invariant.1
