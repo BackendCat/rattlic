@@ -3,10 +3,10 @@
 ## zstd_decoder
 
 - Source: https://github.com/olivetty/zstd-decoder, commit 8f2b103fc3968b77199cc62e696eeea313507308.
-- Copyright (c) 2026 olivetty, MIT licence: `zstd_decoder/LICENSE`. Four files follow the structure of libzstd and carry its
-  BSD-3-Clause notice, Copyright (c) Meta Platforms, Inc. and affiliates: `zstd_decoder/LICENSE-LIBZSTD`.
-- What it is for: restic compresses with Zstandard. Whatever the decoder gives for a blob is hashed afterwards, so a mistake
-  in it shows as an error. The exception is a snapshot file, whose name covers only the compressed bytes.
+- Copyright (c) 2026 olivetty, MIT licence: `zstd_decoder/LICENSE`. Four files follow the structure of libzstd and carry
+  its BSD-3-Clause notice, Copyright (c) Meta Platforms, Inc. and affiliates: `zstd_decoder/LICENSE-LIBZSTD`.
+- What it is for: restic compresses with Zstandard. Whatever the decoder gives for a blob is hashed afterwards, so a
+  mistake in it shows as an error. The exception is a snapshot file, whose name covers only the compressed bytes.
 - Checked before copying: every line was read, for effects and for loops or memory that a hostile file could drive.
   `tests/compare.py` holds it against libzstd, on whole and on damaged frames.
 
@@ -28,15 +28,16 @@
 | `zstd_decoder/src/huf4.rt` | `src/huf4.rt`, clauses added | 24665dabad2d1cee04c508dc162ca93630d421a4168680397a91836b487b4f59 |
 | `zstd_decoder/src/tables.rs` | `src/tables.rs`, unchanged | 0d4858658748635363ac1f1ea81ceaeb453cfa416d77beb6aea08b8fd6a31fc9 |
 
-Where the list says "clauses added", we added contracts (`requires` and `ensures`), so that proofs can say more, and nothing else.
-A `.rs` file with contracts has to be called `.rt`, and has a line `#![dialect(Rust)]`. The hash is that of the original.
-`third_party/compare.py` takes our clauses out again and compares what is left with these hashes. "Extended" are the two files of
-proofs, which Rattle's checker judges.
+Where the list says "clauses added", we added contracts (`requires` and `ensures`), so that proofs can say more, and
+nothing else. A `.rs` file with contracts has to be called `.rt`, and has a line `#![dialect(Rust)]`. The hash is that
+of the original. `third_party/compare.py` takes our clauses out again and compares what is left with these hashes.
+"Extended" are the two files of proofs, which Rattle's checker judges.
 
-What is proved of the decoder: its arithmetic stays in range, and it does nothing but compute and use the heap. Not proved: that
-no index is out of bounds, which would stop the program, that it ends, and that the bytes it gives are the right ones.
+What is proved of the decoder: its arithmetic stays in range, and it does nothing but compute and use the heap. Not
+proved: that no index is out of bounds, which would stop the program, that it ends, and that the bytes it gives are the
+right ones.
 
-`zstd_decoder/src/lib.rt`, `zstd_decoder/specs/` and `zstd_decoder/BUILD.bazel` are ours. The original's root, tests and build script are not
-copied, though some comments name them.
+`zstd_decoder/src/lib.rt`, `zstd_decoder/specs/` and `zstd_decoder/BUILD.bazel` are ours. The original's root, tests and
+build script are not copied, though some comments name them.
 
 `../sealing/third_party/` has its own list.
