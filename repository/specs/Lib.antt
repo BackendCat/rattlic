@@ -1,0 +1,88 @@
+-- What restic's format document says of sealed bytes and of key files. A reader has to trust this file.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌≤◌
+from Rattle.aes.specs.Aes128 use cipher
+from Rattle.aes.specs.Counter use ctr
+from Rattle.encoding.specs use AreBytes, to_base64
+from Rattle.json.specs use IsLastNamed, IsWhole, Writes, members_of
+from Rattle.json.types use Text, value-Value
+from Rattle.kdf.specs.Scrypt use IsPowerOfTwo, scrypt
+from Rattle.poly1305.specs use poly1305
+from Rattle.repository.types use key_file-Settings, sealed-Keys
+from native.List use length
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ◌≡◌
+
+-- What each function may do besides computing: also to be read and trusted.
+pub mod Allows
+
+-- ---- "Keys, Encryption and MAC"
+
+-- A nonce, the encrypted text, and the tag of that text under `r` and the nonce's AES-128.
+abbrev pub IsSplit : (keys : sealed-Keys) (sealed nonce encrypted : List ℕ) → Type 0
+IsSplit keys sealed nonce encrypted =
+    (sealed ≡ nonce ++ encrypted ++ poly1305 (keys.r ++ cipher keys.nonce nonce) encrypted) × (length nonce ≡ 16)
+
+abbrev pub IsSealed : (keys : sealed-Keys) (sealed : List ℕ) → Type 0
+IsSealed keys sealed = (nonce encrypted : List ℕ) × IsSplit keys sealed nonce encrypted
+
+abbrev pub Unseals : (keys : sealed-Keys) (sealed text : List ℕ) → Type 0
+Unseals keys sealed text =
+    (nonce encrypted : List ℕ) × IsSplit keys sealed nonce encrypted × (text ≡ ctr keys.encryption nonce encrypted)
+
+-- ---- JSON
+
+-- An object's member of that name. If there are several, the last one counts.
+abbrev pub HasMember : (object : value-Value) (name : List ℕ) (value : value-Value) → Type 0
+HasMember object name value = IsLastNamed name (members_of object) value
+
+abbrev pub HasNumber : (object : value-Value) (name : List ℕ) (number : ℕ) → Type 0
+HasNumber object name number = (value : value-Value) × HasMember object name value × IsWhole value number
+
+-- The member is the Base64 of the bytes.
+abbrev pub HasBytes : (object : value-Value) (name bytes : List ℕ) → Type 0
+HasBytes object name bytes = HasMember object name (Text (to_base64 bytes)) × AreBytes bytes
+
+-- ---- Key files. The names are in ASCII.
+
+abbrev pub AreSettings : (file : value-Value) (settings : key_file-Settings) → Type 0
+AreSettings file settings =
+    HasMember file [ 107, 100, 102 ] (Text settings.function)
+    × HasNumber file [ 78 ] settings.n
+    × HasNumber file [ 114 ] settings.r
+    × HasNumber file [ 112 ] settings.p
+    × HasBytes file [ 115, 97, 108, 116 ] settings.salt
+    × HasBytes file [ 100, 97, 116, 97 ] settings.sealed
+
+-- `scrypt`
+abbrev pub function_name : List ℕ
+function_name = [ 115, 99, 114, 121, 112, 116 ]
+
+abbrev pub AreSplit : (bytes : List ℕ) (keys : sealed-Keys) → Type 0
+AreSplit bytes keys =
+    (bytes ≡ keys.encryption ++ keys.nonce ++ keys.r)
+    × (length keys.encryption ≡ 32) × (length keys.nonce ≡ 16) × (length keys.r ≡ 16)
+
+-- The keys that the password gives for a key file, and what that file seals.
+abbrev pub DerivesKeys : (password file : List ℕ) (keys : sealed-Keys) (sealed : List ℕ) → Type 0
+DerivesKeys password file keys sealed =
+    (object : value-Value) × (settings : key_file-Settings) × Writes object file × AreSettings object settings
+    × (settings.function ≡ function_name) × IsPowerOfTwo settings.n × (sealed ≡ settings.sealed)
+    × AreSplit (scrypt password settings.salt settings.n settings.r settings.p 64) keys
+
+-- The text is `{"mac":{"k":..,"r":..},"encrypt":..}`.
+abbrev pub WritesKeys : (keys : sealed-Keys) (text : List ℕ) → Type 0
+WritesKeys keys text =
+    (object signing : value-Value) × Writes object text × HasMember object [ 109, 97, 99 ] signing
+    × HasBytes object [ 101, 110, 99, 114, 121, 112, 116 ] keys.encryption
+    × HasBytes signing [ 107 ] keys.nonce
+    × HasBytes signing [ 114 ] keys.r
+
+abbrev pub Opens : (password file : List ℕ) (keys : sealed-Keys) → Type 0
+Opens password file keys =
+    (derived : sealed-Keys) × (sealed text : List ℕ) × DerivesKeys password file derived sealed
+    × Unseals derived sealed text × WritesKeys keys text
+
+abbrev pub RefusesPassword : (password file : List ℕ) → Type 0
+RefusesPassword password file =
+    (derived : sealed-Keys) × (sealed : List ℕ) × DerivesKeys password file derived sealed × ¬ IsSealed derived sealed

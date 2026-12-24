@@ -1,0 +1,96 @@
+"""Opens repositories that the installed restic makes, and compares what is read with what restic says.
+
+Usage: tests/repositories.py DRIVER OPEN_REPOSITORY. The repositories are made in a temporary folder.
+"""
+
+import base64
+import hashlib
+import json
+import os
+import pathlib
+import subprocess
+import sys
+import tempfile
+
+DRIVER, OPEN_REPOSITORY = sys.argv[1:]
+PASSWORDS = ["right horse", "пароль с пробелом", "x" * 200]
+
+
+def restic(folder, password, *arguments):
+    environment = os.environ | {"RESTIC_PASSWORD": password, "RESTIC_REPOSITORY": str(folder)}
+    run = subprocess.run(["restic", "--no-cache", *arguments], env=environment, capture_output=True, text=True, check=True)
+    return run.stdout
+
+
+def driver(line):
+    return subprocess.run([DRIVER], input=line + "\n", capture_output=True, text=True, check=True).stdout.strip()
+
+
+def expect(what, found, wanted):
+    if found != wanted:
+        sys.exit(f"{what}: wanted {wanted}, found {found}")
+
+
+def expect_opens(folder, password, code):
+    run = subprocess.run([OPEN_REPOSITORY, str(folder)], input=password + "\n", capture_output=True, text=True)
+    expect(f"{folder.name} with {password[:20]!r}", run.returncode, code)
+
+
+def replace_key(folder, change):
+    """Leaves one key file, changed, under the name that is its hash."""
+    old, *others = (folder / "keys").iterdir()
+    content = change(old.read_bytes())
+    for file in (old, *others):
+        file.unlink()
+    (folder / "keys" / hashlib.sha256(content).hexdigest()).write_bytes(content)
+
+
+def with_setting(name, value):
+    return lambda content: json.dumps(json.loads(content) | {name: value}).encode()
+
+
+def check_version(parent, version):
+    folder = parent / f"version {version}"
+    restic(folder, PASSWORDS[0], "init", "--repository-version", str(version))
+    for password in PASSWORDS[1:]:
+        new = parent / "password"
+        new.write_text(password + "\n")
+        restic(folder, PASSWORDS[0], "key", "add", "--new-password-file", str(new))
+
+    for password in PASSWORDS:
+        expect_opens(folder, password, 0)
+    for password in ["wrong horse", "right hors", "right horse ", ""]:
+        expect_opens(folder, password, 1)
+
+    master = json.loads(restic(folder, PASSWORDS[0], "cat", "masterkey"))
+    parts = [base64.b64decode(text).hex() for text in (master["encrypt"], master["mac"]["k"], master["mac"]["r"])]
+    answers = {
+        driver(f"open_key_file {password.encode().hex()} {file.read_bytes().hex()}")
+        for password in PASSWORDS
+        for file in (folder / "keys").iterdir()
+    }
+    expect("the keys", answers, {"".join(parts), "refused"})
+
+    sealed = (folder / "config").read_bytes()
+    config = json.loads(bytes.fromhex(driver(f"unseal {' '.join(parts)} {sealed.hex()}")))
+    expect("the config", config, json.loads(restic(folder, PASSWORDS[0], "cat", "config")))
+    changed = sealed[:-1] + bytes([sealed[-1] ^ 1])
+    expect("a changed config", driver(f"unseal {' '.join(parts)} {changed.hex()}"), "none")
+    expect("a short config", driver(f"unseal {' '.join(parts)} {sealed[:31].hex()}"), "none")
+
+    replace_key(folder, lambda content: content)
+    for change in [with_setting("N", 1 << 40), with_setting("N", 32767), with_setting("r", 0), with_setting("kdf", "argon2"),
+                   with_setting("salt", "x"), with_setting("p", "11"), lambda content: content[:-1], lambda content: b""]:
+        damaged = parent / "damaged"
+        subprocess.run(["cp", "-r", str(folder), str(damaged)], check=True)
+        replace_key(damaged, change)
+        expect_opens(damaged, PASSWORDS[0], 2)
+        next((damaged / "keys").iterdir()).write_bytes(b"{}")
+        expect_opens(damaged, PASSWORDS[0], 2)
+        subprocess.run(["rm", "-r", str(damaged)], check=True)
+    print(f"version {version}: passwords, keys and config agree with restic")
+
+
+with tempfile.TemporaryDirectory() as parent:
+    for version in (1, 2):
+        check_version(pathlib.Path(parent), version)

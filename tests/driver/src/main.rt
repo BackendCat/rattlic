@@ -6,6 +6,7 @@ use encoding::{from_base64, from_hex, to_hex};
 use json::Value;
 use kdf::{ScryptParams, hmac_sha256, pbkdf2_hmac_sha256, scrypt};
 use poly1305::{poly1305, verify};
+use repository::{KeyError, Keys, open_key_file, unseal};
 use sha256::{sha256, sha256_after};
 use std::io;
 
@@ -44,6 +45,16 @@ fn answer(words: &[&str]) -> Option<String> {
             return Some(format!("{}", verify(&array(key), &bytes(message), &array(tag))));
         }
         ("json", [text]) => return Some(written(&json::read(str::from_utf8(&bytes(text)).ok()?)?)),
+        ("open_key_file", [password, file]) => match open_key_file(&bytes(password), &bytes(file)) {
+            Ok(keys) => [&keys.encryption[..], &keys.nonce, &keys.r].concat(),
+            Err(KeyError::Malformed) => return Some(String::from("malformed")),
+            Err(KeyError::Unsupported) => return Some(String::from("unsupported")),
+            Err(KeyError::Refused) => return Some(String::from("refused")),
+        },
+        ("unseal", [encryption, nonce, r, sealed]) => {
+            let keys = Keys { encryption: array(encryption), nonce: array(nonce), r: array(r) };
+            unseal(&keys, &bytes(sealed))?
+        }
         ("from_base64", [text]) => from_base64(&bytes(text))?,
         ("from_hex", [text]) => from_hex(&bytes(text))?,
         _ => return Some(format!("unknown: {}", words[0])),

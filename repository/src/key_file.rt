@@ -1,0 +1,100 @@
+//! A key file holds the repository's keys, sealed under keys that scrypt makes of a password.
+
+use super::sealed::{Keys, unseal};
+use encoding::from_base64;
+use json::Value;
+use kdf::{ScryptParams, scrypt};
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum KeyError {
+    /// The file or what is sealed in it is not in restic's format.
+    Malformed,
+    /// It asks for another function than scrypt, or for more memory than `kdf::MEMORY_LIMIT`.
+    Unsupported,
+    /// Another password, or a damaged file: the two can't be told apart.
+    Refused,
+}
+
+/// The repository's keys, if the password is the one of this key file.
+pub fn open_key_file(password: &[u8], file: &[u8]) -> Result<Keys, KeyError>
+    ensures opened { (keys : _) → result ≡ Ok keys → specs.Opens password.now file.now keys }
+    ensures refused { result ≡ Err types.Refused → specs.RefusesPassword password.now file.now }
+{
+    let Some(file) = read(file) else { return Err(KeyError::Malformed) };
+    let Some(settings) = settings(&file) else { return Err(KeyError::Malformed) };
+    if settings.function.as_slice() != b"scrypt" {
+        return Err(KeyError::Unsupported);
+    }
+    let Some(params) = ScryptParams::new(settings.n, settings.r, settings.p) else {
+        return Err(KeyError::Unsupported);
+    };
+
+    let keys = split(&scrypt(password, &settings.salt, params, 64));
+    let Some(text) = unseal(&keys, &settings.sealed) else { return Err(KeyError::Refused) };
+    match keys_in(&text) {
+        Some(keys) => Ok(keys),
+        None => Err(KeyError::Malformed),
+    }
+}
+
+#[derive(Drop)]
+struct Settings {
+    function: Vec<u8>,
+    n: u64,
+    r: u64,
+    p: u64,
+    salt: Vec<u8>,
+    sealed: Vec<u8>,
+}
+
+fn settings(file: &Value) -> Option<Settings>
+    ensures { (it : _) → result ≡ Some it → specs.AreSettings file.now it }
+{
+    Some(Settings {
+        function: file.member(b"kdf")?.as_text()?.to_vec(),
+        n: file.member(b"N")?.as_u64()?,
+        r: file.member(b"r")?.as_u64()?,
+        p: file.member(b"p")?.as_u64()?,
+        salt: from_base64(file.member(b"salt")?.as_text()?)?,
+        sealed: from_base64(file.member(b"data")?.as_text()?)?,
+    })
+}
+
+/// The 64 bytes of scrypt are the key for encryption, the one for the nonce and `r`.
+fn split(bytes: &[u8]) -> Keys
+    requires { length bytes.now ≡ 64 }
+    ensures { specs.AreSplit bytes.now result }
+{
+    let mut keys = Keys { encryption: [0; 32], nonce: [0; 16], r: [0; 16] };
+    keys.encryption.copy_from_slice(&bytes[..32]);
+    keys.nonce.copy_from_slice(&bytes[32..48]);
+    keys.r.copy_from_slice(&bytes[48..]);
+    keys
+}
+
+/// The keys in the text that a key file seals.
+fn keys_in(text: &[u8]) -> Option<Keys>
+    ensures { (keys : _) → result ≡ Some keys → specs.WritesKeys keys text.now }
+{
+    let value = read(text)?;
+    let signing = value.member(b"mac")?;
+    Some(Keys {
+        encryption: key(&value, b"encrypt")?,
+        nonce: key(signing, b"k")?,
+        r: key(signing, b"r")?,
+    })
+}
+
+/// The member of that name, if it is the Base64 of `N` bytes.
+fn key<const N: usize>(value: &Value, name: &[u8]) -> Option<[u8; N]>
+    ensures { (it : _) → result ≡ Some it → specs.HasBytes value.now name.now it × (length it ≡ N) }
+{
+    let bytes = from_base64(value.member(name)?.as_text()?)?;
+    if bytes.len() == N { bytes.first_chunk::<N>().copied() } else { None }
+}
+
+fn read(text: &[u8]) -> Option<Value>
+    ensures { (value : _) → result ≡ Some value → json.specs.Writes value text.now }
+{
+    json::read(str::from_utf8(text).ok()?)
+}

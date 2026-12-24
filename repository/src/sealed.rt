@@ -1,0 +1,32 @@
+//! How restic encrypts and signs: AES-256-CTR, and Poly1305 whose `s` is the nonce under AES-128.
+
+use aes::{aes128_block, aes256_ctr};
+
+/// The keys of a repository, or those that a password gives for one key file.
+#[derive(Clone, Copy)]
+pub struct Keys {
+    pub encryption: [u8; 32],
+    /// The AES-128 key for the nonce, called `k` by restic.
+    pub nonce: [u8; 16],
+    /// The first half of Poly1305's key.
+    pub r: [u8; 16],
+}
+
+/// The text of `sealed`, which is a nonce of 16 bytes, the encrypted text and a tag of 16 bytes. `None` if the tag is wrong:
+/// then these are other keys, or the bytes were changed.
+pub fn unseal(keys: &Keys, sealed: &[u8]) -> Option<Vec<u8>>
+    ensures read { (text : _) → result ≡ Some text → specs.Unseals keys.now sealed.now text }
+    ensures refused { result ≡ None → ¬ specs.IsSealed keys.now sealed.now }
+{
+    let (nonce, rest) = sealed.split_first_chunk::<16>()?;
+    let (encrypted, tag) = rest.split_last_chunk::<16>()?;
+
+    let mut one_time_key = [0; 32];
+    one_time_key[..16].copy_from_slice(&keys.r);
+    one_time_key[16..].copy_from_slice(&aes128_block(&keys.nonce, nonce));
+    if poly1305::verify(&one_time_key, encrypted, tag) {
+        Some(aes256_ctr(&keys.encryption, nonce, encrypted))
+    } else {
+        None
+    }
+}

@@ -1,0 +1,12 @@
+//! What a repository in restic's format says, read from the bytes of its files. Nothing here does any IO.
+//!
+//! The format is described in https://github.com/restic/restic/blob/master/doc/design.rst.
+
+#![targets("x86_64-linux")]
+#![total]
+
+mod key_file;
+mod sealed;
+
+pub use key_file::{KeyError, open_key_file};
+pub use sealed::{Keys, unseal};
