@@ -1,7 +1,231 @@
 from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
 from Rattle.core.specs.Lemmas.Auto use with_elements
-from Rattle.encoding.specs.Lemmas.Steps use to_hex-append, to_hex-one
-from std.List use append-nil, append_assoc
+from Rattle.encoding.specs.Lemmas.Steps use to_hex-append, to_hex-cons, to_hex-nil, to_hex-one
+from Rattle.encoding.crate.needs use
+    from_base64-loop-rest-init-goal,
+    from_base64-loop-rest-preserved-goal,
+    from_base64-returns-clause-refused-goal,
+    from_base64-returns-in_err-base64_value-2-clause-refused-goal,
+    from_base64-returns-in_err-base64_value-3-clause-refused-goal,
+    from_base64-returns-in_err-base64_value-4-clause-refused-goal,
+    from_base64-returns-in_err-base64_value-clause-refused-goal,
+    from_base64-returns-then-z-eq61-clause-read-goal,
+    from_base64-returns-then-z-eq61-clause-refused-goal,
+    from_hex-returns-clause-refused-goal,
+    from_hex-returns-in_err-hex_value-2-clause-refused-goal,
+    from_hex-returns-in_err-hex_value-clause-refused-goal,
+    with_last_group-returns-clause-read-goal,
+    with_last_group-returns-clause-refused-goal,
+    with_last_group-returns-in_err-base64_value-2-clause-refused-goal,
+    with_last_group-returns-in_err-base64_value-clause-refused-goal,
+    with_last_group-returns-in_err-y-clause-refused-goal,
+    with_last_group-returns-then-y-eq61-clause-read-goal,
+    with_last_group-returns-then-y-eq61-clause-refused-goal
+from Rattle.encoding.specs.Lemmas.Steps use no_hex, no_odd_hex
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌
+from Rattle.encoding.specs use to_base64
+from native.List use drop, elements, lengths
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
 
-pub ruleset default_tactic = (with_elements, append-nil, append_assoc, to_hex-append, to_hex-one)
+from Rattle.encoding.specs.Lemmas.Groups use
+    base64_rest, empty, first_four, joined_group, joined_one, joined_two, last_group, last_symbols, no_pad, no_part, refuses_group,
+    symbol_injective, to_base64-append, to_base64-nil
+pub ruleset default_tactic = (with_elements, append-nil, append_assoc, to_hex-append, to_hex-cons, to_hex-nil, to_hex-one)
+
+pub from_hex-returns-in_err-hex_value-clause-refused {𝓁} : from_hex-returns-in_err-hex_value-clause-refused-goal {𝓁}
+from_hex-returns-in_err-hex_value-clause-refused known none bytes all same =
+    no_hex known.loop-rest.bytes bytes known.loop-rest.rest.now known.args.text.now
+      known.element-value-field-0-field-0.value known.element-value-field-0-field-0-2.value
+      all same known.loop-rest.invariant grind grind
+      (inl (known.hex_value.ensures.refused known.in_err-hex_value.is))
+
+pub from_hex-returns-in_err-hex_value-2-clause-refused {𝓁} : from_hex-returns-in_err-hex_value-2-clause-refused-goal {𝓁}
+from_hex-returns-in_err-hex_value-2-clause-refused known none bytes all same =
+    no_hex known.loop-rest.bytes bytes known.loop-rest.rest.now known.args.text.now
+      known.element-value-field-0-field-0.value known.element-value-field-0-field-0-2.value
+      all same known.loop-rest.invariant grind grind
+      (inr (known.hex_value-in-Some.ensures.refused known.in_err-hex_value-2.is))
+
+pub from_hex-returns-clause-refused {𝓁} : from_hex-returns-clause-refused-goal {𝓁}
+from_hex-returns-clause-refused known none bytes all same =
+    no_odd_hex known.loop-rest.bytes bytes known.loop-rest.rest.now known.args.text.now all same
+      known.loop-rest.invariant (grind (elements))
+
+-- ---- Base64
+
+pub from_base64-loop-rest-init {𝓁} : from_base64-loop-rest-init-goal {𝓁}
+from_base64-loop-rest-init known =
+    rw (known.new-bytes.ensures.value, to_base64-nil) (refl, refl)
+
+pub from_base64-returns-in_err-base64_value-clause-refused {𝓁} : from_base64-returns-in_err-base64_value-clause-refused-goal {𝓁}
+from_base64-returns-in_err-base64_value-clause-refused known none bytes all same =
+    refuses_group known.loop-rest.bytes bytes known.loop-rest.rest.now known.args.text.now
+      known.element-value-field-0-field-0.value known.element-value-field-0-field-0-2.value
+      known.element-value-field-0-field-0-3.value known.element-value-field-0-field-0-4.value
+      known.loop-rest.invariant all same grind grind grind grind known.if-z-eq61.is
+      (inl (known.base64_value.ensures.refused known.in_err-base64_value.is))
+
+pub from_base64-returns-in_err-base64_value-2-clause-refused {𝓁} : from_base64-returns-in_err-base64_value-2-clause-refused-goal {𝓁}
+from_base64-returns-in_err-base64_value-2-clause-refused known none bytes all same =
+    refuses_group known.loop-rest.bytes bytes known.loop-rest.rest.now known.args.text.now
+      known.element-value-field-0-field-0.value known.element-value-field-0-field-0-2.value
+      known.element-value-field-0-field-0-3.value known.element-value-field-0-field-0-4.value
+      known.loop-rest.invariant all same grind grind grind grind known.if-z-eq61.is
+      (inr (inl (known.base64_value-in-Some.ensures.refused known.in_err-base64_value-2.is)))
+
+pub from_base64-returns-in_err-base64_value-3-clause-refused {𝓁} : from_base64-returns-in_err-base64_value-3-clause-refused-goal {𝓁}
+from_base64-returns-in_err-base64_value-3-clause-refused known none bytes all same =
+    refuses_group known.loop-rest.bytes bytes known.loop-rest.rest.now known.args.text.now
+      known.element-value-field-0-field-0.value known.element-value-field-0-field-0-2.value
+      known.element-value-field-0-field-0-3.value known.element-value-field-0-field-0-4.value
+      known.loop-rest.invariant all same grind grind grind grind known.if-z-eq61.is
+      (inr (inr (inl (known.base64_value-in-Some-2.ensures.refused known.in_err-base64_value-3.is))))
+
+pub from_base64-returns-in_err-base64_value-4-clause-refused {𝓁} : from_base64-returns-in_err-base64_value-4-clause-refused-goal {𝓁}
+from_base64-returns-in_err-base64_value-4-clause-refused known none bytes all same =
+    refuses_group known.loop-rest.bytes bytes known.loop-rest.rest.now known.args.text.now
+      known.element-value-field-0-field-0.value known.element-value-field-0-field-0-2.value
+      known.element-value-field-0-field-0-3.value known.element-value-field-0-field-0-4.value
+      known.loop-rest.invariant all same grind grind grind grind known.if-z-eq61.is
+      (inr (inr (inr (known.base64_value-in-Some-3.ensures.refused known.in_err-base64_value-4.is))))
+
+pub from_base64-returns-clause-refused {𝓁} : from_base64-returns-clause-refused-goal {𝓁}
+from_base64-returns-clause-refused known none bytes all same =
+    no_part known.loop-rest.rest.now
+      (base64_rest known.loop-rest.bytes bytes known.loop-rest.rest.now known.loop-rest.invariant.1 all
+        (same ∙ sym known.loop-rest.invariant.0))
+      grind grind
+
+pub from_base64-loop-rest-preserved {𝓁} : from_base64-loop-rest-preserved-goal {𝓁}
+from_base64-loop-rest-preserved known =
+    let read_w = known.base64_value.ensures.read _ known.in_ok-base64_value.is in
+    let read_x = known.base64_value-in-Some.ensures.read _ known.in_ok-base64_value-2.is in
+    let read_y = known.base64_value-in-Some-2.ensures.read _ known.in_ok-base64_value-3.is in
+    let read_z = known.base64_value-in-Some-3.ensures.read _ known.in_ok-base64_value-4.is in
+    let three : List ℕ = [
+      4 * known.in_ok-base64_value.field-0 + known.in_ok-base64_value-2.field-0 / 16,
+      known.in_ok-base64_value-2.field-0 % 16 * 16 + known.in_ok-base64_value-3.field-0 / 4,
+      known.in_ok-base64_value-3.field-0 % 4 * 64 + known.in_ok-base64_value-4.field-0
+    ] in
+    let pushed : known.borrow-push-in-Some-2.new ≡ known.loop-rest.bytes ++ three = 
+        grind only (known.push.ensures.value, known.push-in-Some.ensures.value, known.push-in-Some-2.ensures.value,
+          append_assoc) in
+    let symbols = joined_group _ _ _ _ read_w.0 read_x.0 read_y.0 read_z.0 in
+    let appended = to_base64-append known.loop-rest.bytes (three) known.loop-rest.invariant.1 in
+    let split = first_four known.loop-rest.rest.now known.element-value-field-0-field-0.value
+        known.element-value-field-0-field-0-2.value known.element-value-field-0-field-0-3.value
+        known.element-value-field-0-field-0-4.value grind grind grind grind in
+    let after : known.in-Some.field-0.1.now ≡ drop 4 known.loop-rest.rest.now = grind in
+    ( grind only (pushed, symbols, appended, split, after, read_w.1, read_x.1, read_y.1, read_z.1,
+        known.loop-rest.invariant.0, append_assoc),
+      grind only (pushed, known.loop-rest.invariant.1, lengths))
+
+pub from_base64-returns-then-z-eq61-clause-read {𝓁} : from_base64-returns-then-z-eq61-clause-read-goal {𝓁}
+from_base64-returns-then-z-eq61-clause-read known bytes some =
+    elim known.if-is_empty.branch [
+      | inl way ↦
+        let split = first_four known.loop-rest.rest.now known.element-value-field-0-field-0.value
+            known.element-value-field-0-field-0-2.value known.element-value-field-0-field-0-3.value
+            known.element-value-field-0-field-0-4.value grind grind grind grind in
+        let nothing_left : drop 4 known.loop-rest.rest.now ≡ [] = empty _ (grind (elements)) in
+        let ends = way.with_last_group.ensures.read bytes (sym way.value-is ∙ some) in
+        rw (ends.1, to_base64-append known.loop-rest.bytes ends.0 known.loop-rest.invariant.1, ends.2)
+          (ap (λ rest. to_base64 known.loop-rest.bytes ++ rest) (sym (split ∙ rw (nothing_left, known.if-z-eq61.is) refl)) ∙ known.loop-rest.invariant.0)
+      | inr way ↦ absurd (grind only (some, way.value-is))
+    ]
+
+pub from_base64-returns-then-z-eq61-clause-refused {𝓁} : from_base64-returns-then-z-eq61-clause-refused-goal {𝓁}
+from_base64-returns-then-z-eq61-clause-refused known none bytes all same =
+    let rest = base64_rest known.loop-rest.bytes bytes known.loop-rest.rest.now known.loop-rest.invariant.1 all
+        (same ∙ sym known.loop-rest.invariant.0) in
+    elim known.if-is_empty.branch [
+      | inl way ↦ way.with_last_group.ensures.refused (sym way.value-is ∙ none) rest.0 rest.1 (rest.2 ∙ grind (elements))
+      | inr way ↦ last_group known.loop-rest.rest.now rest grind (grind (elements))
+    ]
+
+-- ---- The last group
+
+pub with_last_group-returns-in_err-base64_value-clause-refused {𝓁}
+  : with_last_group-returns-in_err-base64_value-clause-refused-goal {𝓁}
+with_last_group-returns-in_err-base64_value-clause-refused known none last all same =
+    let bad = known.base64_value.ensures.refused known.in_err-base64_value.is in
+    elim (last_symbols last _ _ _ all same) [
+      | inl (a, small, is_w, _, _) ↦ bad (a / 4) omega (sym is_w)
+      | inr (a, b, small, _, is_w, _, _) ↦ bad (a / 4) omega (sym is_w)
+    ]
+
+pub with_last_group-returns-in_err-base64_value-2-clause-refused {𝓁}
+  : with_last_group-returns-in_err-base64_value-2-clause-refused-goal {𝓁}
+with_last_group-returns-in_err-base64_value-2-clause-refused known none last all same =
+    let bad = known.base64_value-2.ensures.refused known.in_err-base64_value-2.is in
+    elim (last_symbols last _ _ _ all same) [
+      | inl (a, small, _, is_x, _) ↦ bad (a % 4 * 16) omega (sym is_x)
+      | inr (a, b, _, small, _, is_x, _) ↦ bad (a % 4 * 16 + b / 16) omega (sym is_x)
+    ]
+
+pub with_last_group-returns-in_err-y-clause-refused {𝓁} : with_last_group-returns-in_err-y-clause-refused-goal {𝓁}
+with_last_group-returns-in_err-y-clause-refused known none last all same =
+    elim (last_symbols last _ _ _ all same) [
+      | inl (a, _, _, _, is_end) ↦ known.if-y-eq61.is is_end
+      | inr (a, b, _, _, _, _, is_y) ↦
+        known.base64_value-y.ensures.refused known.in_err-y.is (b % 16 * 4) omega (sym is_y)
+    ]
+
+pub with_last_group-returns-then-y-eq61-clause-read {𝓁} : with_last_group-returns-then-y-eq61-clause-read-goal {𝓁}
+with_last_group-returns-then-y-eq61-clause-read known all some =
+    let read_w = known.base64_value.ensures.read _ known.in_ok-base64_value.is in
+    let read_x = known.base64_value-2.ensures.read _ known.in_ok-base64_value-2.is in
+    elim known.if-x-eq0.branch [
+      | inl way ↦
+        ([ 4 * known.in_ok-base64_value.field-0 + known.in_ok-base64_value-2.field-0 / 16 ],
+          grind only (some, way.value-is, known.push.ensures.value),
+          joined_one _ _ read_w.0 read_x.0 way.if-x-eq0.is ∙ rw (read_w.1, read_x.1, known.if-y-eq61.is) refl)
+      | inr way ↦ absurd (grind only (some, way.value-is))
+    ]
+
+pub with_last_group-returns-then-y-eq61-clause-refused {𝓁} : with_last_group-returns-then-y-eq61-clause-refused-goal {𝓁}
+with_last_group-returns-then-y-eq61-clause-refused known none last all same =
+    let read_x = known.base64_value-2.ensures.read _ known.in_ok-base64_value-2.is in
+    elim known.if-x-eq0.branch [
+      | inl way ↦ absurd (grind only (none, way.value-is))
+      | inr way ↦
+        elim (last_symbols last _ _ _ all same) [
+          | inl (a, small, _, is_x, _) ↦
+            let same_x = symbol_injective _ (a % 4 * 16) read_x.0 omega (read_x.1 ∙ is_x) in
+            way.if-x-eq0.is (omega same_x)
+          | inr (a, b, _, _, _, _, is_y) ↦ no_pad (b % 16 * 4) omega (sym is_y ∙ known.if-y-eq61.is)
+        ]
+    ]
+
+pub with_last_group-returns-clause-read {𝓁} : with_last_group-returns-clause-read-goal {𝓁}
+with_last_group-returns-clause-read known all some =
+    let read_w = known.base64_value.ensures.read _ known.in_ok-base64_value.is in
+    let read_x = known.base64_value-2.ensures.read _ known.in_ok-base64_value-2.is in
+    let read_y = known.base64_value-y.ensures.read _ known.in_ok-y.is in
+    elim known.if-y-eq0.branch [
+      | inl way ↦
+        ([
+            4 * known.in_ok-base64_value.field-0 + known.in_ok-base64_value-2.field-0 / 16,
+            known.in_ok-base64_value-2.field-0 % 16 * 16 + known.in_ok-y.field-0 / 4
+          ],
+          grind only (some, way.value-is, known.push.ensures.value, known.push-2.ensures.value, append_assoc),
+          joined_two _ _ _ read_w.0 read_x.0 read_y.0 way.if-y-eq0.is ∙ rw (read_w.1, read_x.1, read_y.1) refl)
+      | inr way ↦ absurd (grind only (some, way.value-is))
+    ]
+
+pub with_last_group-returns-clause-refused {𝓁} : with_last_group-returns-clause-refused-goal {𝓁}
+with_last_group-returns-clause-refused known none last all same =
+    let read_y = known.base64_value-y.ensures.read _ known.in_ok-y.is in
+    elim known.if-y-eq0.branch [
+      | inl way ↦ absurd (grind only (none, way.value-is))
+      | inr way ↦
+        elim (last_symbols last _ _ _ all same) [
+          | inl (a, _, _, _, is_end) ↦ known.if-y-eq61.is is_end
+          | inr (a, b, _, small, _, _, is_y) ↦
+            let same_y = symbol_injective _ (b % 16 * 4) read_y.0 omega (read_y.1 ∙ is_y) in
+            way.if-y-eq0.is (omega same_y)
+        ]
+    ]

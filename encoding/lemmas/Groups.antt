@@ -1,0 +1,171 @@
+-- Base64 by groups of three bytes and four symbols.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌
+from Rattle.encoding.specs use AreBytes, EndsWith, base64_symbol, to_base64
+from native.List use drop, elements, get_elem?, length
+from std.List use List, [], append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌, ◌≢◌
+from std.Option use some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+pub to_base64-nil : to_base64 [] ≡ []
+unfolding to_base64
+to_base64-nil = refl
+
+pub group : (a b c : ℕ) (rest : List ℕ)
+    → to_base64 (a ∷ b ∷ c ∷ rest)
+      ≡ base64_symbol (a / 4) ∷ base64_symbol (a % 4 * 16 + b / 16) ∷ base64_symbol (b % 16 * 4 + c / 64)
+        ∷ base64_symbol (c % 64) ∷ to_base64 rest
+unfolding to_base64
+group a b c rest = refl
+
+pub two_left : (a b : ℕ)
+    → to_base64 [ a, b ] ≡ [ base64_symbol (a / 4), base64_symbol (a % 4 * 16 + b / 16), base64_symbol (b % 16 * 4), 61 ]
+unfolding to_base64
+two_left a b = refl
+
+pub one_left : (a : ℕ) → to_base64 [ a ] ≡ [ base64_symbol (a / 4), base64_symbol (a % 4 * 16), 61, 61 ]
+unfolding to_base64
+one_left a = refl
+
+pub to_base64-append : (front back : List ℕ) → length front % 3 ≡ 0
+    → to_base64 (front ++ back) ≡ to_base64 front ++ to_base64 back
+to_base64-append [] back whole = grind only (to_base64-nil)
+to_base64-append (a ∷ []) back whole = absurd grind
+to_base64-append (a ∷ b ∷ []) back whole = absurd grind
+to_base64-append (a ∷ b ∷ c ∷ front) back whole =
+    let shorter : length front % 3 ≡ 0 = grind in
+    let more : to_base64 (front ++ back) ≡ to_base64 front ++ to_base64 back = to_base64-append front back shorter in
+    grind only (more, group a b c front, group a b c (front ++ back))
+
+pub no_pad : (value : ℕ) → value < 64 → base64_symbol value ≢ 61
+no_pad value small = grind
+
+pub drop_three : (a b c : ℕ) (rest : List ℕ) → AreBytes (a ∷ b ∷ c ∷ rest) → AreBytes rest
+drop_three a b c rest all i = all (suc (suc (suc i)))
+
+-- If some bytes give a text that starts like `front`'s, the rest of the text is that of some bytes too.
+pub base64_rest : (front bytes rest : List ℕ) → length front % 3 ≡ 0 → AreBytes bytes
+    → to_base64 bytes ≡ to_base64 front ++ rest → (tail : List ℕ) × AreBytes tail × (to_base64 tail ≡ rest)
+base64_rest [] bytes rest whole all same = (bytes, all, same ∙ grind only (to_base64-nil))
+base64_rest (a ∷ []) bytes rest whole all same = absurd grind
+base64_rest (a ∷ b ∷ []) bytes rest whole all same = absurd grind
+base64_rest (a ∷ b ∷ c ∷ front) [] rest whole all same = absurd (grind only (same, group a b c front, to_base64-nil))
+base64_rest (a ∷ b ∷ c ∷ front) (d ∷ []) rest whole all same =
+    absurd (no_pad (c % 64) omega (grind only (same, group a b c front, one_left d)))
+base64_rest (a ∷ b ∷ c ∷ front) (d ∷ e ∷ []) rest whole all same =
+    absurd (no_pad (c % 64) omega (grind only (same, group a b c front, two_left d e)))
+base64_rest (a ∷ b ∷ c ∷ front) (d ∷ e ∷ f ∷ bytes) rest whole all same =
+    base64_rest front bytes rest grind (drop_three d e f bytes all) (grind only (same, group a b c front, group d e f bytes))
+
+abbrev pub IsNoSymbol : ℕ → Type 0
+IsNoSymbol symbol = (value : ℕ) → value < 64 → base64_symbol value ≢ symbol
+
+-- The bytes of the rest of a text, as `base64_rest` gives them.
+abbrev pub Rest : List ℕ → Type 0
+Rest rest = (tail : List ℕ) × AreBytes tail × (to_base64 tail ≡ rest)
+
+pub is_byte : (a : ℕ) (rest : List ℕ) → AreBytes (a ∷ rest) → a < 256
+is_byte a rest all = all 0 a refl
+
+-- A group of four symbols that does not end in `=` stands for three bytes, so each of the four is in the table.
+pub no_group : (rest : List ℕ) (w x y z : ℕ) → Rest rest → get_elem? rest 0 ≡ some w → get_elem? rest 1 ≡ some x
+    → get_elem? rest 2 ≡ some y → get_elem? rest 3 ≡ some z → z ≢ 61
+    → IsNoSymbol w ⊎ (IsNoSymbol x ⊎ (IsNoSymbol y ⊎ IsNoSymbol z)) → ⊥
+no_group rest w x y z ([], all, same) is_w is_x is_y is_z no_end bad = grind only (same, to_base64-nil, is_w)
+no_group rest w x y z (a ∷ [], all, same) is_w is_x is_y is_z no_end bad =
+    no_end (grind only (same, one_left a, is_z))
+no_group rest w x y z (a ∷ b ∷ [], all, same) is_w is_x is_y is_z no_end bad =
+    no_end (grind only (same, two_left a b, is_z))
+no_group rest w x y z (a ∷ b ∷ c ∷ tail, all, same) is_w is_x is_y is_z no_end (inl bad) =
+    let small : a < 256 = is_byte a (b ∷ c ∷ tail) all in
+    bad (a / 4) omega (grind only (same, group a b c tail, is_w))
+no_group rest w x y z (a ∷ b ∷ c ∷ tail, all, same) is_w is_x is_y is_z no_end (inr (inl bad)) =
+    let small : b < 256 = all 1 b refl in
+    bad (a % 4 * 16 + b / 16) omega (grind only (same, group a b c tail, is_x))
+no_group rest w x y z (a ∷ b ∷ c ∷ tail, all, same) is_w is_x is_y is_z no_end (inr (inr (inl bad))) =
+    let small : c < 256 = all 2 c refl in
+    bad (b % 16 * 4 + c / 64) omega (grind only (same, group a b c tail, is_y))
+no_group rest w x y z (a ∷ b ∷ c ∷ tail, all, same) is_w is_x is_y is_z no_end (inr (inr (inr bad))) =
+    bad (c % 64) omega (grind only (same, group a b c tail, is_z))
+
+-- The same, for the text behind what `front` gives.
+pub refuses_group : (front bytes rest text : List ℕ) (w x y z : ℕ)
+    → (to_base64 front ++ rest ≡ text) × (length front % 3 ≡ 0) → AreBytes bytes → to_base64 bytes ≡ text
+    → get_elem? rest 0 ≡ some w → get_elem? rest 1 ≡ some x → get_elem? rest 2 ≡ some y → get_elem? rest 3 ≡ some z
+    → z ≢ 61 → IsNoSymbol w ⊎ (IsNoSymbol x ⊎ (IsNoSymbol y ⊎ IsNoSymbol z)) → ⊥
+refuses_group front bytes rest text w x y z (split, whole) all same =
+    no_group rest w x y z (base64_rest front bytes rest whole all (same ∙ sym split))
+
+-- Nothing follows a group that ends in `=`.
+pub last_group : (rest : List ℕ) → Rest rest → get_elem? rest 3 ≡ some 61 → 4 < length rest → ⊥
+last_group rest ([], all, same) is_pad long = grind only (same, to_base64-nil, is_pad)
+last_group rest (a ∷ [], all, same) is_pad long = grind only (same, one_left a, long, elements)
+last_group rest (a ∷ b ∷ [], all, same) is_pad long = grind only (same, two_left a b, long, elements)
+last_group rest (a ∷ b ∷ c ∷ tail, all, same) is_pad long =
+    no_pad (c % 64) omega (grind only (same, group a b c tail, is_pad))
+
+-- No one, two or three symbols are left.
+pub no_part : (rest : List ℕ) → Rest rest → 0 < length rest → length rest < 4 → ⊥
+no_part rest ([], all, same) some_left few = grind only (same, to_base64-nil, some_left)
+no_part rest (a ∷ [], all, same) some_left few = grind only (same, one_left a, few)
+no_part rest (a ∷ b ∷ [], all, same) some_left few = grind only (same, two_left a b, few)
+no_part rest (a ∷ b ∷ c ∷ tail, all, same) some_left few = grind only (same, group a b c tail, few)
+
+-- What the four values of a group put back together.
+pub joined_group : (w x y z : ℕ) → w < 64 → x < 64 → y < 64 → z < 64
+    → to_base64 [ 4 * w + x / 16, x % 16 * 16 + y / 4, y % 4 * 64 + z ]
+      ≡ [ base64_symbol w, base64_symbol x, base64_symbol y, base64_symbol z ]
+joined_group w x y z small_w small_x small_y small_z =
+    let first : (4 * w + x / 16) / 4 ≡ w = omega in
+    let second : (4 * w + x / 16) % 4 * 16 + (x % 16 * 16 + y / 4) / 16 ≡ x = omega in
+    let third : (x % 16 * 16 + y / 4) % 16 * 4 + (y % 4 * 64 + z) / 64 ≡ y = omega in
+    let fourth : (y % 4 * 64 + z) % 64 ≡ z = omega in
+    group _ _ _ [] ∙ rw (first, second, third, fourth, to_base64-nil) refl
+
+-- ---- The last group: `x` has four unused bits after one byte, and `y` has two after two bytes.
+
+pub joined_one : (w x : ℕ) → w < 64 → x < 64 → x % 16 ≡ 0
+    → to_base64 [ 4 * w + x / 16 ] ≡ [ base64_symbol w, base64_symbol x, 61, 61 ]
+joined_one w x small_w small_x unused =
+    let first : (4 * w + x / 16) / 4 ≡ w = omega in
+    let second : (4 * w + x / 16) % 4 * 16 ≡ x = omega in
+    one_left _ ∙ rw (first, second) refl
+
+pub joined_two : (w x y : ℕ) → w < 64 → x < 64 → y < 64 → y % 4 ≡ 0
+    → to_base64 [ 4 * w + x / 16, x % 16 * 16 + y / 4 ] ≡ [ base64_symbol w, base64_symbol x, base64_symbol y, 61 ]
+joined_two w x y small_w small_x small_y unused =
+    let first : (4 * w + x / 16) / 4 ≡ w = omega in
+    let second : (4 * w + x / 16) % 4 * 16 + (x % 16 * 16 + y / 4) / 16 ≡ x = omega in
+    let third : (x % 16 * 16 + y / 4) % 16 * 4 ≡ y = omega in
+    two_left _ _ ∙ rw (first, second, third) refl
+
+pub symbol_injective : (v w : ℕ) → v < 64 → w < 64 → base64_symbol v ≡ base64_symbol w → v ≡ w
+symbol_injective v w small_v small_w same = grind
+
+-- What stands for some bytes and ends in one `=` or two.
+pub last_symbols : (last : List ℕ) (w x y : ℕ) → AreBytes last → to_base64 last ≡ [ w, x, y, 61 ]
+    → ((a : ℕ) × (a < 256) × (w ≡ base64_symbol (a / 4)) × (x ≡ base64_symbol (a % 4 * 16)) × (y ≡ 61))
+      ⊎ ((a b : ℕ) × (a < 256) × (b < 256) × (w ≡ base64_symbol (a / 4)) × (x ≡ base64_symbol (a % 4 * 16 + b / 16))
+        × (y ≡ base64_symbol (b % 16 * 4)))
+last_symbols [] w x y all same = absurd (grind only (same, to_base64-nil))
+last_symbols (a ∷ []) w x y all same =
+    inl (a, is_byte a [] all, grind only (same, one_left a), grind only (same, one_left a), grind only (same, one_left a))
+last_symbols (a ∷ b ∷ []) w x y all same =
+    inr
+      (a, b, is_byte a [ b ] all, all 1 b refl, grind only (same, two_left a b), grind only (same, two_left a b),
+        grind only (same, two_left a b))
+last_symbols (a ∷ b ∷ c ∷ tail) w x y all same =
+    absurd (no_pad (c % 64) omega (grind only (same, group a b c tail)))
+
+pub first_four : (rest : List ℕ) (w x y z : ℕ) → get_elem? rest 0 ≡ some w → get_elem? rest 1 ≡ some x
+    → get_elem? rest 2 ≡ some y → get_elem? rest 3 ≡ some z → rest ≡ [ w, x, y, z ] ++ drop 4 rest
+first_four [] w x y z is_w is_x is_y is_z = absurd (grind only (is_w))
+first_four (a ∷ []) w x y z is_w is_x is_y is_z = absurd (grind only (is_x))
+first_four (a ∷ b ∷ []) w x y z is_w is_x is_y is_z = absurd (grind only (is_y))
+first_four (a ∷ b ∷ c ∷ []) w x y z is_w is_x is_y is_z = absurd (grind only (is_z))
+first_four (a ∷ b ∷ c ∷ d ∷ rest) w x y z is_w is_x is_y is_z = grind only (is_w, is_x, is_y, is_z)
+
+pub empty : (items : List ℕ) → length items ≡ 0 → items ≡ []
+empty [] none = refl
+empty (_ ∷ _) none = absurd (grind only (none))
