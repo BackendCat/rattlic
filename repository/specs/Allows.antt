@@ -16,6 +16,8 @@ allowances = [
   ("check::repeated_name", allocations),
   ("check::blobs_of", allocations),
   ("check::add_faults", allocations),
+  ("check::add_wrong_sizes", allocations),
+  ("check::has_wrong_size", allocations),
   ("check::open_blob", allocations),
   ("check::open_tree", allocations),
   ("check::check", allocations),

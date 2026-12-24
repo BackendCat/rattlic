@@ -257,6 +257,9 @@ fn print_restored(restored: &Restored) -> Result<bool, Failure> {
             Missing::Pieces(count, all, error) => {
                 format!("missing: {count} of the {all} pieces of {path}, which has zeros there: {error}")
             }
+            Missing::Size(said, found) => {
+                format!("missing: the size of {path}: it should have {said} bytes, and the snapshot has {found}, which are restored")
+            }
             Missing::Marks(error) => format!("missing: the permissions or the time of {path}: {error}"),
         });
     }

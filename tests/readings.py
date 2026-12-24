@@ -109,8 +109,35 @@ def check_names(parent):
     remove(it.folder)
 
 
+def expect_check(what, it, faults):
+    """`faults` are parts of the lines that say what is wrong, in their order. The same in both depths."""
+    for depth in ([], ["--read-data"]):
+        run = program("check", *depth, it.folder)
+        found = [line for line in run.stdout.decode().splitlines() if line.startswith("fault: ")]
+        expect(f"{what}: check {depth}", (run.returncode, run.stderr), (int(bool(faults)), b""))
+        for line, part in zip(found, faults, strict=True):
+            expect(f"{what}: {line!r} has {part!r}", part in line, True)
+
+
+def check_sizes(parent):
+    """If a file's size and its pieces differ, nobody knows which is right. The pieces are kept, and it is said."""
+    for size, content, is_right in [(3, ["abc"], True), (6, ["abc", "xyz"], True), (0, [], True), (None, ["abc"], True),
+                                    (8, ["abc"], False), (2, ["abc"], False), (3, None, False)]:
+        it = forged(parent)
+        blobs = None if content is None else [it.blob("data", text.encode()) for text in content]
+        entry = node("a", "file", content=blobs, size=size)
+        if size is None:
+            del entry["size"]
+        it.finish(it.tree([entry]))
+        what = f"size {size} for {content}"
+        expect_check(what, it, [] if is_right else ["has another size for the file a than"])
+        remove(expect_restore(what, it, {b"a": "".join(content or []).encode()}, [] if is_right else ["the size of a: "]))
+        remove(it.folder)
+
+
 with tempfile.TemporaryDirectory() as folder:
     parent = pathlib.Path(folder)
     check_times(parent)
     check_names(parent)
+    check_sizes(parent)
 print("what the repositories have is restored, and what is wrong with them is told")

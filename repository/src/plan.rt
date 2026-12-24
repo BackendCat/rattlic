@@ -31,6 +31,20 @@ pub fn plan(content: &[Id], index: &Index) -> Result<Vec<Piece>, Id>
     Ok(pieces)
 }
 
+impl Piece {
+    pub fn end(&self) -> u64 {
+        self.offset.saturating_add(self.length as u64)
+    }
+}
+
+/// The size of a file that has these pieces.
+pub fn size_of(pieces: &[Piece]) -> u64 {
+    match pieces.last() {
+        Some(last) => last.end(),
+        None => 0,
+    }
+}
+
 /// How long the blob is when it is opened.
 fn plain_length(place: &Place) -> u32 {
     place.blob.plain_length.unwrap_or(place.blob.length.saturating_sub(SEAL_BYTES))

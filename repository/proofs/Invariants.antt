@@ -3,10 +3,10 @@ mod invariants ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
 from Rattle.json.types use value-Value
 from Rattle.repository.crate.given use
-    check-add_faults-given, check-blobs_of-given, check-check-given, check-names_of-given,
-    index-impl-Index-new-given, name-hexadecimal-given, name-unquoted-given, pack-read_header-given,
-    plan-plan-given, time-digits-given, time-fraction-given, tree-hashes-given,
-    tree-is_plain_part-given, tree-read_tree-given, walk-impl-Walk-follow-given
+    check-add_faults-given, check-add_wrong_sizes-given, check-blobs_of-given, check-check-given,
+    check-names_of-given, index-impl-Index-new-given, name-hexadecimal-given, name-unquoted-given,
+    pack-read_header-given, plan-plan-given, time-digits-given, time-fraction-given,
+    tree-hashes-given, tree-is_plain_part-given, tree-read_tree-given, walk-impl-Walk-follow-given
 from Rattle.repository.specs use
     HasBlob, HasFolder, HavePlainNames, IsAmong, IsComplete, IsGiven, IsId, IsListed, IsMet,
     IsNamedBy, IsNode, IsPlan, IsSeen, Pairwise, WritesHeader
@@ -143,6 +143,11 @@ check-add_faults generics = record {
             → (IsListed now.index.now Data blob
                 × ((set : _) → now.names ≡ some set → IsAmong (blob, tt) set.now))
               ⊎ IsAmong blob now.blob-iterator);
+}
+
+abbrev pub check-add_wrong_sizes {𝓁} : (generics : _) → check-add_wrong_sizes-given {𝓁, _} generics
+check-add_wrong_sizes generics = record {
+  loop-node = λ now. now.faults.old ≡ [] → now.args.faults.old ≡ [];
 }
 
 abbrev pub check-check {𝓁} : (generics : _) → check-check-given {𝓁, _} generics

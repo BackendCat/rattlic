@@ -2,7 +2,7 @@ use crate::error::Error;
 use crate::folder::{Found, Packs, Repository};
 use crate::room::{Extent, Room};
 use crate::work::in_parallel;
-use repository::{Content, Id, Index, Kind, Node, Piece, Time, open_tree, plan};
+use repository::{Content, Id, Index, Kind, Piece, Time, open_tree, plan, size_of};
 use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
 use std::fs::{self, DirBuilder, File, OpenOptions, Permissions};
@@ -69,6 +69,8 @@ pub enum Missing {
     End(io::Error),
     /// The file has zeros in place of so many pieces out of so many. The error is that of the first one.
     Pieces(usize, usize, Error),
+    /// The snapshot says that the file had the first size, and all that it has of it is of the second.
+    Size(u64, u64),
     /// Its permissions or its time.
     Marks(io::Error),
 }
@@ -95,6 +97,8 @@ struct Finish {
 struct FileToFill {
     path: PathBuf,
     pieces: Vec<Piece>,
+    /// What the snapshot says of its size.
+    size: Option<u64>,
     finish: Finish,
     parts_left: AtomicUsize,
 }
@@ -224,7 +228,7 @@ impl Repository {
                 };
                 let made = match node.content {
                     Content::File(blobs) => match plan(&blobs, index) {
-                        Ok(pieces) => make_file(&path).map(|()| work.add_file(path.clone(), pieces, finish)),
+                        Ok(pieces) => make_file(&path).map(|()| work.add_file(path.clone(), pieces, node.size, finish)),
                         Err(blob) => {
                             restored.add_missing(&path, Missing::Content(Error::unlisted(Kind::Data, &blob)));
                             continue;
@@ -278,27 +282,23 @@ impl Repository {
 
 impl Work {
     /// A file without content has one part too, since a part's end is where a file is finished.
-    fn add_file(&mut self, path: PathBuf, pieces: Vec<Piece>, finish: Finish) {
+    fn add_file(&mut self, path: PathBuf, pieces: Vec<Piece>, size: Option<u64>, finish: Finish) {
         let file = self.files.len();
         let mut parts = 0;
         let mut start = 0;
         for i in 0..pieces.len() {
-            if end_of(&pieces[i]) - pieces[start].offset >= PART_BYTES && i + 1 < pieces.len() {
+            if pieces[i].end() - pieces[start].offset >= PART_BYTES && i + 1 < pieces.len() {
                 self.parts.push(Part { file, start, end: i + 1 });
                 start = i + 1;
                 parts += 1;
             }
         }
         self.parts.push(Part { file, start, end: pieces.len() });
-        self.files.push(FileToFill { path, pieces, finish, parts_left: AtomicUsize::new(parts + 1) });
+        self.files.push(FileToFill { path, pieces, size, finish, parts_left: AtomicUsize::new(parts + 1) });
     }
 }
 
 impl FileToFill {
-    fn length(&self) -> u64 {
-        self.pieces.last().map_or(0, end_of)
-    }
-
     fn fill(&self, reader: &mut Packs, index: &Index, part: &Part) -> Result<PartEnd, Error> {
         let file = OpenOptions::new().write(true).open(&self.path).map_err(|error| in_file(&self.path, error))?;
         let mut end = PartEnd::default();
@@ -321,7 +321,7 @@ impl FileToFill {
         }
         if self.parts_left.fetch_sub(1, Ordering::AcqRel) == 1 {
             // Pieces that were not written may be the last.
-            if let Err(error) = file.set_len(self.length()) {
+            if let Err(error) = file.set_len(size_of(&self.pieces)) {
                 end.unwritten = Some(self.if_it_is_the_file(error)?);
             }
             if let Err(error) = self.finish.apply(&file) {
@@ -389,9 +389,14 @@ impl Restored {
     }
 
     fn add_file(&mut self, file: &FileToFill, end: PartEnd) {
-        if end.first.is_none() && end.unwritten.is_none() {
+        let written = size_of(&file.pieces);
+        let size = file.size.unwrap_or(written);
+        if end.first.is_none() && end.unwritten.is_none() && size == written {
             self.files += 1;
-            self.bytes += file.length();
+            self.bytes += written;
+        }
+        if size != written {
+            self.add_missing(&file.path, Missing::Size(size, written));
         }
         if let Some(error) = end.first {
             self.add_missing(&file.path, Missing::Pieces(end.unread, file.pieces.len(), error));
@@ -427,10 +432,6 @@ impl Restored {
 /// Whether the piece is zeros. A new file has them without being written, and they take no room.
 pub(crate) fn is_hole(piece: &Piece) -> bool {
     piece.blob == HOLE && piece.length == HOLE_BYTES
-}
-
-fn end_of(piece: &Piece) -> u64 {
-    piece.offset + piece.length as u64
 }
 
 fn is_about_one_entry(error: &io::Error) -> bool {

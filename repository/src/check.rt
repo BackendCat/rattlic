@@ -3,6 +3,7 @@
 use super::blob::{Id, Named, Seen};
 use super::index::{Index, Place};
 use super::pack::Kind;
+use super::plan::{plan, size_of};
 use super::snapshot::Snapshot;
 use super::tree::{Content, Node, read_tree};
 use super::walk::Walk;
@@ -27,6 +28,8 @@ pub enum Fault<E> {
     Unseen(Id),
     /// Two entries of this tree have one name, so only one of them can be restored.
     Repeated(Id, Vec<u8>),
+    /// The file with this name in this tree has a size, and it is not that of its blobs.
+    WrongSize(Id, Vec<u8>),
 }
 
 #[derive(Drop)]
@@ -75,6 +78,7 @@ pub fn check<S: Store>(
                     faults.push(Fault::Repeated(tree, name));
                 }
                 add_faults(&blobs_of(&nodes), index, names.as_ref(), &mut faults);
+                add_wrong_sizes(&tree, &nodes, index, &mut faults);
                 walk.follow(&nodes);
             }
             Err(fault) => faults.push(fault),
@@ -125,6 +129,25 @@ fn repeated_name(nodes: &[Node]) -> Option<Vec<u8>> {
         }
     }
     None
+}
+
+fn add_wrong_sizes<E: Drop>(tree: &Id, nodes: &[Node], index: &Index, faults: &mut Vec<Fault<E>>)
+    ensures { faults.new ≡ [] → faults.old ≡ [] }
+{
+    for node in nodes {
+        if has_wrong_size(node, index) {
+            faults.push(Fault::WrongSize(*tree, node.name.to_vec()));
+        }
+    }
+}
+
+/// Whether it is a file with another size than its blobs have. If one is not listed, their size is not known.
+fn has_wrong_size(node: &Node, index: &Index) -> bool {
+    let (Content::File(blobs), Some(size)) = (&node.content, node.size) else { return false };
+    match plan(blobs, index) {
+        Ok(pieces) => size_of(&pieces) != size,
+        Err(_) => false,
+    }
 }
 
 /// Adds what is wrong with each of these blobs of files.

@@ -22,6 +22,8 @@ pub enum Error {
     BadTree(String),
     /// Two entries of this tree have this name.
     RepeatedName(String, Vec<u8>),
+    /// The file with this name in this tree has a size, and it is not that of its blobs.
+    WrongSize(String, Vec<u8>),
     /// This blob is longer or shorter than an index file says.
     WrongLength(String),
     /// Files were added or removed while the repository was read.
@@ -68,6 +70,7 @@ impl From<Fault<Error>> for Error {
             Fault::BadTree(tree) => Error::BadTree(hex(&tree)),
             Fault::Unseen(blob) => Error::Unseen(hex(&blob)),
             Fault::Repeated(tree, name) => Error::RepeatedName(hex(&tree), name),
+            Fault::WrongSize(tree, name) => Error::WrongSize(hex(&tree), name),
         }
     }
 }
@@ -103,6 +106,9 @@ impl fmt::Display for Error {
             }
             Error::RepeatedName(tree, name) => {
                 write!(f, "tree {tree} has the name {} twice", String::from_utf8_lossy(name))
+            }
+            Error::WrongSize(tree, name) => {
+                write!(f, "tree {tree} has another size for the file {} than its pieces have", String::from_utf8_lossy(name))
             }
             Error::WrongLength(blob) => write!(f, "blob {blob} has another length than an index file says"),
             Error::Changed => {

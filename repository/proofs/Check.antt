@@ -5,9 +5,10 @@ from Rattle.core.specs.Lemmas.Unsafe.Elements use has_some
 from Rattle.core.specs.Traits.Clone use all_equal, same
 from Rattle.core.specs.Traits.Cmp use list_cmp, nat_cmp
 from Rattle.repository.crate.needs use
-    check-add_faults-loop-blob-preserved-goal, check-blobs_of-loop-node-preserved-goal,
-    check-check-loop-snapshot-preserved-goal, check-check-loop-walk-preserved-goal,
-    check-check-returns-goal, check-is_unseen-returns-goal, check-names_of-loop-blob-preserved-goal
+    check-add_faults-loop-blob-preserved-goal, check-add_wrong_sizes-loop-node-preserved-goal,
+    check-blobs_of-loop-node-preserved-goal, check-check-loop-snapshot-preserved-goal,
+    check-check-loop-walk-preserved-goal, check-check-returns-goal, check-is_unseen-returns-goal,
+    check-names_of-loop-blob-preserved-goal
 from Rattle.repository.specs use
     HasBlob, HasFolder, IsAmong, IsComplete, IsGiven, IsListed, IsMet, IsPlaceOf, IsSeen
 from Rattle.repository.specs.Lemmas.Among use
@@ -145,6 +146,16 @@ check-add_faults-loop-blob-preserved generics known no_faults =
       ]
     ]
 
+pub check-add_wrong_sizes-loop-node-preserved {𝓁} :
+    check-add_wrong_sizes-loop-node-preserved-goal {𝓁}
+check-add_wrong_sizes-loop-node-preserved generics known no_faults =
+    elim known.if-has_wrong_size.branch [
+      | inl way ↦ absurd (
+          pushed-not-empty known.loop-node.faults _
+            (sym (way.faults-is ∙ way.push.ensures.value) ∙ no_faults))
+      | inr way ↦ known.loop-node.invariant (sym way.faults-is ∙ no_faults)
+    ]
+
 pub check-check-loop-snapshot-preserved {𝓁} : check-check-loop-snapshot-preserved-goal {𝓁}
 check-check-loop-snapshot-preserved generics known =
     let this = known.in-Some-next.field-0.now in
@@ -192,8 +203,8 @@ check-check-loop-walk-preserved generics known no_faults =
             (sym (way.faults-is ∙ way.push-in-Err.ensures.value) ∙ no_faults))
       | inl way ↦
           let nodes = way.in-Ok.field-0 in
-          let (were_none, listed, seen) =
-            way.add_faults.ensures.value (sym way.faults-is ∙ no_faults) in
+          let (were_none, listed, seen) = way.add_faults.ensures.value (
+            way.add_wrong_sizes.ensures.value (sym way.faults-is ∙ no_faults)) in
           let had_none : known.loop-walk.faults ≡ [] = elim way.after-match-repeated_name.branch [
             | inl repeated ↦ absurd (
                 pushed-not-empty known.loop-walk.faults _
@@ -218,7 +229,7 @@ check-check-loop-walk-preserved generics known no_faults =
             (text, nodes, named, writes,
               λ below has. subst (IsMet below) (sym way.walk-is) (
                 way.follow.ensures.all below
-                  (subst (HasFolder below) (sym way.deref-in-Ok-3.ensures.value) has)),
+                  (subst (HasFolder below) (sym way.deref-in-Ok-4.ensures.value) has)),
               λ blob has. listed blob (among blob has),
               λ blob has list is_list. elim known.match-seen.branch [
                 | inl is_read ↦
