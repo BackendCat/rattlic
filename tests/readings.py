@@ -235,6 +235,88 @@ def check_quotes(parent):
             remove(path)
 
 
+def of_three(it, **more):
+    """A file of three pieces, each in a pack of its own, and its tree in a fourth. Gives what an index would say of the packs."""
+    packs = []
+    for text in (b"keep", b"gone", b"also"):
+        it.blob("data", text)
+        packs.append(it.close_pack())
+    root = it.tree([node("a", "file", content=[pack["blobs"][0]["id"] for pack in packs], size=12)])
+    it.snapshot(root, **more)
+    return [*packs, it.close_pack()]
+
+
+def check_unlisted(parent):
+    """What no index file names is found by the packs' own headers. What is lost is said with the place where it is missing."""
+    whole = {b"a": b"keepgonealso"}
+
+    def attempt(what, wanted, missing, still_missing, change, faults=0):
+        it = forged(parent)
+        change(it, of_three(it))
+        for depth in ([], ["--read-data"]):
+            run = program("check", *depth, it.folder)
+            found = run.stdout.decode().split("With them, this is missing:\n")
+            expect(f"{what}: check {depth}", (run.returncode, len(found), run.stderr), (1, 2, b""))
+            lines = [line for line in found[1].splitlines() if line.startswith("  ")]
+            expect(f"{what}: what check {depth} still misses", [part in line for part, line in zip(still_missing, lines, strict=True)],
+                   [True] * len(still_missing))
+        expect_restore(what, it, wanted, missing, faults=faults)
+        for path in parent.iterdir():
+            remove(path)
+
+    attempt("no index file", whole, [], ["nothing"], lambda it, packs: None)
+    attempt("an index file without the middle", whole, [], ["nothing"], lambda it, packs: it.index(packs[:1] + packs[2:]))
+    attempt("an index file without the tree", whole, [], ["nothing"], lambda it, packs: it.index(packs[:3]))
+
+    def lose_middle(it, packs):
+        it.index(packs[:1] + packs[2:3])
+        it.pack_path(packs[1]).unlink()
+    attempt("no word of the middle", {b"a": b"keep"}, ["a from byte 4 on"], ["is missing: no pack is known"], lose_middle)
+
+    def damage_unlisted(it, packs):
+        it.index(packs[:1] + packs[2:3])
+        path = it.pack_path(packs[1])
+        path.write_bytes(path.read_bytes()[:-1] + b"x")
+    attempt("the middle in a damaged pack", {b"a": b"keep"}, ["a from byte 4 on"], ["is missing: no pack is known"], damage_unlisted, 1)
+
+    # The pack that the index names is gone, and another one has the same piece.
+    it = forged(parent)
+    packs = of_three(it)
+    it.index(packs)
+    it.pack_path(packs[1]).unlink()
+    run = program("check", "--read-data", it.folder)
+    expect("check without the middle", (run.returncode, b"no copy that an index file names is undamaged" in run.stdout), (1, True))
+    remove(expect_restore("a lost pack", it, {b"a": b"keep\0\0\0\0also"}, ["1 of the 3 pieces of a, "]))
+    it.blob("data", b"more")
+    it.blob("data", b"gone")
+    it.close_pack()
+    run = program("check", "--read-data", it.folder)
+    expect("check with a second copy", (run.returncode, b"this is missing:\n  nothing\n" in run.stdout), (1, True))
+    remove(expect_restore("a second copy", it, whole))
+    remove(it.folder)
+
+
+def check_two_lengths(parent):
+    """Two places give one piece different lengths. The one that can be read is right, whichever comes first in the index."""
+    for wrong in (3, 5):
+        for is_lost, is_listed in [(True, True), (False, True), (True, False)]:
+            it = forged(parent)
+            it.blob("data", b"gone", compressed=True, plain_length=wrong)
+            liar = it.close_pack()
+            packs = of_three(it)
+            it.index([liar, *packs] if is_listed else [liar, packs[0], *packs[2:]])
+            if is_lost:
+                it.pack_path(liar).unlink()
+            what = f"a lie of {wrong} bytes, lost {is_lost}, the truth listed {is_listed}"
+            run = program("check", "--read-data", it.folder)
+            expect(f"{what}: check", (run.returncode, not is_listed or b"has two lengths" in run.stdout), (1, True))
+            remove(expect_restore(what, it, {b"a": b"keepgonealso"}, faults=1))
+            if is_listed:
+                it.pack_path(packs[1]).unlink()
+                remove(expect_restore(f"{what}, all lost", it, {b"a": b"keep"}, ["a from byte 4 on"], faults=1))
+            remove(it.folder)
+
+
 with tempfile.TemporaryDirectory() as folder:
     parent = pathlib.Path(folder)
     check_times(parent)
@@ -244,4 +326,6 @@ with tempfile.TemporaryDirectory() as folder:
     check_lengths(parent)
     check_days(parent)
     check_quotes(parent)
+    check_unlisted(parent)
+    check_two_lengths(parent)
 print("what the repositories have is restored, and what is wrong with them is told")

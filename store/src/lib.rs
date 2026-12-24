@@ -6,6 +6,7 @@
 mod check;
 mod error;
 mod folder;
+mod listing;
 mod open_folder;
 mod path_text;
 mod restore;

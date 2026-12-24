@@ -1,9 +1,8 @@
 use crate::error::Error;
-use crate::folder::{Packs, Repository, Snapshots, names};
+use crate::folder::{Packs, Repository, Snapshots};
 use crate::work::in_parallel;
-use repository::{Blob, Damage, Id, Index, Pack, Seen, Snapshot, is_named};
-use std::collections::{BTreeMap, BTreeSet};
-use std::fs;
+use repository::{Blob, Checked, Damage, Id, Index, Pack, Seen, Snapshot, is_named};
+use std::collections::BTreeMap;
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Depth {
@@ -21,6 +20,8 @@ pub struct Report {
     pub packs: usize,
     /// Packs that no index file names, as a backup that was cut off leaves them. That is no fault.
     pub unlisted_packs: usize,
+    /// Given if the snapshots lack something: what they still lack with those packs, which a restore uses too.
+    pub still_missing: Option<Vec<Error>>,
 }
 
 impl Repository {
@@ -33,46 +34,50 @@ impl Repository {
         let snapshots: Vec<Snapshot> = found.into_iter().map(|found| found.snapshot).collect();
         self.check_keys(&mut faults);
         let packs = merged(self.readable_packs(&mut faults));
-        let index = Index::new(&packs);
+        let unlisted = self.unlisted_packs(&packs, &mut faults);
+        let index = self.index(&packs, &mut faults);
 
-        let mut seen = Vec::new();
-        for (more_faults, more_seen) in in_parallel(&packs, || Packs::new(self), |reader, pack| reader.check(pack, depth)) {
-            faults.extend(more_faults);
-            seen.extend(more_seen);
-        }
-        let unlisted_packs = self.unlisted_packs(&packs, &mut faults);
-
-        let data = if depth == Depth::Everything { Some(seen.as_slice()) } else { None };
-        let checked = repository::check(&snapshots, &index, data, &mut Packs::new(self));
+        let mut seen = self.check_packs(&packs, depth, &mut faults);
+        let checked = self.follow(&snapshots, &index, &seen, depth);
+        let (checked_packs, unlisted_packs) = (packs.len(), unlisted.len());
+        let still_missing = if checked.faults.is_empty() || unlisted.is_empty() {
+            None
+        } else {
+            // What is wrong with those packs only matters by what is missing then.
+            let mut ignored = Vec::new();
+            let more = self.described(&unlisted, &mut ignored);
+            seen.extend(self.check_packs(&more, depth, &mut ignored));
+            let all: Vec<Pack> = packs.into_iter().chain(more).collect();
+            let index = self.index(&all, &mut ignored);
+            Some(self.follow(&snapshots, &index, &seen, depth).faults.into_iter().map(Error::from).collect())
+        };
         faults.extend(checked.faults.into_iter().map(Error::from));
         if !faults.is_empty() && self.listing() != listing {
             faults.push(Error::Changed);
         }
-        Report { faults, snapshots: snapshots.len(), trees: checked.trees, packs: packs.len(), unlisted_packs }
+        Report {
+            faults,
+            snapshots: snapshots.len(),
+            trees: checked.trees,
+            packs: checked_packs,
+            unlisted_packs,
+            still_missing,
+        }
     }
 
-    fn unlisted_packs(&self, packs: &[Pack], faults: &mut Vec<Error>) -> usize {
-        let listed: BTreeSet<Id> = packs.iter().map(|pack| pack.id).collect();
-        let mut count = 0;
-        let data = self.folder.join("data");
-        let entries = match fs::read_dir(&data).and_then(|entries| entries.collect::<Result<Vec<_>, _>>()) {
-            Ok(entries) => entries,
-            Err(error) => {
-                faults.push(Error::File(data, error));
-                return 0;
-            }
-        };
-        for entry in entries {
-            // Another program may keep a file of its own there.
-            if !entry.path().is_dir() {
-                continue;
-            }
-            match names(&entry.path()) {
-                Ok(names) => count += names.ids.iter().filter(|name| !listed.contains(*name)).count(),
-                Err(fault) => faults.push(fault),
-            }
+    /// Gives the blobs that were read, if that was asked.
+    fn check_packs(&self, packs: &[Pack], depth: Depth, faults: &mut Vec<Error>) -> Vec<Seen> {
+        let mut seen = Vec::new();
+        for (more_faults, more_seen) in in_parallel(packs, || Packs::new(self), |reader, pack| reader.check(pack, depth)) {
+            faults.extend(more_faults);
+            seen.extend(more_seen);
         }
-        count
+        seen
+    }
+
+    fn follow(&self, snapshots: &[Snapshot], index: &Index, seen: &[Seen], depth: Depth) -> Checked<Error> {
+        let data = if depth == Depth::Everything { Some(seen) } else { None };
+        repository::check(snapshots, index, data, &mut Packs::new(self))
     }
 }
 

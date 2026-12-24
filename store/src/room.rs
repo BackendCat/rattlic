@@ -115,7 +115,7 @@ impl Folder {
             match &node.content {
                 Content::Folder(tree) => below.push(*tree),
                 Content::File(blobs) => {
-                    let pieces = plan(blobs, index).unwrap_or_default();
+                    let pieces = plan(blobs, index).unwrap_or_else(|unplaced| unplaced.before);
                     let written = pieces.iter().filter(|piece| !is_hole(piece)).map(|piece| piece.length as u64);
                     own.bytes = written.fold(own.bytes, u64::saturating_add);
                 }

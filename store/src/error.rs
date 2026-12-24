@@ -14,9 +14,9 @@ pub enum Error {
     DamagedBlob(PathBuf, String, &'static str),
     /// This file of the repository has a name that restic gives to none, such as a hash in capitals.
     OddName(PathBuf),
-    /// No index file names a pack that holds this blob.
+    /// Nothing says which pack holds this blob, or all that do say something wrong.
     Unlisted(&'static str, String),
-    /// A file needs this blob, and no pack has it undamaged.
+    /// A file needs this blob, and no pack that was read has it undamaged.
     Unseen(String),
     /// This tree has its own hash, but is not in restic's format, or names a file by more than one part of a path.
     BadTree(String),
@@ -24,8 +24,8 @@ pub enum Error {
     RepeatedName(String, Vec<u8>),
     /// The file with this name in this tree has a size, and it is not that of its blobs.
     WrongSize(String, Vec<u8>),
-    /// This blob is longer or shorter than an index file says.
-    WrongLength(String),
+    /// Index files or packs give this blob more than one length.
+    TwoLengths(String),
     /// Files were added or removed while the repository was read.
     Changed,
     /// The folder has no `config`.
@@ -106,8 +106,8 @@ impl fmt::Display for Error {
             Error::OddName(path) => {
                 write!(f, "{} was not read: its name is not one that restic gives, which has 64 digits and small letters", path.display())
             }
-            Error::Unlisted(kind, blob) => write!(f, "{kind} blob {blob} is missing: no index file names it"),
-            Error::Unseen(blob) => write!(f, "data blob {blob} is lost: a file needs it, and no pack has it undamaged"),
+            Error::Unlisted(kind, blob) => write!(f, "{kind} blob {blob} is missing: no pack is known to hold it"),
+            Error::Unseen(blob) => write!(f, "data blob {blob} is missing: a file needs it, and no copy that an index file names is undamaged"),
             Error::BadTree(tree) => {
                 write!(f, "tree {tree} is not in restic's format, or has a name that is no single part of a path")
             }
@@ -117,7 +117,9 @@ impl fmt::Display for Error {
             Error::WrongSize(tree, name) => {
                 write!(f, "tree {tree} has another size for the file {} than its pieces have", String::from_utf8_lossy(name))
             }
-            Error::WrongLength(blob) => write!(f, "blob {blob} has another length than an index file says"),
+            Error::TwoLengths(blob) => {
+                write!(f, "data blob {blob} has two lengths in the index files or packs: only one that the blob confirms is used")
+            }
             Error::Changed => {
                 write!(f, "the repository was changed while it was read, which may be the cause: try again when nothing else uses it")
             }

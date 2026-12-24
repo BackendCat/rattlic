@@ -21,6 +21,16 @@ pub struct Blob {
     pub plain_length: Option<u32>,
 }
 
+/// What sealing adds to a blob: a nonce and a tag.
+const SEAL_BYTES: u32 = 32;
+
+impl Blob {
+    /// How long it is when it is opened, by what is said of it.
+    pub fn opened_length(&self) -> u32 {
+        self.plain_length.unwrap_or(self.length.saturating_sub(SEAL_BYTES))
+    }
+}
+
 /// The blobs of a pack in their order, from the sealed header, which stands before the pack's last 4 bytes.
 pub fn open_header(sealed: &[u8], keys: &Keys) -> Result<Vec<Blob>, Damage> {
     let Some(header) = unseal(keys, sealed) else { return Err(Damage::Unsealed) };

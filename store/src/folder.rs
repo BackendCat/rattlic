@@ -197,8 +197,7 @@ impl<'a> Packs<'a> {
     }
 
     pub(crate) fn piece(&mut self, index: &Index, piece: &Piece) -> Result<Named, Error> {
-        let blob = open_blob(self, index, Kind::Data, &piece.blob)?;
-        if blob.bytes().len() == piece.length as usize { Ok(blob) } else { Err(Error::WrongLength(hex(&piece.blob))) }
+        Ok(open_blob(self, index, Kind::Data, &piece.blob)?)
     }
 
     pub(crate) fn blob_in(&mut self, pack: &Id, blob: &Blob) -> Result<Named, Error> {

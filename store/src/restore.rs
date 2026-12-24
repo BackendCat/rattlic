@@ -3,7 +3,7 @@ use crate::folder::{Found, Packs, Repository};
 use crate::open_folder::OpenFolder;
 use crate::room::{Extent, Free, Room};
 use crate::work::in_parallel;
-use repository::{Content, Id, Index, Kind, Piece, Time, open_tree, plan, size_of};
+use repository::{Content, Id, Index, Kind, Piece, Time, Unplaced, open_tree, plan, size_of};
 use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
 use std::fs::{File, Permissions};
@@ -50,6 +50,8 @@ pub struct Restored {
     pub missing: Vec<(PathBuf, Missing)>,
     /// What is wrong with index files, and whether another program changed the repository. Nothing needs to be missing then.
     pub faults: Vec<Error>,
+    /// Packs that no index file names. What they hold was used too.
+    pub unlisted_packs: usize,
     /// What this program never restores.
     pub left_out: Vec<(PathBuf, LeftOut)>,
     /// How many entries belonged to another user and group than the restored ones. No owner is restored.
@@ -65,6 +67,8 @@ pub enum Missing {
     End(io::Error),
     /// The file has zeros in place of so many pieces out of so many. The error is that of the first one.
     Pieces(usize, usize, Error),
+    /// The file ends at this place, since the length of the piece that follows is not known.
+    Rest(u64, Error),
     /// The snapshot says that the file had the first size, and all that it has of it is of the second.
     Size(u64, u64),
     /// Its permissions or its time.
@@ -93,6 +97,8 @@ struct Finish {
 struct FileToFill {
     path: PathBuf,
     pieces: Vec<Piece>,
+    /// The blob behind the pieces, if nothing says how long it is.
+    unplaced: Option<Id>,
     /// What the snapshot says of its size.
     size: Option<u64>,
     finish: Finish,
@@ -145,7 +151,11 @@ impl Repository {
         let target = self.target(target)?;
         let listing = self.listing();
         let mut faults = Vec::new();
-        let index = Index::new(&self.readable_packs(&mut faults));
+        let listed = self.readable_packs(&mut faults);
+        let mut unread = Vec::new();
+        let unlisted = self.described(&self.unlisted_packs(&listed, &mut faults), &mut unread);
+        let unlisted_packs = unlisted.len();
+        let index = self.index(&listed.into_iter().chain(unlisted).collect::<Vec<_>>(), &mut faults);
         let free = Free::around(&target.parent).map_err(|error| in_file(&target.path, error))?;
         Extent::of(&found.snapshot.tree, &index, &mut Packs::new(self)).fits(free, room)?;
 
@@ -154,15 +164,18 @@ impl Repository {
         // `sync` tells of all writes that fail from here on.
         let folder = target.parent.folder(name_of(path)).map_err(|error| in_file(path, error))?;
         let root = Root { folder, path };
-        let mut restored = Restored::new(path, faults);
+        let mut restored = Restored::new(path, faults, unlisted_packs);
         self.write(&index, &found.snapshot.tree, &root, &mut restored)
             .map_err(|error| Error::Stopped(path.clone(), Box::new(error)))?;
 
         if restored.missing.is_empty() {
             target.publish(&root.folder)?;
             restored.folder = target.path;
-        } else if self.listing() != listing {
-            restored.faults.push(Error::Changed);
+        } else {
+            restored.faults.extend(unread);
+            if self.listing() != listing {
+                restored.faults.push(Error::Changed);
+            }
         }
         Ok(restored)
     }
@@ -244,13 +257,13 @@ impl Repository {
                     _ => false,
                 };
                 let made = match node.content {
-                    Content::File(blobs) => match plan(&blobs, index) {
-                        Ok(pieces) => root.folder.make_file(&path).map(|()| work.add_file(path.clone(), pieces, node.size, finish)),
-                        Err(blob) => {
-                            restored.add_missing(&path, Missing::Content(Error::unlisted(Kind::Data, &blob)));
-                            continue;
-                        }
-                    },
+                    Content::File(blobs) => {
+                        let (pieces, unplaced) = match plan(&blobs, index) {
+                            Ok(pieces) => (pieces, None),
+                            Err(Unplaced { blob, before }) => (before, Some(blob)),
+                        };
+                        root.folder.make_file(&path).map(|()| work.add_file(&path, pieces, unplaced, node.size, finish))
+                    }
                     Content::Folder(tree) => root.folder.make_folder(&path).map(|()| {
                         restored.folders += 1;
                         work.folders.push((path.clone(), finish));
@@ -323,7 +336,7 @@ fn name_of(path: &Path) -> &Path {
 
 impl Work {
     /// A file without content has one part too, since a part's end is where a file is finished.
-    fn add_file(&mut self, path: PathBuf, pieces: Vec<Piece>, size: Option<u64>, finish: Finish) {
+    fn add_file(&mut self, path: &Path, pieces: Vec<Piece>, unplaced: Option<Id>, size: Option<u64>, finish: Finish) {
         let file = self.files.len();
         let mut parts = 0;
         let mut start = 0;
@@ -335,7 +348,8 @@ impl Work {
             }
         }
         self.parts.push(Part { file, start, end: pieces.len() });
-        self.files.push(FileToFill { path, pieces, size, finish, parts_left: AtomicUsize::new(parts + 1) });
+        let parts_left = AtomicUsize::new(parts + 1);
+        self.files.push(FileToFill { path: path.to_path_buf(), pieces, unplaced, size, finish, parts_left });
     }
 }
 
@@ -397,7 +411,7 @@ impl Finish {
 }
 
 impl Restored {
-    fn new(folder: &Path, faults: Vec<Error>) -> Restored {
+    fn new(folder: &Path, faults: Vec<Error>, unlisted_packs: usize) -> Restored {
         Restored {
             folder: folder.to_path_buf(),
             files: 0,
@@ -406,6 +420,7 @@ impl Restored {
             bytes: 0,
             missing: Vec::new(),
             faults,
+            unlisted_packs,
             left_out: Vec::new(),
             owners: BTreeMap::new(),
         }
@@ -427,11 +442,13 @@ impl Restored {
     fn add_file(&mut self, file: &FileToFill, end: PartEnd) {
         let written = size_of(&file.pieces);
         let size = file.size.unwrap_or(written);
-        if end.first.is_none() && end.unwritten.is_none() && size == written {
+        if end.first.is_none() && end.unwritten.is_none() && file.unplaced.is_none() && size == written {
             self.files += 1;
             self.bytes += written;
         }
-        if size != written {
+        if let Some(blob) = &file.unplaced {
+            self.add_missing(&file.path, Missing::Rest(written, Error::unlisted(Kind::Data, blob)));
+        } else if size != written {
             self.add_missing(&file.path, Missing::Size(size, written));
         }
         if let Some(error) = end.first {

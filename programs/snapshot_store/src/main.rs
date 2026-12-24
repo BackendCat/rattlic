@@ -224,7 +224,15 @@ fn print_report(report: &Report) -> Result<bool, Failure> {
     let trees = counted(report.trees, "tree");
     lines.push(format!("{snapshots}, {trees} and {} checked", counted(report.packs, "pack")));
     if report.unlisted_packs > 0 {
-        lines.push(format!("{} in no index file, which does no harm", counted(report.unlisted_packs, "pack")));
+        lines.push(format!("{} in no index file, and so not counted", counted(report.unlisted_packs, "pack")));
+    }
+    if let Some(still_missing) = &report.still_missing {
+        lines.push("`restore` uses those packs too. With them, this is missing:".to_string());
+        lines.extend(if still_missing.is_empty() {
+            vec!["  nothing".to_string()]
+        } else {
+            still_missing.iter().map(|fault| format!("  {fault}")).collect()
+        });
     }
     let is_sound = report.faults.is_empty();
     lines.push(if is_sound { "no faults".to_string() } else { counted(report.faults.len(), "fault") });
@@ -257,6 +265,7 @@ fn print_restored(restored: &Restored) -> Result<bool, Failure> {
             Missing::Pieces(count, all, error) => {
                 format!("missing: {count} of the {all} pieces of {path}, which has zeros there: {error}")
             }
+            Missing::Rest(offset, error) => format!("missing: {path} from byte {offset} on, which is where it ends now: {error}"),
             Missing::Size(said, found) => {
                 format!("missing: the size of {path}: it should have {said} bytes, and the snapshot has {found}, which are restored")
             }
@@ -264,6 +273,9 @@ fn print_restored(restored: &Restored) -> Result<bool, Failure> {
         });
     }
 
+    if restored.unlisted_packs > 0 {
+        lines.push(format!("{} in no index file, which were used too", counted(restored.unlisted_packs, "pack")));
+    }
     let files = counted(restored.files, "file");
     let folders = counted(restored.folders, "folder");
     let links = counted(restored.links, "link");
