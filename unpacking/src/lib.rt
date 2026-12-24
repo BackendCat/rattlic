@@ -11,15 +11,20 @@ use zstd_decoder::decompress;
 /// restic keeps an index below 8 MiB.
 const LARGEST_FILE: usize = 1 << 28;
 
-/// The blob `id`, from the bytes that a pack holds for it. `plain_length` is its length if it is compressed.
+/// The blob `id`, from the bytes that a pack holds for it. `plain_length` is its length if it is compressed, and no other is
+/// taken, since the places of a file's pieces come from it.
 #[partial]
 pub fn open_blob(id: &Id, sealed: &[u8], plain_length: Option<u32>, keys: &Keys) -> Result<Named, Damage>
-    ensures { (blob : _) → result ≡ Ok blob → (blob.id ≡ id.now) × (specs.sha256 blob.bytes ≡ id.now) }
+    ensures named { (blob : _) → result ≡ Ok blob → (blob.id ≡ id.now) × (specs.sha256 blob.bytes ≡ id.now) }
+    ensures as_long {
+        (blob : _) (length_said : _) → result ≡ Ok blob → plain_length ≡ Some length_said → length blob.bytes ≡ length_said
+    }
 {
     let Some(text) = unseal(keys, sealed) else { return Err(Damage::Unsealed) };
     let plain = match plain_length {
         Some(length) => match decompress(&text, length as usize) {
-            Ok(plain) => plain,
+            Ok(plain) if plain.len() == length as usize => plain,
+            Ok(_) => return Err(Damage::Length),
             Err(_) => return Err(Damage::Packed),
         },
         None => text,

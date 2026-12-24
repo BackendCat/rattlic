@@ -80,6 +80,7 @@ fn reason(damage: Damage) -> &'static str {
         Damage::Misnamed => "its bytes don't have the hash that is its name",
         Damage::Unsealed => "its bytes were changed after they were encrypted, or are encrypted with another key",
         Damage::Packed => "its bytes can't be unpacked",
+        Damage::Length => "it has another length than its index file says",
         Damage::Malformed => "its content is not in restic's format",
     }
 }

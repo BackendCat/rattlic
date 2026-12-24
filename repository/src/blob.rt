@@ -14,6 +14,8 @@ pub enum Damage {
     Unsealed,
     /// They can't be unpacked.
     Packed,
+    /// Unpacked, they have another length than was said.
+    Length,
     /// What they say is not in restic's format.
     Malformed,
 }

@@ -4,10 +4,12 @@ What is wanted comes from the bytes that were put in, or from restic, and never 
 Usage: readings.py SNAPSHOT_STORE. It needs restic.
 """
 
+import calendar
 import datetime
 import json
 import os
 import pathlib
+import subprocess
 import tempfile
 
 from forge import Forged, node, seal, write_named
@@ -175,10 +177,71 @@ def check_spellings(parent):
         attempt(f"{name} in a snapshot", "is not in restic's format", snapshot=lambda text: text[:-1] + f', "{name}": null}}')
 
 
+def check_lengths(parent):
+    """A compressed piece says how long it is, and later pieces are placed after that. If it is wrong, its file is not."""
+    for more, is_right in [(0, True), (1, False), (-1, False), (1 << 31, False)]:
+        it = forged(parent)
+        blobs = [it.blob("data", b"abc" * 9, compressed=True, plain_length=27 + more), it.blob("data", b"xyz")]
+        it.finish(it.tree([node("a", "file", content=blobs)]))
+        run = program("check", "--read-data", it.folder)
+        expect(f"check of a length with {more} more", (run.returncode, b"is damaged: " in run.stdout), (int(not is_right), not is_right))
+        run = program("restore", "--skip-space-check", it.folder, "latest", parent / "target")
+        expect(f"restore of a length with {more} more", run.returncode, int(not is_right))
+        if is_right:
+            expect("the file", files(parent / "target"), {b"a": b"abc" * 9 + b"xyz"})
+        remove(it.folder)
+        for path in parent.iterdir():
+            remove(path)
+
+
+def check_days(parent):
+    def is_taken(day):
+        it = forged(parent)
+        it.finish(it.tree([node("a", "file", content=[], mtime=f"{day}T12:00:00Z")]))
+        codes = {program("check", it.folder).returncode, program("check", "--read-data", it.folder).returncode}
+        run = program("restore", it.folder, "latest", parent / "target")
+        expect(f"check and restore of {day}", codes, {run.returncode})
+        for path in parent.iterdir():
+            remove(path)
+        return run.returncode == 0
+
+    for year in (1970, 1972, 2000, 2025, 2100):
+        for month in range(1, 13):
+            last = calendar.monthrange(year, month)[1]
+            expect(f"the last day of {year}-{month}", is_taken(f"{year}-{month:02}-{last}"), True)
+            expect(f"the day after it", is_taken(f"{year}-{month:02}-{last + 1}"), False)
+    for day in ("1900-02-29", "2025-00-10", "2025-13-10", "2025-06-00"):
+        expect(day, is_taken(day), False)
+
+
+def check_quotes(parent):
+    """restic writes names as Go quotes them. The wanted bytes are written out here, and restic must agree on what is none."""
+    names = {"plain": b"plain", "\\n": b"\n", "\\\\n": b"\\n", "\\\"": b'"', "\\xff\\u00e9": b"\xff\xc3\xa9", "\t": b"\t", "\u00e9": b"\xc3\xa9",
+             "a\nb": None, 'a"b': None, "a\\": None, "\\'": None}
+    for text, name in names.items():
+        it = forged(parent)
+        it.finish(it.tree([node(text, "file", content=[it.blob("data", b"x")])]))
+        by_restic = subprocess.run(["restic", "--no-cache", "-r", it.folder, "restore", "latest", "--target", parent / "theirs"],
+                                   env=os.environ | {"RESTIC_PASSWORD": PASSWORD}, capture_output=True)
+        expect(f"restic's restore of {text!r}", (by_restic.returncode == 0, files(parent / "theirs") if name else None),
+               (name is not None, {name: b"x"} if name else None))
+        if name is None:
+            expect_check(f"the name {text!r}", it, ["is not in restic's format"])
+            expect_restore(f"the name {text!r}", it, {}, ["what was in the snapshot: "])
+        else:
+            expect_check(f"the name {text!r}", it, [])
+            expect_restore(f"the name {text!r}", it, {name: b"x"})
+        for path in parent.iterdir():
+            remove(path)
+
+
 with tempfile.TemporaryDirectory() as folder:
     parent = pathlib.Path(folder)
     check_times(parent)
     check_names(parent)
     check_sizes(parent)
     check_spellings(parent)
+    check_lengths(parent)
+    check_days(parent)
+    check_quotes(parent)
 print("what the repositories have is restored, and what is wrong with them is told")

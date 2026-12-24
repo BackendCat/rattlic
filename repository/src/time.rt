@@ -18,7 +18,7 @@ pub fn read_time(text: &[u8]) -> Option<Time>
     let (hour, text) = digits(after(text, b'T')?, 2)?;
     let (minute, text) = digits(after(text, b':')?, 2)?;
     let (second, text) = digits(after(text, b':')?, 2)?;
-    if month < 1 || month > 12 || day < 1 || day > 31 || hour > 23 || minute > 59 || second > 59 {
+    if month < 1 || month > 12 || day < 1 || day > days_in(year, month) || hour > 23 || minute > 59 || second > 59 {
         return None;
     }
     let (nanoseconds, text) = fraction(text)?;
@@ -26,6 +26,18 @@ pub fn read_time(text: &[u8]) -> Option<Time>
 
     let minutes = (days_before(year, month, day) * 24 + hour as i64) * 60 + minute as i64 - offset;
     Some(Time { seconds: minutes * 60 + second as i64, nanoseconds })
+}
+
+/// How many days the month has in the Gregorian calendar.
+fn days_in(year: u32, month: u32) -> u32
+    ensures { result ≤ 31 }
+{
+    let is_leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
+    match month {
+        2 => if is_leap { 29 } else { 28 },
+        4 | 6 | 9 | 11 => 30,
+        _ => 31,
+    }
 }
 
 /// The days from the start of 1970 to a date of the Gregorian calendar.

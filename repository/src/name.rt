@@ -6,6 +6,10 @@ pub fn unquoted(text: &[u8]) -> Option<Vec<u8>> {
     let mut rest = text;
     while let Some((&byte, after)) = rest.split_first() {
         if byte != b'\\' {
+            // `Quote` escapes both, and restic doesn't read a name in which one stands as it is.
+            if byte == b'\n' || byte == b'"' {
+                return None;
+            }
             name.push(byte);
             rest = after;
             continue;
