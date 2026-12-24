@@ -72,7 +72,7 @@ its pieces is checked too, and it is proved only that this check takes no other 
 
 **Two readings** (`restored-is-stored` in `repository/lemmas/Restored.antt`) are two ways to follow one root tree id.
 They have the same folders in the same order, with the same bytes in the regular files, or two of the hashed texts
-differ and have one SHA-256. Links and special files are one thing there. Names, rights, times, sizes and the targets
+differ and have one SHA-256. That holds where each entry of these folders could be read. Links and special files are one thing there. Names, rights, times, sizes and the targets
 of links are not in the statement, nor is the folder that was once backed up.
 
 **`read_tree`** (`repository/src/tree.rt`) goes on behind an entry that it can't read. `ReadsTree` says that each entry is

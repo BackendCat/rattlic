@@ -8,10 +8,30 @@ from Rattle.json.specs.Lemmas.OneReading use one_member, one_reading
 from Rattle.json.types use
     Array, Bool, Null, Number, Object, Text, value-Value, value-Value-list-view
 from Rattle.repository.specs use
-    HasItems, HasList, HasMember, HasName, IsId, IsNode, LeadsTo, Pairwise, WritesTree, content_name
-from Rattle.repository.types use File, Folder, Link, Special, tree-Content, tree-Node
+    HasItems, HasList, HasMember, HasName, IsId, IsNode, LeadsTo, Pairwise, ReadsEach, ReadsTree,
+    WritesTree, content_name
+from Rattle.repository.types use
+    File, Folder, Link, Special, tree-Content, tree-Node, tree-Odd, tree-Tree
 from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+each-read : (entries : List value-Value) (nodes : List tree-Node) (odd : List tree-Odd)
+    → ReadsEach entries nodes odd
+    → odd ≡ []
+    → Pairwise IsNode entries nodes
+each-read [] nodes odd (no_nodes, _) empty = subst (Pairwise IsNode []) (sym no_nodes) tt
+each-read (entry ∷ more) nodes odd (inl (node, rest, are, is_node, read)) empty =
+    subst (Pairwise IsNode (entry ∷ more)) (sym are) (is_node, each-read more rest odd read empty)
+each-read (entry ∷ more) nodes odd (inr (one, others, are, _)) empty = absurd (cc only (are, empty))
+
+-- What `read_tree` promises, if no entry was odd: the nodes are those of the whole text.
+pub none-odd : (tree : tree-Tree) (text : List ℕ)
+    → ReadsTree tree text
+    → tree.odd ≡ []
+    → WritesTree tree.nodes text
+none-odd tree text (object, entries, writes, has, read) empty =
+    (object, entries, writes, has, each-read entries tree.nodes tree.odd read empty)
 
 abbrev pub SameContent : (one other : tree-Content) → Type 0
 SameContent (File blobs) (File others) = blobs ≡ others

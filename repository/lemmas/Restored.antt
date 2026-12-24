@@ -1,6 +1,7 @@
 -- What a restore reads by following the hashes is what the backup stored under the same name, unless two of the texts that
 -- were hashed on the way have the same SHA-256. `Holds` says of both what the contracts of `open_blob` and `read_tree`
--- promise. Names, times, rights and the targets of links are not in those contracts, and so not here.
+-- promise, the latter if it could read each entry. Names, times, rights and the targets of links are not in those contracts,
+-- and so not here.
 
 from Prim.Native.Nat use suc, zero, ℕ
 from Rattle.repository.specs use IsAmong, Pairwise, WritesTree

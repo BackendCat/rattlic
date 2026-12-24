@@ -10,7 +10,7 @@ A proof covers the check: if it finds no fault, then each piece of each file has
 
 Trying it costs one download. It is written in [Rattle](https://github.com/anthropics/rattle), a language like Rust
 whose compiler checks proofs about the code. restic is the original, and this project owes it the format and its public
-description. Make your backups with restic: this is a second program that can read them.
+description. Make your backups with restic: this only reads them.
 
 > [!WARNING]
 > This is an early version, and nobody has audited it. Keep the backup until you have opened the files that you need.
@@ -127,8 +127,8 @@ disk: the crate `store` fetches the bytes, and is only tested.
 - **`check`**, if it ends and lists no faults: each folder listing that is reached from the given snapshots has a
   matching text, each piece of a file has a place in the given index, and with `--read-data` it is also among the
   verified ids that `store` supplied.
-- **Two readings** of one snapshot give the same ordered folder structure and the same contents of regular files. The
-  statement leaves out names, times and permissions.
+- **Two readings** of one snapshot, if each of its entries can be read, give the same ordered folder structure and the
+  same contents of regular files. Names, times and permissions are left out.
 - **`open_blob`** gives only bytes that have the hash, and the length if one is known, that was asked for.
 - **`find`**, behind `--path`, gives an entry that is reached by these names, one in the other.
 - **Entry names** cannot themselves introduce a parent or an absolute path.

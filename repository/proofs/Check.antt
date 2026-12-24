@@ -5,20 +5,18 @@ from Rattle.core.specs.Lemmas.Auto use with_lists
 from Rattle.core.specs.Lemmas.Unsafe.Elements use has_some
 from Rattle.core.specs.Traits.Clone use all_equal, same
 from Rattle.core.specs.Traits.Cmp use list_cmp, nat_cmp
-from Rattle.json.types use value-Value
 from Rattle.repository.crate.needs use
     check-add_faults-loop-blob-preserved-goal, check-add_wrong_sizes-loop-node-preserved-goal,
     check-blobs_of-loop-node-preserved-goal, check-check-loop-snapshot-preserved-goal,
     check-check-loop-walk-preserved-goal, check-check-returns-goal, check-is_unseen-returns-goal,
     check-names_of-loop-blob-preserved-goal
 from Rattle.repository.specs use
-    HasBlob, HasFolder, IsAmong, IsComplete, IsGiven, IsListed, IsMet, IsNode, IsPlaceOf, IsSeen,
-    Pairwise, ReadsEach, WritesTree
+    HasBlob, HasFolder, IsAmong, IsComplete, IsGiven, IsListed, IsMet, IsPlaceOf, IsSeen
 from Rattle.repository.specs.Lemmas.Among use
     added, among-back, among-behind, among-cons, among-front, among-none, blob-cons, first-among,
     known-in-set, names-same, only-key-added
-from Rattle.repository.types use
-    Data, File, index-Index, index-Place, snapshot-Snapshot, tree-Node, tree-Odd, walk-Walk
+from Rattle.repository.specs.Lemmas.Readings use none-odd
+from Rattle.repository.types use Data, File, index-Index, index-Place, snapshot-Snapshot, walk-Walk
 from Rattle.std.contracts use
     collections-btree_set-BTreeSet-kept_invariants-Hidden,
     collections-btree_set-BTreeSet-read-Hidden
@@ -195,16 +193,6 @@ stays-complete index HasData walk more tree stays
       (text, nodes, named, writes, below, listed, has_data) =
     (text, nodes, named, writes, λ it has. stays it (below it has), listed, has_data)
 
--- If no entry was odd, the nodes are those of all entries.
-none-odd : (entries : List value-Value) (nodes : List tree-Node) (odd : List tree-Odd)
-    → ReadsEach entries nodes odd
-    → odd ≡ []
-    → Pairwise IsNode entries nodes
-none-odd [] nodes odd (no_nodes, _) empty = subst (Pairwise IsNode []) (sym no_nodes) tt
-none-odd (entry ∷ more) nodes odd (inl (node, rest, are, is_node, read)) empty =
-    subst (Pairwise IsNode (entry ∷ more)) (sym are) (is_node, none-odd more rest odd read empty)
-none-odd (entry ∷ more) nodes odd (inr (one, others, are, _)) empty = absurd (cc only (are, empty))
-
 pub check-check-loop-walk-preserved {𝓁} : check-check-loop-walk-preserved-goal {𝓁}
 check-check-loop-walk-preserved generics known no_faults =
     let index = known.args.index.now in
@@ -240,10 +228,8 @@ check-check-loop-walk-preserved generics known no_faults =
             λ it met.
               subst (IsMet it) (sym way.walk-is)
                 (way.follow.ensures.old it ((known.next-2.ensures.met it).1 met)) in
-          let (text, named, (object, entries, is_object, are_entries, read)) =
-            known.open_tree.ensures.read way.in-Ok.field-0 way.in-Ok.is in
-          let writes : WritesTree nodes text =
-            (object, entries, is_object, are_entries, none-odd entries nodes _ read no_odd) in
+          let (text, named, reads) = known.open_tree.ensures.read way.in-Ok.field-0 way.in-Ok.is in
+          let writes = none-odd way.in-Ok.field-0 text reads no_odd in
           let among : (blob : List ℕ)
               → HasBlob blob nodes
               → IsAmong blob way.deref-in-Ok-2.result.now =
