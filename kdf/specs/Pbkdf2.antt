@@ -1,0 +1,35 @@
+-- PBKDF2 with HMAC-SHA-256: RFC 8018, section 5.2. Lists of bytes.
+
+from Prim.Native.Nat use bit_xor, suc, zero, ℕ, ◌+◌, ◌-◌, ◌/◌
+from Rattle.core.specs.Numbers.Bits use big_endian
+from Rattle.kdf.specs.Hmac use hmac
+from native.List use take
+from std.List use List, [], zip_with, ◌++◌
+
+abbrev pub xor : (left right : List ℕ) → List ℕ
+xor = zip_with bit_xor
+
+-- U_1 is `chain .. 0`, and so on.
+unfoldable pub chain : (password salt : List ℕ) (index step : ℕ) → List ℕ
+chain password salt index zero = hmac password (salt ++ big_endian 4 index)
+chain password salt index (suc step) = hmac password (chain password salt index step)
+
+-- The exclusive or of U_1 to U_(`more` + 1).
+unfoldable pub mixed : (password salt : List ℕ) (index more : ℕ) → List ℕ
+mixed password salt index zero = chain password salt index 0
+mixed password salt index (suc more) =
+    xor (mixed password salt index more) (chain password salt index (suc more))
+
+-- The standard's F, whose `index` counts from 1.
+abbrev pub block : (password salt : List ℕ) (iterations index : ℕ) → List ℕ
+block password salt iterations index = mixed password salt index (iterations - 1)
+
+-- T_1 to T_`count`, one after the other.
+unfoldable pub blocks : (password salt : List ℕ) (iterations count : ℕ) → List ℕ
+blocks password salt iterations zero = []
+blocks password salt iterations (suc count) =
+    blocks password salt iterations count ++ block password salt iterations (suc count)
+
+-- The first `count` bytes of the key: there are enough blocks for them.
+unfoldable pub derived : (password salt : List ℕ) (iterations count : ℕ) → List ℕ
+derived password salt iterations count = take count (blocks password salt iterations ((count + 31) / 32))

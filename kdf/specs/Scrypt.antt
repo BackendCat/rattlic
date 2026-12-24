@@ -1,0 +1,77 @@
+-- scrypt: RFC 7914, sections 2 to 6. Passwords, salts and keys are bytes. Blocks are lists of little-endian words, 32 for
+-- each unit of the parameter r.
+
+from Prim.Native.Nat use bit_xor, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌^◌
+from Rattle.core.specs.Numbers.Bits use little_endian, of_little_endian
+from Rattle.kdf.specs.Pbkdf2 use derived
+from Rattle.kdf.specs.Salsa20 use salsa20_8
+from native.List use drop, length, take
+from std.List use List, [], zip_with, ◌++◌, ◌∷◌
+from std.Path use ◌≡◌
+
+abbrev pub IsPowerOfTwo : ℕ → Type 0
+IsPowerOfTwo n = (exponent : ℕ) × (n ≡ 2 ^ exponent)
+
+-- ---- Words
+
+unfoldable pub bytes_of : (words : List ℕ) → List ℕ
+bytes_of [] = []
+bytes_of (word ∷ rest) = little_endian 4 word ++ bytes_of rest
+
+unfoldable pub first_words : (bytes : List ℕ) (count : ℕ) → List ℕ
+first_words bytes zero = []
+first_words bytes (suc more) = of_little_endian (take 4 bytes) ∷ first_words (drop 4 bytes) more
+
+abbrev pub words_of : (bytes : List ℕ) → List ℕ
+words_of bytes = first_words bytes (length bytes / 4)
+
+abbrev pub xor : (left right : List ℕ) → List ℕ
+xor = zip_with bit_xor
+
+-- `width` words from place `i * width` on.
+abbrev pub part : (width : ℕ) (words : List ℕ) (i : ℕ) → List ℕ
+part width words i = take width (drop (width * i) words)
+
+unfoldable pub joined : (parts : ℕ → List ℕ) (count : ℕ) → List ℕ
+joined parts zero = []
+joined parts (suc count) = joined parts count ++ parts count
+
+-- ---- Section 4: scryptBlockMix
+
+-- X after `i` turns: it starts as the last sixteen words.
+unfoldable pub mixing : (input : List ℕ) (i : ℕ) → List ℕ
+mixing input zero = drop (length input - 16) input
+mixing input (suc i) = salsa20_8 (xor (mixing input i) (part 16 input i))
+
+-- Y_i is X after turn i. The even ones come first, then the odd ones.
+unfoldable pub block_mix : (input : List ℕ) → List ℕ
+block_mix input =
+    let r = length input / 32 in
+    joined (λ i. mixing input (2 * i + 1)) r ++ joined (λ i. mixing input (2 * i + 2)) r
+
+-- ---- Section 5: scryptROMix
+
+-- V_i, and X after the first loop.
+unfoldable pub table : (block : List ℕ) (i : ℕ) → List ℕ
+table block zero = block
+table block (suc i) = block_mix (table block i)
+
+-- The last 64 bytes as one little-endian number.
+abbrev pub integerify : (words : List ℕ) → ℕ
+integerify words = of_little_endian (bytes_of (drop (length words - 16) words))
+
+-- X after `count` turns of the second loop.
+unfoldable pub looked_up : (block : List ℕ) (n count : ℕ) → List ℕ
+looked_up block n zero = table block n
+looked_up block n (suc count) =
+    let x = looked_up block n count in block_mix (xor x (table block (integerify x % n)))
+
+abbrev pub ro_mix : (block : List ℕ) (n : ℕ) → List ℕ
+ro_mix block n = looked_up block n n
+
+-- ---- Section 6
+
+unfoldable pub scrypt : (password salt : List ℕ) (n r p count : ℕ) → List ℕ
+scrypt password salt n r p count =
+    let blocks = words_of (derived password salt 1 (p * 128 * r)) in
+    derived password (bytes_of (joined (λ i. ro_mix (part (32 * r) blocks i) n) p)) 1 count

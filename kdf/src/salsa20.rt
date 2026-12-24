@@ -1,0 +1,50 @@
+//! The Salsa20/8 core, RFC 7914, section 3.
+//!
+//! Ported from the `salsa20` crate of RustCrypto, version 0.11.0, commit 1e55920c40f6a87dc290739f9c0cb8b386618e56, file
+//! `src/backends/soft.rs`, licensed MIT or Apache-2.0.
+//!
+//! What differs, and why: only eight rounds, and only the core on words, since scrypt uses no more of the cipher.
+
+/// Mixes the sixteen words of a block.
+pub fn salsa20_8(block: &[u32; 16]) -> [u32; 16]
+    ensures { result ≡ specs.salsa20.salsa20_8 block.now }
+{
+    let mut state = *block;
+    for _ in 0..4 {
+        state = double_round(&state);
+    }
+
+    for i in 0..16 {
+        state[i] = state[i].wrapping_add(block[i]);
+    }
+    state
+}
+
+fn double_round(state: &[u32; 16]) -> [u32; 16]
+    ensures { result ≡ specs.salsa20.double_round state.now }
+{
+    let mut mixed = *state;
+
+    quarter_round(0, 4, 8, 12, &mut mixed);
+    quarter_round(5, 9, 13, 1, &mut mixed);
+    quarter_round(10, 14, 2, 6, &mut mixed);
+    quarter_round(15, 3, 7, 11, &mut mixed);
+
+    quarter_round(0, 1, 2, 3, &mut mixed);
+    quarter_round(5, 6, 7, 4, &mut mixed);
+    quarter_round(10, 11, 8, 9, &mut mixed);
+    quarter_round(15, 12, 13, 14, &mut mixed);
+
+    mixed
+}
+
+#[inline]
+fn quarter_round(a: usize, b: usize, c: usize, d: usize, state: &mut [u32; 16])
+    requires { (a < 16) × (b < 16) × (c < 16) × (d < 16) }
+    ensures { state.new ≡ specs.salsa20.quarter_round a b c d state.old }
+{
+    state[b] ^= state[a].wrapping_add(state[d]).rotate_left(7);
+    state[c] ^= state[b].wrapping_add(state[a]).rotate_left(9);
+    state[d] ^= state[c].wrapping_add(state[b]).rotate_left(13);
+    state[a] ^= state[d].wrapping_add(state[c]).rotate_left(18);
+}

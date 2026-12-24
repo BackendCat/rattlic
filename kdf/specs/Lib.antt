@@ -1,0 +1,15 @@
+-- HMAC, PBKDF2 and scrypt as their standards state them. A reader has to trust the files named here, except `Lemmas`.
+
+pub mod Hmac
+pub mod Pbkdf2
+pub mod Salsa20
+pub mod Scrypt
+-- What each function may do besides computing.
+pub mod Allows
+-- Theorems about the definitions. AnTT checks them, so a reader can skip their proofs.
+pub mod Lemmas
+
+pub use Rattle.kdf.specs.Hmac as hmac
+pub use Rattle.kdf.specs.Pbkdf2 as pbkdf2
+pub use Rattle.kdf.specs.Salsa20 as salsa20
+pub use Rattle.kdf.specs.Scrypt as scrypt

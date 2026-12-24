@@ -1,0 +1,21 @@
+-- HMAC with SHA-256: RFC 2104, section 2, and FIPS 198-1. Lists of bytes.
+
+from Prim.Native.Nat use bit_xor, ℕ, ◌-◌
+from Rattle.sha256.specs use sha256
+from native.Bool use leb
+from native.List use length, replicate
+from std.Bool use cond
+from std.List use List, map, ◌++◌
+
+-- The key in a block of 64 bytes: a longer one is hashed first, and zeros fill the rest.
+abbrev pub whole_block : (key : List ℕ) → List ℕ
+whole_block key =
+    let short = cond (leb (length key) 64) key (sha256 key) in short ++ replicate (64 - length short) 0
+
+abbrev pub xor_each : (block : List ℕ) (pad : ℕ) → List ℕ
+xor_each block pad = map (λ byte. bit_xor byte pad) block
+
+unfoldable pub hmac : (key message : List ℕ) → List ℕ
+hmac key message =
+    let block = whole_block key in
+    sha256 (xor_each block 0x5c ++ sha256 (xor_each block 0x36 ++ message))

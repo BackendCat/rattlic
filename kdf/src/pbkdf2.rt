@@ -1,0 +1,54 @@
+//! PBKDF2 with HMAC-SHA-256, RFC 8018, section 5.2.
+//!
+//! Ported from the `pbkdf2` crate of RustCrypto, version 0.13.0, commit b26f94fc39afe15839caef7d5dd1a505f2d10a4a, file
+//! `src/lib.rs`, licensed MIT or Apache-2.0.
+//!
+//! What differs, and why:
+//! - Only HMAC-SHA-256, called with the password each time instead of cloning a state that has read it. That costs two
+//!   more hashed blocks for each iteration.
+//! - The key is returned as a list that grows by whole blocks and is then cut, so no block is of another length.
+
+use super::hmac::hmac_sha256;
+
+/// The first `count` bytes of the key.
+pub fn pbkdf2_hmac_sha256(password: &[u8], salt: &[u8], iterations: u32, count: usize) -> Vec<u8>
+    requires iterations { 1 ≤ iterations }
+    requires count { count ≤ (2 ^ 32 - 1) * 32 }
+    ensures { result ≡ specs.pbkdf2.derived password.now salt.now iterations count }
+{
+    let mut key = Vec::with_capacity(count + 32);
+    let mut index = 0;
+    while key.len() < count {
+        index += 1;
+        key.extend_from_slice(&block(password, salt, iterations, index));
+    }
+    key.truncate(count);
+    key
+}
+
+/// The standard's `F`.
+fn block(password: &[u8], salt: &[u8], iterations: u32, index: u32) -> [u8; 32]
+    requires { 1 ≤ iterations }
+    ensures { result ≡ specs.pbkdf2.block password.now salt.now iterations index }
+{
+    let mut first_message = salt.to_vec();
+    first_message.extend_from_slice(&index.to_be_bytes());
+
+    let mut latest = hmac_sha256(password, &first_message);
+    let mut mixed = latest;
+    for _ in 1..iterations {
+        latest = hmac_sha256(password, &latest);
+        mixed = xor(&mixed, &latest);
+    }
+    mixed
+}
+
+fn xor(left: &[u8; 32], right: &[u8; 32]) -> [u8; 32]
+    ensures { result ≡ specs.pbkdf2.xor left.now right.now }
+{
+    let mut mixed = [0; 32];
+    for i in 0..32 {
+        mixed[i] = left[i] ^ right[i];
+    }
+    mixed
+}

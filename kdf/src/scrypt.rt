@@ -1,0 +1,143 @@
+//! scrypt, RFC 7914.
+//!
+//! Ported from the `scrypt` crate of RustCrypto, version 0.12.0, commit b26f94fc39afe15839caef7d5dd1a505f2d10a4a, files
+//! `src/lib.rs`, `src/params.rs`, `src/romix.rs` and `src/block_mix/soft.rs`, licensed MIT or Apache-2.0.
+//!
+//! What differs, and why:
+//! - Blocks are words between the two calls of PBKDF2, not bytes that each step converts: less work and fewer lemmas.
+//! - `Params` refuses more than `MEMORY_LIMIT`, since the parameters come out of a file that may be damaged.
+//!
+//! Which part of the table is read depends on the password. That is how scrypt is defined (RFC 7914, section 9).
+
+use super::pbkdf2::pbkdf2_hmac_sha256;
+use super::salsa20::salsa20_8;
+
+/// The most bytes that a call may use for its table and its blocks.
+pub const MEMORY_LIMIT: usize = 1 << 30;
+
+/// The cost: `n` steps over blocks of `128 * r` bytes, `p` times.
+#[derive(Clone, Copy)]
+pub struct Params {
+    n: usize,
+    r: usize,
+    p: usize,
+    ghost valid: { (1 < n) × (1 ≤ r) × (1 ≤ p) × (128 * r * (n + p) ≤ 2 ^ 30) },
+    ghost power: { specs.scrypt.IsPowerOfTwo n },
+}
+
+impl Params {
+    /// `None` if `n` is not a power of two above 1, if `r` or `p` is 0, or if they need more than `MEMORY_LIMIT`.
+    pub fn new(n: u64, r: u64, p: u64) -> Option<Params>
+        ensures {
+            (it : _) → result ≡ Some it
+                → (it.n ≡ n) × (it.r ≡ r) × (it.p ≡ p) × specs.scrypt.IsPowerOfTwo n
+        }
+    {
+        // No factor may pass this, so the products below fit a word.
+        let most = (MEMORY_LIMIT / 128) as u64;
+        if n < 2 || r < 1 || p < 1 || n > most || r > most || p > most || !n.is_power_of_two() {
+            return None;
+        }
+
+        let (n, r, p) = (n as usize, r as usize, p as usize);
+        if 128 * r * (n + p) > MEMORY_LIMIT {
+            return None;
+        }
+        Some(Params { n, r, p })
+    }
+}
+
+/// The first `count` bytes of the key. Aborts if the heap cannot hold the table of `128 * r * n` bytes.
+pub fn scrypt(password: &[u8], salt: &[u8], params: Params, count: usize) -> Vec<u8>
+    requires { count ≤ (2 ^ 32 - 1) * 32 }
+    ensures { result ≡ specs.scrypt.scrypt password.now salt.now params.n params.r params.p count }
+{
+    let Params { n, r, p } = params;
+    let blocks = words_of(&pbkdf2_hmac_sha256(password, salt, 1, 128 * r * p));
+
+    let mut mixed = Vec::with_capacity(32 * r * p);
+    for i in 0..p {
+        mixed.extend_from_slice(&ro_mix(&blocks[32 * r * i..32 * r * (i + 1)], n));
+    }
+    pbkdf2_hmac_sha256(password, &bytes_of(&mixed), 1, count)
+}
+
+fn ro_mix(block: &[u32], n: usize) -> Vec<u32>
+    requires n { (1 < n) × specs.scrypt.IsPowerOfTwo n }
+    requires block { ((r : ℕ) × (1 ≤ r) × (length block.now ≡ 32 * r)) × (length block.now * n ≤ 2 ^ 28) }
+    ensures length { length result ≡ length block.now }
+    ensures value { result ≡ specs.scrypt.ro_mix block.now n }
+{
+    let width = block.len();
+    let mut mixed = block.to_vec();
+
+    let mut table = Vec::with_capacity(width * n);
+    for _ in 0..n {
+        table.extend_from_slice(&mixed);
+        mixed = block_mix(&mixed);
+    }
+
+    for _ in 0..n {
+        let j = mixed[width - 16] as usize & (n - 1);
+        mixed = block_mix(&xor(&mixed, &table[width * j..width * (j + 1)]));
+    }
+    mixed
+}
+
+fn block_mix(input: &[u32]) -> Vec<u32>
+    requires { (r : ℕ) × (1 ≤ r) × (length input.now ≡ 32 * r) }
+    ensures length { length result ≡ length input.now }
+    ensures value { result ≡ specs.scrypt.block_mix input.now }
+{
+    let half = input.len() / 32;
+    let mut output = vec![0; input.len()];
+
+    let mut latest = [0; 16];
+    latest.copy_from_slice(&input[input.len() - 16..]);
+    for i in 0..2 * half {
+        for k in 0..16 {
+            latest[k] ^= input[16 * i + k];
+        }
+        latest = salsa20_8(&latest);
+
+        let place = if i % 2 == 0 { i / 2 } else { half + i / 2 };
+        output[16 * place..16 * place + 16].copy_from_slice(&latest);
+    }
+    output
+}
+
+fn xor(left: &[u32], right: &[u32]) -> Vec<u32>
+    requires { length left.now ≡ length right.now }
+    ensures length { length result ≡ length left.now }
+    ensures value { result ≡ specs.scrypt.xor left.now right.now }
+{
+    let mut mixed = left.to_vec();
+    for i in 0..mixed.len() {
+        mixed[i] ^= right[i];
+    }
+    mixed
+}
+
+fn words_of(bytes: &[u8]) -> Vec<u32>
+    requires { length bytes.now % 4 ≡ 0 }
+    ensures length { 4 * length result ≡ length bytes.now }
+    ensures value { result ≡ specs.scrypt.words_of bytes.now }
+{
+    let mut words = Vec::with_capacity(bytes.len() / 4);
+    let mut rest = bytes;
+    while let Some((word, after)) = rest.split_first_chunk::<4>() {
+        words.push(u32::from_le_bytes(*word));
+        rest = after;
+    }
+    words
+}
+
+fn bytes_of(words: &[u32]) -> Vec<u8>
+    ensures { result ≡ specs.scrypt.bytes_of words.now }
+{
+    let mut bytes = Vec::new();
+    for word in words {
+        bytes.extend_from_slice(&word.to_le_bytes());
+    }
+    bytes
+}

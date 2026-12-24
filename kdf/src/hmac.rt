@@ -1,0 +1,39 @@
+//! HMAC-SHA-256, RFC 2104 and FIPS 198-1.
+//!
+//! Ported from the `hmac` crate of RustCrypto, version 0.13.0, commit 753c4b6c040989f3f68672991fe7c87cf528f564, files
+//! `src/simple.rs` and `src/utils.rs`, licensed MIT or Apache-2.0.
+//!
+//! What differs, and why: only SHA-256, and the message is one slice, so there is no state between calls.
+
+use sha256::{sha256, sha256_after};
+
+pub fn hmac_sha256(key: &[u8], message: &[u8]) -> [u8; 32]
+    ensures { result ≡ specs.hmac.hmac key.now message.now }
+{
+    let key = whole_block(key);
+    let inner = sha256_after(&xor_each(&key, 0x36), message);
+    sha256_after(&xor_each(&key, 0x5c), &inner)
+}
+
+/// The key, or its hash if it is longer than a block, and then zeros.
+fn whole_block(key: &[u8]) -> [u8; 64]
+    ensures { result ≡ specs.hmac.whole_block key.now }
+{
+    let mut block = [0; 64];
+    if key.len() <= 64 {
+        block[..key.len()].copy_from_slice(key);
+    } else {
+        block[..32].copy_from_slice(&sha256(key));
+    }
+    block
+}
+
+fn xor_each(block: &[u8; 64], pad: u8) -> [u8; 64]
+    ensures { result ≡ specs.hmac.xor_each block.now pad }
+{
+    let mut mixed = [0; 64];
+    for i in 0..64 {
+        mixed[i] = block[i] ^ pad;
+    }
+    mixed
+}

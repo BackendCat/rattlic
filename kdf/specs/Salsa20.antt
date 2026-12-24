@@ -1,0 +1,30 @@
+-- The Salsa20/8 core: RFC 7914, section 3. Lists of sixteen words below 2^32.
+
+from Prim.Native.Nat use bit_xor, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌^◌
+from native.List use get_or, set
+from std.List use List, zip_with
+
+abbrev pub rotl : (n x : ℕ) → ℕ
+rotl n x = (x * 2 ^ n + x / 2 ^ (32 - n)) % 2 ^ 32
+
+abbrev pub at : List ℕ → ℕ → ℕ
+at words i = get_or words i 0
+
+-- `x[to] ^= R(x[one] + x[other], n)`
+abbrev pub step : (to one other n : ℕ) (x : List ℕ) → List ℕ
+step to one other n x = set x to (bit_xor (at x to) (rotl n ((at x one + at x other) % 2 ^ 32)))
+
+abbrev pub quarter_round : (a b c d : ℕ) (x : List ℕ) → List ℕ
+quarter_round a b c d x = step a d c 18 (step d c b 13 (step c b a 9 (step b a d 7 x)))
+
+unfoldable pub double_round : (x : List ℕ) → List ℕ
+double_round x =
+    let columns = quarter_round 15 3 7 11 (quarter_round 10 14 2 6 (quarter_round 5 9 13 1 (quarter_round 0 4 8 12 x))) in
+    quarter_round 15 12 13 14 (quarter_round 10 11 8 9 (quarter_round 5 6 7 4 (quarter_round 0 1 2 3 columns)))
+
+unfoldable pub double_rounds : (x : List ℕ) (count : ℕ) → List ℕ
+double_rounds x zero = x
+double_rounds x (suc count) = double_round (double_rounds x count)
+
+abbrev pub salsa20_8 : (block : List ℕ) → List ℕ
+salsa20_8 block = zip_with (λ mixed word. (mixed + word) % 2 ^ 32) (double_rounds block 4) block

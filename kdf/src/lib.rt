@@ -1,0 +1,13 @@
+//! Keys out of passwords: scrypt, and the PBKDF2 and HMAC that it is made of, all over SHA-256.
+
+#![targets("x86_64-linux")]
+#![total]
+
+mod hmac;
+mod pbkdf2;
+mod salsa20;
+mod scrypt;
+
+pub use hmac::hmac_sha256;
+pub use pbkdf2::pbkdf2_hmac_sha256;
+pub use scrypt::{Params, scrypt};
