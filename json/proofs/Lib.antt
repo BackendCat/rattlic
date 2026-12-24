@@ -1,5 +1,11 @@
 from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
+from Rattle.json.types use value-Value, value-Member, make, Array, Object,
+    value-Value-list-back, value-Member-list-back, value-Member-list-view-back
+from Rattle.json.crate.invariants use size, size_of_items, size_of_members, size_of_member
+from Rattle.json.specs use HasNone, name_of, members_of
+from Rattle.core.specs.Lemmas.Traits.CmpLists use same_if_list_eq, list_eq_itself, nat_eq_is_eqb
+from native.Bool use eqb
 pub mod Strings
 from Rattle.json.crate.proofs.Strings use next, advance
 from native.List use length-append
@@ -350,3 +356,67 @@ pub string-string-returns-clause-all {𝓁} : needs.string-string-returns-clause
 string-string-returns-clause-all known body back content eq written =
     let p = known.loop-rest.invariant.1 body back content eq written in
     absurd (grind (p.2, length-append p.0 (34 ∷ back)))
+
+-- Dropping a container recurses only on strictly smaller values.
+item-smaller : (xs : List value-Value) (i : ℕ) (x : value-Value) → get_elem? xs i ≡ some x
+    → size x < size_of_items (value-Value-list-back xs)
+item-smaller [] i x found = absurd (grind only found)
+item-smaller (y ∷ ys) zero x found = grind only found
+item-smaller (y ∷ ys) (suc i) x found = omega only (item-smaller ys i x found)
+
+member-smaller : (xs : List value-Member) (i : ℕ) (x : value-Member) → get_elem? xs i ≡ some x
+    → size_of_member x < size_of_members (value-Member-list-back xs)
+member-smaller [] i x found = absurd (grind only found)
+member-smaller (y ∷ ys) zero x found = grind only found
+member-smaller (y ∷ ys) (suc i) x found = omega only (member-smaller ys i x found)
+
+pub value-Value-impl-Drop-drop-drop-value-field-0-ends {𝓁} : needs.value-Value-impl-Drop-drop-drop-value-field-0-ends-goal {𝓁}
+value-Value-impl-Drop-drop-drop-value-field-0-ends known _ limit within =
+    let bound = ap size known.in-Array.is in
+    ((λ i x found. (grind, omega only (item-smaller known.in-Array.field-0 i x found, bound, within))), grind, grind)
+
+pub value-Value-impl-Drop-drop-drop-value-field-0-ends-2 {𝓁} : needs.value-Value-impl-Drop-drop-drop-value-field-0-ends-2-goal {𝓁}
+value-Value-impl-Drop-drop-drop-value-field-0-ends-2 known _ limit within =
+    let bound = ap size known.in-Object.is in
+    ((λ i x found. (grind, omega only (member-smaller known.in-Object.field-0 i x found, bound, within))), grind, grind)
+
+skip-member : (name : List ℕ) (m : value-Member) (ms : List value-Member) →
+    name_of m ≢ name → HasNone name ms → HasNone name (m ∷ ms)
+skip-member name m ms different later zero x found =
+    let same : x ≡ m = grind only found in
+    rw same different
+skip-member name m ms different later (suc i) x found = later i x found
+
+pub value-impl-Value-member-returns-then-eq-clause-found {𝓁} : needs.value-impl-Value-member-returns-then-eq-clause-found-goal {𝓁}
+value-impl-Value-member-returns-then-eq-clause-found known value got =
+    let ms = known.in-Object.field-0 in
+    let name = known.args.name.now in
+    let i = known.i.result in
+    let same = same_if_list_eq eqb known.as_slice.result.now name
+        (grind only (known.eq.ensures.value, known.if-eq.is, nat_eq_is_eqb)) (λ x y h. grind only h) in
+    let at-i : get_elem? ms i ≡ some (make name value.now) = grind same in
+    let suffix-eq : drop i ms ≡ make name value.now ∷ drop known.loop-i.i ms =
+        grind only (drop_next ms i at-i, known.i.is, known.loop-i-test.is) in
+    let members = ap members_of known.in-Object.is ∙ value-Member-list-view-back ms in
+    (take i ms, drop known.loop-i.i ms,
+        members ∙ sym (take-append-drop i ms) ∙ ap (λ xs. take i ms ++ xs) suffix-eq, known.loop-i.invariant.1)
+
+pub value-impl-Value-member-loop-i-preserved {𝓁} : needs.value-impl-Value-member-loop-i-preserved-goal {𝓁}
+value-impl-Value-member-loop-i-preserved known =
+    let ms = known.in-Object.field-0 in
+    let name = known.args.name.now in
+    let i = known.i.result in
+    let m = make known.fields_of-value.name known.fields_of-value.value in
+    let at-i : get_elem? ms i ≡ some m = grind in
+    let suffix-eq : drop i ms ≡ m ∷ drop known.loop-i.i ms =
+        grind only (drop_next ms i at-i, known.i.is, known.loop-i-test.is) in
+    let different : name_of m ≢ name = λ eq. grind (list_eq_itself eqb name (λ x. grind), nat_eq_is_eqb) in
+    (omega only (known.loop-i.invariant.0, known.i.is),
+        rw suffix-eq (skip-member name m (drop known.loop-i.i ms) different known.loop-i.invariant.1))
+
+pub value-impl-Value-member-returns-clause-missing {𝓁} : needs.value-impl-Value-member-returns-clause-missing-goal {𝓁}
+value-impl-Value-member-returns-clause-missing known missing =
+    let ms = known.in-Object.field-0 in
+    let members = ap members_of known.in-Object.is ∙ value-Member-list-view-back ms in
+    let end : known.loop-i.i ≡ 0 = omega only known.loop-i-test.is in
+    rw members (rw end at known.loop-i.invariant.1)
