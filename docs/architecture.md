@@ -84,10 +84,11 @@ odd ones as missing, and `check` has a fault for them. Which name and number an 
 hash of the snapshot's tree, the next one in a listing with the hash that this entry has, and so on. It refuses a name
 that is in a listing twice, or that an odd entry has, and that is only tested.
 
-**`Listings::search`** (`repository/src/search.rt`), behind the command `find`, gives an entry together with the names
-that lead to it and the number of a snapshot. `HasAtPath` says that `IsAtPath` holds for these names from the tree of
-that snapshot. That no entry is missed, that the snapshot is the newest one, how many others have the same version, and
-that a name fits are only tested, against folders that the tests kept a list of when restic saved them.
+**`Search::next`** (`repository/src/search.rt`), behind the command `find`, gives entries together with the names that
+lead to them and the number of a snapshot. `HasAtPath` says that `IsAtPath` holds for these names from the tree of that
+snapshot. That no entry is missed, that no other snapshot with the same version is newer, how many others have it, how
+many files a folder has, and that a name fits are only tested, against folders whose content the tests noted when restic
+saved them.
 
 **`open_blob`** (`unpacking/src/lib.rt`) gives bytes only if they have the hash, and the length if one was given. It
 does not say that it succeeds for every sound input, or that it ends. `open_file`, for index and snapshot files,
@@ -123,21 +124,31 @@ exchange it. The program looks again afterwards, and says so.
 ## How `find` searches
 
 It reads each distinct folder listing once, however many snapshots have it, and keeps the folders and the entries whose
-name fits. Then it goes down from all snapshots at once, path by path, and at each path it looks at each distinct
-listing once. So a hundred snapshots of one unchanged folder cost as much as one. As with `list`, a forged repository
+name fits. Then it goes down from all snapshots at once, path by path, and prints what it finds on the way. At each path
+it looks at each distinct listing once. So a hundred snapshots of one unchanged folder cost as much as one. All entries
+that it keeps are in memory at the same time: [what that takes](commands.md#find). As with `list`, a forged repository
 that unfolds into more paths than anybody can wait for keeps it busy.
 
-**A version** is the pieces of a file or the target of a link, with the size and the time in seconds. A file whose
-rights or owner changed is the same version. A folder's listing changes with everything below it, so of a folder only
-the time counts. Versions at one path are put together across hosts, and each line names the host of the newest
-snapshot that has it. If a damaged listing has one entry twice, both are counted as if two snapshots had it.
+**A version** of a file is its pieces, that of a link its target, and that of a folder its listing, each with the size
+and the time in seconds. A listing has the names of the listings below it, so a folder is another version if anything
+below it changed. Its time says less: a file that is gone changes the time of its own folder, and not of those above.
+Whoever knows only the name of a folder above must see that there are two, and the number of files says which one has
+more. Two entries of files that differ only in permissions, owner or a fraction of a second are one version. Versions at
+one path are put together across hosts.
 
-**Capitals and small letters** are the same, and an accent that is written in another way is not. A line too many costs
-a glance, but a file that is there and not found might be given up.
+**Capitals and small letters.** Two names are compared after each letter was made small and then a capital. The tests
+compare the result for each character with Unicode's full case folding, as Python has it. There is one difference: the
+Turkish i without a dot is the same as i here, because both have the capital I. Neither rule makes an accent that is
+written in one character the same as one that is written in two. A line too many costs a glance, but a file that is
+there and not found might be given up.
 
-**What can't be searched** is told for each folder, with the newest snapshot and the number of older ones that have it
-so, and the status is 1. If nothing is found and all could be read, the status is 0, as with restic: the search was
-done. `grep` ends with 1 then, but here 1 says that something is damaged.
+**A name that is there twice** in a listing, which restic never writes, can't be named by a path. Such entries, and
+those below such a folder, are kept apart from others and are marked. Both entries come from the same snapshots, so
+their numbers are not added, and what is told is the least number.
+
+**What can't be searched** is told for each folder, with the newest snapshot and the number of others that have it so,
+and the status is 1. If nothing is found and all could be read, the status is 0, as with restic: the search was done.
+`grep` ends with 1 then, but here 1 says that something is damaged.
 
 ## Where a restore goes
 
