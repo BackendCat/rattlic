@@ -1,11 +1,11 @@
 #!/bin/bash
 # Builds the program without proofs, runs its tests, and removes all that they wrote, also when one fails or is interrupted.
-# Usage: tests/run.sh [TEST]..., where a test is readings, trouble, damage, repositories, compare or restores. Without one, all are run.
+# Usage: tests/run.sh [TEST]..., where a test is readings, find, trouble, damage, repositories, compare or restores. Without one, all are run.
 # They need Python 3.14, restic, and 2 GB in TMPDIR, or 100 MB without `restores`.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
-[ $# -gt 0 ] || set -- readings trouble damage repositories compare restores
+[ $# -gt 0 ] || set -- readings find trouble damage repositories compare restores
 tools/unproved.sh programs/rattlic
 tools/unproved.sh tests/driver
 program=$PWD/.scratch/unproved/rattlic
@@ -21,7 +21,7 @@ for name; do
   case $name in
     compare) python3 tests/compare.py "$driver" ;;
     repositories) python3 tests/repositories.py "$driver" "$program" ;;
-    readings | trouble | damage | restores) python3 "tests/$name.py" "$program" ;;
+    readings | find | trouble | damage | restores) python3 "tests/$name.py" "$program" ;;
     *) echo "there is no test $name" >&2; exit 2 ;;
   esac
 done
