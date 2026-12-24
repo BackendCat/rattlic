@@ -13,8 +13,8 @@ from Rattle.kdf.specs.Scrypt use IsPowerOfTwo, scrypt
 from Rattle.poly1305.specs use poly1305
 from Rattle.repository.types use
     Data, File, Folder, Link, Special, Tree, blob-Seen, index-Index, index-Pack, index-Place,
-    key_file-Settings, pack-Blob, pack-Kind, plan-Piece, sealed-Keys, tree-Content, tree-Node,
-    tree-Odd, tree-Tree, walk-Walk
+    key_file-Settings, pack-Blob, pack-Kind, plan-Piece, sealed-Keys, search-Folder, search-Listing,
+    search-Reached, search-Version, tree-Content, tree-Node, tree-Odd, tree-Tree, walk-Walk
 pub from Rattle.sha256.specs use sha256
 from native.List use get_elem?, length
 from std.Bool use Bool, false, true
@@ -340,6 +340,36 @@ IsAtPath tree (name ∷ next ∷ more) node =
     (folder : tree-Node) × (below : List ℕ) × IsNamedIn tree name folder
     × (folder.content ≡ Folder below)
     × IsAtPath below (next ∷ more) node
+
+-- ---- Searching snapshots, which are given by their root trees
+
+-- The snapshot at this place among them has the entry at this path.
+abbrev pub HasAtPath :
+    (roots : List (List ℕ)) (first : ℕ) (names : List (List ℕ)) (node : tree-Node) → Type 0
+HasAtPath roots first names node =
+    (root : List ℕ) × (get_elem? roots first ≡ some root) × IsAtPath root names node
+
+abbrev pub AreFromTrees : (listings : List (List ℕ × search-Listing)) → Type 0
+AreFromTrees listings =
+    (tree : List ℕ) (listing : search-Listing) (node : tree-Node)
+    → IsAmong (tree, listing) listings
+    → IsAmong node listing.nodes
+    → IsNamedIn tree node.name node
+
+abbrev pub HasTree : (trees : List search-Reached) (tree : List ℕ) (first : ℕ) → Type 0
+HasTree trees tree first =
+    (one : search-Reached) × IsAmong one trees × (one.tree ≡ tree) × (one.first ≡ first)
+
+abbrev pub HasVersion : (versions : List search-Version) (node : tree-Node) (first : ℕ) → Type 0
+HasVersion versions node first =
+    (one : search-Version) × IsAmong one versions × (one.node.now ≡ node) × (one.first ≡ first)
+
+abbrev pub LeadsToTree :
+    (folders : List search-Folder) (names : List (List ℕ)) (tree : List ℕ) (first : ℕ) → Type 0
+LeadsToTree folders names tree first =
+    (folder : search-Folder) × IsAmong folder folders
+    × (folder.names ≡ names)
+    × HasTree folder.trees tree first
 
 -- ---- Restoring a file
 

@@ -5,18 +5,25 @@ from Rattle.json.types use value-Value
 from Rattle.repository.crate.given use
     check-add_faults-given, check-add_wrong_sizes-given, check-blobs_of-given, check-check-given,
     check-names_of-given, find-first-given, index-impl-Index-new-given, name-hexadecimal-given,
-    name-unquoted-given, pack-read_header-given, plan-plan-given, time-digits-given,
-    time-fraction-given, tree-hashes-given, tree-is_plain_part-given, tree-read_tree-given,
-    walk-impl-Walk-follow-given
+    name-unquoted-given, pack-read_header-given, plan-plan-given, search-add_version-given,
+    search-distinct-given, search-folders_in-given, search-has_part-given,
+    search-impl-Listings-entries-given, search-impl-Listings-read-given,
+    search-impl-Listings-search-given, search-kept-given, search-versions_in-given,
+    time-digits-given, time-fraction-given, tree-hashes-given, tree-is_plain_part-given,
+    tree-read_tree-given, walk-impl-Walk-follow-given
 from Rattle.repository.specs use
-    HasBlob, HasFolder, HavePlainNames, IsAmong, IsComplete, IsGiven, IsId, IsListed, IsMet,
-    IsNamedBy, IsPlan, IsSeen, Pairwise, ReadsEach, WritesHeader
+    AreFromTrees, HasBlob, HasFolder, HasTree, HasVersion, HavePlainNames, IsAmong, IsComplete,
+    IsGiven, IsId, IsListed, IsMet, IsNamedBy, IsPlan, IsSeen, LeadsToTree, Pairwise, ReadsEach,
+    WritesHeader
+from Rattle.repository.specs.Lemmas.Paths use AllAreAtPaths, AllReach, IsKept
 from Rattle.repository.types use
-    Data, blob-Seen, index-Pack, index-Place, pack-Blob, plan-Piece, snapshot-Snapshot, tree-Node,
-    tree-Odd, walk-Walk
+    Data, Folder, blob-Seen, index-Pack, index-Place, pack-Blob, plan-Piece, search-Reached,
+    search-Version, snapshot-Snapshot, tree-Node, tree-Odd, walk-Walk
 from Rattle.std.contracts use
+    collections-btree_map-BTreeMap-read-Hidden,
     collections-btree_set-BTreeSet-kept_invariants-Hidden,
     collections-btree_set-BTreeSet-read-Hidden
+from RattleGenerated.Prelude use ⊤
 from native.List use get_elem?, length
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Logic use ◌↔◌, ◌≢◌, ◌⊎◌
@@ -174,4 +181,80 @@ check-check generics = record {
             → IsComplete now.index.now
                 (λ blob. (list : _) → now.seen ≡ some list → IsSeen list.now blob)
                 (λ it. IsMet it now.walk) tree);
+}
+
+abbrev pub search-kept {𝓁} : search-kept-given {𝓁, _}
+search-kept = record {
+  loop-node = λ now.
+      (node : tree-Node)
+      → IsAmong node now.kept ⊎ IsAmong node now.node-iterator
+      → IsAmong node now.args.nodes;
+}
+
+abbrev pub search-has_part {𝓁} : search-has_part-given {𝓁, _}
+search-has_part = record { loop-rest = λ now. ⊤; loop-rest-measure = λ now. length now.rest }
+
+abbrev pub search-add_version {𝓁} : search-add_version-given {𝓁, _}
+search-add_version = record {
+  loop-i = λ now. now.i ≤ length now.versions.old;
+  loop-i-measure = λ now. now.i;
+}
+
+abbrev pub search-distinct {𝓁} : search-distinct-given {𝓁, _}
+search-distinct = record {
+  loop-first = λ now.
+      (tree : List ℕ) (first : ℕ)
+      → HasTree now.trees tree first
+      → get_elem? now.roots.now first ≡ some tree;
+}
+
+abbrev pub search-folders_in {𝓁} : search-folders_in-given {𝓁, _}
+search-folders_in = record {
+  loop-node = λ now.
+      ((version : search-Version)
+        → IsAmong version now.node-iterator
+        → IsAmong version now.entries.now)
+      × ((names : List (List ℕ)) (tree : List ℕ) (first : ℕ)
+          → LeadsToTree now.folders names tree first
+          → (version : search-Version) × IsAmong version now.entries.now
+            × (names ≡ now.above.now ++ [ version.node.now.name ])
+            × (version.node.now.content ≡ Folder tree)
+            × (version.first ≡ first));
+}
+
+abbrev pub search-versions_in {𝓁} : search-versions_in-given {𝓁, _}
+search-versions_in = record {
+  loop-entry = λ now.
+      ((version : search-Version)
+        → IsAmong version now.entry-iterator
+        → IsAmong version now.entries.now)
+      × ((version : search-Version)
+          → IsAmong version now.versions
+          → HasVersion now.entries.now version.node.now version.first);
+}
+
+abbrev pub search-impl-Listings-entries {𝓁} : search-impl-Listings-entries-given {𝓁, _}
+search-impl-Listings-entries = record {
+  loop-tree = λ now.
+      ((one : search-Reached) → IsAmong one now.tree-iterator → IsAmong one now.trees.now)
+      × ((version : search-Version) → IsAmong version now.entries → IsKept now.trees.now version);
+  loop-node = λ now.
+      ((node : tree-Node) → IsAmong node now.node-iterator → IsAmong node now.listing.now.nodes)
+      × ((version : search-Version) → IsAmong version now.entries → IsKept now.trees.now version);
+}
+
+abbrev pub search-impl-Listings-read {𝓁} :
+    ⦃the-collections-btree_map-BTreeMap-read : collections-btree_map-BTreeMap-read-Hidden {𝓁}⦄
+    (generics : _)
+    → search-impl-Listings-read-given {𝓁, _} generics
+search-impl-Listings-read generics = record {
+  loop-root = λ now. ⊤;
+  loop-walk = λ now. AreFromTrees now.listings;
+}
+
+abbrev pub search-impl-Listings-search {𝓁} : search-impl-Listings-search-given {𝓁, _}
+search-impl-Listings-search = record {
+  loop-waiting =
+      λ now. AllReach now.roots.now now.waiting × AllAreAtPaths now.roots.now now.matches;
+  loop-folders = λ now. AllReach now.roots.now now.waiting × AllReach now.roots.now now.folders;
 }

@@ -1,0 +1,89 @@
+-- Where a search has come to, below the root tree of a snapshot.
+
+from Prim.Native.Nat use ℕ
+from Rattle.repository.specs use HasAtPath, HasTree, IsAmong, IsAtPath, IsNamedIn, LeadsToTree
+from Rattle.repository.types use
+    Folder, search-Folder, search-Matches, search-Reached, search-Version, tree-Node
+from native.List use get_elem?
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use some
+from std.Path use refl, subst, sym, ◌≡◌
+
+-- The path leads to a folder with this tree. Without names it is the root.
+abbrev pub IsFolderAt : (root : List ℕ) (names : List (List ℕ)) (tree : List ℕ) → Type 0
+IsFolderAt root names tree =
+    ((names ≡ []) × (root ≡ tree))
+    ⊎ ((folder : tree-Node) × IsAtPath root names folder × (folder.content ≡ Folder tree))
+
+abbrev pub Reaches :
+    (roots : List (List ℕ)) (first : ℕ) (names : List (List ℕ)) (tree : List ℕ) → Type 0
+Reaches roots first names tree =
+    (root : List ℕ) × (get_elem? roots first ≡ some root) × IsFolderAt root names tree
+
+-- What a search still has to do, and what it has found.
+abbrev pub AllReach : (roots : List (List ℕ)) (folders : List search-Folder) → Type 0
+AllReach roots folders =
+    (names : List (List ℕ)) (tree : List ℕ) (first : ℕ)
+    → LeadsToTree folders names tree first
+    → Reaches roots first names tree
+
+abbrev pub AllAreAtPaths : (roots : List (List ℕ)) (found : List search-Matches) → Type 0
+AllAreAtPaths roots found =
+    (matches : search-Matches) (version : search-Version)
+    → IsAmong matches found
+    → IsAmong version matches.versions
+    → HasAtPath roots version.first (matches.folder ++ [ version.node.now.name ]) version.node.now
+
+-- The entry is in one of the trees.
+abbrev pub IsKept : (trees : List search-Reached) (version : search-Version) → Type 0
+IsKept trees version =
+    (tree : List ℕ) × HasTree trees tree version.first
+    × IsNamedIn tree version.node.now.name version.node.now
+
+below-folder :
+    (root : List ℕ) (names : List (List ℕ)) (folder : tree-Node) (tree name : List ℕ)
+    (node : tree-Node)
+    → IsAtPath root names folder
+    → folder.content ≡ Folder tree
+    → IsNamedIn tree name node
+    → IsAtPath root (names ++ [ name ]) node
+below-folder root [] folder tree name node never _ _ = absurd never
+below-folder root [ first ] folder tree name node there leads named =
+    (folder, tree, there, leads, named)
+below-folder root (first ∷ next ∷ more) folder tree name node
+      (above, below, named_above, leads_below, there) leads named =
+    (above, below, named_above, leads_below,
+      below-folder below (next ∷ more) folder tree name node there leads named)
+
+pub entry-below :
+    (roots : List (List ℕ)) (first : ℕ) (names : List (List ℕ)) (tree : List ℕ) (node : tree-Node)
+    → Reaches roots first names tree
+    → IsNamedIn tree node.name node
+    → HasAtPath roots first (names ++ [ node.name ]) node
+entry-below roots first names tree node (root, is_root, inl (no_names, is_tree)) named = (root,
+    is_root,
+    subst (λ names. IsAtPath root (names ++ [ node.name ]) node) (sym no_names)
+      (subst (λ tree. IsNamedIn tree node.name node) (sym is_tree) named))
+entry-below roots first names tree node (root, is_root, inr (folder, there, leads)) named =
+    (root, is_root, below-folder root names folder tree node.name node there leads named)
+
+-- What is kept of a folder's trees is in the folder.
+pub kept-at-paths :
+    (roots : List (List ℕ)) (waiting : List search-Folder) (folder : search-Folder)
+    (version : search-Version)
+    → AllReach roots waiting
+    → IsAmong folder waiting
+    → IsKept folder.trees version
+    → HasAtPath roots version.first (folder.names ++ [ version.node.now.name ]) version.node.now
+kept-at-paths roots waiting folder version reach there (tree, has, named) =
+    entry-below roots version.first folder.names tree version.node.now
+      (reach folder.names tree version.first (folder, there, refl, has)) named
+
+pub fewer-reach : (roots : List (List ℕ)) (some_folders all_folders : List search-Folder)
+    → ((folder : search-Folder) → IsAmong folder some_folders → IsAmong folder all_folders)
+    → AllReach roots all_folders
+    → AllReach roots some_folders
+fewer-reach roots some_folders all_folders are_among reach names tree first
+      (folder, there, are_names, has) =
+    reach names tree first (folder, are_among folder there, are_names, has)

@@ -2,13 +2,13 @@
 
 from Prim.Native.Nat use suc, zero, ℕ, ◌-◌, ◌<◌
 from Rattle.core.specs.Lemmas.Traits.CmpLists use same_if_list_cmp
-from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_take
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_set, at_take
 from Rattle.core.specs.Traits.Cmp use Equal, Greater, Less, Ordering, list_cmp, nat_cmp
 from Rattle.repository.specs use HasBlob, HasFolder, IsAmong, IsNamedBy
 from Rattle.repository.types use File, Folder, index-Pack, index-Place, tree-Node
 from Rattle.std.specs.Collections.BTree use altered, is_some, keyed, lookup, pick, put
 from native.Decide use dec_lt
-from native.List use get_elem?, length, take
+from native.List use get_elem?, length, length-take, set, take
 from std.Bool use true
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Logic use inl, inr, ◌↔◌, ◌⊎◌
@@ -56,6 +56,32 @@ mod _ {A : Type 0} where
         | inr behind ↦ inr behind
       ]
 
+  -- One was put in the place of another.
+  pub among-set : (item new : A) (list : List A) (i : ℕ)
+      → IsAmong item (set list i new)
+      → (item ≡ new) ⊎ IsAmong item list
+  among-set item new list i (k, there) = elim (at_set list i k new there) [
+    | inl here ↦ inl here.1
+    | inr apart ↦ inr (k, apart.1)
+  ]
+
+  pub among-pushed : (item last : A) (list : List A)
+      → IsAmong item (list ++ [ last ])
+      → IsAmong item list ⊎ (item ≡ last)
+  among-pushed item last list there = elim (among-append item list [ last ] there) [
+    | inl before ↦ inl before
+    | inr end ↦ elim (among-cons item last [] end) [
+      | inl same ↦ inr same
+      | inr never ↦ absurd (among-none item never)
+    ]
+  ]
+
+  pub among-taken :
+      (item : A) (list : List A) (n : ℕ) → IsAmong item (take n list) → IsAmong item list
+  among-taken item list n (i, there) =
+      let below : i < n = grind (at_bound (take n list) i there, length-take n list) in
+      (i, sym (at_take list n i below) ∙ there)
+
   pub at_end_or_before : (list : List A) (last : A)
       → get_elem? list (length list - 1) ≡ some last
       → (item : A) → IsAmong item list
@@ -94,6 +120,62 @@ nat_cmp-same x y tie = grind
 
 pub names-same : (x y : List ℕ) → list_cmp nat_cmp x y ≡ Equal → x ≡ y
 names-same x y tie = same_if_list_cmp nat_cmp x y tie nat_cmp-same
+
+-- ---- Maps, as the lists of their entries
+
+mod _ {A B : Type 0} (query : A → Ordering) (key : A)
+    (is_key : (x : A) → query x ≡ Equal → key ≡ x) where
+  pub only-entry-added : (value : B) (map : List (A × B)) (item : A × B)
+      → IsAmong item (altered query (some (key, value)) (some value) map)
+      → IsAmong item map ⊎ (item ≡ (key, value))
+  only-entry-added value [] item there = elim (among-cons item (key, value) [] there) [
+    | inl same ↦ inr same
+    | inr behind ↦ inl behind
+  ]
+  only-entry-added value (first ∷ rest) item there =
+      place (query first.0) refl (only-entry-added value rest item) there
+    where
+      place : (order : Ordering)
+          → query first.0 ≡ order
+          → (IsAmong item (altered query (some (key, value)) (some value) rest)
+              → IsAmong item rest ⊎ (item ≡ (key, value)))
+          → IsAmong item (
+              pick order
+                (put (some (key, value)) (first ∷ rest))
+                (put (keyed first.0 (some value)) rest)
+                (first ∷ altered query (some (key, value)) (some value) rest))
+          → IsAmong item (first ∷ rest) ⊎ (item ≡ (key, value))
+      place Less _ _ there = elim (among-cons item (key, value) (first ∷ rest) there) [
+        | inl same ↦ inr same
+        | inr behind ↦ inl behind
+      ]
+      place Equal tie _ there = elim (among-cons item (first.0, value) rest there) [
+        | inl same ↦ inr (same ∙ ap (λ it. (it, value)) (sym (is_key first.0 tie)))
+        | inr behind ↦ inl (among-behind item first rest behind)
+      ]
+      place Greater _ later there =
+          elim (among-cons item first (altered query (some (key, value)) (some value) rest) there) [
+            | inl same ↦ inl (zero, ap (λ it. some it) (sym same))
+            | inr behind ↦ elim (later behind) [
+              | inl old ↦ inl (among-behind item first rest old)
+              | inr is_new ↦ inr is_new
+            ]
+          ]
+
+  pub found-in-map :
+      (map : List (A × B)) (value : B) → lookup query map ≡ some value → IsAmong (key, value) map
+  found-in-map [] value found = absurd (cc only found)
+  found-in-map (first ∷ rest) value found =
+      place (query first.0) refl found (found-in-map rest value)
+    where
+      place : (order : Ordering)
+          → query first.0 ≡ order
+          → pick order none (some first.1) (lookup query rest) ≡ some value
+          → (lookup query rest ≡ some value → IsAmong (key, value) rest)
+          → IsAmong (key, value) (first ∷ rest)
+      place Less _ found _ = absurd (cc only found)
+      place Equal tie found _ = (zero, λ i. some (sym (is_key first.0 tie) i, some_inj.0 found i))
+      place Greater _ found later = among-behind (key, value) first rest (later found)
 
 mod _ {A : Type 0} (query : A → Ordering) (key : A)
     (is_key : (x : A) → query x ≡ Equal → key ≡ x) where
@@ -137,27 +219,10 @@ mod _ {A : Type 0} (query : A → Ordering) (key : A)
   pub only-key-added : (list : List (A × Unit {0})) (item : A)
       → IsAmong (item, tt) (added list)
       → IsAmong (item, tt) list ⊎ (item ≡ key)
-  only-key-added [] item there = elim (among-cons (item, tt) (key, tt) [] there) [
-    | inl same ↦ inr (ap (λ (it : A × Unit {0}). it.0) same)
-    | inr behind ↦ inl behind
-  ]
-  only-key-added (first ∷ rest) item there = place (query first.0) (only-key-added rest item) there
-    where
-      place : (order : Ordering)
-          → (IsAmong (item, tt) (added rest) → IsAmong (item, tt) rest ⊎ (item ≡ key))
-          → IsAmong (item, tt) (placed order first rest)
-          → IsAmong (item, tt) (first ∷ rest) ⊎ (item ≡ key)
-      place Less _ there = elim (among-cons (item, tt) (key, tt) (first ∷ rest) there) [
-        | inl same ↦ inr (ap (λ (it : A × Unit {0}). it.0) same)
-        | inr behind ↦ inl behind
-      ]
-      place Equal _ there = inl there
-      place Greater later there = elim (among-cons (item, tt) first (added rest) there) [
-        | inl same ↦ inl (zero, ap (λ it. some it) (sym same))
-        | inr behind ↦ elim (later behind) [
-          | inl old ↦ inl (among-behind (item, tt) first rest old)
-          | inr is_new ↦ inr is_new
-        ]
+  only-key-added list item there =
+      elim (only-entry-added query key is_key tt list (item, tt) there) [
+        | inl old ↦ inl old
+        | inr same ↦ inr (ap (λ (it : A × Unit {0}). it.0) same)
       ]
 
   pub known-in-set :
