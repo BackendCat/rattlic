@@ -10,7 +10,7 @@ import random
 import sys
 import tempfile
 
-from helpers import contents, expect, expect_same, program, remove, restic
+from helpers import contents, described, expect, expect_same, program, remove, restic
 
 LARGE_BYTES = 300_000_000
 ODD_NAMES = [
@@ -79,6 +79,12 @@ def change_source(folder):
         file.write(b"changed")
 
 
+def source_contents(source):
+    """What a restore of it must give."""
+    entries = {b"/source": described(source, None)} | {b"/source" + path: entry for path, entry in contents(source).items()}
+    return {path: entry for path, entry in entries.items() if entry != ("special",)}
+
+
 def expect_restores(repository, parent, source):
     """Every snapshot, against restic. The last also against the source."""
     snapshots = json.loads(restic(repository, "snapshots", "--json"))
@@ -105,8 +111,7 @@ def expect_restores(repository, parent, source):
         expect("whether the holes take room", os.stat(ours / "source" / "holes").st_blocks * 512 < 10_000_000, True)
         expect("what is left out", reasons, ["holes", "holes too", "later", "mode 2711", "mode 4755", "pipe"])
         if snapshot is snapshots[-1]:
-            now = {path: entry for path, entry in contents(source.parent).items() if path.startswith(b"/source")}
-            expect_same("the source", found, {path: entry for path, entry in now.items() if entry != ("special",)})
+            expect_same("the source", found, source_contents(source))
         remove(ours)
 
 
@@ -133,9 +138,15 @@ def check_with(parent, version, compression):
     restic(repository, *compressed, "forget", first, "--prune", "--max-unused", "0")
     expect("whether the prune did nothing", without_locks(repository) == before, False)
     expect_restores(repository, parent, source)
+    for index in (repository / "index").iterdir():
+        index.unlink()
+    run = program("restore", repository, "latest", parent / "ours")
+    expect("a restore without any index file", (run.returncode, run.stderr), (0, b""))
+    expect_same("without any index file", contents(parent / "ours"), source_contents(source))
+    remove(parent / "ours")
     remove(repository)
     remove(source)
-    print(f"version {version}, compression {compression}: every snapshot is restored as restic does it, also after a prune")
+    print(f"version {version}, compression {compression}: every snapshot is restored as restic does it, also after a prune, and without an index")
 
 
 random.seed(int(sys.argv[1]) if len(sys.argv) > 2 else 1)
