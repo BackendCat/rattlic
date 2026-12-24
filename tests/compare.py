@@ -6,6 +6,7 @@ Usage: tests/compare.py DRIVER [SEED]. It prints one line for each block and exi
 import base64
 import hashlib
 import hmac
+import json
 import pathlib
 import random
 import subprocess
@@ -110,10 +111,15 @@ def poly1305_cases():
     for size in sizes(1000, 60):
         # OpenSSL reads no empty message for a MAC, and the vectors have one.
         size = max(size, 1)
-        r, s = draw.randbytes(16), draw.choice([draw.randbytes(16), b"\xff" * 16])
+        key = draw.randbytes(16) + draw.choice([draw.randbytes(16), b"\xff" * 16])
         message = draw.choice([draw.randbytes(size), b"\xff" * size])
-        tag = openssl(["mac", "-macopt", f"hexkey:{r.hex()}{s.hex()}", "-binary", "-in", "-", "Poly1305"], message)
-        yield f"poly1305 {r.hex()} {s.hex()} {shown(message)}", tag.hex()
+        tag = openssl(["mac", "-macopt", f"hexkey:{key.hex()}", "-binary", "-in", "-", "Poly1305"], message)
+        yield f"poly1305 {key.hex()} {shown(message)}", tag.hex()
+
+        damaged = bytearray(tag)
+        damaged[draw.randrange(16)] ^= 1 << draw.randrange(8)
+        yield f"verify {key.hex()} {shown(message)} {tag.hex()}", "true"
+        yield f"verify {key.hex()} {shown(message)} {damaged.hex()}", "false"
 
 
 def base64_cases():
@@ -136,6 +142,83 @@ def decoded_base64(text):
     return data.hex() if base64.b64encode(data) == text else "none"
 
 
+def some_json(depth):
+    kinds = ["null", "true", "number", "text"] + ["list", "object"] * (depth > 0)
+    space = draw.choice(["", "", "", " ", "\n\t\r "])
+    match draw.choice(kinds):
+        case "number":
+            number = draw.choice([0, -0.0, draw.randrange(-(10**30), 10**30), draw.random() * 10 ** draw.randrange(-30, 30)])
+            text = draw.choice([str(number), str(number).upper()])
+        case "text":
+            text = some_string()
+        case "list":
+            text = "[" + ",".join([some_json(depth - 1) for _ in range(draw.randrange(4))]) + space + "]"
+        case "object":
+            members = [f"{space}{some_string()}{space}:{some_json(depth - 1)}" for _ in range(draw.randrange(4))]
+            text = "{" + ",".join(members) + space + "}"
+        case word:
+            text = word
+    return space + text + space
+
+
+def some_string():
+    characters = [draw.choice(["a", '"', "\\", "/", "\n", "\x00", "\x7f", "\u00e9", "\u20ac", "\U0001f600", "\ud800", "u"])
+                  for _ in range(draw.randrange(6))]
+    text = json.dumps("".join(characters))
+    if draw.random() < 0.5 and "\ud800" not in characters:
+        text = json.dumps("".join(characters), ensure_ascii=False)
+    return text.replace("/", draw.choice(["/", "\\/", "\\u002F"]))
+
+
+class Number(str):
+    pass
+
+
+def refuse(word):
+    raise ValueError(word)
+
+
+def read_json(text):
+    """What Python reads, in the form of the driver. `none` for what RFC 8259 does not have and for half a surrogate pair."""
+    try:
+        value = json.loads(text.decode(), object_pairs_hook=tuple, parse_int=Number, parse_float=Number,
+                           parse_constant=refuse)
+        return json_written(value)
+    except ValueError:
+        return "none"
+
+
+def json_written(value):
+    match value:
+        case None:
+            return "null"
+        case bool():
+            return str(value).lower()
+        case Number():
+            return "#" + value
+        case str():
+            return "'" + value.encode().hex()
+        case list():
+            return "[" + "".join(json_written(item) + "," for item in value) + "]"
+        case tuple():
+            return "{" + "".join(f"{name.encode().hex()}:{json_written(item)}," for name, item in value) + "}"
+
+
+def json_cases():
+    for _ in range(3000):
+        text = some_json(4).encode("utf-8")
+        yield f"json {shown(text)}", read_json(text)
+
+        damaged = bytearray(text)
+        place = draw.randrange(len(damaged))
+        kept = draw.randrange(2)
+        damaged[place : place + kept] = draw.choice([b"", b",", b"]", b"}", b'"', b"0", b"-", b".", b"e", b"\\", b" ", b"[", b"\xff"])
+        yield f"json {shown(damaged)}", read_json(bytes(damaged))
+    for depth in (1, 64, 65, 100000):
+        text = b"[" * depth + b"]" * depth
+        yield f"json {shown(text)}", read_json(text) if depth <= 64 else "none"
+
+
 def hex_cases():
     for size in sizes(300, 50):
         data = draw.randbytes(size)
@@ -156,5 +239,6 @@ check("scrypt", list(scrypt_cases()))
 check("AES", list(aes_cases()))
 check("AES-256-CTR", list(ctr_cases()))
 check("Poly1305", list(poly1305_cases()))
+check("JSON", list(json_cases()))
 check("Base64", list(base64_cases()))
 check("hexadecimal", list(hex_cases()))

@@ -1,0 +1,93 @@
+//! Strings, RFC 8259, section 7.
+
+/// The content of a string in UTF-8, and what follows its closing quote. The opening one is before `text`.
+pub fn string(text: &[u8]) -> Option<(Vec<u8>, &[u8])>
+    ensures read {
+        (it : _) → result ≡ Some it → (body : List ℕ) × (text.now ≡ body ++ 0x22 ∷ it.1.now) × specs.WritesText it.0 body
+    }
+    ensures all {
+        (body back content : List ℕ) → text.now ≡ body ++ 0x22 ∷ back → specs.WritesText content body
+            → (it : _) × (result ≡ Some it) × (it.0 ≡ content) × (it.1.now ≡ back)
+    }
+{
+    let mut content = Vec::new();
+    let mut rest = text;
+    while let Some((&byte, after)) = rest.split_first() {
+        match byte {
+            b'"' => return Some((content, after)),
+            b'\\' => {
+                let (character, after) = escaped(after)?;
+                content.extend_from_slice(character.encode_utf8(&mut [0; 4]).as_bytes());
+                rest = after;
+            }
+            0..=0x1f => return None,
+            _ => {
+                content.push(byte);
+                rest = after;
+            }
+        }
+    }
+    None
+}
+
+/// The character of an escape, whose backslash is before `text`.
+fn escaped(text: &[u8]) -> Option<(char, &[u8])>
+    ensures read { (it : _) → result ≡ Some it → specs.StartsWithEscape it.0 text.now it.1.now }
+    ensures refused { result ≡ None → (c : ℕ) (rest : List ℕ) → ¬ specs.StartsWithEscape c text.now rest }
+{
+    let (&symbol, after) = text.split_first()?;
+    let character = match symbol {
+        b'"' => '"',
+        b'\\' => '\\',
+        b'/' => '/',
+        b'b' => '\u{8}',
+        b'f' => '\u{c}',
+        b'n' => '\n',
+        b'r' => '\r',
+        b't' => '\t',
+        b'u' => return unicode(after),
+        _ => return None,
+    };
+    Some((character, after))
+}
+
+/// The character of four hexadecimal digits, or of two times four that are a surrogate pair.
+fn unicode(text: &[u8]) -> Option<(char, &[u8])>
+    ensures read { (it : _) → result ≡ Some it → specs.StartsWithUnits it.0 text.now it.1.now }
+    ensures refused { result ≡ None → (c : ℕ) (rest : List ℕ) → ¬ specs.StartsWithUnits c text.now rest }
+{
+    let (high, after) = unit(text)?;
+    if !(0xd800..0xdc00).contains(&high) {
+        return Some((char::from_u32(high)?, after));
+    }
+
+    let (&[backslash, u], after) = after.split_first_chunk::<2>()?;
+    let (low, after) = unit(after)?;
+    if backslash != b'\\' || u != b'u' || !(0xdc00..0xe000).contains(&low) {
+        return None;
+    }
+    let code = 0x10000 + (high - 0xd800) * 0x400 + (low - 0xdc00);
+    Some((char::from_u32(code)?, after))
+}
+
+fn unit(text: &[u8]) -> Option<(u32, &[u8])>
+    ensures read { (it : _) → result ≡ Some it → specs.StartsWithUnit it.0 text.now it.1.now }
+    ensures refused { result ≡ None → (value : ℕ) (rest : List ℕ) → ¬ specs.StartsWithUnit value text.now rest }
+{
+    let (&[a, b, c, d], after) = text.split_first_chunk::<4>()?;
+    let high = 16 * digit(a)? + digit(b)?;
+    let low = 16 * digit(c)? + digit(d)?;
+    Some((256 * high + low, after))
+}
+
+/// The value of a hexadecimal digit in either case.
+fn digit(symbol: u8) -> Option<u32>
+    ensures { result ≡ specs.hex_value symbol }
+{
+    match symbol {
+        b'0'..=b'9' => Some((symbol - b'0') as u32),
+        b'a'..=b'f' => Some((symbol - b'a') as u32 + 10),
+        b'A'..=b'F' => Some((symbol - b'A') as u32 + 10),
+        _ => None,
+    }
+}

@@ -1,0 +1,191 @@
+//! Values, and what may stand around them.
+
+use super::number::number;
+use super::string::string;
+
+/// How deep arrays and objects may lie in each other. Each level is a call, and the stack is not endless.
+pub const DEEPEST: usize = 64;
+
+#[derive(Drop)]
+pub enum Value {
+    Null,
+    Bool(bool),
+    /// As written.
+    Number(Vec<u8>),
+    /// In UTF-8, with its escapes resolved.
+    Text(Vec<u8>),
+    Array(Vec<Value>),
+    Object(Vec<Member>),
+}
+
+#[derive(Drop)]
+pub struct Member {
+    pub name: Vec<u8>,
+    pub value: Value,
+}
+
+impl Value {
+    /// The last member of that name, which is the one that other readers take too. `None` if this is no object.
+    pub fn member(&self, name: &[u8]) -> Option<&Value>
+        ensures found {
+            (value : _) → result ≡ Some value → specs.IsLastNamed name.now (specs.members_of self.now) value.now
+        }
+        ensures missing { result ≡ None → specs.HasNone name.now (specs.members_of self.now) }
+    {
+        let Value::Object(members) = self else { return None };
+        let mut i = members.len();
+        while i > 0 {
+            i -= 1;
+            if members[i].name.as_slice() == name {
+                return Some(&members[i].value);
+            }
+        }
+        None
+    }
+
+    pub fn as_text(&self) -> Option<&[u8]>
+        ensures { (text : _) → result ≡ Some text ↔ self.now ≡ types.Text text.now }
+    {
+        let Value::Text(text) = self else { return None };
+        Some(text)
+    }
+
+    /// `None` also for a number with a sign, a fraction or an exponent, and for one that needs more than 64 bits.
+    pub fn as_u64(&self) -> Option<u64>
+        ensures { (number : _) → result ≡ Some number → specs.IsWhole self.now number }
+    {
+        let Value::Number(digits) = self else { return None };
+        let mut number: u64 = 0;
+        for &digit in digits.as_slice() {
+            if !(b'0'..=b'9').contains(&digit) {
+                return None;
+            }
+            number = number.checked_mul(10)?.checked_add((digit - b'0') as u64)?;
+        }
+        Some(number)
+    }
+}
+
+/// `None` if the text is not one JSON value with nothing but spaces around it, or if it is deeper than `DEEPEST`. The escape
+/// of half a surrogate pair is refused, because it is no character.
+pub fn read(text: &str) -> Option<Value>
+    ensures read { (value : _) → result ≡ Some value → specs.Writes value text.now }
+    ensures refused { result ≡ None → (value : _) → specs.depth value ≤ 64 → ¬ specs.Writes value text.now }
+{
+    let (value, rest) = padded_value(text.as_bytes(), DEEPEST)?;
+    if rest.is_empty() { Some(value) } else { None }
+}
+
+/// The value at the start, with the spaces on both sides of it, and what follows.
+fn padded_value(text: &[u8], depth: usize) -> Option<(Value, &[u8])>
+    ensures read { (it : _) → result ≡ Some it → specs.StartsWith depth it.0 text.now it.1.now }
+    ensures all {
+        (front back : List ℕ) (value : _) → text.now ≡ front ++ back → specs.Writes value front → specs.Ends back
+            → specs.depth value ≤ depth → (it : _) × (result ≡ Some it) × (it.0 ≡ value) × (it.1.now ≡ back)
+    }
+{
+    let text = without_spaces(text);
+    let (&first, after) = text.split_first()?;
+    let (value, rest) = match first {
+        b'n' => (Value::Null, after_word(text, b"null")?),
+        b't' => (Value::Bool(true), after_word(text, b"true")?),
+        b'f' => (Value::Bool(false), after_word(text, b"false")?),
+        b'"' => {
+            let (content, rest) = string(after)?;
+            (Value::Text(content), rest)
+        }
+        b'[' => {
+            let (items, rest) = items(after, depth.checked_sub(1)?)?;
+            (Value::Array(items), rest)
+        }
+        b'{' => {
+            let (members, rest) = members(after, depth.checked_sub(1)?)?;
+            (Value::Object(members), rest)
+        }
+        _ => {
+            let (digits, rest) = number(text)?;
+            (Value::Number(digits), rest)
+        }
+    };
+    Some((value, without_spaces(rest)))
+}
+
+/// What stands behind `[`, up to its `]`.
+fn items(text: &[u8], depth: usize) -> Option<(Vec<Value>, &[u8])>
+    ensures read { (it : _) → result ≡ Some it → specs.StartsWithItems depth it.0 text.now it.1.now }
+    ensures all {
+        (front back : List ℕ) (items : _) → text.now ≡ front ++ 0x5d ∷ back
+            → specs.WritesItems (types.value-Value-list-back items) front
+            → specs.deepest (types.value-Value-list-back items) ≤ depth
+            → (it : _) × (result ≡ Some it) × (it.0 ≡ items) × (it.1.now ≡ back)
+    }
+{
+    let mut items = Vec::new();
+    if let Some((b']', after)) = without_spaces(text).split_first() {
+        return Some((items, after));
+    }
+
+    let mut rest = text;
+    loop {
+        let (item, after) = padded_value(rest, depth)?;
+        items.push(item);
+        match after.split_first()? {
+            (b',', after) => rest = after,
+            (b']', after) => return Some((items, after)),
+            _ => return None,
+        }
+    }
+}
+
+/// What stands behind `{`, up to its `}`.
+fn members(text: &[u8], depth: usize) -> Option<(Vec<Member>, &[u8])>
+    ensures read { (it : _) → result ≡ Some it → specs.StartsWithMembers depth it.0 text.now it.1.now }
+    ensures all {
+        (front back : List ℕ) (members : _) → text.now ≡ front ++ 0x7d ∷ back
+            → specs.WritesMembers (types.value-Member-list-back members) front
+            → specs.deepest_member (types.value-Member-list-back members) ≤ depth
+            → (it : _) × (result ≡ Some it) × (it.0 ≡ members) × (it.1.now ≡ back)
+    }
+{
+    let mut members = Vec::new();
+    if let Some((b'}', after)) = without_spaces(text).split_first() {
+        return Some((members, after));
+    }
+
+    let mut rest = text;
+    loop {
+        let (name, after) = string(after_byte(without_spaces(rest), b'"')?)?;
+        let (value, after) = padded_value(after_byte(without_spaces(after), b':')?, depth)?;
+        members.push(Member { name, value });
+        match after.split_first()? {
+            (b',', after) => rest = after,
+            (b'}', after) => return Some((members, after)),
+            _ => return None,
+        }
+    }
+}
+
+fn without_spaces(text: &[u8]) -> &[u8]
+    ensures { result.now ≡ specs.without_spaces text.now }
+{
+    let mut rest = text;
+    while let Some((b' ' | b'\t' | b'\n' | b'\r', after)) = rest.split_first() {
+        rest = after;
+    }
+    rest
+}
+
+fn after_byte(text: &[u8], byte: u8) -> Option<&[u8]>
+    ensures read { (rest : _) → result ≡ Some rest → text.now ≡ byte ∷ rest.now }
+    ensures refused { result ≡ None → (rest : List ℕ) → text.now ≢ byte ∷ rest }
+{
+    let (&first, after) = text.split_first()?;
+    if first == byte { Some(after) } else { None }
+}
+
+fn after_word<'a>(text: &'a [u8], word: &[u8]) -> Option<&'a [u8]>
+    ensures read { (rest : _) → result ≡ Some rest → text.now ≡ word.now ++ rest.now }
+    ensures refused { result ≡ None → (rest : List ℕ) → text.now ≢ word.now ++ rest }
+{
+    if text.starts_with(word) { Some(&text[word.len()..]) } else { None }
+}

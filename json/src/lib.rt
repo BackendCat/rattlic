@@ -1,0 +1,13 @@
+//! A reader of JSON, RFC 8259.
+//!
+//! A number is kept as it is written, since the standard does not say how large or exact one may be. An object keeps all
+//! its members in their order, also two with the same name.
+
+#![targets("x86_64-linux")]
+#![total]
+
+mod number;
+mod string;
+mod value;
+
+pub use value::{Member, Value, read};

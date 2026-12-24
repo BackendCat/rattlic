@@ -1,0 +1,70 @@
+//! Numbers, RFC 8259, section 6.
+
+/// The number at the start, as it is written, and what follows. `None` too if a number is followed by a part of another.
+pub fn number(text: &[u8]) -> Option<(Vec<u8>, &[u8])>
+    ensures read { (it : _) → result ≡ Some it → (text.now ≡ it.0 ++ it.1.now) × specs.IsNumber it.0 }
+    ensures all {
+        (front back : List ℕ) → text.now ≡ front ++ back → specs.IsNumber front → specs.Ends back
+            → (it : _) × (result ≡ Some it) × (it.0 ≡ front) × (it.1.now ≡ back)
+    }
+{
+    let rest = after_whole(after_sign(text))?;
+    let rest = after_exponent(after_fraction(rest)?)?;
+    Some((text[..text.len() - rest.len()].to_vec(), rest))
+}
+
+fn after_sign(text: &[u8]) -> &[u8]
+    ensures { (sign : List ℕ) × (text.now ≡ sign ++ result.now) × specs.IsMinus sign }
+{
+    match text.split_first() {
+        Some((b'-', after)) => after,
+        _ => text,
+    }
+}
+
+fn after_whole(text: &[u8]) -> Option<&[u8]>
+    ensures { (rest : _) → result ≡ Some rest → (whole : List ℕ) × (text.now ≡ whole ++ rest.now) × specs.IsWholePart whole }
+{
+    match text.split_first()? {
+        (b'0', after) => Some(after),
+        _ => after_digits(text),
+    }
+}
+
+fn after_fraction(text: &[u8]) -> Option<&[u8]>
+    ensures {
+        (rest : _) → result ≡ Some rest → (fraction : List ℕ) × (text.now ≡ fraction ++ rest.now) × specs.IsFraction fraction
+    }
+{
+    match text.split_first() {
+        Some((b'.', after)) => after_digits(after),
+        _ => Some(text),
+    }
+}
+
+fn after_exponent(text: &[u8]) -> Option<&[u8]>
+    ensures {
+        (rest : _) → result ≡ Some rest → (exponent : List ℕ) × (text.now ≡ exponent ++ rest.now) × specs.IsExponent exponent
+    }
+{
+    let Some((b'e' | b'E', after)) = text.split_first() else { return Some(text) };
+    match after.split_first()? {
+        (b'+' | b'-', after) => after_digits(after),
+        _ => after_digits(after),
+    }
+}
+
+/// What follows the digits at the start, if there is one at least.
+fn after_digits(text: &[u8]) -> Option<&[u8]>
+    ensures read {
+        (rest : _) → result ≡ Some rest
+            → ((digits : List ℕ) × (text.now ≡ digits ++ rest.now) × specs.AreDigits digits) × specs.StartsNoDigit rest.now
+    }
+    ensures refused { result ≡ None → specs.StartsNoDigit text.now }
+{
+    let mut count = 0;
+    while count < text.len() && (b'0'..=b'9').contains(&text[count]) {
+        count += 1;
+    }
+    if count == 0 { None } else { Some(&text[count..]) }
+}

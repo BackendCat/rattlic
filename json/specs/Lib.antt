@@ -1,0 +1,235 @@
+-- JSON as RFC 8259 states it. A reader has to trust `Writes` and what it uses. A text is a list of bytes in UTF-8.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Text.Utf8 use encode
+from Rattle.json.types use
+    Array, Bool, Null, Number, Object, Text, make, value-Member, value-Member-list, value-Member-list-back,
+    value-Member-list-cons, value-Member-list-nil, value-Member-list-view, value-Value, value-Value-list, value-Value-list-back,
+    value-Value-list-cons, value-Value-list-nil
+from RattleGenerated.Prelude use max
+from native.Bool use eqb, leb
+from native.List use get_elem?
+from std.Bool use cond, false, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use ◌⊎◌, ◌≢◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+
+-- What each function may do besides computing: also to be read and trusted.
+pub mod Allows
+
+-- ---- Section 2: spaces
+
+abbrev pub IsSpace : ℕ → Type 0
+IsSpace byte = (byte ≡ 0x20) ⊎ (byte ≡ 0x09) ⊎ (byte ≡ 0x0a) ⊎ (byte ≡ 0x0d)
+
+abbrev pub AreSpaces : List ℕ → Type 0
+AreSpaces [] = Unit {0}
+AreSpaces (byte ∷ rest) = IsSpace byte × AreSpaces rest
+
+-- `text` is spaces, then something for which `P` holds, then spaces.
+abbrev pub Padded : (P : List ℕ → Type 0) (text : List ℕ) → Type 0
+Padded P text =
+    (before inside after : List ℕ) × (text ≡ before ++ inside ++ after) × AreSpaces before × P inside × AreSpaces after
+
+-- ---- Section 6: numbers
+
+abbrev pub IsDigit : ℕ → Type 0
+IsDigit byte = 48 ≤ byte × byte ≤ 57
+
+abbrev pub AllDigits : List ℕ → Type 0
+AllDigits [] = Unit {0}
+AllDigits (byte ∷ rest) = IsDigit byte × AllDigits rest
+
+-- At least one.
+abbrev pub AreDigits : List ℕ → Type 0
+AreDigits text = (text ≢ []) × AllDigits text
+
+abbrev pub IsMinus : List ℕ → Type 0
+IsMinus text = (text ≡ []) ⊎ (text ≡ [ 0x2d ])
+
+-- No zero may stand in front of other digits.
+abbrev pub IsWholePart : List ℕ → Type 0
+IsWholePart text = (text ≡ [ 0x30 ]) ⊎ (AreDigits text × (get_elem? text 0 ≢ some 0x30))
+
+abbrev pub IsFraction : List ℕ → Type 0
+IsFraction text = (text ≡ []) ⊎ ((digits : List ℕ) × (text ≡ 0x2e ∷ digits) × AreDigits digits)
+
+abbrev pub IsExponentSign : List ℕ → Type 0
+IsExponentSign text = (text ≡ []) ⊎ (text ≡ [ 0x2b ]) ⊎ (text ≡ [ 0x2d ])
+
+abbrev pub IsExponent : List ℕ → Type 0
+IsExponent text =
+    (text ≡ [])
+      ⊎ ((e : ℕ) × (sign digits : List ℕ) × (text ≡ e ∷ sign ++ digits) × ((e ≡ 0x65) ⊎ (e ≡ 0x45))
+        × IsExponentSign sign × AreDigits digits)
+
+abbrev pub IsNumber : List ℕ → Type 0
+IsNumber text =
+    (sign whole fraction exponent : List ℕ) × (text ≡ sign ++ whole ++ fraction ++ exponent)
+    × IsMinus sign × IsWholePart whole × IsFraction fraction × IsExponent exponent
+
+-- ---- Section 7: strings
+
+-- The character of each escape with one letter.
+abbrev pub simple_escape : (symbol : ℕ) → Option ℕ
+simple_escape symbol =
+    cond (eqb symbol 0x22 || eqb symbol 0x5c || eqb symbol 0x2f) (some symbol)
+      (cond (eqb symbol 0x62) (some 0x08) (cond (eqb symbol 0x66) (some 0x0c) (cond (eqb symbol 0x6e) (some 0x0a)
+        (cond (eqb symbol 0x72) (some 0x0d) (cond (eqb symbol 0x74) (some 0x09) none)))))
+
+abbrev pub hex_value : (symbol : ℕ) → Option ℕ
+hex_value symbol =
+    cond (leb 48 symbol && leb symbol 57) (some (symbol - 48))
+      (cond (leb 97 symbol && leb symbol 102) (some (symbol - 87))
+        (cond (leb 65 symbol && leb symbol 70) (some (symbol - 55)) none))
+
+-- `text` is four hexadecimal digits for `value`, and then `rest`.
+abbrev pub StartsWithUnit : (value : ℕ) (text rest : List ℕ) → Type 0
+StartsWithUnit value text rest =
+    (a b c d x y z w : ℕ) × (text ≡ a ∷ b ∷ c ∷ d ∷ rest)
+    × (hex_value a ≡ some x) × (hex_value b ≡ some y) × (hex_value c ≡ some z) × (hex_value d ≡ some w)
+    × (value ≡ 4096 * x + 256 * y + 16 * z + w)
+
+abbrev pub IsHigh : ℕ → Type 0
+IsHigh value = 0xd800 ≤ value × value < 0xdc00
+
+abbrev pub IsLow : ℕ → Type 0
+IsLow value = 0xdc00 ≤ value × value < 0xe000
+
+-- The character `c`, as one unit of UTF-16 or as a surrogate pair. Half a pair is no character.
+abbrev pub StartsWithUnits : (c : ℕ) (text rest : List ℕ) → Type 0
+StartsWithUnits c text rest =
+    ((c < 0xd800) ⊎ (0xe000 ≤ c)) × StartsWithUnit c text rest
+      ⊎ ((high low : ℕ) × (between : List ℕ) × IsHigh high × IsLow low
+        × (c ≡ 0x10000 + (high - 0xd800) * 0x400 + (low - 0xdc00))
+        × StartsWithUnit high text (0x5c ∷ 0x75 ∷ between) × StartsWithUnit low between rest)
+
+-- What stands behind the backslash.
+abbrev pub StartsWithEscape : (c : ℕ) (text rest : List ℕ) → Type 0
+StartsWithEscape c text rest =
+    ((symbol : ℕ) × (text ≡ symbol ∷ rest) × (simple_escape symbol ≡ some c))
+      ⊎ ((units : List ℕ) × (text ≡ 0x75 ∷ units) × StartsWithUnits c units rest)
+
+-- The body, between the quotes, stands for this content. The first number bounds the steps: each reads a byte at least.
+abbrev pub WritesTextIn : (steps : ℕ) (content body : List ℕ) → Type 0
+WritesTextIn zero content body = (content ≡ []) × (body ≡ [])
+WritesTextIn (suc steps) content body =
+    ((content ≡ []) × (body ≡ []))
+      ⊎ ((byte : ℕ) × (more rest : List ℕ) × (content ≡ byte ∷ more) × (body ≡ byte ∷ rest)
+        × 0x20 ≤ byte × (byte ≢ 0x22) × (byte ≢ 0x5c) × WritesTextIn steps more rest)
+      ⊎ ((c : ℕ) × (more after rest : List ℕ) × (content ≡ encode c ++ more) × (body ≡ 0x5c ∷ after)
+        × StartsWithEscape c after rest × WritesTextIn steps more rest)
+
+abbrev pub WritesText : (content body : List ℕ) → Type 0
+WritesText content body = (steps : ℕ) × WritesTextIn steps content body
+
+abbrev pub WritesString : (content text : List ℕ) → Type 0
+WritesString content text = (body : List ℕ) × (text ≡ 0x22 ∷ body ++ [ 0x22 ]) × WritesText content body
+
+-- ---- Sections 3 to 5: values
+
+-- `value` is written like this, with no space around it. The members of an object may share a name.
+abbrev mutual
+  pub Writes : (value : value-Value) (text : List ℕ) → Type 0
+  Writes Null text = text ≡ [ 0x6e, 0x75, 0x6c, 0x6c ]
+  Writes (Bool true) text = text ≡ [ 0x74, 0x72, 0x75, 0x65 ]
+  Writes (Bool false) text = text ≡ [ 0x66, 0x61, 0x6c, 0x73, 0x65 ]
+  Writes (Number digits) text = (text ≡ digits) × IsNumber digits
+  Writes (Text content) text = WritesString content text
+  Writes (Array items) text = (inside : List ℕ) × (text ≡ 0x5b ∷ inside ++ [ 0x5d ]) × WritesItems items inside
+  Writes (Object members) text =
+      (inside : List ℕ) × (text ≡ 0x7b ∷ inside ++ [ 0x7d ]) × WritesMembers members inside
+
+  -- What stands between the brackets.
+  pub WritesItems : (items : value-Value-list) (text : List ℕ) → Type 0
+  WritesItems value-Value-list-nil text = AreSpaces text
+  WritesItems (value-Value-list-cons item value-Value-list-nil) text = Padded (Writes item) text
+  WritesItems (value-Value-list-cons item (value-Value-list-cons next more)) text =
+      (first rest : List ℕ) × (text ≡ first ++ 0x2c ∷ rest) × Padded (Writes item) first
+      × WritesItems (value-Value-list-cons next more) rest
+
+  pub WritesMembers : (members : value-Member-list) (text : List ℕ) → Type 0
+  WritesMembers value-Member-list-nil text = AreSpaces text
+  WritesMembers (value-Member-list-cons member value-Member-list-nil) text = WritesMember member text
+  WritesMembers (value-Member-list-cons member (value-Member-list-cons next more)) text =
+      (first rest : List ℕ) × (text ≡ first ++ 0x2c ∷ rest) × WritesMember member first
+      × WritesMembers (value-Member-list-cons next more) rest
+
+  pub WritesMember : (member : value-Member) (text : List ℕ) → Type 0
+  WritesMember (make name value) text =
+      (first rest : List ℕ) × (text ≡ first ++ 0x3a ∷ rest) × Padded (WritesString name) first
+      × Padded (Writes value) rest
+
+-- How many arrays and objects lie in each other.
+abbrev mutual
+  pub depth : (value : value-Value) → ℕ
+  depth (Array items) = suc (deepest items)
+  depth (Object members) = suc (deepest_member members)
+  depth _ = 0
+
+  pub deepest : (items : value-Value-list) → ℕ
+  deepest value-Value-list-nil = 0
+  deepest (value-Value-list-cons item more) = max (depth item) (deepest more)
+
+  pub deepest_member : (members : value-Member-list) → ℕ
+  deepest_member value-Member-list-nil = 0
+  deepest_member (value-Member-list-cons member more) = max (depth_of_member member) (deepest_member more)
+
+  pub depth_of_member : (member : value-Member) → ℕ
+  depth_of_member (make _ value) = depth value
+
+-- ---- What the other functions return
+
+abbrev pub name_of : value-Member → List ℕ
+name_of (make name _) = name
+
+abbrev pub members_of : value-Value → List value-Member
+members_of (Object members) = value-Member-list-view members
+members_of _ = []
+
+abbrev pub HasNone : (name : List ℕ) (members : List value-Member) → Type 0
+HasNone name members = (i : ℕ) (member : value-Member) → get_elem? members i ≡ some member → name_of member ≢ name
+
+abbrev pub IsLastNamed : (name : List ℕ) (members : List value-Member) (value : value-Value) → Type 0
+IsLastNamed name members value =
+    (before after : List value-Member) × (members ≡ before ++ make name value ∷ after) × HasNone name after
+
+-- The number that the digits write, after `so_far`.
+abbrev pub decimal : (digits : List ℕ) (so_far : ℕ) → ℕ
+decimal [] so_far = so_far
+decimal (digit ∷ rest) so_far = decimal rest (so_far * 10 + (digit - 48))
+
+abbrev pub IsWhole : (value : value-Value) (number : ℕ) → Type 0
+IsWhole (Number digits) number = AllDigits digits × (number ≡ decimal digits 0)
+IsWhole _ _ = ⊥
+
+-- ---- For the contracts of private functions
+
+-- What may follow a value: nothing, or a byte that no number can go on with.
+abbrev pub Ends : List ℕ → Type 0
+Ends [] = Unit {0}
+Ends (byte ∷ _) = IsSpace byte ⊎ (byte ≡ 0x2c) ⊎ (byte ≡ 0x5d) ⊎ (byte ≡ 0x7d)
+
+abbrev pub StartsNoDigit : List ℕ → Type 0
+StartsNoDigit [] = Unit {0}
+StartsNoDigit (byte ∷ _) = ¬ IsDigit byte
+
+abbrev pub without_spaces : (text : List ℕ) → List ℕ
+without_spaces [] = []
+without_spaces (byte ∷ rest) =
+    cond (eqb byte 0x20 || eqb byte 0x09 || eqb byte 0x0a || eqb byte 0x0d) (without_spaces rest) (byte ∷ rest)
+
+abbrev pub StartsWith : (limit : ℕ) (value : value-Value) (text rest : List ℕ) → Type 0
+StartsWith limit value text rest =
+    (front : List ℕ) × (text ≡ front ++ rest) × Padded (Writes value) front × depth value ≤ limit
+
+abbrev pub StartsWithItems : (limit : ℕ) (items : List value-Value) (text rest : List ℕ) → Type 0
+StartsWithItems limit items text rest =
+    (front : List ℕ) × (text ≡ front ++ 0x5d ∷ rest) × WritesItems (value-Value-list-back items) front
+    × deepest (value-Value-list-back items) ≤ limit
+
+abbrev pub StartsWithMembers : (limit : ℕ) (members : List value-Member) (text rest : List ℕ) → Type 0
+StartsWithMembers limit members text rest =
+    (front : List ℕ) × (text ≡ front ++ 0x7d ∷ rest) × WritesMembers (value-Member-list-back members) front
+    × deepest_member (value-Member-list-back members) ≤ limit
