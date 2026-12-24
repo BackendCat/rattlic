@@ -1,0 +1,93 @@
+-- How a state of eight words of 64 bits holds four blocks, its lanes.
+
+from Prim.Native.Nat use bit_and, bit_xor, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌
+from Rattle.core.specs.Numbers.Bits use of_little_endian
+from Rattle.fips197.specs.Aes use add_round_key, byte, word, xor_word, xtimes
+from native.Bits use test_bit
+from native.List use drop, get_or, take
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ◌≡◌
+
+-- ---- Blocks in a state
+
+-- Bit `place` of word p, as 0 or 1.
+abbrev pub bit_at : (state : List ℕ) (place p : ℕ) → ℕ
+bit_at state place p = get_or state p 0 / 2 ^ place % 2
+
+-- The byte whose bit p is that bit.
+abbrev pub byte_at : (state : List ℕ) (place : ℕ) → ℕ
+byte_at state place =
+    bit_at state place 0 + bit_at state place 1 * 2 + bit_at state place 2 * 4 + bit_at state place 3 * 8
+      + bit_at state place 4 * 16 + bit_at state place 5 * 32 + bit_at state place 6 * 64 + bit_at state place 7 * 128
+
+abbrev pub column_of : (state : List ℕ) (lane c : ℕ) → List ℕ
+column_of state lane c = [
+  byte_at state (4 * c + lane), byte_at state (16 + 4 * c + lane), byte_at state (32 + 4 * c + lane),
+  byte_at state (48 + 4 * c + lane)
+]
+
+unfoldable pub block_of : (state : List ℕ) (lane : ℕ) → List ℕ
+block_of state lane = column_of state lane 0 ++ column_of state lane 1 ++ column_of state lane 2 ++ column_of state lane 3
+
+-- The block of a lane among 64 bytes.
+abbrev pub part : (blocks : List ℕ) (lane : ℕ) → List ℕ
+part blocks lane = take 16 (drop (16 * lane) blocks)
+
+abbrev pub Holds : (state blocks : List ℕ) → Type 0
+Holds state blocks = (lane : ℕ) → lane < 4 → block_of state lane ≡ part blocks lane
+
+abbrev pub HoldsEverywhere : (state block : List ℕ) → Type 0
+HoldsEverywhere state block = (lane : ℕ) → lane < 4 → block_of state lane ≡ block
+
+abbrev pub EachLane : (change : List ℕ → List ℕ) (old new : List ℕ) → Type 0
+EachLane change old new = (lane : ℕ) → lane < 4 → block_of new lane ≡ change (block_of old lane)
+
+abbrev pub AddsRoundKey : (state key new : List ℕ) → Type 0
+AddsRoundKey state key new =
+    (lane : ℕ) → lane < 4 → block_of new lane ≡ add_round_key (block_of state lane) (block_of key lane)
+
+-- ---- Inside `bitslice`
+
+-- Bytes `at` to `at + 3` and `at + 8` to `at + 11` in turn, as a little-endian word.
+abbrev pub two_columns : (blocks : List ℕ) (at : ℕ) → ℕ
+two_columns blocks at =
+    let one : ℕ → ℕ = λ i. get_or blocks (at + i) 0 in
+    of_little_endian [ one 0, one 8, one 1, one 9, one 2, one 10, one 3, one 11 ]
+
+-- In each byte's place, the eight words are the rows of a square of bits. The new one has the old one's columns as rows.
+abbrev pub IsTransposed : (old new : List ℕ) → Type 0
+IsTransposed old new =
+    (k w p : ℕ) → k < 8 → w < 8 → p < 8
+    → test_bit (get_or new w 0) (8 * k + p) ≡ test_bit (get_or old p 0) (8 * k + w)
+
+-- ---- Inside `MixColumns`
+
+-- Each place gets the byte `rows` rows down.
+abbrev pub IsRowsDown : (rows old new : ℕ) → Type 0
+IsRowsDown rows old new = (i : ℕ) → i < 64 → test_bit new i ≡ test_bit old ((i + 16 * rows) % 64)
+
+-- Each place gets the byte `count` rows down and `count` columns on.
+abbrev pub IsDiagonal : (count old new : ℕ) → Type 0
+IsDiagonal count old new =
+    (i : ℕ) → i < 64
+    → test_bit new i ≡ test_bit old (16 * ((i / 16 + count) % 4) + 4 * ((i / 4 + count) % 4) + i % 4)
+
+abbrev pub IsCombined : (state below opposite new : List ℕ) → Type 0
+IsCombined state below opposite new =
+    (place : ℕ) → place < 64
+    → byte_at new place
+      ≡ bit_xor (xtimes (bit_xor (byte_at state place) (byte_at below place)))
+          (bit_xor (byte_at below place) (byte_at opposite place))
+
+-- ---- Inside the key schedule
+
+-- Four words of FIPS 197: the last word of `mixed`, turned by `down` bytes, is added to the first word of `before`, and then
+-- each word is added to the next.
+abbrev pub next_words : (before mixed : List ℕ) (down : ℕ) → List ℕ
+next_words before mixed down =
+    let last : ℕ → ℕ = λ i. byte mixed (12 + (i + down) % 4) in
+    let w0 = xor_word (word before 0) [ last 0, last 1, last 2, last 3 ] in
+    let w1 = xor_word (word before 1) w0 in
+    let w2 = xor_word (word before 2) w1 in
+    let w3 = xor_word (word before 3) w2 in
+    w0 ++ w1 ++ w2 ++ w3

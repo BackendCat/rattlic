@@ -1,0 +1,3 @@
+//! FIPS 197 as a specification, `specs/Aes.antt`. There is no code here.
+
+#![targets("x86_64-linux")]

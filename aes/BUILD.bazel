@@ -1,0 +1,11 @@
+load("@rattle//bazel:rules.bzl", "rattle_library")
+
+package(default_visibility = ["//visibility:public"])
+
+rattle_library(
+    name = "aes",
+    deps = [
+        "//third_party/rattle-tls:fips197",
+        "@rattle//library/std",
+    ],
+)

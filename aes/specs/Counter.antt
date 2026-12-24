@@ -1,0 +1,23 @@
+-- Counter mode: SP 800-38A, section 6.5. The counter is the whole block as a big-endian number, and adding to it wraps, as
+-- in appendix B.1 with m = 128.
+
+from Prim.Native.Nat use bit_xor, suc, zero, ℕ, ◌%◌, ◌+◌, ◌/◌, ◌^◌
+from Rattle.core.specs.Numbers.Bits use big_endian, of_big_endian
+from Rattle.fips197.specs.Aes use cipher
+from native.List use drop, length, take
+from std.List use List, [], zip_with, ◌++◌
+
+abbrev pub counter_block : ℕ → List ℕ
+counter_block n = big_endian 16 (n % 2 ^ 128)
+
+abbrev pub xor : (left right : List ℕ) → List ℕ
+xor = zip_with bit_xor
+
+-- `count` blocks of 16 bytes, of which the last may be shorter: then only as much of the cipher's output is used.
+unfoldable pub masked : (key : List ℕ) (n : ℕ) (text : List ℕ) (count : ℕ) → List ℕ
+masked key n text zero = []
+masked key n text (suc more) =
+    xor (take 16 text) (cipher key (counter_block n)) ++ masked key (n + 1) (drop 16 text) more
+
+unfoldable pub ctr : (key iv text : List ℕ) → List ℕ
+ctr key iv text = masked key (of_big_endian iv) text ((length text + 15) / 16)

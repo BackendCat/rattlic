@@ -1,0 +1,51 @@
+//! The rounds of AES-256 on four blocks.
+//!
+//! Ported from the `aes` crate of RustCrypto, version 0.9.4, commit 61ab92aa81c3106bab269b253359c4fce0efbf15, file
+//! `src/backends/fixslice/aes256.rs`, licensed MIT or Apache-2.0. `state.rt` says what differs.
+
+use super::columns::{mix_columns, mix_unshifted_columns};
+use super::keys::round_keys;
+use super::sbox::sub_bytes;
+use super::state::{State, add_round_key, bitslice, shift_rows_twice, unbitslice};
+
+/// One block. Its cost is that of four.
+pub fn encrypt_block(key: &[u8; 32], block: &[u8; 16]) -> [u8; 16]
+    ensures { result ≡ specs.fips197.cipher key.now block.now }
+{
+    let mut blocks = [0; 64];
+    blocks[..16].copy_from_slice(block);
+    let encrypted = encrypt_four(&round_keys(key), &blocks);
+
+    let mut first = [0; 16];
+    first.copy_from_slice(&encrypted[..16]);
+    first
+}
+
+pub fn encrypt_four(keys: &[State; 15], blocks: &[u8; 64]) -> [u8; 64]
+    ensures {
+        (key : List ℕ) → specs.rounds.AreRoundKeys key keys.now
+            → (lane : ℕ) → lane < 4
+            → specs.state.part result lane ≡ specs.fips197.cipher key (specs.state.part blocks.now lane)
+    }
+{
+    let mut state = add_round_key(&bitslice(blocks), &keys[0]);
+    for pair in 0..6 {
+        state = two_rounds(&state, &keys[2 * pair + 1], &keys[2 * pair + 2]);
+    }
+    let last = shift_rows_twice(&add_round_key(&mix_unshifted_columns(&sub_bytes(&state)), &keys[13]));
+    unbitslice(&add_round_key(&sub_bytes(&last), &keys[14]))
+}
+
+/// The first of the two leaves its rows unshifted, and what the second makes of them is right again.
+fn two_rounds(state: &State, odd_key: &State, even_key: &State) -> State
+    ensures {
+        (r lane : ℕ) → (odd even : List ℕ) → lane < 4
+            → specs.rounds.fits (2 * r + 1) (specs.state.block_of odd_key.now lane) odd
+            → specs.rounds.fits (2 * r + 2) (specs.state.block_of even_key.now lane) even
+            → specs.state.block_of result lane
+                ≡ specs.fips197.round (specs.fips197.round (specs.state.block_of state.now lane) odd) even
+    }
+{
+    let first = shift_rows_twice(&add_round_key(&mix_unshifted_columns(&sub_bytes(state)), odd_key));
+    add_round_key(&mix_columns(&sub_bytes(&first)), even_key)
+}

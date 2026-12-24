@@ -1,0 +1,34 @@
+-- How the rounds of the code relate to those of FIPS 197. After an odd round, the rows of the state are not shifted yet, and
+-- the S-box leaves the bits of 0x63 flipped. The round keys make up for both.
+
+from Prim.Native.Nat use bit_xor, zero, ℕ, ◌%◌, ◌<◌
+from Rattle.aes.specs.State use HoldsEverywhere, block_of
+from Rattle.fips197.specs.Aes use add_round_key, expanded, mix_columns, round_key, shift_rows, sub_bytes
+from native.Bool use eqb
+from native.List use get_or
+from std.Bool use cond
+from std.List use List, [], map
+from std.Path use ◌≡◌
+
+abbrev pub flipped : (block : List ℕ) → List ℕ
+flipped = map (λ byte. bit_xor byte 0x63)
+
+abbrev pub standard_key : (key : List ℕ) (r : ℕ) → List ℕ
+standard_key key r = round_key (expanded key) r
+
+-- What a round key has to be for the code, given that of the standard.
+abbrev pub fits : (r : ℕ) (fitted standard : List ℕ) → Type 0
+fits r fitted standard =
+    cond (eqb (r % 2) 1) (shift_rows fitted) fitted ≡ cond (eqb r 0) standard (flipped standard)
+
+abbrev pub AreRoundKeys : (key : List ℕ) (keys : List (List ℕ)) → Type 0
+AreRoundKeys key keys =
+    (r lane : ℕ) → r < 15 → lane < 4 → fits r (block_of (get_or keys r []) lane) (standard_key key r)
+
+abbrev pub AreStandardKeys : (key : List ℕ) (keys : List (List ℕ)) → Type 0
+AreStandardKeys key keys = (r : ℕ) → r < 15 → HoldsEverywhere (get_or keys r []) (standard_key key r)
+
+-- The code's round with the unshifted form of MixColumns, whose result has its rows unshifted.
+abbrev pub IsUnshiftedMix : (old new : List ℕ) → Type 0
+IsUnshiftedMix old new =
+    (lane : ℕ) → lane < 4 → shift_rows (block_of new lane) ≡ mix_columns (shift_rows (block_of old lane))

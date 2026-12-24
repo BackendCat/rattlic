@@ -1,0 +1,279 @@
+-- FIPS 197: the AES-256 block cipher (Nk = 8, Nr = 14).
+--
+-- This is the specification that the functional contracts of //aes (and, through them, of
+-- //gcm) cite. It is written from FIPS 197 (November 2001, updated May 2023, "upd1"); section,
+-- equation, algorithm and table numbers are the 2023 edition's. The decomposition (the round
+-- transformations on the state as 16 bytes; the key schedule built one word at a time; the
+-- state after n rounds; the cipher as the last round of that) is the one of Verilith at
+-- 8dd0ab8, `crates/aes/src/spec.rs` (`key_words`, `w`, `round_key`, `rounds`, `cipher`) and
+-- `crates/simd/src/aes.rs` (`SBOX`, `sbox`, `sub_bytes`, `shift_rows`, `xtimes`, `times3`,
+-- `mix_columns`, `add_round_key`), copied unchanged in third_party/verilith/ (MIT OR
+-- Apache-2.0, see NOTICE); only the decomposition is taken, not the Verus text. Where Verilith
+-- reads the S-box from Table 4, this twin defines it as §5.1.1 does (the inverse in GF(2^8),
+-- then the affine map), and lemmas/Sbox.antt shows Table 4 is that function.
+--
+-- Bytes are natural numbers below 256. A byte string is a `List ℕ`, byte 0 first. The state
+-- is the 16 bytes of §3.4 in input order: byte r + 4c is s[r, c], row r and column c. An AES
+-- word (§3.5) is its four bytes [a0, a1, a2, a3], kept as a list (Verilith packs them
+-- little-endian into a u32; nothing here needs a packing). The key schedule is 240 bytes, the
+-- 60 words w[0..59] in order. Lengths are not in the types: each function gives FIPS 197's
+-- result on a key of 32 bytes, a block of 16 and a schedule of 240.
+--
+-- Narrowing: AES-256 only. AES-128 and AES-192 (Nk = 4 and 6) are left out; TLS_AES_256_GCM_SHA384
+-- uses neither.
+--
+-- It imports only AnTT's own libraries.
+
+from Prim.Native.Nat use bit_xor, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌^◌
+from native.Bool use eqb, ltb
+from native.List use drop, get_or, take
+from std.Bool use cond
+from std.List use List, [], ◌++◌, ◌∷◌
+
+-- ── Bytes ───────────────────────────────────────────────────────────────────────────────────
+
+-- Byte i of a string, 0 beyond its end.
+abbrev pub byte : List ℕ → ℕ → ℕ
+byte s i = get_or s i 0
+
+-- Bit i of a byte (§3.2: b = b7 b6 ... b0, b0 the least significant).
+abbrev pub bit : ℕ → ℕ → ℕ
+bit b i = b / 2 ^ i % 2
+
+-- ── §4: operations on bytes in GF(2^8), modulo m(x) = x^8 + x^4 + x^3 + x + 1 (eq. 4.3) ──
+
+-- §4.1: addition is exclusive or.
+
+-- §4.2: XTIMES(b), multiplication by x ({02}): b shifted left by one, then, if b7 was
+-- 1, the result XORed with {1b}.
+abbrev pub xtimes : ℕ → ℕ
+xtimes b = cond (ltb b 128) (2 * b) (bit_xor (2 * b - 256) 27)
+
+-- §4.2: multiplication by {03} = x + 1 is XTIMES(b) ⊕ b (Verilith's `times3`).
+abbrev pub times3 : ℕ → ℕ
+times3 b = bit_xor (xtimes b) b
+
+-- §4.2: the product a • b, by repeated XTIMES: the sum of XTIMES^i(a) over the bits b_i of b
+-- that are 1. `mul_bits n a b` takes the n lowest bits of b.
+abbrev pub mul_bits : ℕ → ℕ → ℕ → ℕ
+mul_bits zero a b = 0
+mul_bits (suc n) a b = bit_xor (cond (eqb (b % 2) 1) a 0) (mul_bits n (xtimes a) (b / 2))
+
+abbrev pub gmul : ℕ → ℕ → ℕ
+gmul a b = mul_bits 8 a b
+
+-- §4.4: the multiplicative inverse. The non-zero bytes form a group of order 255 under •, so
+-- b^-1 = b^254; {00} is mapped to itself (§5.1.1). b^254 by the addition chain
+-- 1, 2, 3, 6, 7, 14, 15, 30, 31, 62, 63, 126, 127, 254 (b^0 = {01} is never needed, and 0^254 = 0).
+-- lemmas/Sbox.antt checks b • b^-1 = {01} for every non-zero byte.
+unfoldable pub inv : ℕ → ℕ
+inv b =
+    let b2 = gmul b b in
+    let b3 = gmul b2 b in
+    let b6 = gmul b3 b3 in
+    let b7 = gmul b6 b in
+    let b14 = gmul b7 b7 in
+    let b15 = gmul b14 b in
+    let b30 = gmul b15 b15 in
+    let b31 = gmul b30 b in
+    let b62 = gmul b31 b31 in
+    let b63 = gmul b62 b in
+    let b126 = gmul b63 b63 in
+    let b127 = gmul b126 b in
+    gmul b127 b127
+
+-- ── §5.1.1: SUBBYTES() and the S-box ────────────────────────────────────────────────────────
+
+-- Eq. 5.3, the affine map over GF(2) on bit i of b (the inverse, from eq. 5.2):
+-- b'_i = b_i ⊕ b_(i+4) mod 8 ⊕ b_(i+5) mod 8 ⊕ b_(i+6) mod 8 ⊕ b_(i+7) mod 8 ⊕ c_i, c = {63}.
+abbrev pub affine_constant : ℕ
+affine_constant = 99
+
+abbrev pub affine_bit : ℕ → ℕ → ℕ
+affine_bit b i =
+    bit_xor (bit b i)
+      (bit_xor (bit b ((i + 4) % 8))
+        (bit_xor (bit b ((i + 5) % 8))
+          (bit_xor (bit b ((i + 6) % 8))
+            (bit_xor (bit b ((i + 7) % 8)) (bit affine_constant i)))))
+
+-- The bits 0 to n - 1 of the affine map, as a number.
+abbrev pub affine_bits : ℕ → ℕ → ℕ
+affine_bits b zero = 0
+affine_bits b (suc n) = affine_bits b n + affine_bit b n * 2 ^ n
+
+abbrev pub affine : ℕ → ℕ
+affine b = affine_bits b 8
+
+-- SBOX(b) (§5.1.1): the inverse of eq. 5.2, then the affine map of eq. 5.3.
+unfoldable pub sbox : ℕ → ℕ
+sbox b = affine (inv b)
+
+-- Table 4, the S-box: entry 16x + y is SBOX({xy}). lemmas/Sbox.antt proves, by computation,
+-- that entry b is `sbox b` for every b < 256.
+unfoldable pub sbox_table : List ℕ
+sbox_table = [
+  0x63, 0x7c, 0x77, 0x7b, 0xf2, 0x6b, 0x6f, 0xc5, 0x30, 0x01, 0x67, 0x2b, 0xfe, 0xd7, 0xab, 0x76,
+  0xca, 0x82, 0xc9, 0x7d, 0xfa, 0x59, 0x47, 0xf0, 0xad, 0xd4, 0xa2, 0xaf, 0x9c, 0xa4, 0x72, 0xc0,
+  0xb7, 0xfd, 0x93, 0x26, 0x36, 0x3f, 0xf7, 0xcc, 0x34, 0xa5, 0xe5, 0xf1, 0x71, 0xd8, 0x31, 0x15,
+  0x04, 0xc7, 0x23, 0xc3, 0x18, 0x96, 0x05, 0x9a, 0x07, 0x12, 0x80, 0xe2, 0xeb, 0x27, 0xb2, 0x75,
+  0x09, 0x83, 0x2c, 0x1a, 0x1b, 0x6e, 0x5a, 0xa0, 0x52, 0x3b, 0xd6, 0xb3, 0x29, 0xe3, 0x2f, 0x84,
+  0x53, 0xd1, 0x00, 0xed, 0x20, 0xfc, 0xb1, 0x5b, 0x6a, 0xcb, 0xbe, 0x39, 0x4a, 0x4c, 0x58, 0xcf,
+  0xd0, 0xef, 0xaa, 0xfb, 0x43, 0x4d, 0x33, 0x85, 0x45, 0xf9, 0x02, 0x7f, 0x50, 0x3c, 0x9f, 0xa8,
+  0x51, 0xa3, 0x40, 0x8f, 0x92, 0x9d, 0x38, 0xf5, 0xbc, 0xb6, 0xda, 0x21, 0x10, 0xff, 0xf3, 0xd2,
+  0xcd, 0x0c, 0x13, 0xec, 0x5f, 0x97, 0x44, 0x17, 0xc4, 0xa7, 0x7e, 0x3d, 0x64, 0x5d, 0x19, 0x73,
+  0x60, 0x81, 0x4f, 0xdc, 0x22, 0x2a, 0x90, 0x88, 0x46, 0xee, 0xb8, 0x14, 0xde, 0x5e, 0x0b, 0xdb,
+  0xe0, 0x32, 0x3a, 0x0a, 0x49, 0x06, 0x24, 0x5c, 0xc2, 0xd3, 0xac, 0x62, 0x91, 0x95, 0xe4, 0x79,
+  0xe7, 0xc8, 0x37, 0x6d, 0x8d, 0xd5, 0x4e, 0xa9, 0x6c, 0x56, 0xf4, 0xea, 0x65, 0x7a, 0xae, 0x08,
+  0xba, 0x78, 0x25, 0x2e, 0x1c, 0xa6, 0xb4, 0xc6, 0xe8, 0xdd, 0x74, 0x1f, 0x4b, 0xbd, 0x8b, 0x8a,
+  0x70, 0x3e, 0xb5, 0x66, 0x48, 0x03, 0xf6, 0x0e, 0x61, 0x35, 0x57, 0xb9, 0x86, 0xc1, 0x1d, 0x9e,
+  0xe1, 0xf8, 0x98, 0x11, 0x69, 0xd9, 0x8e, 0x94, 0x9b, 0x1e, 0x87, 0xe9, 0xce, 0x55, 0x28, 0xdf,
+  0x8c, 0xa1, 0x89, 0x0d, 0xbf, 0xe6, 0x42, 0x68, 0x41, 0x99, 0x2d, 0x0f, 0xb0, 0x54, 0xbb, 0x16
+]
+
+-- SUBBYTES(state) (§5.1.1): the S-box on each of the 16 bytes.
+abbrev pub sub_bytes : List ℕ → List ℕ
+sub_bytes s = [
+  sbox (byte s 0), sbox (byte s 1), sbox (byte s 2), sbox (byte s 3),
+  sbox (byte s 4), sbox (byte s 5), sbox (byte s 6), sbox (byte s 7),
+  sbox (byte s 8), sbox (byte s 9), sbox (byte s 10), sbox (byte s 11),
+  sbox (byte s 12), sbox (byte s 13), sbox (byte s 14), sbox (byte s 15)
+]
+
+-- ── §5.1.2: SHIFTROWS() ─────────────────────────────────────────────────────────────────────
+
+-- s'[r, c] = s[r, (c + r) mod 4]: byte r + 4c of the result is byte
+-- r + 4((c + r) mod 4) of the state. Row 0 is unchanged; row r is rotated left by r.
+abbrev pub shift_rows : List ℕ → List ℕ
+shift_rows s = [
+  byte s 0, byte s 5, byte s 10, byte s 15,
+  byte s 4, byte s 9, byte s 14, byte s 3,
+  byte s 8, byte s 13, byte s 2, byte s 7,
+  byte s 12, byte s 1, byte s 6, byte s 11
+]
+
+-- ── §5.1.3: MIXCOLUMNS() ────────────────────────────────────────────────────────────────────
+
+-- The column times the fixed matrix with rows 02 03 01 01, 01 02 03 01, 01 01 02 03 and
+-- 03 01 01 02 (§5.1.3), on one column s0 = s[0, c], ..., s3 = s[3, c]. Row r of the matrix is
+-- row 0 rotated right by r, so byte r of the result is `mix_byte` of the column rotated left
+-- by r: {02} • s_r ⊕ {03} • s_(r+1) ⊕ s_(r+2) ⊕ s_(r+3), indices mod 4 (Verilith's form).
+abbrev pub mix_byte : ℕ → ℕ → ℕ → ℕ → ℕ
+mix_byte a b c d = bit_xor (xtimes a) (bit_xor (times3 b) (bit_xor c d))
+
+abbrev pub mix_column : ℕ → ℕ → ℕ → ℕ → List ℕ
+mix_column s0 s1 s2 s3 = [ mix_byte s0 s1 s2 s3, mix_byte s1 s2 s3 s0, mix_byte s2 s3 s0 s1, mix_byte s3 s0 s1 s2 ]
+
+-- Each of the four columns, bytes 4c to 4c + 3.
+abbrev pub mix_columns : List ℕ → List ℕ
+mix_columns s =
+    mix_column (byte s 0) (byte s 1) (byte s 2) (byte s 3)
+      ++ (mix_column (byte s 4) (byte s 5) (byte s 6) (byte s 7)
+      ++ (mix_column (byte s 8) (byte s 9) (byte s 10) (byte s 11)
+      ++ mix_column (byte s 12) (byte s 13) (byte s 14) (byte s 15)))
+
+-- ── §5.1.4: ADDROUNDKEY() ───────────────────────────────────────────────────────────────────
+
+-- Column c of the state XORed with the word w[4r + c] of the schedule, that is,
+-- byte i of the state with byte i of the round key k.
+abbrev pub add_round_key : List ℕ → List ℕ → List ℕ
+add_round_key s k = [
+  bit_xor (byte s 0) (byte k 0), bit_xor (byte s 1) (byte k 1),
+  bit_xor (byte s 2) (byte k 2), bit_xor (byte s 3) (byte k 3),
+  bit_xor (byte s 4) (byte k 4), bit_xor (byte s 5) (byte k 5),
+  bit_xor (byte s 6) (byte k 6), bit_xor (byte s 7) (byte k 7),
+  bit_xor (byte s 8) (byte k 8), bit_xor (byte s 9) (byte k 9),
+  bit_xor (byte s 10) (byte k 10), bit_xor (byte s 11) (byte k 11),
+  bit_xor (byte s 12) (byte k 12), bit_xor (byte s 13) (byte k 13),
+  bit_xor (byte s 14) (byte k 14), bit_xor (byte s 15) (byte k 15)
+]
+
+-- ── §5.2: KEYEXPANSION(), Algorithm 2, for Nk = 8 ───────────────────────────────────────────
+
+abbrev pub nk : ℕ
+nk = 8
+
+abbrev pub nr : ℕ
+nr = 14
+
+-- Word i of a byte string: its bytes 4i to 4i + 3.
+abbrev pub word : List ℕ → ℕ → List ℕ
+word s i = [ byte s (4 * i), byte s (4 * i + 1), byte s (4 * i + 2), byte s (4 * i + 3) ]
+
+-- Two words XORed byte by byte.
+abbrev pub xor_word : List ℕ → List ℕ → List ℕ
+xor_word u v = [
+  bit_xor (byte u 0) (byte v 0), bit_xor (byte u 1) (byte v 1),
+  bit_xor (byte u 2) (byte v 2), bit_xor (byte u 3) (byte v 3)
+]
+
+-- ROTWORD([a0, a1, a2, a3]) = [a1, a2, a3, a0] (§5.2).
+abbrev pub rot_word : List ℕ → List ℕ
+rot_word w = [ byte w 1, byte w 2, byte w 3, byte w 0 ]
+
+-- SUBWORD([a0, a1, a2, a3]) = [SBOX(a0), SBOX(a1), SBOX(a2), SBOX(a3)] (§5.2).
+abbrev pub sub_word : List ℕ → List ℕ
+sub_word w = [ sbox (byte w 0), sbox (byte w 1), sbox (byte w 2), sbox (byte w 3) ]
+
+-- Table 5: the first bytes of Rcon[1], ..., Rcon[10]; Rcon[j] = [x^(j-1), 0, 0, 0] (§5.2).
+-- AES-256 uses Rcon[1] to Rcon[7].
+abbrev pub rcon_bytes : List ℕ
+rcon_bytes = [ 0x01, 0x02, 0x04, 0x08, 0x10, 0x20, 0x40, 0x80, 0x1b, 0x36 ]
+
+abbrev pub rcon : ℕ → List ℕ
+rcon j = [ byte rcon_bytes (j - 1), 0, 0, 0 ]
+
+-- Algorithm 2's loop body, for i ≥ Nk: temp = w[i - 1], transformed by
+-- SUBWORD(ROTWORD(temp)) ⊕ Rcon[i/Nk] when i mod Nk = 0, and by SUBWORD(temp) when Nk > 6 and
+-- i mod Nk = 4 (here Nk = 8).
+abbrev pub key_temp : ℕ → List ℕ → List ℕ
+key_temp i temp =
+    cond (eqb (i % nk) 0) (xor_word (sub_word (rot_word temp)) (rcon (i / nk)))
+      (cond (eqb (i % nk) 4) (sub_word temp) temp)
+
+-- Word i of the schedule, from the key and the schedule's first 4i bytes p (words 0 to i - 1):
+-- w[i] = key[4i..4i+3] for i < Nk, and w[i] = w[i - Nk] ⊕ temp after.
+abbrev pub next_word : List ℕ → List ℕ → ℕ → List ℕ
+next_word key p i =
+    cond (ltb i nk) (word key i) (xor_word (word p (i - nk)) (key_temp i (word p (i - 1))))
+
+-- The first n words of the schedule, w[0..n-1], as 4n bytes, built one word at a time as the
+-- algorithm's loop does (each word is computed once, so the kernel runs it in linear time).
+unfoldable pub schedule : List ℕ → ℕ → List ℕ
+schedule key zero = []
+schedule key (suc n) = let p = schedule key n in p ++ next_word key p n
+
+-- The expanded key: the 4 · (Nr + 1) = 60 words w[0..59] of KEYEXPANSION(key), as 240 bytes in
+-- order.
+unfoldable pub expanded : List ℕ → List ℕ
+expanded key = schedule key 60
+
+-- The round key of round r, w[4r..4r+3] (Algorithm 1's argument of ADDROUNDKEY()): bytes 16r
+-- to 16r + 15 of the schedule.
+abbrev pub round_key : List ℕ → ℕ → List ℕ
+round_key rk r = take 16 (drop (16 * r) rk)
+
+-- ── §5.1: CIPHER(), Algorithm 1, with Nr = 14 ───────────────────────────────────────────────
+
+-- One of rounds 1 to Nr - 1: SUBBYTES, SHIFTROWS, MIXCOLUMNS, ADDROUNDKEY(w[4r..4r+3]).
+abbrev pub round : List ℕ → List ℕ → List ℕ
+round s k = add_round_key (mix_columns (shift_rows (sub_bytes s))) k
+
+-- The last round, without MIXCOLUMNS().
+abbrev pub final_round : List ℕ → List ℕ → List ℕ
+final_round s k = add_round_key (shift_rows (sub_bytes s)) k
+
+-- The state after round n (n < Nr) of Algorithm 1 over the schedule rk: round 0 is
+-- ADDROUNDKEY(in, w[0..3]), and rounds 1 to n are `round`.
+unfoldable pub rounds : List ℕ → List ℕ → ℕ → List ℕ
+rounds rk input zero = add_round_key input (round_key rk 0)
+rounds rk input (suc n) = round (rounds rk input n) (round_key rk (suc n))
+
+-- CIPHER(in, Nr, w) over a given 240-byte schedule rk: rounds 0 to Nr - 1, then the last.
+unfoldable pub cipher_expanded : List ℕ → List ℕ → List ℕ
+cipher_expanded rk input = final_round (rounds rk input (nr - 1)) (round_key rk nr)
+
+-- AES-256 of the 16-byte block `input` under the 32-byte key `key`:
+-- CIPHER(in, Nr, KEYEXPANSION(key)).
+unfoldable pub cipher : List ℕ → List ℕ → List ℕ
+cipher key input = cipher_expanded (expanded key) input

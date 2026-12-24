@@ -1,0 +1,70 @@
+//! The key schedule of AES-256, bitsliced.
+//!
+//! Ported from the `aes` crate of RustCrypto, version 0.9.4, commit 61ab92aa81c3106bab269b253359c4fce0efbf15, files
+//! `src/backends/fixslice/aes256.rs` and `utils.rs`, licensed MIT or Apache-2.0.
+//!
+//! `state.rt` says what differs. Here each round key is an array of its own instead of a part of one long array.
+
+use super::sbox::{flip, sub_bytes};
+use super::state::{State, bitslice, undo_shift_rows};
+
+/// The fifteen round keys, changed so that they fit the rounds of `cipher.rt`.
+pub fn round_keys(key: &[u8; 32]) -> [State; 15]
+    ensures { specs.rounds.AreRoundKeys key.now result }
+{
+    let mut keys = expanded(key);
+    for r in 1..15 {
+        let fitted = if r % 2 == 1 { undo_shift_rows(&keys[r]) } else { keys[r] };
+        keys[r] = flip(&fitted);
+    }
+    keys
+}
+
+/// The round keys of FIPS 197, each in all four lanes.
+fn expanded(key: &[u8; 32]) -> [State; 15]
+    ensures { specs.rounds.AreStandardKeys key.now result }
+{
+    let mut keys = [[0; 8]; 15];
+    keys[0] = in_all_lanes(key, 0);
+    keys[1] = in_all_lanes(key, 16);
+    for r in 2..15 {
+        let mut mixed = flip(&sub_bytes(&keys[r - 1]));
+        if r % 2 == 0 {
+            // The round constant: bit `r / 2 - 1` of the byte that `RotWord` moves to the front.
+            mixed[r / 2 - 1] ^= 0x00000000f0000000;
+        }
+        keys[r] = next_key(&keys[r - 2], &mixed, 1 - r as u32 % 2);
+    }
+    keys
+}
+
+fn in_all_lanes(key: &[u8; 32], at: usize) -> State
+    requires { at ≤ 16 }
+    ensures { specs.state.HoldsEverywhere result (take 16 (drop at key.now)) }
+{
+    let mut blocks = [0; 64];
+    for i in 0..64 {
+        blocks[i] = key[at + i % 16];
+    }
+    bitslice(&blocks)
+}
+
+/// Adds the last column of `mixed`, turned by `down` rows, to the first column of `before`, and then each column to the next.
+fn next_key(before: &State, mixed: &State, down: u32) -> State
+    requires { down ≤ 1 }
+    ensures {
+        (lane : ℕ) → lane < 4
+            → specs.state.block_of result lane
+                ≡ specs.state.next_words (specs.state.block_of before.now lane) (specs.state.block_of mixed.now lane) down
+    }
+{
+    let mut key = [0; 8];
+    for p in 0..8 {
+        let first = before[p] ^ (mixed[p].rotate_right(12 + 16 * down) & 0x000f000f000f000f);
+        key[p] = first
+            ^ (first << 4 & 0xfff0fff0fff0fff0)
+            ^ (first << 8 & 0xff00ff00ff00ff00)
+            ^ (first << 12 & 0xf000f000f000f000);
+    }
+    key
+}

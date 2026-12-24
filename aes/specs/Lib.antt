@@ -1,0 +1,15 @@
+-- AES-256 in counter mode. The cipher itself is `third_party/rattle-tls/specs/Aes.antt`. A reader has to trust that file,
+-- `Counter` and `Allows`. `State` and `Rounds` only serve the contracts of private functions.
+
+pub mod Counter
+pub mod State
+pub mod Rounds
+-- What each function may do besides computing.
+pub mod Allows
+-- Theorems about the definitions. AnTT checks them, so a reader can skip their proofs.
+pub mod Lemmas
+
+pub use Rattle.fips197.specs.Aes as fips197
+pub use Rattle.aes.specs.Counter as counter
+pub use Rattle.aes.specs.State as state
+pub use Rattle.aes.specs.Rounds as rounds

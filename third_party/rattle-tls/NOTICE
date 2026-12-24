@@ -1,0 +1,80 @@
+rattle-tls
+Copyright (c) 2026 Mike Kelly. MIT License: LICENSE
+
+It builds on rattle-sha2 (SHA-384 and HMAC-SHA-384, ported from HACL* as libcrux ships it,
+Apache-2.0), which Bazel fetches; its NOTICE lists its sources. It includes material from the
+following projects, under their own licences. SOURCES.md gives URLs, commits and hashes.
+
+Verilith
+  https://github.com/verilith/verilith, commit 8dd0ab8ec4098521861274190834c40ecb160417
+  MIT OR Apache-2.0: third_party/verilith/LICENSE-MIT, third_party/verilith/LICENSE-APACHE
+  - third_party/verilith/aes-spec.rs, simd-aes.rs and aes-tests-vectors.rs are copies of its
+    crates/aes/src/spec.rs, crates/simd/src/aes.rs and crates/aes/tests/vectors.rs, kept for
+    provenance and not compiled.
+  - fips197/specs/Aes.antt and sp80038d/specs/Gcm.antt, the twins, follow the decomposition of
+    those specifications (their headers list the definitions), written anew in AnTT from FIPS
+    197 and SP 800-38D; fips197/specs/Aes.antt's Table 4 has the values of simd-aes.rs's SBOX.
+    sp80038d/lemmas/Kats.antt types McGrew and Viega's GCM test cases 13-16 from
+    aes-tests-vectors.rs. Used under the MIT option.
+  Verilith's MIT notice (third_party/verilith/LICENSE-MIT), reproduced:
+
+    MIT License
+
+    Copyright (c) 2026 The Verilith Authors
+
+    Permission is hereby granted, free of charge, to any person obtaining a copy
+    of this software and associated documentation files (the "Software"), to deal
+    in the Software without restriction, including without limitation the rights
+    to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+    copies of the Software, and to permit persons to whom the Software is
+    furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in all
+    copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+    OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+    SOFTWARE.
+
+Rattle
+  https://github.com/anthropics/rattle, commit 3237c1496bb7566637d2bacf51c67d8c984d4e56
+  Copyright 2026 Anthropic PBC. Apache License 2.0: third_party/rattle/LICENSE.txt, with
+  Rattle's NOTICE in third_party/rattle/NOTICE.txt
+  - MODULE.bazel repeats the Rust toolchain settings of rattle/MODULE.bazel.
+  - .bazelrc keeps some of the settings of rattle/.bazelrc, and only those.
+
+rattle-sha2, rattle-x25519mlkem768, rattle-composite-mldsa (MIT, Copyright (c) 2026 Mike Kelly)
+  - cli/src/main.rt takes its `text` module and serving loop from rattle-sha2's and
+    rattle-x25519mlkem768's cli/src/main.rt, and cli/proofs/Invariants.antt the invariant of
+    `unhex`; tests/driver.py and tools/nist.py are adapted from rattle-sha2's.
+  - keys/src/lib.rt's `append` loop and its proof come from rattle-composite-mldsa's combiner.
+
+rattle-pki and rattle-http (MIT, Copyright (c) 2026 Mike Kelly)
+  - testdata/pki holds rattle-pki's test certificates, unchanged.
+  - tls/msg/proofs/Lists.antt and tls/accept/proofs take the `same` loop and its lemmas from
+    rattle-pki's decode/proofs/Support.antt; tls/msg/spec/specs/Msg.antt follows the `bind`
+    pattern of rattle-pki's spec/specs/Decode.antt; tls/accept/src/lib.rt takes `lower` and
+    `lowered` from rattle-http's shared/rattle_http_shared/src/dns.rt.
+
+Test vectors (SOURCES.md gives URLs, commits and hashes)
+  - testdata/cavp: from the National Institute of Standards and Technology's CAVP, unchanged.
+    NIST's distribution statement is quoted in third_party/nist/NOTICE.txt.
+  - testdata/wycheproof: C2SP Wycheproof, Copyright 2016-2026 The Wycheproof Authors.
+    Apache License 2.0: testdata/wycheproof/LICENSE.
+  - testdata/illustrated-tls13: The Illustrated TLS 1.3 Connection, Copyright (c) 2018 Michael
+    Driscoll. MIT License: testdata/illustrated-tls13/LICENSE. Values from its published page
+    are typed into tests/illustrated.py, tools/rfc9846keys_values.txt and the KATs.
+  - FIPS 197's AES-256 example (2001, Appendix C.3) and expanded key (Appendix A.3), and AESAVS
+    entries, are typed into fips197/lemmas/Kats.antt and tests/aes_kat.py; US government works.
+
+Standards
+  third_party/ietf holds RFC 9846, RFC 5869, RFC 8446, RFC 10024, RFC 8448, RFC 6066 and RFC
+  7301 as published by the RFC Editor, unchanged, under the IETF Trust's Legal Provisions (BCP
+  78), which each RFC's own "Copyright Notice" section states. RFC 6066 (server_name, §3) and RFC
+  7301 (ALPN, §3.1) are read by tls/msg/spec/specs/Msg.antt; no code component of any RFC is
+  copied. The twins quote short passages of RFC 9846, RFC 6066, RFC 7301, FIPS 197 and SP
+  800-38D in their comments.

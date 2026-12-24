@@ -1,0 +1,145 @@
+//! Four blocks at a time, taken apart into bits.
+//!
+//! Ported from the `aes` crate of RustCrypto, version 0.9.4, commit 61ab92aa81c3106bab269b253359c4fce0efbf15, files
+//! `src/backends/fixslice/word.rs` and `utils.rs`, licensed MIT or Apache-2.0. That code is adapted from the C code of
+//! Alexandre Adomnicai for "Fixslicing AES-like Ciphers" (https://eprint.iacr.org/2020/1123).
+//!
+//! What differs in this folder, and why:
+//! - Only words of 64 bits, only AES-256 and only encryption, which is all that counter mode needs. Masks that depended
+//!   on the word's width are written out.
+//! - The order of the rounds is the one that upstream calls "compact". It undoes ShiftRows every second round, so there
+//!   are two forms of MixColumns to prove instead of four.
+//! - Functions return the new state instead of changing it, which makes their contracts shorter.
+
+/// Bit `16 * r + 4 * c + lane` of word `p` is bit `p` of the byte in row `r` and column `c` of block `lane`.
+pub type State = [u64; 8];
+
+pub fn bitslice(blocks: &[u8; 64]) -> State
+    ensures { specs.state.Holds result blocks.now }
+{
+    swaps(&[
+        read(blocks, 0),
+        read(blocks, 16),
+        read(blocks, 32),
+        read(blocks, 48),
+        read(blocks, 4),
+        read(blocks, 20),
+        read(blocks, 36),
+        read(blocks, 52),
+    ])
+}
+
+pub fn unbitslice(state: &State) -> [u8; 64]
+    ensures { specs.state.Holds state.now result }
+{
+    let words = swaps(state);
+    let mut blocks = [0; 64];
+    for lane in 0..4 {
+        let (even, odd) = (words[lane].to_le_bytes(), words[lane + 4].to_le_bytes());
+        for row in 0..4 {
+            blocks[16 * lane + row] = even[2 * row];
+            blocks[16 * lane + row + 8] = even[2 * row + 1];
+            blocks[16 * lane + row + 4] = odd[2 * row];
+            blocks[16 * lane + row + 12] = odd[2 * row + 1];
+        }
+    }
+    blocks
+}
+
+/// The columns at `at` and `at + 8`, with the bytes of each row side by side.
+fn read(blocks: &[u8; 64], at: usize) -> u64
+    requires { at ≤ 52 }
+    ensures { result ≡ specs.state.two_columns blocks.now at }
+{
+    u64::from_le_bytes([
+        blocks[at],
+        blocks[at + 8],
+        blocks[at + 1],
+        blocks[at + 9],
+        blocks[at + 2],
+        blocks[at + 10],
+        blocks[at + 3],
+        blocks[at + 11],
+    ])
+}
+
+/// Exchanges the bit's place in its byte with the word's number. Doing it twice changes nothing.
+fn swaps(words: &State) -> State
+    ensures { specs.state.IsTransposed words.now result }
+{
+    let [t0, t1, t2, t3, t4, t5, t6, t7] = *words;
+
+    let (t1, t0) = swap(t1, t0, 1, 0x5555555555555555);
+    let (t3, t2) = swap(t3, t2, 1, 0x5555555555555555);
+    let (t5, t4) = swap(t5, t4, 1, 0x5555555555555555);
+    let (t7, t6) = swap(t7, t6, 1, 0x5555555555555555);
+
+    let (t2, t0) = swap(t2, t0, 2, 0x3333333333333333);
+    let (t3, t1) = swap(t3, t1, 2, 0x3333333333333333);
+    let (t6, t4) = swap(t6, t4, 2, 0x3333333333333333);
+    let (t7, t5) = swap(t7, t5, 2, 0x3333333333333333);
+
+    let (t4, t0) = swap(t4, t0, 4, 0x0f0f0f0f0f0f0f0f);
+    let (t5, t1) = swap(t5, t1, 4, 0x0f0f0f0f0f0f0f0f);
+    let (t6, t2) = swap(t6, t2, 4, 0x0f0f0f0f0f0f0f0f);
+    let (t7, t3) = swap(t7, t3, 4, 0x0f0f0f0f0f0f0f0f);
+
+    [t0, t1, t2, t3, t4, t5, t6, t7]
+}
+
+/// Exchanges the bits of `a` under `mask` with the bits of `b` that are `shift` places higher.
+#[inline]
+fn swap(a: u64, b: u64, shift: u32, mask: u64) -> (u64, u64)
+    requires { shift < 64 }
+    ensures {
+        let moved = bit_and (bit_xor a (b / 2 ^ shift)) mask in
+        (result.0 ≡ bit_xor a moved) × (result.1 ≡ bit_xor b (moved * 2 ^ shift % 2 ^ 64))
+    }
+{
+    let moved = (a ^ (b >> shift)) & mask;
+    (a ^ moved, b ^ (moved << shift))
+}
+
+/// The same with bits of one word.
+#[inline]
+pub fn swap_within(word: u64, shift: u32, mask: u64) -> u64
+    requires { shift < 64 }
+    ensures {
+        let moved = bit_and (bit_xor word (word / 2 ^ shift)) mask in
+        result ≡ bit_xor word (bit_xor moved (moved * 2 ^ shift % 2 ^ 64))
+    }
+{
+    let moved = (word ^ (word >> shift)) & mask;
+    word ^ (moved ^ (moved << shift))
+}
+
+pub fn add_round_key(state: &State, key: &State) -> State
+    ensures { specs.state.AddsRoundKey state.now key.now result }
+{
+    let mut mixed = [0; 8];
+    for p in 0..8 {
+        mixed[p] = state[p] ^ key[p];
+    }
+    mixed
+}
+
+pub fn shift_rows_twice(state: &State) -> State
+    ensures { specs.state.EachLane (λ block. specs.fips197.shift_rows (specs.fips197.shift_rows block)) state.now result }
+{
+    let mut shifted = [0; 8];
+    for p in 0..8 {
+        shifted[p] = swap_within(state[p], 8, 0x00ff000000ff0000);
+    }
+    shifted
+}
+
+/// `ShiftRows` of the result is the state.
+pub fn undo_shift_rows(state: &State) -> State
+    ensures { specs.state.EachLane specs.fips197.shift_rows result state.now }
+{
+    let mut shifted = [0; 8];
+    for p in 0..8 {
+        shifted[p] = swap_within(swap_within(state[p], 8, 0x000f00ff00f00000), 4, 0x0f0f00000f0f0000);
+    }
+    shifted
+}

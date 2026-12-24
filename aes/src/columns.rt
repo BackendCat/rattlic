@@ -1,0 +1,70 @@
+//! `MixColumns` in two forms, for a state as it is and for one whose rows are not shifted yet.
+//!
+//! Ported from the `aes` crate of RustCrypto, version 0.9.4, commit 61ab92aa81c3106bab269b253359c4fce0efbf15, file
+//! `src/backends/fixslice/mix_columns.rs`, licensed MIT or Apache-2.0. It is based on the work of Kasper and Schwabe.
+//!
+//! `state.rt` says what differs.
+
+use super::state::State;
+
+pub fn mix_columns(state: &State) -> State
+    ensures { specs.state.EachLane specs.fips197.mix_columns state.now result }
+{
+    let mut below = [0; 8];
+    let mut opposite = [0; 8];
+    for p in 0..8 {
+        below[p] = state[p].rotate_right(16);
+        opposite[p] = (state[p] ^ below[p]).rotate_right(32);
+    }
+    combined(state, &below, &opposite)
+}
+
+/// `ShiftRows` of the result is `MixColumns` of `ShiftRows` of the state.
+pub fn mix_unshifted_columns(state: &State) -> State
+    ensures { specs.rounds.IsUnshiftedMix state.now result }
+{
+    let mut below = [0; 8];
+    let mut opposite = [0; 8];
+    for p in 0..8 {
+        below[p] = next_row(state[p]);
+        opposite[p] = second_next_row(state[p] ^ below[p]);
+    }
+    combined(state, &below, &opposite)
+}
+
+/// Each byte's place gets the byte that is one row down and, because the rows are not shifted yet, one column on.
+#[inline]
+fn next_row(word: u64) -> u64
+    ensures { specs.state.IsDiagonal 1 word result }
+{
+    (word.rotate_right(20) & 0x0fff0fff0fff0fff) | (word.rotate_right(4) & 0xf000f000f000f000)
+}
+
+/// The same with two rows and two columns.
+#[inline]
+fn second_next_row(word: u64) -> u64
+    ensures { specs.state.IsDiagonal 2 word result }
+{
+    (word.rotate_right(40) & 0x00ff00ff00ff00ff) | (word.rotate_right(24) & 0xff00ff00ff00ff00)
+}
+
+/// With a the state, b the byte `below` and a + b in `opposite` two rows on: 2 * (a + b) + b + opposite.
+fn combined(state: &State, below: &State, opposite: &State) -> State
+    ensures { specs.state.IsCombined state.now below.now opposite.now result }
+{
+    let mut sum = [0; 8];
+    for p in 0..8 {
+        sum[p] = state[p] ^ below[p];
+    }
+
+    [
+        below[0] ^ sum[7] ^ opposite[0],
+        below[1] ^ sum[0] ^ sum[7] ^ opposite[1],
+        below[2] ^ sum[1] ^ opposite[2],
+        below[3] ^ sum[2] ^ sum[7] ^ opposite[3],
+        below[4] ^ sum[3] ^ sum[7] ^ opposite[4],
+        below[5] ^ sum[4] ^ opposite[5],
+        below[6] ^ sum[5] ^ opposite[6],
+        below[7] ^ sum[6] ^ opposite[7],
+    ]
+}

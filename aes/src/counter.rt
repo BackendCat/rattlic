@@ -1,0 +1,55 @@
+//! Counter mode, SP 800-38A, section 6.5, with a counter of 128 bits that wraps.
+//!
+//! Ported from the `ctr` crate of RustCrypto, version 0.10.1, commit 2fbded9b3a375351212b6bdcc48988f60a27a2b5, file
+//! `src/flavors/ctr128.rs`, licensed MIT or Apache-2.0.
+//!
+//! What differs, and why: only this flavour, on one slice, so there is no state between calls and no seeking.
+
+use super::cipher::encrypt_four;
+use super::keys::round_keys;
+
+/// Encrypts, and decrypts what it encrypted. `iv` is the counter of the first block. A second text under the same key and
+/// `iv` gives both away.
+pub fn aes256_ctr(key: &[u8; 32], iv: &[u8; 16], text: &[u8]) -> Vec<u8>
+    ensures { result ≡ specs.counter.ctr key.now iv.now text.now }
+{
+    let keys = round_keys(key);
+    let mut counter = u128::from_be_bytes(*iv);
+    let mut output = Vec::with_capacity(text.len());
+    let mut rest = text;
+    while let Some((chunk, after)) = rest.split_first_chunk::<64>() {
+        output.extend_from_slice(&xor(chunk, &encrypt_four(&keys, &counters(counter))));
+        counter = counter.wrapping_add(4);
+        rest = after;
+    }
+
+    let mut last = [0; 64];
+    last[..rest.len()].copy_from_slice(rest);
+    let last = xor(&last, &encrypt_four(&keys, &counters(counter)));
+    output.extend_from_slice(&last[..rest.len()]);
+    output
+}
+
+/// The counter and the three after it, most significant byte first.
+fn counters(first: u128) -> [u8; 64]
+    ensures {
+        (lane : ℕ) → lane < 4 → specs.state.part result lane ≡ specs.counter.counter_block (first + lane)
+    }
+{
+    let mut blocks = [0; 64];
+    for lane in 0..4 {
+        let block = first.wrapping_add(lane as u128).to_be_bytes();
+        blocks[16 * lane..16 * lane + 16].copy_from_slice(&block);
+    }
+    blocks
+}
+
+fn xor(left: &[u8; 64], right: &[u8; 64]) -> [u8; 64]
+    ensures { result ≡ specs.counter.xor left.now right.now }
+{
+    let mut mixed = [0; 64];
+    for i in 0..64 {
+        mixed[i] = left[i] ^ right[i];
+    }
+    mixed
+}
