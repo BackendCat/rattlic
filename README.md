@@ -3,7 +3,7 @@
 Gets files back from a [restic](https://restic.net) backup, and checks whether a backup is whole, without restic.
 A proof covers the check: if it finds no fault, then each piece of each file has a place in the index.
 
-<!-- The badge of the release comes first here, once there is one. -->
+[![release](https://img.shields.io/github/v/release/BackendCat/rattlic)](https://github.com/BackendCat/rattlic/releases/latest)
 [![Rattle at commit 3237c14](https://img.shields.io/badge/Rattle-3237c14-5cc8b8)](https://github.com/anthropics/rattle/tree/3237c1496bb7566637d2bacf51c67d8c984d4e56)
 [![platform: x86-64 Linux](https://img.shields.io/badge/platform-x86--64%20Linux-e9a93c)](#limits)
 [![license: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
@@ -28,10 +28,10 @@ whose compiler checks proofs about the code.
    /proc/cpuinfo` must not print 0. It needs no libraries, so a rescue system is enough.
 
    ```sh
-   curl -LO https://github.com/BackendCat/rattlic/releases/download/vVERSION/rattlic-VERSION-linux-x86_64.tar.gz
-   echo "RELEASE_SHA256  rattlic-VERSION-linux-x86_64.tar.gz" | sha256sum -c
-   tar -xf rattlic-VERSION-linux-x86_64.tar.gz
-   cd rattlic-VERSION-linux-x86_64
+   curl -LO https://github.com/BackendCat/rattlic/releases/download/v0.1.0/rattlic-0.1.0-linux-x86_64.tar.gz
+   echo "cb95b14ec220d0c981ef49488808a44ae7d5a7c16a756f5cc285162555223752  rattlic-0.1.0-linux-x86_64.tar.gz" | sha256sum -c
+   tar -xf rattlic-0.1.0-linux-x86_64.tar.gz
+   cd rattlic-0.1.0-linux-x86_64
    ```
 
 3. **Give the password** without leaving it in the shell's history. This line waits for it and shows nothing:
