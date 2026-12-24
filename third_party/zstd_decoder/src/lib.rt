@@ -1,0 +1,19 @@
+//! The root of a copied decoder for Zstandard, RFC 8878. This file is ours, and the others are copied: see ../README.md.
+
+#![targets("x86_64-linux")]
+
+mod bits;
+mod checksum;
+mod decoder;
+mod exec;
+mod fse;
+mod huf4;
+mod tables;
+
+/// The content of the frames in `input`. Fails with a message for people if they are malformed, need a dictionary or a
+/// window over 8 MiB, or give more than `limit` bytes.
+///
+/// Its files are in the Rust dialect, so a mistake in them could stop the program, but not break its memory.
+pub fn decompress(input: &[u8], limit: usize) -> Result<Vec<u8>, String> {
+    decoder::decompress(input, limit)
+}

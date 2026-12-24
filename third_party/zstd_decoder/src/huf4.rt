@@ -1,0 +1,154 @@
+// Copyright 2026 olivetty (https://github.com/olivetty)
+// SPDX-License-Identifier: MIT AND BSD-3-Clause
+//
+// The loop follows libzstd v1.5.7's HUF_decompress4X1_usingDTable_internal_fast_c_loop (BSD-3-Clause, Copyright (c)
+// Meta Platforms, Inc. and affiliates), which was read for it: see LICENSE-LIBZSTD.
+
+//! The fast loop of zstd's four-stream Huffman literals, in plain Rattle: each index, shift, cast and sum here is
+//! proved in range when the crate is built, so none is checked when it runs. The loop is libzstd's
+//! HUF_decompress4X1_usingDTable_internal_fast_c_loop (lib/decompress/huf_decompress.c, v1.5.7): the four streams
+//! side by side, five literals from each between loads, each stream's bits held in a word from the top down above a
+//! marker bit. `decoder/huffman.rs` decodes what is left of each stream, one checked literal at a time.
+
+/// Where the four streams stand: the byte where each one's word starts (`p0`..`p3`), the word itself with the bits
+/// not yet taken at its top (`b0`..`b3`), and how many literals each one has written (`o0`..`o3`).
+#[derive(Clone, Copy)]
+pub struct Four {
+    pub p0: usize,
+    pub p1: usize,
+    pub p2: usize,
+    pub p3: usize,
+    pub b0: u64,
+    pub b1: u64,
+    pub b2: u64,
+    pub b3: u64,
+    pub o0: usize,
+    pub o1: usize,
+    pub o2: usize,
+    pub o3: usize,
+}
+
+/// The 8 bytes at `at`, the first one lowest.
+#[total]
+#[inline(always)]
+fn word(src: &[u8], at: usize) -> u64
+    requires { at + 8 ≤ length src.now }
+{
+    u64::from_le_bytes([
+        src[at],
+        src[at + 1],
+        src[at + 2],
+        src[at + 3],
+        src[at + 4],
+        src[at + 5],
+        src[at + 6],
+        src[at + 7],
+    ])
+}
+
+/// One literal: the top bits of `b` pick its entry in `huf`, which holds the literal and, above it, how many bits
+/// it takes. Returns the literal and the word without those bits.
+#[total]
+#[inline(always)]
+fn step(huf: &[u16; 4096], shift: u32, b: u64) -> (u8, u64)
+    requires { shift < 64 }
+{
+    let e = huf[((b >> shift) % 4096) as usize];
+    ((e % 256) as u8, b << ((e >> 8) % 64) as u32)
+}
+
+/// Five literals of one stream into `d[o..o + 5]`. Returns the word without their bits.
+#[total]
+#[inline(always)]
+fn five(huf: &[u16; 4096], shift: u32, b: u64, d: &mut [u8], o: usize) -> u64
+    requires shift { shift < 64 }
+    requires room { o + 5 ≤ length d.old }
+    ensures { length d.new ≡ length d.old }
+{
+    let (x, b) = step(huf, shift, b);
+    d[o] = x;
+    let (x, b) = step(huf, shift, b);
+    d[o + 1] = x;
+    let (x, b) = step(huf, shift, b);
+    d[o + 2] = x;
+    let (x, b) = step(huf, shift, b);
+    d[o + 3] = x;
+    let (x, b) = step(huf, shift, b);
+    d[o + 4] = x;
+    b
+}
+
+/// Loads the word below the bits taken from a stream whose word starts at `p`: the marker bit's place tells how
+/// many were taken, at most 64, so the word moves back at most 8 bytes. Returns where it starts and the word, with
+/// the bits already taken of its first byte shifted out and a new marker below.
+#[total]
+#[inline(always)]
+fn reload(src: &[u8], p: usize, b: u64) -> (usize, u64)
+    requires { 8 ≤ p × p + 8 ≤ length src.now }
+    ensures { result.0 ≤ p }
+{
+    let c = b.trailing_zeros();
+    let q = p - (c >> 3) as usize;
+    (q, (word(src, q) | 1) << (c % 8))
+}
+
+/// Decodes five literals from each stream while every stream's word starts at or after its `lo`, and every stream
+/// has room for five more in its `d`. Returns where the streams then stand. A stream's word never moves before its
+/// `lo` minus 8 bytes, so with `lo` 8 bytes past the stream's first byte, no literal here takes a bit from before the
+/// stream. Its entry is checked once: if it does not hold, nothing is decoded.
+#[total]
+pub fn fast4(
+    huf: &[u16; 4096],
+    shift: u32,
+    src: &[u8],
+    lo: [usize; 4],
+    f: Four,
+    d0: &mut [u8],
+    d1: &mut [u8],
+    d2: &mut [u8],
+    d3: &mut [u8],
+) -> Four {
+    let (lo0, lo1, lo2, lo3) = (lo[0], lo[1], lo[2], lo[3]);
+    let n = src.len();
+    if shift >= 64
+        || lo0 < 8
+        || lo1 < 8
+        || lo2 < 8
+        || lo3 < 8
+        || n < 8
+        || f.p0 > n - 8
+        || f.p1 > n - 8
+        || f.p2 > n - 8
+        || f.p3 > n - 8
+        || f.o0 > d0.len()
+        || f.o1 > d1.len()
+        || f.o2 > d2.len()
+        || f.o3 > d3.len()
+    {
+        return f;
+    }
+    let mut s = f;
+    'steps: while s.p0 >= lo0
+        && s.p1 >= lo1
+        && s.p2 >= lo2
+        && s.p3 >= lo3
+        && d0.len() - s.o0 >= 5
+        && d1.len() - s.o1 >= 5
+        && d2.len() - s.o2 >= 5
+        && d3.len() - s.o3 >= 5
+    {
+        s.b0 = five(huf, shift, s.b0, d0, s.o0);
+        s.b1 = five(huf, shift, s.b1, d1, s.o1);
+        s.b2 = five(huf, shift, s.b2, d2, s.o2);
+        s.b3 = five(huf, shift, s.b3, d3, s.o3);
+        s.o0 += 5;
+        s.o1 += 5;
+        s.o2 += 5;
+        s.o3 += 5;
+        (s.p0, s.b0) = reload(src, s.p0, s.b0);
+        (s.p1, s.b1) = reload(src, s.p1, s.b1);
+        (s.p2, s.b2) = reload(src, s.p2, s.b2);
+        (s.p3, s.b3) = reload(src, s.p3, s.b3);
+    }
+    s
+}

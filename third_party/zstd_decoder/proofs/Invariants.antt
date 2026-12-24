@@ -1,0 +1,23 @@
+-- Copyright 2026 olivetty (https://github.com/olivetty)
+-- SPDX-License-Identifier: MIT AND BSD-3-Clause
+
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.zstd_decoder.crate.given use huf4-fast4-given
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use length, ⊤, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≡◌, ◌≤◌
+
+-- The fast loop of huf4.rt: every stream's word stays 8 bytes inside the input and at or after 8 bytes from its start
+-- (through `lo`), and no stream has written past its output.
+abbrev pub huf4-fast4 {𝓁} : huf4-fast4-given {𝓁, _}
+huf4-fast4 = record {
+  steps = λ now.
+    (8 ≤ now.lo0) × (8 ≤ now.lo1) × (8 ≤ now.lo2) × (8 ≤ now.lo3)
+    × (now.s.p0 + 8 ≤ length now.src.now) × (now.s.p1 + 8 ≤ length now.src.now)
+    × (now.s.p2 + 8 ≤ length now.src.now) × (now.s.p3 + 8 ≤ length now.src.now)
+    × (now.s.o0 ≤ length now.d0.old) × (now.s.o1 ≤ length now.d1.old)
+    × (now.s.o2 ≤ length now.d2.old) × (now.s.o3 ≤ length now.d3.old);
+  -- Each step writes five literals of the first stream, so the loop ends.
+  steps-measure = λ now. length now.d0 - now.s.o0;
+}

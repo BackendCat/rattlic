@@ -9,6 +9,7 @@ use poly1305::{poly1305, verify};
 use repository::{KeyError, Keys, open_key_file, unseal};
 use sha256::{sha256, sha256_after};
 use std::io;
+use zstd_decoder::decompress;
 
 #[unconfined]
 fn main() -> u8 {
@@ -55,6 +56,7 @@ fn answer(words: &[&str]) -> Option<String> {
             let keys = Keys { encryption: array(encryption), nonce: array(nonce), r: array(r) };
             unseal(&keys, &bytes(sealed))?
         }
+        ("unzstd", [limit, input]) => decompress(&bytes(input), number(limit) as usize).ok()?,
         ("from_base64", [text]) => from_base64(&bytes(text))?,
         ("from_hex", [text]) => from_hex(&bytes(text))?,
         _ => return Some(format!("unknown: {}", words[0])),

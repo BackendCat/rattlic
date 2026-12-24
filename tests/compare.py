@@ -11,6 +11,7 @@ import pathlib
 import random
 import subprocess
 import sys
+from compression import zstd
 
 DRIVER = sys.argv[1]
 SEED = int(sys.argv[2]) if len(sys.argv) > 2 else random.randrange(2**32)
@@ -231,6 +232,66 @@ def hex_cases():
         yield f"from_hex {shown(damaged)}", damaged.decode() if good else "none"
 
 
+def some_text():
+    """Bytes that a compressor can make something of: words, runs, copies from far back, noise."""
+    text = bytearray()
+    for _ in range(draw.randrange(1, 40)):
+        kind = draw.randrange(4)
+        size = draw.choice([1, 20, 300, 5000, 40000])
+        if kind == 0:
+            text += b"".join(draw.choice([b"name", b"content", b"mode", b'":"', b"0", b"7f"]) for _ in range(size // 4))
+        elif kind == 1:
+            text += draw.randbytes(1) * size
+        elif kind == 2 and text:
+            start = draw.randrange(len(text))
+            text += text[start : start + size]
+        else:
+            text += draw.randbytes(size // 10)
+    return bytes(text)
+
+
+def some_frame(text):
+    options = {
+        zstd.CompressionParameter.compression_level: draw.choice([-5, 1, 3, 9, 19]),
+        zstd.CompressionParameter.checksum_flag: draw.randrange(2),
+        zstd.CompressionParameter.window_log: draw.randrange(10, 24),
+    }
+    if draw.randrange(2):
+        return zstd.compress(text, options=options)
+    writer = zstd.ZstdCompressor(options=options)
+    return b"".join(writer.compress(text[at : at + 30000]) for at in range(0, len(text), 30000)) + writer.flush()
+
+
+def zstd_cases():
+    for _ in range(300):
+        text = some_text()
+        frame = some_frame(text)
+        yield f"unzstd {len(text)} {frame.hex()}", shown(text) if text else ""
+        if text:
+            yield f"unzstd {len(text) - 1} {frame.hex()}", "none"
+        yield f"unzstd {2 * len(text)} {frame.hex()}{frame.hex()}", (text + text).hex()
+        cut = draw.randrange(1, len(frame))
+        yield f"unzstd {len(text)} {frame[:cut].hex()}", "none"
+
+
+def check_damaged_frames(count):
+    """A damaged frame may still have a meaning, but then it has to be the one that libzstd finds."""
+    frames = []
+    for _ in range(count):
+        frame = bytearray(some_frame(some_text()[: draw.choice([10, 300, 50000])]))
+        for _ in range(draw.choice([1, 1, 3])):
+            frame[draw.randrange(len(frame))] ^= 1 << draw.randrange(8)
+        frames.append(bytes(frame))
+
+    refused = 0
+    for frame, found in zip(frames, answers([f"unzstd {1 << 24} {frame.hex()}" for frame in frames]), strict=True):
+        if found == "none":
+            refused += 1
+        elif found != zstd.decompress(frame).hex():
+            sys.exit(f"damaged zstd: seed {SEED}\n  {frame.hex()}")
+    print(f"damaged zstd: {refused} of {count} refused, the others as in libzstd")
+
+
 check("the standards' vectors", vectors())
 check("SHA-256", list(sha256_cases()))
 check("HMAC", list(hmac_cases()))
@@ -242,3 +303,5 @@ check("Poly1305", list(poly1305_cases()))
 check("JSON", list(json_cases()))
 check("Base64", list(base64_cases()))
 check("hexadecimal", list(hex_cases()))
+check("zstd", list(zstd_cases()))
+check_damaged_frames(3000)

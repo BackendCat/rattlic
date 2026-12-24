@@ -1,0 +1,8 @@
+load("@rattle//bazel:rules.bzl", "rattle_library")
+
+# This file and src/lib.rt are ours. ../README.md says what is copied.
+rattle_library(
+    name = "zstd_decoder",
+    visibility = ["//visibility:public"],
+    deps = ["@rattle//library/std"],
+)
