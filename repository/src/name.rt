@@ -60,7 +60,7 @@ fn push_character(name: &mut Vec<u8>, code: u32) -> Option<()> {
 /// The number that `count` hexadecimal digits write, and what follows.
 fn hexadecimal(text: &[u8], count: usize) -> Option<(u32, &[u8])>
     requires { count ≤ 8 }
-    ensures { (it : _) → result ≡ Some it → it.0 < 16 ^ count }
+    ensures { (it : _) → result ≡ Some it → it.0 < 16 ^ count × length it.1.now ≤ length text.now }
 {
     let mut value: u32 = 0;
     let mut rest = text;

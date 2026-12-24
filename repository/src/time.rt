@@ -29,7 +29,10 @@ pub fn read_time(text: &[u8]) -> Option<Time>
 }
 
 /// The days from the start of 1970 to a date of the Gregorian calendar.
-fn days_before(year: u32, month: u32, day: u32) -> i64 {
+fn days_before(year: u32, month: u32, day: u32) -> i64
+    requires { year < 10000 × 1 ≤ month × month ≤ 12 × day ≤ 31 }
+    ensures { pos 0 ≤ℤ result +ℤ pos 1000000 × result ≤ℤ pos 4000000 }
+{
     // Years are counted from March, so that a leap day comes last.
     let (year, month) = if month > 2 { (year as i64, month as i64 - 3) } else { (year as i64 - 1, month as i64 + 9) };
     // 400 years more keep the divisions below away from negative numbers, and don't change the calendar.
@@ -46,7 +49,7 @@ fn fraction(text: &[u8]) -> Option<(u32, &[u8])>
     let Some(mut rest) = after(text, b'.') else { return Some((0, text)) };
     let mut value: u32 = 0;
     let mut unit: u32 = 100_000_000;
-    let mut count = 0;
+    let mut count: u32 = 0;
     while let Some((&digit @ b'0'..=b'9', behind)) = rest.split_first() {
         if count == 9 {
             return None;
@@ -60,7 +63,9 @@ fn fraction(text: &[u8]) -> Option<(u32, &[u8])>
 }
 
 /// The minutes that local time is ahead, from `Z`, `+01:00` or `-01:00` at the end.
-fn offset(text: &[u8]) -> Option<i64> {
+fn offset(text: &[u8]) -> Option<i64>
+    ensures { (minutes : _) → result ≡ Some minutes → pos 0 ≤ℤ minutes +ℤ pos 1500 × minutes ≤ℤ pos 1500 }
+{
     if text == b"Z" {
         return Some(0);
     }

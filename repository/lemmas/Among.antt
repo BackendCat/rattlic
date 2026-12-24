@@ -1,0 +1,156 @@
+-- What stands in a list that is put together.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌-◌, ◌<◌
+from Rattle.core.specs.Lemmas.Traits.CmpLists use same_if_list_cmp
+from Rattle.core.specs.Traits.Cmp use Equal, Greater, Less, Ordering, list_cmp, nat_cmp
+from Rattle.std.specs.Collections.BTree use altered, is_some, keyed, lookup, pick, put
+from Rattle.repository.specs use HasBlob, HasFolder, IsAmong
+from Rattle.repository.types use File, Folder, tree-Node
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_take
+from native.Decide use dec_lt
+from native.List use get_elem?, length, take
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Bool use true
+from std.Option use none, some, some_inj
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+mod _ {A : Type 0} where
+  pub first-among : (item : A) (rest : List A) → IsAmong item (item ∷ rest)
+  first-among item rest = (zero, refl)
+
+  pub among-behind : (item first : A) (rest : List A) → IsAmong item rest → IsAmong item (first ∷ rest)
+  among-behind item first rest (i, there) = (suc i, there)
+
+  pub among-cons : (item first : A) (rest : List A) → IsAmong item (first ∷ rest) → (item ≡ first) ⊎ IsAmong item rest
+  among-cons item first rest (zero, there) = inl (grind only there)
+  among-cons item first rest (suc i, there) = inr (i, there)
+
+  pub among-front : (item : A) (front back : List A) → IsAmong item front → IsAmong item (front ++ back)
+  among-front item [] back (i, there) = absurd (grind only there)
+  among-front item (x ∷ front) back (zero, there) = (zero, there)
+  among-front item (x ∷ front) back (suc i, there) =
+      among-behind item x (front ++ back) (among-front item front back (i, there))
+
+  pub among-back : (item : A) (front back : List A) → IsAmong item back → IsAmong item (front ++ back)
+  among-back item [] back there = there
+  among-back item (x ∷ front) back there = among-behind item x (front ++ back) (among-back item front back there)
+
+  pub among-append : (item : A) (front back : List A) → IsAmong item (front ++ back) → IsAmong item front ⊎ IsAmong item back
+  among-append item [] back there = inr there
+  among-append item (x ∷ front) back (zero, there) = inl (zero, there)
+  among-append item (x ∷ front) back (suc i, there) = elim (among-append item front back (i, there)) [
+    | inl before ↦ inl (among-behind item x front before)
+    | inr behind ↦ inr behind
+  ]
+
+  pub at_end_or_before : (list : List A) (last : A)
+      → get_elem? list (length list - 1) ≡ some last
+      → (item : A)
+      → IsAmong item list
+      → (item ≡ last) ⊎ IsAmong item (take (length list - 1) list)
+  at_end_or_before list last is_last item (i, there) =
+      let below : i < length list = at_bound list i there in
+      elim (dec_lt i (length list - 1)) [
+        | yes before ↦ inr (i, at_take list (length list - 1) i before ∙ there)
+        | no behind ↦
+            let same : i ≡ length list - 1 = omega (below, behind) in
+            inl (some_inj.0 (sym there ∙ ap (get_elem? list) same ∙ is_last))
+      ]
+
+pub folder-cons : (tree : List ℕ) (node : tree-Node) (rest : List tree-Node)
+    → HasFolder tree (node ∷ rest)
+    → (node.content ≡ Folder tree) ⊎ HasFolder tree rest
+folder-cons tree node rest (other, there, is_folder) = elim (among-cons other node rest there) [
+  | inl same ↦ inl (ap (λ (it : tree-Node). it.content) (sym same) ∙ is_folder)
+  | inr behind ↦ inr (other, behind, is_folder)
+]
+
+pub blob-cons : (blob : List ℕ) (node : tree-Node) (rest : List tree-Node)
+    → HasBlob blob (node ∷ rest)
+    → ((blobs : List (List ℕ)) × (node.content ≡ File blobs) × IsAmong blob blobs) ⊎ HasBlob blob rest
+blob-cons blob node rest (other, blobs, there, is_file, has) = elim (among-cons other node rest there) [
+  | inl same ↦ inl (blobs, ap (λ (it : tree-Node). it.content) (sym same) ∙ is_file, has)
+  | inr behind ↦ inr (other, blobs, behind, is_file, has)
+]
+
+-- ---- Adding a key to a set, which is a list of keys and `tt`
+
+pub nat_cmp-same : (x y : ℕ) → nat_cmp x y ≡ Equal → x ≡ y
+nat_cmp-same x y tie = grind
+
+pub names-same : (x y : List ℕ) → list_cmp nat_cmp x y ≡ Equal → x ≡ y
+names-same x y tie = same_if_list_cmp nat_cmp x y tie nat_cmp-same
+
+mod _ {A : Type 0} (query : A → Ordering) (key : A) (is_key : (x : A) → query x ≡ Equal → key ≡ x) where
+  abbrev pub added : List (A × Unit {0}) → List (A × Unit {0})
+  added list = altered query (some (key, tt)) (some tt) list
+
+  abbrev pub placed : (order : Ordering) (first : A × Unit {0}) (rest : List (A × Unit {0})) → List (A × Unit {0})
+  placed order first rest =
+      pick order (put (some (key, tt)) (first ∷ rest)) (put (keyed first.0 (some tt)) rest) (first ∷ added rest)
+
+  pub kept-in-set : (list : List (A × Unit {0})) (item : A) → IsAmong (item, tt) list → IsAmong (item, tt) (added list)
+  kept-in-set [] item (i, there) = absurd (grind only there)
+  kept-in-set (first ∷ rest) item there = place (query first.0) (kept-in-set rest item)
+    where
+      place : (order : Ordering)
+          → (IsAmong (item, tt) rest → IsAmong (item, tt) (added rest))
+          → IsAmong (item, tt) (placed order first rest)
+      place Less _ = among-behind (item, tt) (key, tt) (first ∷ rest) there
+      place Equal _ = there
+      place Greater later = elim (among-cons (item, tt) first rest there) [
+        | inl same ↦ (zero, ap (λ it. some it) (sym same))
+        | inr behind ↦ among-behind (item, tt) first (added rest) (later behind)
+      ]
+
+  pub key-in-set : (list : List (A × Unit {0})) → IsAmong (key, tt) (added list)
+  key-in-set [] = first-among (key, tt) []
+  key-in-set (first ∷ rest) = place (query first.0) refl (key-in-set rest)
+    where
+      place : (order : Ordering)
+          → query first.0 ≡ order
+          → IsAmong (key, tt) (added rest)
+          → IsAmong (key, tt) (placed order first rest)
+      place Less _ _ = first-among (key, tt) (first ∷ rest)
+      place Equal tie _ = (zero, ap (λ it. some (it, tt)) (sym (is_key first.0 tie)))
+      place Greater _ later = among-behind (key, tt) first (added rest) later
+
+  pub only-key-added : (list : List (A × Unit {0})) (item : A)
+      → IsAmong (item, tt) (added list)
+      → IsAmong (item, tt) list ⊎ (item ≡ key)
+  only-key-added [] item there = elim (among-cons (item, tt) (key, tt) [] there) [
+    | inl same ↦ inr (ap (λ (it : A × Unit {0}). it.0) same)
+    | inr behind ↦ inl behind
+  ]
+  only-key-added (first ∷ rest) item there = place (query first.0) (only-key-added rest item) there
+    where
+      place : (order : Ordering)
+          → (IsAmong (item, tt) (added rest) → IsAmong (item, tt) rest ⊎ (item ≡ key))
+          → IsAmong (item, tt) (placed order first rest)
+          → IsAmong (item, tt) (first ∷ rest) ⊎ (item ≡ key)
+      place Less _ there = elim (among-cons (item, tt) (key, tt) (first ∷ rest) there) [
+        | inl same ↦ inr (ap (λ (it : A × Unit {0}). it.0) same)
+        | inr behind ↦ inl behind
+      ]
+      place Equal _ there = inl there
+      place Greater later there = elim (among-cons (item, tt) first (added rest) there) [
+        | inl same ↦ inl (zero, ap (λ it. some it) (sym same))
+        | inr behind ↦ elim (later behind) [
+          | inl old ↦ inl (among-behind (item, tt) first rest old)
+          | inr is_new ↦ inr is_new
+        ]
+      ]
+
+  pub known-in-set : (list : List (A × Unit {0})) → is_some (lookup query list) ≡ true → IsAmong (key, tt) list
+  known-in-set [] found = absurd (cc only found)
+  known-in-set (first ∷ rest) found = place (query first.0) refl found (known-in-set rest)
+    where
+      place : (order : Ordering)
+          → query first.0 ≡ order
+          → is_some (pick order none (some first.1) (lookup query rest)) ≡ true
+          → (is_some (lookup query rest) ≡ true → IsAmong (key, tt) rest)
+          → IsAmong (key, tt) (first ∷ rest)
+      place Less _ found _ = absurd (cc only found)
+      place Equal tie _ _ = (zero, ap (λ it. some (it, tt)) (sym (is_key first.0 tie)))
+      place Greater _ found later = among-behind (key, tt) first rest (later found)

@@ -7,6 +7,8 @@ use super::time::{Time, read_time};
 use encoding::from_base64;
 use json::Value;
 
+ghost { from Rattle.json.types use value-Value as Json };
+
 /// An entry of a folder.
 #[derive(Drop)]
 pub struct Node {
@@ -49,8 +51,9 @@ pub fn read_tree(text: &[u8]) -> Option<Vec<Node>>
     ensures read { (nodes : _) → result ≡ Some nodes → specs.WritesTree nodes text.now }
 {
     let file = read(text)?;
+    let entries = items(file.member(b"nodes")?)?;
     let mut nodes = Vec::new();
-    for entry in items(file.member(b"nodes")?)? {
+    for entry in entries {
         nodes.push(node(entry)?);
     }
     Some(nodes)
@@ -93,18 +96,37 @@ fn node(entry: &Value) -> Option<Node>
 fn content(entry: &Value) -> Option<Content>
     ensures { (content : _) → result ≡ Some content → specs.IsContent entry.now content }
 {
-    match entry.member(b"type")?.as_text()? {
-        b"file" => {
-            let mut blobs = Vec::new();
-            for blob in items(entry.member(b"content")?)? {
-                blobs.push(id(blob)?);
-            }
-            Some(Content::File(blobs))
-        }
-        b"dir" => Some(Content::Folder(id(entry.member(b"subtree")?)?)),
-        b"symlink" => Some(Content::Link(target(entry)?)),
-        b"dev" | b"chardev" | b"fifo" | b"socket" | b"irregular" => Some(Content::Special),
-        _ => None,
+    let kind = entry.member(b"type")?.as_text()?;
+    if kind == b"file" {
+        return Some(Content::File(hashes(entry.member(b"content")?)?));
+    }
+    if kind == b"dir" {
+        return Some(Content::Folder(id(entry.member(b"subtree")?)?));
+    }
+    if kind == b"symlink" {
+        return Some(Content::Link(target(entry)?));
+    }
+    if is_special(kind) { Some(Content::Special) } else { None }
+}
+
+fn hashes(value: &Value) -> Option<Vec<Id>>
+    ensures {
+        (blobs : _) → result ≡ Some blobs
+        → (names : List Json) × specs.HasItems value.now names × specs.Pairwise specs.IsId names blobs
+    }
+{
+    let names = items(value)?;
+    let mut blobs = Vec::new();
+    for name in names {
+        blobs.push(id(name)?);
+    }
+    Some(blobs)
+}
+
+fn is_special(kind: &[u8]) -> bool {
+    match kind {
+        b"dev" | b"chardev" | b"fifo" | b"socket" | b"irregular" => true,
+        _ => false,
     }
 }
 

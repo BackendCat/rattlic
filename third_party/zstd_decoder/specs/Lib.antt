@@ -1,0 +1,2 @@
+-- The decoder has no contracts. What it may do besides computing: also to be read and trusted.
+pub mod Allows

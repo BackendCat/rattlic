@@ -4,6 +4,7 @@ from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌≤◌
 from Rattle.aes.specs.Aes128 use cipher
 from Rattle.aes.specs.Counter use ctr
 from Rattle.core.specs.Numbers.Bits use of_little_endian
+from Rattle.core.specs.Traits.Cmp use Equal, Greater, IsSorted, Less, Ordering, and_then, list_cmp, nat_cmp
 from Rattle.encoding.specs use AreBytes, to_base64, to_hex
 from Rattle.json.specs use IsLastNamed, IsWhole, members_of
 from Rattle.json.types use Array, Null, Text, value-Value, value-Value-list-view
@@ -14,7 +15,7 @@ from Rattle.repository.types use
     sealed-Keys, tree-Content, tree-Node, walk-Walk
 from native.List use get_elem?, length
 from std.List use List, [], ◌++◌, ◌∷◌
-from std.Logic use ◌≢◌, ◌↔◌
+from std.Logic use ◌⊎◌, ◌≢◌, ◌↔◌
 from std.Option use Option, none, some
 from std.Path use ◌≡◌
 
@@ -147,6 +148,19 @@ IsIndexOf packs index =
     → IsAmong place index.places
       ↔ ((pack : index-Pack) × IsAmong pack packs × (place.pack ≡ pack.id) × IsAmong place.blob pack.blobs)
 
+abbrev pub compare_kinds : (x y : pack-Kind) → Ordering
+compare_kinds Data Tree = Less
+compare_kinds Tree Data = Greater
+compare_kinds _ _ = Equal
+
+-- By the kind, data first, and then byte by byte.
+abbrev pub compare_places : (x y : index-Place) → Ordering
+compare_places x y = and_then (compare_kinds x.blob.kind y.blob.kind) (list_cmp nat_cmp x.blob.id y.blob.id)
+
+-- `find` relies on this.
+abbrev pub IsInOrder : (index : index-Index) → Type 0
+IsInOrder index = IsSorted compare_places index.places
+
 -- ---- What restic's JSON has
 
 abbrev pub IsId : (value : value-Value) (id : List ℕ) → Type 0
@@ -229,6 +243,10 @@ HasFolder tree nodes = (node : tree-Node) × IsAmong node nodes × (node.content
 abbrev pub HasBlob : (blob : List ℕ) (nodes : List tree-Node) → Type 0
 HasBlob blob nodes =
     (node : tree-Node) × (blobs : List (List ℕ)) × IsAmong node nodes × (node.content ≡ File blobs) × IsAmong blob blobs
+
+-- The blob is in the index, or listed as missing.
+abbrev pub IsFound : (index : index-Index) (blob : List ℕ) (missing : List (List ℕ)) → Type 0
+IsFound index blob missing = IsAmong blob missing ⊎ ((place : index-Place) × IsPlaceOf index Data blob place)
 
 -- ---- Restoring a file
 

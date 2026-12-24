@@ -60,7 +60,8 @@ pub struct Index {
 
 impl Index {
     pub fn new(packs: &[Pack]) -> Index
-        ensures { specs.IsIndexOf packs.now result }
+        ensures places { specs.IsIndexOf packs.now result }
+        ensures order { specs.IsInOrder result }
     {
         let mut places = Vec::new();
         for pack in packs {
@@ -75,7 +76,10 @@ impl Index {
     /// Every place that holds the blob: several, if backups that ran at the same time stored it twice.
     pub fn find(&self, kind: Kind, id: &Id) -> &[Place]
         ensures found { (place : _) → specs.IsAmong place result.now → specs.IsPlaceOf self.now kind id.now place }
-        ensures all { (place : _) → specs.IsPlaceOf self.now kind id.now place → specs.IsAmong place result.now }
+        ensures all {
+            specs.IsInOrder self.now
+            → (place : _) → specs.IsPlaceOf self.now kind id.now place → specs.IsAmong place result.now
+        }
     {
         let wanted = key(kind, id);
         let first = self.places.partition_point(|place| key(place.blob.kind, &place.blob.id) < wanted);

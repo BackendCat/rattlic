@@ -57,10 +57,7 @@ impl Walk {
 
 /// The blobs of these files that no index file names.
 pub fn missing(nodes: &[Node], index: &Index) -> Vec<Id>
-    ensures all {
-        (blob : _) → specs.HasBlob blob nodes.now
-        → specs.IsAmong blob result ⊎ (place : _) × specs.IsPlaceOf index.now types.Data blob place
-    }
+    ensures all { (blob : _) → specs.HasBlob blob nodes.now → specs.IsFound index.now blob result }
 {
     let mut missing = Vec::new();
     for node in nodes {
