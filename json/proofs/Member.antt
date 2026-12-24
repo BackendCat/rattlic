@@ -1,0 +1,37 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Member ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ℕ, ◌≤◌
+from Rattle.json.crate.proofs.Padding use skipped, strip-to
+from Rattle.json.crate.proofs.Series use Parsed, members
+from Rattle.json.types use value-Member, value-Value, make
+from Rattle.json.specs use WritesText, WritesAll, WritesMember, StartsWith, depth, depth_of_member, without_spaces
+from std.List use List, [], append_assoc, ◌++◌, ◌∷◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- A member begins with a padded name, followed by a colon and a padded value.
+pub assemble : (text quoted name body after value-text : List ℕ) (v : value-Value) (tail : List ℕ) (limit : ℕ)
+    → without_spaces text ≡ 34 ∷ quoted → quoted ≡ body ++ 34 ∷ after → WritesText name body
+    → without_spaces after ≡ 58 ∷ value-text → StartsWith limit v value-text tail
+    → Parsed members (make name v) text tail limit
+assemble text quoted name body after value-text v tail limit quote content valid colon value =
+    let l = skipped text in
+    let r = skipped after in
+    let s = 34 ∷ body ++ [ 34 ] in
+    let key = l.0 ++ s ++ r.0 in
+    let head : text ≡ key ++ 58 ∷ value-text = grind only (l.1, quote, content, r.1, colon, append_assoc) in
+    (key ++ 58 ∷ value.0, grind only (head, value.1, append_assoc),
+        (key, value.0, refl, (l.0, s, r.0, refl, l.2, (body, refl, valid), r.2), value.2), value.3)
+
+pub unpack : (m : value-Member) (text part tail : List ℕ) (limit : ℕ)
+    → text ≡ part ++ tail → WritesMember m part → depth_of_member m ≤ limit
+    → (name body after block : List ℕ) × (v : value-Value) × (m ≡ make name v)
+      × (without_spaces text ≡ 34 ∷ (body ++ 34 ∷ after)) × WritesText name body
+      × (without_spaces after ≡ 58 ∷ (block ++ tail)) × WritesAll v block × (depth v ≤ limit)
+unpack (make name v) text part tail limit eq w shallow =
+    let p = w.3 in
+    let after = p.2 ++ 58 ∷ (w.1 ++ tail) in
+    let quoted = p.5.0 ++ 34 ∷ after in
+    let split : text ≡ p.0 ++ 34 ∷ quoted = grind only (eq, w.2, p.3, p.5.1, append_assoc) in
+    (name, p.5.0, after, w.1, v, refl,
+        rw split (strip-to p.0 34 quoted p.4 (grind)), p.5.2,
+        strip-to p.2 58 (w.1 ++ tail) p.6 (grind), w.4, shallow)
