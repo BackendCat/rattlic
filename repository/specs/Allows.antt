@@ -8,6 +8,8 @@ from std.List use List, [], ◌∷◌
 abbrev pub allowances {𝓁} : List (String × Allowance {𝓁})
 allowances = [
   ("", no_more),
+  ("blob::Named::impl-Drop", fallible_allocations),
+  ("blob::impl-Named::new", allocations),
   ("key_file::Settings::impl-Drop", fallible_allocations),
   ("sealed::unseal", allocations),
   ("key_file::open_key_file", allocations),

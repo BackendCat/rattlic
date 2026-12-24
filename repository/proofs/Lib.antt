@@ -15,9 +15,9 @@ from Rattle.kdf.specs.Scrypt use scrypt
 from Rattle.poly1305.specs use poly1305
 from Rattle.repository.crate.needs use
     fields-id-returns-goal, fields-items-returns-goal, index-impl-Index-find-returns-goal,
-    index-impl-Index-new-loop-blob-init-goal, index-impl-Index-new-loop-blob-preserved-goal,
-    index-impl-Index-new-loop-pack-init-goal, index-impl-Index-new-loop-pack-preserved-goal,
-    index-impl-Index-new-returns-clause-order-goal, index-impl-Index-new-returns-clause-places-goal,
+    index-impl-Index-new-invariant_of-result-goal, index-impl-Index-new-loop-blob-init-goal,
+    index-impl-Index-new-loop-blob-preserved-goal, index-impl-Index-new-loop-pack-init-goal,
+    index-impl-Index-new-loop-pack-preserved-goal, index-impl-Index-new-returns-goal,
     key_file-key-returns-goal, key_file-open_key_file-returns-else-unseal-clause-refused-goal,
     key_file-open_key_file-split-keys-requires-goal, key_file-settings-returns-goal,
     pack-read_header-loop-rest-preserved-goal, pack-read_header-returns-goal,
@@ -593,11 +593,11 @@ walk-impl-Walk-follow-loop-node-preserved known =
     ]
 
 pub walk-missing-loop-blob-init {𝓁} : walk-missing-loop-blob-init-goal {𝓁}
-walk-missing-loop-blob-init known ordered blob has =
+walk-missing-loop-blob-init known blob has =
     let node = known.in-Some.field-0.now in
     let head : known.loop-node.node-iterator ≡ node ∷ known.borrow-next.new =
       grind (known.next.ensures.value, known.in-Some.is) in
-    elim (known.loop-node.invariant ordered blob has) [
+    elim (known.loop-node.invariant blob has) [
       | inl found ↦ inl found
       | inr later ↦
           inr (elim (blob-cons blob node known.borrow-next.new (subst (HasBlob blob) head later)) [
@@ -610,7 +610,7 @@ walk-missing-loop-blob-init known ordered blob has =
     ]
 
 pub walk-missing-loop-blob-preserved {𝓁} : walk-missing-loop-blob-preserved-goal {𝓁}
-walk-missing-loop-blob-preserved known ordered blob has =
+walk-missing-loop-blob-preserved known blob has =
     let this = known.in-Some-next.field-0.now in
     let head : known.loop-blob.blob-iterator ≡ this ∷ known.borrow-next-in-File.new =
       grind (known.next-in-File.ensures.value, known.in-Some-next.is) in
@@ -637,9 +637,9 @@ walk-missing-loop-blob-preserved known ordered blob has =
               has_some known.find.result.now 0
                 (grind (way.if-is_empty.is, known.is_empty.ensures.value)) in
             (λ found. subst (IsFound index blob) (sym way.missing-is) found,
-              inr (place, (known.find.ensures.value ordered place).0 (0, there)))
+              inr (place, (known.find.ensures.value place).0 (0, there)))
       ] in
-    elim (known.loop-blob.invariant ordered blob has) [
+    elim (known.loop-blob.invariant blob has) [
       | inl found ↦ inl (stays found)
       | inr (inl later) ↦ inr (inl later)
       | inr (inr there) ↦
@@ -652,14 +652,14 @@ walk-missing-loop-blob-preserved known ordered blob has =
     ]
 
 pub walk-missing-loop-node-preserved {𝓁} : walk-missing-loop-node-preserved-goal {𝓁}
-walk-missing-loop-node-preserved known ordered blob has =
+walk-missing-loop-node-preserved known blob has =
     let node = known.in-Some.field-0.now in
     let index = known.args.index.now in
     elim known.after-match-content.branch [
       | inl way ↦
           let end : way.loop-blob.blob-iterator ≡ [] =
             grind (way.next-in-File.ensures.value, way.in-None.is) in
-          elim (way.loop-blob.invariant ordered blob has) [
+          elim (way.loop-blob.invariant blob has) [
             | inl found ↦ inl (subst (IsFound index blob) (sym way.missing-is) found)
             | inr (inl later) ↦ inr later
             | inr (inr (i, there)) ↦
@@ -668,7 +668,7 @@ walk-missing-loop-node-preserved known ordered blob has =
       | inr way ↦
           let head : known.loop-node.node-iterator ≡ node ∷ known.borrow-next.new =
             grind (known.next.ensures.value, known.in-Some.is) in
-          elim (known.loop-node.invariant ordered blob has) [
+          elim (known.loop-node.invariant blob has) [
             | inl found ↦ inl (subst (IsFound index blob) (sym way.missing-is) found)
             | inr later ↦
                 elim (blob-cons blob node known.borrow-next.new (subst (HasBlob blob) head later)) [
@@ -860,9 +860,8 @@ moved : {old new : List index-Place}
     → IsAmong place new
 moved moves place (i, there) = moves_to moves i place there
 
-pub index-impl-Index-new-returns-clause-places {𝓁} :
-    index-impl-Index-new-returns-clause-places-goal {𝓁}
-index-impl-Index-new-returns-clause-places known place =
+pub index-impl-Index-new-returns {𝓁} : index-impl-Index-new-returns-goal {𝓁}
+index-impl-Index-new-returns known place =
     let end : known.loop-pack.pack-iterator ≡ [] =
       grind (known.next.ensures.value, known.in-None-next.is) in
     let (to, from) = known.loop-pack.invariant place in
@@ -878,22 +877,23 @@ index-impl-Index-new-returns-clause-places known place =
         | inr named ↦ absurd (among-none _ (subst (λ packs. IsNamedBy packs place) end named).1)
       ])
 
-pub index-impl-Index-new-returns-clause-order {𝓁} :
-    index-impl-Index-new-returns-clause-order-goal {𝓁}
-index-impl-Index-new-returns-clause-order known =
+pub index-impl-Index-new-invariant_of-result {𝓁} : index-impl-Index-new-invariant_of-result-goal {𝓁}
+index-impl-Index-new-invariant_of-result known =
     let sorted =
       known.sort_unstable_by_key.ensures.sorts key_of λ it arguments result after reaches called.
         called.lower.self-returns ∙ called.lower.key.ensures in
-    λ i j x y before at_x at_y greater.
-      sorted i j x y before
-        (subst (λ items. get_elem? items i ≡ some x) (sym known.deref_mut.ensures.after) at_x)
-        (subst (λ items. get_elem? items j ≡ some y) (sym known.deref_mut.ensures.after) at_y)
-        (ap (and_then (bool_cmp (is_tree x.blob.kind) (is_tree y.blob.kind)))
-            (then_nothing (list_cmp nat_cmp x.blob.id y.blob.id))
-          ∙ greater)
+    record {
+      in_order = λ i j x y before at_x at_y greater.
+          sorted i j x y before
+            (subst (λ items. get_elem? items i ≡ some x) (sym known.deref_mut.ensures.after) at_x)
+            (subst (λ items. get_elem? items j ≡ some y) (sym known.deref_mut.ensures.after) at_y)
+            (ap (and_then (bool_cmp (is_tree x.blob.kind) (is_tree y.blob.kind)))
+                (then_nothing (list_cmp nat_cmp x.blob.id y.blob.id))
+              ∙ greater);
+    }
 
 pub index-impl-Index-find-returns {𝓁} : index-impl-Index-find-returns-goal {𝓁}
-index-impl-Index-find-returns known ordered place =
+index-impl-Index-find-returns known place =
     let places = known.args.self.now.places in
     let wanted : Bool × List ℕ = (is_tree known.args.kind, known.args.id.now) in
     let first = known.partition_point-first.result in
@@ -936,8 +936,9 @@ index-impl-Index-find-returns known ordered place =
                     ] in
                   called.lower.self-returns ∙ less_or_not ∙ ap is_lt same))
             known.key-wanted.ensures.value)
-          (subst (IsPartitioned is_less) is_places
-            (less-first keys_total keys_same key_of wanted places ordered is_less less))) in
+          (subst (IsPartitioned is_less) is_places (
+            less-first keys_total keys_same key_of wanted places
+              known.ranges.self-invariant.in_order is_less less))) in
     let ends : SplitsAt is_same (drop first places) count =
       subst (λ list. SplitsAt is_same list count) (sym is_rest)
         (known.partition_point-count.ensures.splits is_same
@@ -954,13 +955,13 @@ index-impl-Index-find-returns known ordered place =
                       λ i. (called.lower.key.ensures i, held i)))
             known.key-wanted.ensures.value)
           (subst (IsPartitioned is_same) is_rest (
-            same-first keys_total keys_same key_of wanted places ordered is_less less first splits
-              is_same equal))) in
+            same-first keys_total keys_same key_of wanted places
+              known.ranges.self-invariant.in_order is_less less first splits is_same equal))) in
     let result_is : known.index.result.now ≡ take count (drop first places) =
       grind only (known.index.ensures.value, is_rest) in
     let (to, from) =
-      found-are-same keys_total keys_same key_of wanted places ordered is_less less first splits
-        is_same equal count ends place in
+      found-are-same keys_total keys_same key_of wanted places known.ranges.self-invariant.in_order
+        is_less less first splits is_same equal count ends place in
     (λ there.
         let (among, is_key) = to (subst (IsAmong place) result_is there) in
         (among, kinds place.blob.kind known.args.kind (ap (λ (it : Bool × List ℕ). it.0) is_key),

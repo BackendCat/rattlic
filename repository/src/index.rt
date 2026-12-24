@@ -54,14 +54,14 @@ pub struct Place {
 /// All blobs of all index files.
 #[derive(Drop)]
 pub struct Index {
-    /// In the order of `key`.
     places: Vec<Place>,
+    /// `find` relies on this.
+    ghost in_order: { specs.AreInOrder places },
 }
 
 impl Index {
     pub fn new(packs: &[Pack]) -> Index
-        ensures places { specs.IsIndexOf packs.now result }
-        ensures order { specs.IsInOrder result }
+        ensures { specs.IsIndexOf packs.now result }
     {
         let mut places = Vec::new();
         for pack in packs {
@@ -75,10 +75,7 @@ impl Index {
 
     /// Every place that holds the blob: several, if backups that ran at the same time stored it twice.
     pub fn find(&self, kind: Kind, id: &Id) -> &[Place]
-        ensures {
-            specs.IsInOrder self.now
-            → (place : _) → specs.IsAmong place result.now ↔ specs.IsPlaceOf self.now kind id.now place
-        }
+        ensures { (place : _) → specs.IsAmong place result.now ↔ specs.IsPlaceOf self.now kind id.now place }
     {
         let wanted = key(kind, id);
         let first = self.places.partition_point(|place| key(place.blob.kind, &place.blob.id) < wanted);

@@ -7,8 +7,8 @@ from Rattle.repository.crate.given use
     plan-plan-given, time-digits-given, time-fraction-given, tree-hashes-given,
     tree-is_plain_part-given, tree-read_tree-given, walk-impl-Walk-follow-given, walk-missing-given
 from Rattle.repository.specs use
-    HasBlob, HasFolder, HavePlainNames, IsAmong, IsFound, IsGiven, IsId, IsInOrder, IsMet,
-    IsNamedBy, IsNode, IsPlan, Pairwise, WritesHeader
+    HasBlob, HasFolder, HavePlainNames, IsAmong, IsFound, IsGiven, IsId, IsMet, IsNamedBy, IsNode,
+    IsPlan, Pairwise, WritesHeader
 from Rattle.repository.types use
     index-Pack, index-Place, pack-Blob, plan-Piece, tree-Node, walk-Walk
 from native.List use get_elem?, length
@@ -111,12 +111,12 @@ index-impl-Index-new = record {
 abbrev pub walk-missing {𝓁} : walk-missing-given {𝓁, _}
 walk-missing = record {
   loop-node = λ now.
-      IsInOrder now.index.now
-      → (blob : List ℕ) → HasBlob blob now.nodes.now
+      (blob : List ℕ)
+      → HasBlob blob now.nodes.now
       → IsFound now.index.now blob now.missing ⊎ HasBlob blob now.node-iterator;
   loop-blob = λ now.
-      IsInOrder now.index.now
-      → (blob : List ℕ) → HasBlob blob now.nodes.now
+      (blob : List ℕ)
+      → HasBlob blob now.nodes.now
       → IsFound now.index.now blob now.missing
         ⊎ (HasBlob blob now.node-iterator ⊎ IsAmong blob now.blob-iterator);
 }

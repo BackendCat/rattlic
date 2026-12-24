@@ -24,3 +24,46 @@ pub fn is_named(id: &Id, bytes: &[u8]) -> bool
 {
     sha256(bytes) == *id
 }
+
+/// Bytes that were compared with their name.
+#[derive(Drop)]
+pub struct Named {
+    id: Id,
+    bytes: Vec<u8>,
+    ghost has_name: { specs.sha256 bytes ≡ id },
+}
+
+impl Named {
+    /// `None` if the bytes have another name.
+    pub fn new(id: &Id, bytes: Vec<u8>) -> Option<Named>
+        ensures { (named : _) → result ≡ Some named → (named.id ≡ id.now) × (named.bytes ≡ bytes) }
+    {
+        if is_named(id, &bytes) { Some(Named { id: *id, bytes }) } else { None }
+    }
+
+    pub fn id(&self) -> &Id
+        ensures { result.now ≡ self.now.id }
+    {
+        &self.id
+    }
+
+    pub fn bytes(&self) -> &[u8]
+        ensures given { result.now ≡ self.now.bytes }
+        ensures has_name { specs.sha256 result.now ≡ self.now.id }
+    {
+        &self.bytes
+    }
+
+    pub fn seen(&self) -> Seen
+        ensures { result.id ≡ self.now.id }
+    {
+        Seen { id: self.id }
+    }
+}
+
+/// The name of bytes that were compared with it. The bytes need not be kept.
+#[derive(Clone, Copy)]
+pub struct Seen {
+    id: Id,
+    ghost is_name: { specs.IsNameOfBytes id },
+}

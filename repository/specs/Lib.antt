@@ -120,6 +120,11 @@ Pairwise R [] [] = Unit {0}
 Pairwise R (a ∷ left) (b ∷ right) = R a b × Pairwise R left right
 Pairwise R _ _ = ⊥
 
+-- ---- Names
+
+abbrev pub IsNameOfBytes : (id : List ℕ) → Type 0
+IsNameOfBytes id = (bytes : List ℕ) × (sha256 bytes ≡ id)
+
 -- ---- "Pack Format"
 
 abbrev pub IsWord : (bytes : List ℕ) (number : ℕ) → Type 0
@@ -180,9 +185,8 @@ key_of place = (is_tree place.blob.kind, place.blob.id)
 abbrev pub compare_keys : (x y : Bool × List ℕ) → Ordering
 compare_keys x y = and_then (bool_cmp x.0 y.0) (list_cmp nat_cmp x.1 y.1)
 
--- `find` relies on this.
-abbrev pub IsInOrder : (index : index-Index) → Type 0
-IsInOrder index = IsSorted (λ x y. compare_keys (key_of x) (key_of y)) index.places
+abbrev pub AreInOrder : (places : List index-Place) → Type 0
+AreInOrder places = IsSorted (λ x y. compare_keys (key_of x) (key_of y)) places
 
 -- ---- What restic's JSON has
 
