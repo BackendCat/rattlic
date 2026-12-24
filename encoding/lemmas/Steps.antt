@@ -1,0 +1,17 @@
+-- The writers over a list in two parts.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌/◌
+from Rattle.encoding.specs use base64_symbol, hex_digit, to_base64, to_hex
+from native.List use length
+from std.List use List, [], append_assoc, ◌++◌, ◌∷◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+pub to_hex-append : (front back : List ℕ) → to_hex (front ++ back) ≡ to_hex front ++ to_hex back
+unfolding to_hex
+to_hex-append [] back = refl
+to_hex-append (byte ∷ front) back =
+    ap (λ rest. hex_digit (byte / 16) ∷ hex_digit (byte % 16) ∷ rest) (to_hex-append front back)
+
+pub to_hex-one : (byte : ℕ) → to_hex [ byte ] ≡ [ hex_digit (byte / 16), hex_digit (byte % 16) ]
+unfolding to_hex
+to_hex-one byte = refl

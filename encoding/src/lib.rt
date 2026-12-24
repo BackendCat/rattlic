@@ -1,0 +1,101 @@
+//! Bytes as text: hexadecimal and Base64, both from RFC 4648.
+//!
+//! Both readers accept one text for each list of bytes, the one that the writer gives. So an id has one spelling.
+
+#![targets("x86_64-linux")]
+#![total]
+
+const HEX_DIGITS: [u8; 16] = *b"0123456789abcdef";
+
+/// Two lowercase digits for each byte.
+pub fn to_hex(bytes: &[u8]) -> Vec<u8>
+    ensures { result ≡ specs.to_hex bytes.now }
+{
+    let mut text = Vec::new();
+    for &byte in bytes {
+        text.push(HEX_DIGITS[(byte / 16) as usize]);
+        text.push(HEX_DIGITS[(byte % 16) as usize]);
+    }
+    text
+}
+
+/// `None` if the text is not what `to_hex` gives for some bytes. Uppercase digits are refused.
+pub fn from_hex(text: &[u8]) -> Option<Vec<u8>>
+    ensures read { (bytes : _) → result ≡ Some bytes → specs.to_hex bytes ≡ text.now }
+    ensures refused { result ≡ None → (bytes : List ℕ) → specs.AreBytes bytes → specs.to_hex bytes ≢ text.now }
+{
+    let mut bytes = Vec::new();
+    let mut rest = text;
+    while let Some((&[high, low], after)) = rest.split_first_chunk::<2>() {
+        bytes.push(16 * hex_value(high)? + hex_value(low)?);
+        rest = after;
+    }
+
+    if rest.is_empty() { Some(bytes) } else { None }
+}
+
+fn hex_value(digit: u8) -> Option<u8>
+    ensures read { (value : _) → result ≡ Some value → (value < 16) × (specs.hex_digit value ≡ digit) }
+    ensures refused { result ≡ None → (value : ℕ) → value < 16 → specs.hex_digit value ≢ digit }
+{
+    match digit {
+        b'0'..=b'9' => Some(digit - b'0'),
+        b'a'..=b'f' => Some(digit - b'a' + 10),
+        _ => None,
+    }
+}
+
+/// `None` if the text is not the Base64 of some bytes, with its padding and nothing else, not even a line break.
+pub fn from_base64(text: &[u8]) -> Option<Vec<u8>>
+    ensures read { (bytes : _) → result ≡ Some bytes → specs.to_base64 bytes ≡ text.now }
+    ensures refused { result ≡ None → (bytes : List ℕ) → specs.AreBytes bytes → specs.to_base64 bytes ≢ text.now }
+{
+    let mut bytes = Vec::new();
+    let mut rest = text;
+    while let Some((&[w, x, y, z], after)) = rest.split_first_chunk::<4>() {
+        if z == b'=' {
+            return if after.is_empty() { with_last_group(bytes, w, x, y) } else { None };
+        }
+
+        let (w, x, y, z) = (base64_value(w)?, base64_value(x)?, base64_value(y)?, base64_value(z)?);
+        bytes.push(4 * w + x / 16);
+        bytes.push(x % 16 * 16 + y / 4);
+        bytes.push(y % 4 * 64 + z);
+        rest = after;
+    }
+
+    if rest.is_empty() { Some(bytes) } else { None }
+}
+
+/// Adds the one or two bytes of a group that ends in `=`. Its unused bits have to be 0.
+fn with_last_group(bytes: Vec<u8>, w: u8, x: u8, y: u8) -> Option<Vec<u8>>
+    ensures read { (all : _) → result ≡ Some all → specs.EndsWith bytes all [ w, x, y, 61 ] }
+    ensures refused {
+        result ≡ None → (last : List ℕ) → specs.AreBytes last → specs.to_base64 last ≢ [ w, x, y, 61 ]
+    }
+{
+    let mut bytes = bytes;
+    let (w, x) = (base64_value(w)?, base64_value(x)?);
+    bytes.push(4 * w + x / 16);
+    if y == b'=' {
+        return if x % 16 == 0 { Some(bytes) } else { None };
+    }
+
+    let y = base64_value(y)?;
+    bytes.push(x % 16 * 16 + y / 4);
+    if y % 4 == 0 { Some(bytes) } else { None }
+}
+
+fn base64_value(symbol: u8) -> Option<u8>
+    ensures read { (value : _) → result ≡ Some value → (value < 64) × (specs.base64_symbol value ≡ symbol) }
+    ensures refused { result ≡ None → (value : ℕ) → value < 64 → specs.base64_symbol value ≢ symbol }
+{
+    match symbol {
+        b'A'..=b'Z' => Some(symbol - b'A'),
+        b'a'..=b'z' => Some(symbol - b'a' + 26),
+        b'0'..=b'9' => Some(symbol - b'0' + 52),
+        b'+' => Some(62),
+        b'/' => Some(63),
+        _ => None,
+    }
+}

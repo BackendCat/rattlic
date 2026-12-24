@@ -1,0 +1,51 @@
+-- Hexadecimal and Base64 as RFC 4648 states them. A reader has to trust this file.
+--
+-- Only writing is defined. What the readers promise is stated by it.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌
+from native.Bool use ltb
+from native.List use get_elem?
+from std.Bool use cond
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use some
+from std.Path use ◌≡◌
+
+-- What each function may do besides computing: also to be read and trusted.
+pub mod Allows
+-- Theorems about the definitions below. AnTT checks them, so a reader can skip their proofs.
+pub mod Lemmas
+
+abbrev pub AreBytes : List ℕ → Type 0
+AreBytes bytes = (i : ℕ) (byte : ℕ) → get_elem? bytes i ≡ some byte → byte < 256
+
+-- ---- Section 8, in lowercase
+
+-- The ASCII code of a digit: 48 is `0`, and 97 is `a`.
+abbrev pub hex_digit : ℕ → ℕ
+hex_digit value = cond (ltb value 10) (48 + value) (87 + value)
+
+unfoldable pub to_hex : (bytes : List ℕ) → List ℕ
+to_hex [] = []
+to_hex (byte ∷ rest) = hex_digit (byte / 16) ∷ hex_digit (byte % 16) ∷ to_hex rest
+
+-- ---- Section 4
+
+-- Table 1: `A` to `Z`, `a` to `z`, `0` to `9`, `+` and `/`, as ASCII codes.
+abbrev pub base64_symbol : ℕ → ℕ
+base64_symbol value =
+    cond (ltb value 26) (65 + value)
+      (cond (ltb value 52) (71 + value) (cond (ltb value 62) (value - 4) (cond (ltb value 63) 43 47)))
+
+-- Three bytes give four symbols of six bits. A shorter end is filled up with zero bits, and then with `=`, which is 61.
+unfoldable pub to_base64 : (bytes : List ℕ) → List ℕ
+to_base64 [] = []
+to_base64 (a ∷ []) = [ base64_symbol (a / 4), base64_symbol (a % 4 * 16), 61, 61 ]
+to_base64 (a ∷ b ∷ []) =
+    [ base64_symbol (a / 4), base64_symbol (a % 4 * 16 + b / 16), base64_symbol (b % 16 * 4), 61 ]
+to_base64 (a ∷ b ∷ c ∷ rest) =
+    base64_symbol (a / 4) ∷ base64_symbol (a % 4 * 16 + b / 16) ∷ base64_symbol (b % 16 * 4 + c / 64)
+    ∷ base64_symbol (c % 64) ∷ to_base64 rest
+
+-- `all` is `front` and then the bytes that the group `last` stands for.
+abbrev pub EndsWith : (front all last : List ℕ) → Type 0
+EndsWith front all last = (bytes : List ℕ) × (all ≡ front ++ bytes) × (to_base64 bytes ≡ last)
