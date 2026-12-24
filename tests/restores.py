@@ -99,8 +99,10 @@ def expect_restores(repository, parent, source):
         expect_same(f"snapshot {snapshot['id'][:8]}", found, {path: wanted[path] for path in wanted if path not in left_out})
         remove(theirs)
 
-        report = run.stdout.decode().splitlines()[:-1]
-        reasons = sorted(line.removeprefix(f"{ours}/source/").split(": ")[0] for line in report)
+        report = run.stdout.decode().splitlines()
+        reasons = sorted(line.removeprefix("left out: source/").split(": ")[0] for line in report[1:-2])
+        expect("the end", report[-1], f"complete, but for what is said to be left out: {ours}")
+        expect("whether the holes take room", os.stat(ours / "source" / "holes").st_blocks * 512 < 10_000_000, True)
         expect("what is left out", reasons, ["holes", "holes too", "later", "mode 2711", "mode 4755", "pipe"])
         if snapshot is snapshots[-1]:
             now = {path: entry for path, entry in contents(source.parent).items() if path.startswith(b"/source")}

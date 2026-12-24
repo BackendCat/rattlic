@@ -28,6 +28,12 @@ def expect(what, found, wanted):
         sys.exit(f"{what}: wanted {wanted}, found {found}")
 
 
+def expect_ends_well(what, run, codes):
+    """No signal, no panic, and a reason if it failed."""
+    if run.returncode not in codes or b"panic" in run.stderr or (run.returncode not in (0, 1) and not run.stderr):
+        sys.exit(f"{what}: ended with {run.returncode}\n{run.stdout[-500:]}\n{run.stderr[-500:]}")
+
+
 def described(path):
     status = os.lstat(path)
     mode = stat.S_IMODE(status.st_mode) & 0o777

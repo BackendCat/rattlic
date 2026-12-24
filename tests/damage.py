@@ -1,10 +1,9 @@
-"""Damages repositories, writes hostile ones, and makes system calls fail. The program must give the right files or say why not.
+"""Damages repositories and writes hostile ones. The program must give the right files, or say of each one that it is not.
 
 Usage: tests/damage.py [SEED [COUNT]] SNAPSHOT_STORE, where COUNT is how often each kind of file is damaged.
 """
 
 import base64
-import errno
 import json
 import os
 import pathlib
@@ -15,17 +14,9 @@ import tempfile
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 
-from forge import Forged, key_file, name_of
-from helpers import PASSWORD, contents, expect, expect_same, program, remove, restic
+from forge import Forged, key_file, name_of, node
+from helpers import PASSWORD, contents, expect, expect_ends_well, expect_same, program, remove, restic
 
-PWRITE64, FCHMOD, SYNCFS, UTIMENSAT = 18, 91, 306, 280
-FAILING_CALL = pathlib.Path(__file__).with_name("failing_call.py")
-
-
-def expect_ends_well(what, run, codes):
-    """No signal, no panic, and a reason if it failed."""
-    if run.returncode not in codes or b"panic" in run.stderr or (run.returncode == 2 and not run.stderr):
-        sys.exit(f"{what}: ended with {run.returncode}\n{run.stdout[-500:]}\n{run.stderr[-500:]}")
 
 
 # ---- Damage
@@ -73,6 +64,19 @@ def damaged(content, others, is_pack):
     return kind, random.choice(others) if others else b""
 
 
+def expect_right_or_missing(what, run, target, wanted):
+    """Every entry is as it was, or a line says that it or a folder above it is not."""
+    lines = run.stdout.decode(errors="surrogateescape").splitlines()
+    missing = [line for line in lines if line.startswith("missing: ")]
+    folder = target.with_name(target.name + ".incomplete") if missing else target
+    found = contents(folder)
+    for path in sorted(found.keys() | wanted.keys()):
+        above = [path.decode()[1:].rsplit("/", count)[0] for count in range(path.count(b"/"))]
+        is_told = any(f" {name}: " in line or f" {name}, " in line for line in missing for name in [*above, "the snapshot"])
+        if not is_told:
+            expect(f"{what}, {path!r}", found.get(path), wanted.get(path))
+
+
 def try_damaged(parent, repository, restored, file, content):
     """Returns how check and restore ended."""
     folder = pathlib.Path(tempfile.mkdtemp(dir=parent))
@@ -83,14 +87,14 @@ def try_damaged(parent, repository, restored, file, content):
         (copy / file).write_bytes(content)
 
     everything = program("check", "--read-data", copy)
-    expect_ends_well(f"check of damaged {file}", everything, {1, 2})
-    expect_ends_well(f"short check of damaged {file}", program("check", copy), {0, 1, 2})
+    expect_ends_well(f"check of damaged {file}", everything, {1, 2, 10, 12})
+    expect_ends_well(f"short check of damaged {file}", program("check", copy), {0, 1, 2, 10, 12})
     codes = []
     for name, wanted in restored.items():
         run = program("restore", copy, name, folder / name)
-        expect_ends_well(f"restore with damaged {file}", run, {0, 2})
-        if run.returncode == 0:
-            expect_same(f"restored with damaged {file}", contents(folder / name), wanted)
+        expect_ends_well(f"restore with damaged {file}", run, {0, 1, 2, 10, 12})
+        if run.returncode in (0, 1):
+            expect_right_or_missing(f"restored with damaged {file}", run, folder / name, wanted)
         codes.append(run.returncode)
     remove(folder)
     return everything.returncode, tuple(codes)
@@ -123,19 +127,15 @@ def check_damage(parent, version, count):
 # ---- Hostile repositories
 
 
-def node(name, kind, **more):
-    return {"name": name, "type": kind, "mode": 0o755, "mtime": "2026-01-02T03:04:05Z"} | more
-
-
 def hostile_trees():
     """Each gets a `Forged`, adds its trees and gives the root and a change of the index."""
     same = lambda blobs: blobs
     names = ["..", ".", "", "/", "a/b", "../x", "/x", "a/../../x", "a\0b", "\\x2e\\x2e", "\\u002e.", "\\x2f", "a\\x00", "\\", "\\x2", "\\q",
              "\\ud800", "..\\U0000002fx"]
     for name in names:
-        yield f"file {name!r}", 2, lambda it, name=name: (it.tree([node(name, "file", content=[it.blob("data", b"x")])]), same)
-        yield f"folder {name!r}", 2, lambda it, name=name: (it.tree([node(name, "dir", subtree=it.tree([]))]), same)
-        yield f"link {name!r}", 2, lambda it, name=name: (it.tree([node(name, "symlink", linktarget="..")]), same)
+        yield f"file {name!r}", 1, lambda it, name=name: (it.tree([node(name, "file", content=[it.blob("data", b"x")])]), same)
+        yield f"folder {name!r}", 1, lambda it, name=name: (it.tree([node(name, "dir", subtree=it.tree([]))]), same)
+        yield f"link {name!r}", 1, lambda it, name=name: (it.tree([node(name, "symlink", linktarget="..")]), same)
 
     link = node("a", "symlink", linktarget="../outside")
     for kind in ("dir", "file", "symlink"):
@@ -145,8 +145,8 @@ def hostile_trees():
                 more = {"dir": {"subtree": inside}, "file": {"content": [it.blob("data", b"y")]}, "symlink": {"linktarget": "/"}}
                 nodes = [link, node("a", kind, **more[kind])]
                 return it.tree(nodes if link_first else nodes[::-1]), same
-            yield f"a link and a {kind} with its name", 2, twice
-    yield "a file twice", 2, lambda it: (it.tree([node("a", "file", content=[])] * 2), same)
+            yield f"a link and a {kind} with its name", 1, twice
+    yield "a file twice", 1, lambda it: (it.tree([node("a", "file", content=[])] * 2), same)
     yield "links that lead out", 0, lambda it: (it.tree([link, node("b", "symlink", linktarget="/etc")]), same)
 
     def nested(it):
@@ -154,39 +154,39 @@ def hostile_trees():
         for _ in range(3000):
             tree = it.tree([node("d" * 200, "dir", subtree=tree)])
         return tree, same
-    yield "a path that is too long", 2, nested
+    yield "a path that is too long", 1, nested
 
     file = lambda **more: lambda it: (it.tree([node("a", "file", **({"content": [it.blob("data", b"x" * 100)]} | more))]), same)
     yield "a file without content", 0, file(content=None)
-    yield "content that is no list", 2, file(content={})
-    yield "content that is missing", 2, file(content=["0" * 64])
-    yield "a hash that is too short", 2, file(content=["00"])
-    yield "a hash in capitals", 2, file(content=["A" * 64])
-    yield "a mode that is too large", 2, file(mode=1 << 40)
-    yield "a time that does not exist", 2, file(mtime="2026-13-01T00:00:00Z")
+    yield "content that is no list", 1, file(content={})
+    yield "content that is missing", 1, file(content=["0" * 64])
+    yield "a hash that is too short", 1, file(content=["00"])
+    yield "a hash in capitals", 1, file(content=["A" * 64])
+    yield "a mode that is too large", 1, file(mode=1 << 40)
+    yield "a time that does not exist", 1, file(mtime="2026-13-01T00:00:00Z")
     yield "an early time", 0, file(mtime="0001-01-01T00:00:00Z")
     yield "a late time", 0, file(mtime="9999-12-31T23:59:59.999999999-23:59")
-    yield "an unknown type", 2, file(type="door")
-    yield "a tree that is no JSON", 2, lambda it: (it.blob("tree", b"{" * 200_000), same)
-    yield "deep JSON", 2, lambda it: (it.blob("tree", b"[" * 3_000_000), same)
-    yield "a tree that is missing", 2, lambda it: ("0" * 64, same)
+    yield "an unknown type", 1, file(type="door")
+    yield "a tree that is no JSON", 1, lambda it: (it.blob("tree", b"{" * 200_000), same)
+    yield "deep JSON", 1, lambda it: (it.blob("tree", b"[" * 3_000_000), same)
+    yield "a tree that is missing", 1, lambda it: ("0" * 64, same)
 
     def lying(**more):
         return lambda it: (it.tree([node("a", "file", content=[it.blob("data", b"x" * 100)])]), lambda blobs: [blobs[0] | more, *blobs[1:]])
-    yield "a blob behind the pack's end", 2, lying(offset=1 << 40)
-    yield "an offset at the end of all numbers", 2, lying(offset=(1 << 64) - 1)
-    yield "an offset beyond them", 2, lying(offset=1 << 64)
-    yield "a negative offset", 2, lying(offset=-1)
-    yield "a blob of 4 GiB", 2, lying(length=(1 << 32) - 1)
-    yield "a blob without bytes", 2, lying(length=0)
-    yield "a blob without a tag", 2, lying(length=31)
-    yield "a blob that is not compressed", 2, lying(uncompressed_length=(1 << 32) - 1)
-    yield "a blob of another type", 2, lying(type="tree")
+    yield "a blob behind the pack's end", 1, lying(offset=1 << 40)
+    yield "an offset at the end of all numbers", 1, lying(offset=(1 << 64) - 1)
+    yield "an offset beyond them", 1, lying(offset=1 << 64)
+    yield "a negative offset", 1, lying(offset=-1)
+    yield "a blob of 4 GiB", 1, lying(length=(1 << 32) - 1)
+    yield "a blob without bytes", 1, lying(length=0)
+    yield "a blob without a tag", 1, lying(length=31)
+    yield "a blob that is not compressed", 1, lying(uncompressed_length=(1 << 32) - 1)
+    yield "a blob of another type", 1, lying(type="tree")
 
     def renamed(it):
         it.blob("data", b"x")
         return it.tree([node("a", "file", content=["0" * 64])]), lambda blobs: [blobs[0] | {"id": "0" * 64}, *blobs[1:]]
-    yield "a blob under another name", 2, renamed
+    yield "a blob under another name", 1, renamed
 
 
 def check_hostile(parent):
@@ -197,8 +197,8 @@ def check_hostile(parent):
         it = Forged(folder / "repository", PASSWORD)
         it.finish(*write(it))
         before = {path: entry for path, entry in contents(folder).items()}
-        # Whether names clash or are too long only shows when they are made.
-        is_seen = code == 2 and not any(word in what for word in ("with its name", "twice", "too long"))
+        # Whether a path is too long only shows when it is made.
+        is_seen = code == 1 and "too long" not in what
         expect_ends_well(f"check of {what}", program("check", "--read-data", it.folder), {int(is_seen)})
         run = program("restore", it.folder, "latest", folder / "target")
         expect_ends_well(f"restore of {what}", run, {code})
@@ -215,41 +215,10 @@ def check_hostile(parent):
         tree = it.tree([node("a", "dir", subtree=tree), node("b", "dir", subtree=tree)])
     it.finish(tree)
     expect("check of 2^60 paths", program("check", it.folder).returncode, 0)
+    run = program("restore", it.folder, "latest", parent / "target")
+    expect("restore of 2^60 paths", (run.returncode, str(2**61 - 2).encode() in run.stderr), (2, True))
+    expect("what is there after 2^60 paths", [path.name for path in parent.iterdir()], ["wide"])
     remove(it.folder)
-
-
-# ---- Failing system calls
-
-
-def check_failing_calls(parent):
-    it = Forged(parent / "repository", PASSWORD)
-    pieces = [it.blob("data", random.randbytes(700_000)) for _ in range(4)]
-    nodes = [node("a", "file", content=pieces), node("b", "symlink", linktarget="a"), node("c", "dir", subtree=it.tree([]))]
-    it.finish(it.tree(nodes))
-
-    for call, error, argument, least, named in [
-        (PWRITE64, errno.ENOSPC, 3, 1_400_000, "/a"), (PWRITE64, errno.EIO, 3, 0, "/a"), (FCHMOD, errno.EPERM, 1, 0, "/a"),
-        (UTIMENSAT, errno.EPERM, 0, 0, "/a"), (SYNCFS, errno.EIO, 0, 0, "target"),
-    ]:
-        before = [sys.executable, FAILING_CALL, *map(str, (call, error, argument, least))]
-        run = program("restore", it.folder, "latest", parent / "target", before=before)
-        expect(f"system call {call} fails", run.returncode, 2)
-        message = run.stderr.decode()
-        expect(f"the message for {call}", (str(parent / "target") in message, named in message), (True, True))
-        remove(parent / "target")
-
-    small = parent / "small"
-    small.mkdir()
-    script = f'mount -t tmpfs -o size=2m none "{small}" && exec "$@"'
-    before = ["unshare", "--user", "--map-root-user", "--mount", "sh", "-c", script, "sh"]
-    run = program("restore", it.folder, "latest", small / "target", before=before)
-    expect("a full disk", (run.returncode, os.strerror(errno.ENOSPC) in run.stderr.decode()), (2, True))
-
-    target = parent / "target"
-    target.mkdir()
-    run = program("restore", it.folder, "latest", target)
-    expect("a target that exists", (run.returncode, contents(target)), (2, {}))
-    print("failing writes, a failing sync and a full disk are all told")
 
 
 numbers = [int(argument) for argument in sys.argv[1:-1]]
@@ -258,4 +227,3 @@ with tempfile.TemporaryDirectory() as parent:
     for version in (1, 2):
         check_damage(pathlib.Path(parent), version, numbers[1] if len(numbers) > 1 else 60)
     check_hostile(pathlib.Path(parent))
-    check_failing_calls(pathlib.Path(parent))

@@ -24,7 +24,7 @@ def driver(line):
 
 def expect_opens(folder, password, answer):
     run = program("snapshots", folder, password=password + "\n")
-    refused = run.returncode == 2 and b"opens none" in run.stderr
+    refused = run.returncode == 12 and b"opens none" in run.stderr
     found = "opens" if run.returncode == 0 else "refused" if refused else "damaged" if run.returncode == 2 else run.returncode
     expect(f"{folder.name} with {password[:20]!r}", found, answer)
 

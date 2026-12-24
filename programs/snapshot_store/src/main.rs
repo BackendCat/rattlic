@@ -6,17 +6,51 @@ use std::io::{self, IsTerminal, Read, Write};
 use std::os::unix::ffi::OsStringExt;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use store::{Depth, Found, LeftOut, Report, Repository, Restored};
+use store::{Depth, Error, Found, LeftOut, Missing, Report, Repository, Restored, Room, Snapshots};
 
 const USAGE: &str = "\
 usage: snapshot_store snapshots REPOSITORY
        snapshot_store check [--read-data] REPOSITORY
-       snapshot_store restore REPOSITORY SNAPSHOT TARGET
+       snapshot_store restore [--skip-space-check] REPOSITORY SNAPSHOT TARGET
 
 SNAPSHOT is the start of a snapshot's name, or `latest`. TARGET is a folder that does not exist yet.
 The password comes from RESTIC_PASSWORD, from the file that RESTIC_PASSWORD_FILE names, or from the standard input.
-Nothing is written into the repository. It ends with 0 if all is well, with 1 if `check` finds a fault, and with 2 if it
-can't do what it was asked.";
+Nothing is written into the repository.
+
+ends with 0  all is well, and all was done
+          1  it was done as far as possible, and lines that start with `fault:` or `missing:` say what is wrong
+          2  it was not done, and the standard error says why
+         10  the same: there is no repository
+         12  the same: the password is wrong";
+
+/// How the program ends, as `USAGE` says. 10 and 12 mean the same for restic.
+const FAULTS: u8 = 1;
+const NOT_DONE: u8 = 2;
+const NO_REPOSITORY: u8 = 10;
+const WRONG_PASSWORD: u8 = 12;
+
+/// Why it was not done, and how the program ends.
+struct Failure {
+    message: String,
+    status: u8,
+}
+
+impl From<String> for Failure {
+    fn from(message: String) -> Failure {
+        Failure { message, status: NOT_DONE }
+    }
+}
+
+impl From<Error> for Failure {
+    fn from(error: Error) -> Failure {
+        let status = match error {
+            Error::NoRepository(_) => NO_REPOSITORY,
+            Error::WrongPassword => WRONG_PASSWORD,
+            _ => NOT_DONE,
+        };
+        Failure { message: error.to_string(), status }
+    }
+}
 
 /// The bytes of a `struct termios`, the place of its local flags in there, and the flag that shows what is typed.
 const SETTINGS_BYTES: usize = 36;
@@ -27,42 +61,46 @@ const TCGETS: u32 = 0x5401;
 fn main() -> ExitCode {
     let arguments: Vec<OsString> = env::args_os().skip(1).collect();
     match run(&arguments) {
-        Ok(code) => code,
-        Err(message) => {
+        Ok(are_faults) => ExitCode::from(if are_faults { FAULTS } else { 0 }),
+        Err(Failure { message, status }) => {
             for line in message.lines() {
                 eprintln!("{}", visible(line));
             }
-            ExitCode::from(2)
+            ExitCode::from(status)
         }
     }
 }
 
-fn run(arguments: &[OsString]) -> Result<ExitCode, String> {
+/// Does what is asked, and says whether it had to print a line that starts with `fault:` or `missing:`.
+fn run(arguments: &[OsString]) -> Result<bool, Failure> {
     let words: Vec<&[u8]> = arguments.iter().map(|argument| argument.as_encoded_bytes()).collect();
     match words[..] {
-        [b"snapshots", _] => {
-            print_snapshots(&open(&arguments[1])?.snapshots().map_err(told)?)?;
-            Ok(ExitCode::SUCCESS)
-        }
+        [b"snapshots", _] => print_snapshots(&open(&arguments[1])?.snapshots()),
         [b"check", b"--read-data", _] => print_report(&open(&arguments[2])?.check(Depth::Everything)),
         [b"check", _] => print_report(&open(&arguments[1])?.check(Depth::Structure)),
-        [b"restore", _, wanted, _] => {
-            let repository = open(&arguments[1])?;
-            let snapshots = repository.snapshots().map_err(told)?;
-            let restored = repository.restore(chosen(&snapshots, wanted)?, Path::new(&arguments[3])).map_err(told)?;
-            print_restored(&restored)?;
-            Ok(ExitCode::SUCCESS)
+        [b"restore", b"--skip-space-check", _, _, _] => restore(&arguments[2..], Room::BytesUnchecked),
+        [b"restore", _, _, _] => restore(&arguments[1..], Room::Checked),
+        [b"help" | b"--help" | b"-h"] => {
+            print(&USAGE.lines().map(str::to_string).collect::<Vec<_>>())?;
+            Ok(false)
         }
-        _ => Err(USAGE.to_string()),
+        _ => Err(USAGE.to_string().into()),
     }
 }
 
-fn told(error: store::Error) -> String {
-    error.to_string()
+/// The arguments are the repository, the snapshot and the target.
+fn restore(arguments: &[OsString], room: Room) -> Result<bool, Failure> {
+    let repository = open(&arguments[0])?;
+    let snapshots = repository.snapshots();
+    let found = chosen(&snapshots, arguments[1].as_encoded_bytes())?;
+    print(&[format!("restoring {}", described(found))])?;
+    let mut restored = repository.restore(found, Path::new(&arguments[2]), room)?;
+    restored.faults.extend(snapshots.faults);
+    print_restored(&restored)
 }
 
-fn open(folder: &OsString) -> Result<Repository, String> {
-    Repository::open(Path::new(folder), &password()?).map_err(told)
+fn open(folder: &OsString) -> Result<Repository, Failure> {
+    Ok(Repository::open(Path::new(folder), &password()?)?)
 }
 
 /// The password as restic takes it: a line's end behind it does not belong to it, unless it comes from the variable.
@@ -106,16 +144,21 @@ fn shows_what_is_typed() -> bool {
     std::os::linux::ioctl_tcgets(0, TCGETS, &mut settings) != 0 || settings[LOCAL_FLAGS] & ECHO != 0
 }
 
-fn chosen<'a>(snapshots: &'a [Found], wanted: &[u8]) -> Result<&'a Found, String> {
+fn chosen<'a>(snapshots: &'a Snapshots, wanted: &[u8]) -> Result<&'a Found, String> {
     let name = String::from_utf8_lossy(wanted);
+    let Snapshots { found, faults } = snapshots;
     if wanted == b"latest" {
-        return snapshots.last().ok_or_else(|| "the repository has no snapshot".to_string());
+        if let Some(fault) = faults.first() {
+            return Err(format!("{fault}\nit might be the latest snapshot, so name the one that you want: `snapshots` lists them"));
+        }
+        return found.last().ok_or_else(|| "the repository has no snapshot".to_string());
     }
-    let mut fitting = snapshots.iter().filter(|found| !wanted.is_empty() && found.id.as_bytes().starts_with(wanted));
+    let mut fitting = found.iter().filter(|found| !wanted.is_empty() && found.id.as_bytes().starts_with(wanted));
     match (fitting.next(), fitting.next()) {
         (Some(found), None) => Ok(found),
         (Some(_), Some(_)) => Err(format!("more than one snapshot's name starts with {name}")),
-        (None, _) => Err(format!("there is no snapshot {name}")),
+        (None, _) if faults.is_empty() => Err(format!("there is no snapshot {name}")),
+        (None, _) => Err(format!("there is no snapshot {name} among those that can be read")),
     }
 }
 
@@ -130,17 +173,27 @@ fn print(lines: &[String]) -> Result<(), String> {
     output.write_all(text.as_bytes()).and_then(|()| output.flush()).map_err(|error| format!("standard output: {error}"))
 }
 
-fn print_snapshots(snapshots: &[Found]) -> Result<(), String> {
-    let mut lines = Vec::new();
-    for found in snapshots {
-        let snapshot = &found.snapshot;
-        let paths: Vec<_> = snapshot.paths.iter().map(|path| String::from_utf8_lossy(path)).collect();
-        let time = String::from_utf8_lossy(&snapshot.written_time);
-        let host = String::from_utf8_lossy(&snapshot.hostname);
-        lines.push(format!("{}  {time}  {host}  {}", &found.id[..8], paths.join(" ")));
-    }
-    lines.push(format!("{} snapshots", snapshots.len()));
-    print(&lines)
+/// The start of its name, its time, host and paths.
+fn described(found: &Found) -> String {
+    let snapshot = &found.snapshot;
+    let paths: Vec<_> = snapshot.paths.iter().map(|path| String::from_utf8_lossy(path)).collect();
+    let time = String::from_utf8_lossy(&snapshot.written_time);
+    let host = String::from_utf8_lossy(&snapshot.hostname);
+    format!("{}  {time}  {host}  {}", &found.id[..8], paths.join(" "))
+}
+
+fn print_snapshots(snapshots: &Snapshots) -> Result<bool, Failure> {
+    let Snapshots { found, faults } = snapshots;
+    let mut lines: Vec<String> = found.iter().map(described).collect();
+    lines.push(format!("{} snapshots", found.len()));
+    lines.extend(as_faults(faults));
+    print(&lines)?;
+    Ok(!faults.is_empty())
+}
+
+/// Each on a line that starts in one way, whatever command was given.
+fn as_faults(faults: &[Error]) -> impl Iterator<Item = String> + '_ {
+    faults.iter().map(|fault| format!("fault: {fault}"))
 }
 
 /// The text without characters that a terminal would obey, since names come from the repository.
@@ -156,8 +209,8 @@ fn visible(text: &str) -> String {
     shown
 }
 
-fn print_report(report: &Report) -> Result<ExitCode, String> {
-    let mut lines: Vec<String> = report.faults.iter().map(|fault| format!("{fault}")).collect();
+fn print_report(report: &Report) -> Result<bool, Failure> {
+    let mut lines: Vec<String> = as_faults(&report.faults).collect();
     lines.push(format!("{} snapshots, {} trees and {} packs checked", report.snapshots, report.trees, report.packs));
     if report.unlisted_packs > 0 {
         lines.push(format!("{} packs are in no index file, which does no harm", report.unlisted_packs));
@@ -165,10 +218,11 @@ fn print_report(report: &Report) -> Result<ExitCode, String> {
     let is_sound = report.faults.is_empty();
     lines.push(if is_sound { "no faults".to_string() } else { format!("{} faults", report.faults.len()) });
     print(&lines)?;
-    Ok(if is_sound { ExitCode::SUCCESS } else { ExitCode::from(1) })
+    Ok(!is_sound)
 }
 
-fn print_restored(restored: &Restored) -> Result<(), String> {
+/// Says of each thing in the snapshot that is not in the target what it is, and at the end where the target is.
+fn print_restored(restored: &Restored) -> Result<bool, Failure> {
     let mut lines = Vec::new();
     for (path, what) in &restored.left_out {
         let what = match what {
@@ -177,9 +231,34 @@ fn print_restored(restored: &Restored) -> Result<(), String> {
             LeftOut::HardLink => "it had other names, and is restored as a file of its own",
             LeftOut::SpecialBits => "its setuid, setgid or sticky bit is not restored",
         };
-        lines.push(format!("{}: {what}", path.display()));
+        lines.push(format!("left out: {}: {what}", path.display()));
     }
+    for ((user, group), count) in &restored.owners {
+        lines.push(format!("left out: {count} entries belonged to user {user} and group {group}, and do not any more"));
+    }
+    lines.extend(as_faults(&restored.faults));
+    for (path, what) in &restored.missing {
+        let path = if path.as_os_str().is_empty() { "the snapshot".to_string() } else { path.display().to_string() };
+        lines.push(match what {
+            Missing::Entry(error) => format!("missing: {path}: {error}"),
+            Missing::Content(error) => format!("missing: what was in {path}: {error}"),
+            Missing::End(error) => format!("missing: the end of {path}: {error}"),
+            Missing::Pieces(count, all, error) => {
+                format!("missing: {count} of the {all} pieces of {path}, which has zeros there: {error}")
+            }
+            Missing::Marks(error) => format!("missing: the permissions or the time of {path}: {error}"),
+        });
+    }
+
     let Restored { files, folders, links, bytes, .. } = restored;
     lines.push(format!("{files} files with {bytes} bytes, {folders} folders and {links} links restored"));
-    print(&lines)
+    let folder = restored.folder.display();
+    let is_complete = restored.missing.is_empty();
+    lines.push(if is_complete {
+        format!("complete, but for what is said to be left out: {folder}")
+    } else {
+        format!("NOT COMPLETE, {} are missing: {folder}", restored.missing.len())
+    });
+    print(&lines)?;
+    Ok(!is_complete || !restored.faults.is_empty())
 }

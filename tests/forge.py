@@ -40,6 +40,10 @@ def write_named(folder, content):
     return name_of(content)
 
 
+def node(name, kind, **more):
+    return {"name": name, "type": kind, "mode": 0o755, "mtime": "2026-01-02T03:04:05Z"} | more
+
+
 class Forged:
     def __init__(self, folder, password):
         self.folder, self.blobs, self.pack = folder, [], b""
