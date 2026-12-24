@@ -1,5 +1,10 @@
 from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
+from native.Bits use test_bit
+pub mod Bytes
+from Rattle.aes.crate.proofs.Bytes use lane-eq, xor-byte
+from Rattle.aes.crate.needs use state-add_round_key-returns-goal
+from Rattle.aes.specs.State use byte_at
 from Prim.Native.Nat use bit_and, bit_or, bit_xor, suc, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
 from Rattle.aes.crate.invariants use at, exchanged, next_key_word
 from Rattle.aes.crate.needs use
@@ -370,3 +375,13 @@ columns-mix_columns-loop-p-preserved known =
       filled-next known.loop-p.p _
         (λ q. rotate_right 64 (bit_xor (at known.args.state.now q) (below q)) 32)
         known.loop-p.opposite _ grind grind is_opposite known.loop-p.invariant.1)
+
+pub state-add_round_key-returns {𝓁} : state-add_round_key-returns-goal {𝓁}
+unfolding block_of
+state-add_round_key-returns known lane inside =
+    let a = known.args.state.now in
+    let b = known.args.key.now in
+    let c = known.loop-p.mixed in
+    lane-eq c lane (λ j. bit_xor (byte_at a j) (byte_at b j)) inside
+      λ j lt. xor-byte a b c j j λ p small.
+        ap (λ w. test_bit w j) (known.loop-p.invariant p (omega known.loop-p-test.is))
