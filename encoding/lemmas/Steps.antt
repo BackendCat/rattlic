@@ -3,8 +3,8 @@
 from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌
 from Rattle.encoding.specs use AreBytes, base64_symbol, hex_digit, to_base64, to_hex
 from native.List use elements, get_elem?, length
-from std.Logic use inl, inr, ◌⊎◌, ◌≢◌
 from std.List use List, [], append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
 from std.Option use some
 from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
 
@@ -31,34 +31,51 @@ pub tail_bytes : (byte : ℕ) (rest : List ℕ) → AreBytes (byte ∷ rest) →
 tail_bytes byte rest all i = all (suc i)
 
 -- If some bytes give a text that starts like `front`'s, the rest of the text is that of some bytes too.
-pub hex_rest : (front bytes : List ℕ) (rest : List ℕ) → AreBytes bytes → to_hex bytes ≡ to_hex front ++ rest
+pub hex_rest : (front bytes rest : List ℕ)
+    → AreBytes bytes
+    → to_hex bytes ≡ to_hex front ++ rest
     → (tail : List ℕ) × AreBytes tail × (to_hex tail ≡ rest)
 unfolding to_hex
 hex_rest [] bytes rest all same = (bytes, all, same)
 hex_rest (byte ∷ front) [] rest all same = grind
-hex_rest (byte ∷ front) (first ∷ bytes) rest all same = hex_rest front bytes rest (tail_bytes first bytes all) grind
+hex_rest (byte ∷ front) (first ∷ bytes) rest all same =
+    hex_rest front bytes rest (tail_bytes first bytes all) grind
 
 -- A text is no hexadecimal if, after what `front` gives, it has a symbol that is no digit.
-pub no_hex : (front bytes rest text : List ℕ) (high low : ℕ) → AreBytes bytes → to_hex bytes ≡ text
-    → to_hex front ++ rest ≡ text → get_elem? rest 0 ≡ some high → get_elem? rest 1 ≡ some low
-    → ((value : ℕ) → value < 16 → hex_digit value ≢ high) ⊎ ((value : ℕ) → value < 16 → hex_digit value ≢ low) → ⊥
+pub no_hex : (front bytes rest text : List ℕ) (high low : ℕ)
+    → AreBytes bytes
+    → to_hex bytes ≡ text
+    → to_hex front ++ rest ≡ text
+    → get_elem? rest 0 ≡ some high
+    → get_elem? rest 1 ≡ some low
+    → ((value : ℕ) → value < 16 → hex_digit value ≢ high)
+      ⊎ ((value : ℕ) → value < 16 → hex_digit value ≢ low)
+    → ⊥
 unfolding to_hex
 no_hex front bytes rest text high low all same split is_high is_low bad =
     go (hex_rest front bytes rest all (same ∙ sym split)) bad
   where
-    go : (tail : List ℕ) × AreBytes tail × (to_hex tail ≡ rest)
-        → ((value : ℕ) → value < 16 → hex_digit value ≢ high) ⊎ ((value : ℕ) → value < 16 → hex_digit value ≢ low) → ⊥
+    go :
+        (tail : List ℕ) × AreBytes tail × (to_hex tail ≡ rest)
+        → ((value : ℕ) → value < 16 → hex_digit value ≢ high)
+          ⊎ ((value : ℕ) → value < 16 → hex_digit value ≢ low)
+        → ⊥
     go ([], _, tail_same) _ = grind
     go (byte ∷ tail, small, tail_same) (inl bad) =
         let is_small : byte < 256 = small 0 byte refl in bad (byte / 16) omega grind
     go (byte ∷ tail, small, tail_same) (inr bad) = bad (byte % 16) omega grind
 
 -- Nor if one symbol is left.
-pub no_odd_hex : (front bytes rest text : List ℕ) → AreBytes bytes → to_hex bytes ≡ text → to_hex front ++ rest ≡ text
-    → length rest ≡ 1 → ⊥
+pub no_odd_hex : (front bytes rest text : List ℕ)
+    → AreBytes bytes
+    → to_hex bytes ≡ text
+    → to_hex front ++ rest ≡ text
+    → length rest ≡ 1
+    → ⊥
 unfolding to_hex
-no_odd_hex front bytes rest text all same split one = go (hex_rest front bytes rest all (same ∙ sym split))
+no_odd_hex front bytes rest text all same split one =
+    go (hex_rest front bytes rest all (same ∙ sym split))
   where
     go : (tail : List ℕ) × AreBytes tail × (to_hex tail ≡ rest) → ⊥
     go ([], _, tail_same) = grind
-    go (byte ∷ tail, _, tail_same) = grind (elements)
+    go (byte ∷ tail, _, tail_same) = grind elements
