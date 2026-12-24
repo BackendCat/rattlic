@@ -3,45 +3,57 @@ mod proofs ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 from Rattle.aes.specs.Aes128 use cipher
 from Rattle.core.specs.Lemmas.Auto use with_elements, with_lists
+from Rattle.core.specs.Lemmas.Lists use moves_to
+from Rattle.core.specs.Lemmas.Traits.Calls use each_call
 from Rattle.core.specs.Lemmas.Unsafe.Elements use has_some
-from Rattle.core.specs.Traits.Cmp use list_cmp, nat_cmp
+from Rattle.core.specs.Sequences.Search use IsPartitioned, SplitsAt
+from Rattle.core.specs.Traits.Cmp use Less, and_then, bool_cmp, is_eq, is_lt, list_cmp, nat_cmp
 from Rattle.encoding.specs use AreBytes, to_base64, to_hex
 from Rattle.json.specs use IsLastNamed, WritesAll, members_of
 from Rattle.json.types use Text, value-Value, value-Value-list-back, value-Value-list-view
 from Rattle.kdf.specs.Scrypt use scrypt
 from Rattle.poly1305.specs use poly1305
 from Rattle.repository.crate.needs use
-    pack-read_header-loop-rest-preserved-goal, tree-content-returns-goal, tree-content-returns-then-eq-2-goal,
-    tree-content-returns-then-eq-3-goal, tree-content-returns-then-eq-goal,
-    tree-is_plain_part-loop-byte-preserved-goal,
-    tree-hashes-loop-name-preserved-goal, tree-hashes-returns-goal,
-    walk-impl-Walk-follow-loop-node-preserved-goal, walk-impl-Walk-next-returns-clause-some-goal,
-    walk-impl-Walk-add-returns-clause-given-goal, walk-impl-Walk-add-returns-clause-met-goal,
-    walk-missing-loop-blob-init-goal, walk-missing-loop-blob-preserved-goal,
-    walk-missing-loop-node-preserved-goal,
-    fields-id-returns-goal, fields-items-returns-goal, pack-read_header-returns-goal,
-    tree-is_plain_part-returns-then-byte-eq0-goal, tree-read_tree-loop-entry-preserved-goal,
-    tree-read_tree-returns-clause-read-goal,
+    fields-id-returns-goal, fields-items-returns-goal, index-impl-Index-find-returns-goal,
+    index-impl-Index-new-loop-blob-init-goal, index-impl-Index-new-loop-blob-preserved-goal,
+    index-impl-Index-new-loop-pack-init-goal, index-impl-Index-new-loop-pack-preserved-goal,
+    index-impl-Index-new-returns-clause-order-goal, index-impl-Index-new-returns-clause-places-goal,
     key_file-key-returns-goal, key_file-open_key_file-returns-else-unseal-clause-refused-goal,
     key_file-open_key_file-split-keys-requires-goal, key_file-settings-returns-goal,
+    pack-read_header-loop-rest-preserved-goal, pack-read_header-returns-goal,
     sealed-unseal-returns-clause-read-goal, sealed-unseal-returns-clause-refused-goal,
-    sealed-unseal-returns-in_err-encrypted-clause-refused-goal
+    sealed-unseal-returns-in_err-encrypted-clause-refused-goal, tree-content-returns-goal,
+    tree-content-returns-then-eq-2-goal, tree-content-returns-then-eq-3-goal,
+    tree-content-returns-then-eq-goal, tree-hashes-loop-name-preserved-goal,
+    tree-hashes-returns-goal, tree-is_plain_part-loop-byte-preserved-goal,
+    tree-is_plain_part-returns-then-byte-eq0-goal, tree-read_tree-loop-entry-preserved-goal,
+    tree-read_tree-returns-clause-read-goal, walk-impl-Walk-add-returns-clause-given-goal,
+    walk-impl-Walk-add-returns-clause-met-goal, walk-impl-Walk-follow-loop-node-preserved-goal,
+    walk-impl-Walk-next-returns-clause-some-goal, walk-missing-loop-blob-init-goal,
+    walk-missing-loop-blob-preserved-goal, walk-missing-loop-node-preserved-goal
 from Rattle.repository.specs use
-    code_of, HasBlob, HasFolder, IsFound, IsGiven, IsMet,
-    AreSettings, AreSplit, IsContent, IsPlainLength, DerivesKeys, HasBytes, HasItems, HasMember, IsAmong, IsId, IsNode, IsPlainPart, IsSealed, IsSplit, Pairwise,
-    WritesHeader
+    AreSettings, AreSplit, DerivesKeys, HasBlob, HasBytes, HasFolder, HasItems, HasMember, IsAmong,
+    IsContent, IsFound, IsGiven, IsId, IsMet, IsNamedBy, IsNode, IsPlaceOf, IsPlainLength,
+    IsPlainPart, IsSealed, IsSplit, Pairwise, WritesHeader, code_of, compare_keys, is_tree, key_of
 from Rattle.repository.specs.Lemmas.Among use
-    added, kept-in-set, key-in-set, known-in-set, names-same, only-key-added,
-    among-append, among-back, among-behind, among-cons, among-front, at_end_or_before, blob-cons, first-among, folder-cons
+    added, among-append, among-back, among-behind, among-cons, among-front, among-none,
+    at_end_or_before, blob-cons, first-among, folder-cons, kept-in-set, key-in-set, known-in-set,
+    named-cons, names-same, only-key-added
+from Rattle.repository.specs.Lemmas.Order use
+    equal-keys, found-are-same, keys_same, keys_total, less-first, less_iff, partial-keys,
+    same-first, same_iff, then_nothing
 from Rattle.repository.specs.Lemmas.Sealed use drop-front, in_parts, parts-of, take-front
-from Rattle.repository.types use index-Place, key_file-Settings, pack-Blob, tree-Node, walk-Walk
-from native.List use
-    drop, get_elem?, length, length-take, lengths, replicate, take, take-append-drop, take_of_length-le
-from native.Nat use min-eq_left
-from std.Bool use true
+from Rattle.repository.types use
+    Data, Tree, index-Place, key_file-Settings, pack-Blob, pack-Kind, tree-Node, walk-Walk
 from native.Decide use ℕ_discrete
-from std.List use List, List-discrete, [], append-nil, append_assoc, ◌++◌, ◌∷◌
-from std.Logic use inl, inr, ◌≢◌
+from native.List use
+    drop, get_elem?, length, length-take, lengths, replicate, take, take-append-drop,
+    take_of_length-le
+from native.Nat use min-eq_left
+from std.Bool use Bool, true
+from std.List use List, List-discrete, Permᴰ, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+use std.List.Permᴰ
+from std.Logic use inl, inr, ◌↔◌, ◌≢◌
 from std.Option use some, some_inj
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
@@ -274,18 +286,24 @@ fields-id-returns known id is_id = elim known.if-len-eq32.branch [
         way.first_chunk.ensures.value, way.copied.ensures.value, size,
         take_of_length-le bytes {i = 32} (omega size)) in
       ((known.as_text.ensures.value known.in_ok-as_text.field-0).0 known.in_ok-as_text.is
-          ∙ ap Text (sym (known.from_hex-bytes.ensures.read bytes known.in_ok-bytes.is) ∙ ap to_hex (sym all)),
+          ∙ ap Text (
+              sym (known.from_hex-bytes.ensures.read bytes known.in_ok-bytes.is)
+              ∙ ap to_hex (sym all)),
         ap length all ∙ size,
-        subst AreBytes (sym all) λ i byte is_byte. grind (way.deref.range-items, way.deref.ensures.value, is_byte))
+        subst AreBytes (sym all)
+          λ i byte is_byte. grind (way.deref.range-items, way.deref.ensures.value, is_byte))
   | inr way ↦ absurd (grind (way.value-is, is_id))
 ]
 
 pub fields-items-returns {𝓁} : fields-items-returns-goal {𝓁}
 fields-items-returns known items is_items = elim known.match-value.branch [
-  | inl way ↦ subst (λ value. HasItems value items.now) (sym way.in-Array.is)
-      (view_of_back way.in-Array.field-0 ∙ grind (way.value-is, is_items, way.deref.ensures.value))
-  | inr (inl way) ↦ subst (λ value. HasItems value items.now) (sym way.in-Null.is)
-      (grind (way.value-is, is_items))
+  | inl way ↦
+      subst (λ value. HasItems value items.now) (sym way.in-Array.is)
+        (view_of_back way.in-Array.field-0
+          ∙ grind (way.value-is, is_items, way.deref.ensures.value))
+  | inr (inl way) ↦
+      subst (λ value. HasItems value items.now) (sym way.in-Null.is)
+        (grind (way.value-is, is_items))
   | inr (inr way) ↦ absurd (grind (way.value-is, is_items))
 ]
 
@@ -307,22 +325,26 @@ tree-read_tree-loop-entry-preserved known =
     let head : known.loop-entry.entry-iterator ≡ known.in-Some.field-0.now ∷ known.borrow-next.new =
       grind (known.next.ensures.value, known.in-Some.is) in
     let node = known.in_ok-node.field-0 in
-    let pushed : known.borrow-push.new ≡ known.loop-entry.nodes ++ [ node ] = known.push.ensures.value in
+    let pushed : known.borrow-push.new ≡ known.loop-entry.nodes ++ [ node ] =
+      known.push.ensures.value in
     (λ i other is_other.
         elim (among-append other known.loop-entry.nodes [ node ]
           (i, subst (λ list. get_elem? list i ≡ some other) pushed is_other)) [
-          | inl (j, before) ↦ known.loop-entry.invariant.0 j other before
-          | inr last ↦ elim (among-cons other node [] last) [
-            | inl same ↦ subst (λ it. IsPlainPart it.name) (sym same)
-              (known.node.ensures.plain node known.in_ok-node.is)
-            | inr (j, none) ↦ absurd (grind only none)
-          ]
-        ],
-      λ more rest. subst (Pairwise IsNode known.in_ok-entries.field-0.now)
-        (sym (ap (λ list. list ++ more) pushed ∙ append_assoc known.loop-entry.nodes [ node ] more))
-        (known.loop-entry.invariant.1 (node ∷ more)
-          (subst (λ list. Pairwise IsNode list (node ∷ more)) (sym head)
-            (known.node.ensures.read node known.in_ok-node.is, rest))))
+            | inl (j, before) ↦ known.loop-entry.invariant.0 j other before
+            | inr last ↦ elim (among-cons other node [] last) [
+              | inl same ↦
+                  subst (λ it. IsPlainPart it.name) (sym same)
+                    (known.node.ensures.plain node known.in_ok-node.is)
+              | inr (j, none) ↦ absurd (grind only none)
+            ]
+          ],
+      λ more rest.
+        subst (Pairwise IsNode known.in_ok-entries.field-0.now)
+          (sym
+            (ap (λ list. list ++ more) pushed ∙ append_assoc known.loop-entry.nodes [ node ] more))
+          (known.loop-entry.invariant.1 (node ∷ more) (
+            subst (λ list. Pairwise IsNode list (node ∷ more)) (sym head)
+              (known.node.ensures.read node known.in_ok-node.is, rest))))
 
 pub tree-read_tree-returns-clause-read {𝓁} : tree-read_tree-returns-clause-read-goal {𝓁}
 tree-read_tree-returns-clause-read known nodes is_nodes =
@@ -331,26 +353,26 @@ tree-read_tree-returns-clause-read known nodes is_nodes =
     let all : nodes ≡ known.loop-entry.nodes ++ [] =
       grind (is_nodes, append-nil known.loop-entry.nodes) in
     (known.in_ok-file.field-0, known.in_ok-entries.field-0.now,
-      known.read-file.ensures.value _ known.in_ok-file.is,
-      (known.in_ok-member.field-0.now,
+      known.read-file.ensures.value _ known.in_ok-file.is, (known.in_ok-member.field-0.now,
         known.member.ensures.found _ known.in_ok-member.is,
         known.items-entries.ensures.value _ known.in_ok-entries.is),
       subst (Pairwise IsNode known.in_ok-entries.field-0.now) (sym all)
-        (known.loop-entry.invariant.1 []
-          (subst (λ list. Pairwise IsNode list []) (sym end) tt)))
+        (known.loop-entry.invariant.1 [] (subst (λ list. Pairwise IsNode list []) (sym end) tt)))
 
 pub tree-is_plain_part-returns-then-byte-eq0 {𝓁} : tree-is_plain_part-returns-then-byte-eq0-goal {𝓁}
 tree-is_plain_part-returns-then-byte-eq0 known =
     let head : known.loop-byte.byte-iterator ≡ known.in-Some.field-0.now ∷ known.borrow-next.new =
       grind (known.next.ensures.value, known.in-Some.is) in
-    let (i, is_there) = known.loop-byte.invariant.0 known.in-Some.field-0.now
-      (0, subst (λ list. get_elem? list 0 ≡ some known.in-Some.field-0.now) (sym head) refl) in
-    ((λ wrong. absurd grind), λ plain.
-      let apart = plain.3 i known.in-Some.field-0.now is_there in
-      absurd (elim known.after-if-byte-eq47-2.branch [
-        | inl way ↦ apart.0 way.if-byte-eq47.is
-        | inr way ↦ apart.1 way.if-byte-eq0.is
-      ]))
+    let (i, is_there) =
+      known.loop-byte.invariant.0 known.in-Some.field-0.now
+        (0, subst (λ list. get_elem? list 0 ≡ some known.in-Some.field-0.now) (sym head) refl) in
+    (λ wrong. absurd grind,
+      λ plain.
+        let apart = plain.3 i known.in-Some.field-0.now is_there in
+        absurd (elim known.after-if-byte-eq47-2.branch [
+          | inl way ↦ apart.0 way.if-byte-eq47.is
+          | inr way ↦ apart.1 way.if-byte-eq0.is
+        ]))
 
 type_member : (entry value : value-Value) (kind : List ℕ)
     → HasMember entry [ 116, 121, 112, 101 ] value
@@ -362,12 +384,14 @@ pub tree-content-returns {𝓁} : tree-content-returns-goal {𝓁}
 tree-content-returns known content is_content =
     let kind = known.in_ok-kind.field-0.now in
     elim known.if-is_special.branch [
-      | inl way ↦ subst (IsContent known.args.entry.now) (some_inj.0 (sym way.value-is ∙ is_content))
-        (kind, type_member known.args.entry.now _ kind
-            (known.member.ensures.found _ known.in_ok-member.is)
-            ((known.as_text-kind.ensures.value known.in_ok-kind.field-0).0 known.in_ok-kind.is),
-          grind (with_lists, known.eq.ensures.value, known.if-eq.is, known.eq-2.ensures.value, known.if-eq-2.is,
-            known.eq-3.ensures.value, known.if-eq-3.is), tt)
+      | inl way ↦
+          subst (IsContent known.args.entry.now) (some_inj.0 (sym way.value-is ∙ is_content)) (kind,
+            type_member known.args.entry.now _ kind
+              (known.member.ensures.found _ known.in_ok-member.is)
+              ((known.as_text-kind.ensures.value known.in_ok-kind.field-0).0 known.in_ok-kind.is),
+            grind (with_lists, known.eq.ensures.value, known.if-eq.is, known.eq-2.ensures.value,
+              known.if-eq-2.is, known.eq-3.ensures.value, known.if-eq-3.is),
+            tt)
       | inr way ↦ absurd (grind (way.value-is, is_content))
     ]
 
@@ -375,34 +399,32 @@ pub tree-content-returns-then-eq {𝓁} : tree-content-returns-then-eq-goal {�
 tree-content-returns-then-eq known content is_content =
     let kind = known.in_ok-kind.field-0.now in
     let (names, has_names, are_names) = known.hashes.ensures.value _ known.in_ok-hashes.is in
-    subst (IsContent known.args.entry.now) (some_inj.0 is_content)
-      (kind, type_member known.args.entry.now _ kind
-          (known.member.ensures.found _ known.in_ok-member.is)
-          ((known.as_text-kind.ensures.value known.in_ok-kind.field-0).0 known.in_ok-kind.is),
-        grind (with_lists, known.eq.ensures.value, known.if-eq.is),
-        (names, (known.in_ok-member-2.field-0.now,
-          known.member-then-eq.ensures.found _ known.in_ok-member-2.is, has_names), are_names))
+    subst (IsContent known.args.entry.now) (some_inj.0 is_content) (kind,
+      type_member known.args.entry.now _ kind (known.member.ensures.found _ known.in_ok-member.is)
+        ((known.as_text-kind.ensures.value known.in_ok-kind.field-0).0 known.in_ok-kind.is),
+      grind (with_lists, known.eq.ensures.value, known.if-eq.is), (names,
+      (known.in_ok-member-2.field-0.now,
+        known.member-then-eq.ensures.found _ known.in_ok-member-2.is, has_names),
+      are_names))
 
 pub tree-content-returns-then-eq-2 {𝓁} : tree-content-returns-then-eq-2-goal {𝓁}
 tree-content-returns-then-eq-2 known content is_content =
     let kind = known.in_ok-kind.field-0.now in
-    subst (IsContent known.args.entry.now) (some_inj.0 is_content)
-      (kind, type_member known.args.entry.now _ kind
-          (known.member.ensures.found _ known.in_ok-member.is)
-          ((known.as_text-kind.ensures.value known.in_ok-kind.field-0).0 known.in_ok-kind.is),
-        grind (with_lists, known.eq-2.ensures.value, known.if-eq-2.is),
-        (known.in_ok-member-3.field-0.now,
-          known.member-then-eq-2.ensures.found _ known.in_ok-member-3.is,
-          known.id.ensures.value _ known.in_ok-id.is))
+    subst (IsContent known.args.entry.now) (some_inj.0 is_content) (kind,
+      type_member known.args.entry.now _ kind (known.member.ensures.found _ known.in_ok-member.is)
+        ((known.as_text-kind.ensures.value known.in_ok-kind.field-0).0 known.in_ok-kind.is),
+      grind (with_lists, known.eq-2.ensures.value, known.if-eq-2.is),
+      (known.in_ok-member-3.field-0.now,
+      known.member-then-eq-2.ensures.found _ known.in_ok-member-3.is,
+      known.id.ensures.value _ known.in_ok-id.is))
 
 pub tree-content-returns-then-eq-3 {𝓁} : tree-content-returns-then-eq-3-goal {𝓁}
 tree-content-returns-then-eq-3 known content is_content =
     let kind = known.in_ok-kind.field-0.now in
-    subst (IsContent known.args.entry.now) (some_inj.0 is_content)
-      (kind, type_member known.args.entry.now _ kind
-          (known.member.ensures.found _ known.in_ok-member.is)
-          ((known.as_text-kind.ensures.value known.in_ok-kind.field-0).0 known.in_ok-kind.is),
-        grind (with_lists, known.eq-3.ensures.value, known.if-eq-3.is), tt)
+    subst (IsContent known.args.entry.now) (some_inj.0 is_content) (kind,
+      type_member known.args.entry.now _ kind (known.member.ensures.found _ known.in_ok-member.is)
+        ((known.as_text-kind.ensures.value known.in_ok-kind.field-0).0 known.in_ok-kind.is),
+      grind (with_lists, known.eq-3.ensures.value, known.if-eq-3.is), tt)
 
 pub tree-hashes-returns {𝓁} : tree-hashes-returns-goal {𝓁}
 tree-hashes-returns known blobs is_blobs =
@@ -412,8 +434,7 @@ tree-hashes-returns known blobs is_blobs =
       grind (is_blobs, append-nil known.loop-name.blobs) in
     (known.in_ok-names.field-0.now, known.items-names.ensures.value _ known.in_ok-names.is,
       subst (Pairwise IsId known.in_ok-names.field-0.now) (sym all)
-        (known.loop-name.invariant []
-          (subst (λ list. Pairwise IsId list []) (sym end) tt)))
+        (known.loop-name.invariant [] (subst (λ list. Pairwise IsId list []) (sym end) tt)))
 
 pub tree-hashes-loop-name-preserved {𝓁} : tree-hashes-loop-name-preserved-goal {𝓁}
 tree-hashes-loop-name-preserved known more rest =
@@ -421,9 +442,11 @@ tree-hashes-loop-name-preserved known more rest =
       grind (known.next.ensures.value, known.in-Some.is) in
     let blob = known.in_ok-id.field-0 in
     subst (Pairwise IsId known.in_ok-names.field-0.now)
-      (sym (ap (λ list. list ++ more) known.push.ensures.value ∙ append_assoc known.loop-name.blobs [ blob ] more))
-      (known.loop-name.invariant (blob ∷ more)
-        (subst (λ list. Pairwise IsId list (blob ∷ more)) (sym head)
+      (sym (
+        ap (λ list. list ++ more) known.push.ensures.value
+        ∙ append_assoc known.loop-name.blobs [ blob ] more))
+      (known.loop-name.invariant (blob ∷ more) (
+        subst (λ list. Pairwise IsId list (blob ∷ more)) (sym head)
           (known.id.ensures.value blob known.in_ok-id.is, rest)))
 
 -- ---- Pack headers, one entry more
@@ -438,13 +461,16 @@ pack-read_header-loop-rest-preserved known more written =
       plain_length = known.match-code.value-field-0;
     } in
     let whole : WritesHeader known.loop-rest.offset (blob ∷ more) known.loop-rest.rest.now =
-      let after : known.loop-rest.rest.now ≡ known.in-Some.field-0.0.now ∷ known.in-Some.field-0.1.now =
+      let after : known.loop-rest.rest.now ≡ known.in-Some.field-0.0.now
+            ∷ known.in-Some.field-0.1.now =
         grind (known.split_first.ensures.value, known.in-Some.is) in
-      let (length_bytes, is_length, word) = known.number-length.ensures.value _ known.in_ok-length.is in
-      let next : known.in_ok-offset.field-0 ≡ known.loop-rest.offset + known.in_ok-length.field-0.0 =
+      let (length_bytes, is_length, word) =
+        known.number-length.ensures.value _ known.in_ok-length.is in
+      let next : known.in_ok-offset.field-0 ≡ known.loop-rest.offset
+            + known.in_ok-length.field-0.0 =
         grind (known.checked_add-offset.ensures.value, known.in_ok-offset.is) in
       let tail : WritesHeader (known.loop-rest.offset + known.in_ok-length.field-0.0) more
-            known.in_ok-id.field-0.1.now =
+          known.in_ok-id.field-0.1.now =
         subst (λ offset. WritesHeader offset more known.in_ok-id.field-0.1.now) next written in
       let id = known.in_ok-id.field-0.0.now in
       let after_id = known.in_ok-id.field-0.1.now in
@@ -458,38 +484,51 @@ pack-read_header-loop-rest-preserved known more written =
       elim known.match-code.branch [
         | inl way ↦
             let same_rest : known.in_ok-length.field-0.1.now ≡ known.match-code.value-field-1.now =
-              grind (way.value-field-1-is) in
+              grind way.value-field-1-is in
             let code_is : known.in-Some.field-0.0.now ≡ code_of blob.kind blob.plain_length =
               elim known.if-code-eq0.branch [
-                | inl even ↦ grind (way.in_0.is, even.if-code-eq0.is, even.kind-is, way.value-field-0-is)
-                | inr odd ↦ grind (way.in_0.is, odd.if-code-eq0.is, odd.kind-is, way.value-field-0-is)
+                | inl even ↦
+                    grind (way.in_0.is, even.if-code-eq0.is, even.kind-is, way.value-field-0-is)
+                | inr odd ↦
+                    grind (way.in_0.is, odd.if-code-eq0.is, odd.kind-is, way.value-field-0-is)
               ] in
-            (known.in-Some.field-0.0.now ∷ length_bytes ++ [] ++ id, after_id, after
+            (known.in-Some.field-0.0.now ∷ length_bytes ++ [] ++ id, after_id,
+              after
                 ∙ ap (λ rest. known.in-Some.field-0.0.now ∷ rest)
-                  (is_length ∙ ap (λ rest. length_bytes ++ rest)
-                      (same_rest ∙ rejoined)
-                    ∙ grind only (append_assoc, append-nil)), refl,
-              (length_bytes, [], ap (λ code. code ∷ length_bytes ++ [] ++ id) code_is, word, subst (IsPlainLength []) (sym way.value-field-0-is) refl, id_size), tail)
+                    (is_length
+                      ∙ ap (λ rest. length_bytes ++ rest) (same_rest ∙ rejoined)
+                      ∙ grind only (append_assoc, append-nil)),
+              refl, (length_bytes, [], ap (λ code. code ∷ length_bytes ++ [] ++ id) code_is, word,
+                subst (IsPlainLength []) (sym way.value-field-0-is) refl, id_size),
+              tail)
         | inr way ↦
             let same_rest : way.in_ok-length-2.field-0.1.now ≡ known.match-code.value-field-1.now =
-              grind (way.value-field-1-is) in
+              grind way.value-field-1-is in
             let (plain_bytes, is_plain, plain_word) =
               way.number-length-in_2.ensures.value _ way.in_ok-length-2.is in
             let code_is : known.in-Some.field-0.0.now ≡ code_of blob.kind blob.plain_length =
               elim known.if-code-eq0.branch [
-                | inl even ↦ grind (way.in_2.is, even.if-code-eq0.is, even.kind-is, way.value-field-0-is)
-                | inr odd ↦ grind (way.in_2.is, odd.if-code-eq0.is, odd.kind-is, way.value-field-0-is)
+                | inl even ↦
+                    grind (way.in_2.is, even.if-code-eq0.is, even.kind-is, way.value-field-0-is)
+                | inr odd ↦
+                    grind (way.in_2.is, odd.if-code-eq0.is, odd.kind-is, way.value-field-0-is)
               ] in
-            (known.in-Some.field-0.0.now ∷ length_bytes ++ plain_bytes ++ id, after_id, after
+            (known.in-Some.field-0.0.now ∷ length_bytes ++ plain_bytes ++ id, after_id,
+              after
                 ∙ ap (λ rest. known.in-Some.field-0.0.now ∷ rest)
-                  (is_length ∙ ap (λ rest. length_bytes ++ rest)
-                      (is_plain ∙ ap (λ rest. plain_bytes ++ rest)
-                        (same_rest ∙ rejoined))
-                    ∙ grind only (append_assoc)), refl,
-              (length_bytes, plain_bytes, ap (λ code. code ∷ length_bytes ++ plain_bytes ++ id) code_is, word, subst (IsPlainLength plain_bytes) (sym way.value-field-0-is) plain_word, id_size), tail)
+                    (is_length
+                      ∙ ap (λ rest. length_bytes ++ rest)
+                          (is_plain ∙ ap (λ rest. plain_bytes ++ rest) (same_rest ∙ rejoined))
+                      ∙ grind only append_assoc),
+              refl, (length_bytes, plain_bytes,
+                ap (λ code. code ∷ length_bytes ++ plain_bytes ++ id) code_is, word,
+                subst (IsPlainLength plain_bytes) (sym way.value-field-0-is) plain_word, id_size),
+              tail)
       ] in
     subst (λ list. WritesHeader 0 list known.args.header.now)
-      (sym (ap (λ list. list ++ more) known.push.ensures.value ∙ append_assoc known.loop-rest.blobs [ blob ] more))
+      (sym (
+        ap (λ list. list ++ more) known.push.ensures.value
+        ∙ append_assoc known.loop-rest.blobs [ blob ] more))
       (known.loop-rest.invariant (blob ∷ more) whole)
 
 -- ---- Going through the trees
@@ -497,21 +536,21 @@ pack-read_header-loop-rest-preserved known more written =
 pub walk-impl-Walk-next-returns-clause-some {𝓁} : walk-impl-Walk-next-returns-clause-some-goal {𝓁}
 walk-impl-Walk-next-returns-clause-some known tree is_tree other (met, not_waiting) =
     let old = known.args.self.old.waiting in
-    let same_met : known.args.self.new.met ≡ known.args.self.old.met = grind (known.end-self) in
+    let same_met : known.args.self.new.met ≡ known.args.self.old.met = grind known.end-self in
     let front : known.args.self.new.waiting ≡ take (length old - 1) old =
       grind (known.end-self, known.pop.ensures.rest) in
-    let last : get_elem? old (length old - 1) ≡ some tree =
-      sym known.pop.ensures.last ∙ is_tree in
+    let last : get_elem? old (length old - 1) ≡ some tree = sym known.pop.ensures.last ∙ is_tree in
     elim (List-discrete ℕ_discrete other tree) [
       | yes same ↦ inr same
-      | no apart ↦ inl (subst (λ list. IsAmong (other, tt) list) same_met met, λ waits.
-        elim (at_end_or_before old tree last other waits) [
-          | inl is_last ↦ apart is_last
-          | inr before ↦ not_waiting (subst (IsAmong other) (sym front) before)
-        ])
+      | no apart ↦ inl (subst (λ list. IsAmong (other, tt) list) same_met met,
+          λ waits. elim (at_end_or_before old tree last other waits) [
+            | inl is_last ↦ apart is_last
+            | inr before ↦ not_waiting (subst (IsAmong other) (sym front) before)
+          ])
     ]
 
-pub walk-impl-Walk-follow-loop-node-preserved {𝓁} : walk-impl-Walk-follow-loop-node-preserved-goal {𝓁}
+pub walk-impl-Walk-follow-loop-node-preserved {𝓁} :
+    walk-impl-Walk-follow-loop-node-preserved-goal {𝓁}
 walk-impl-Walk-follow-loop-node-preserved known =
     let node = known.in-Some.field-0.now in
     let head : known.loop-node.node-iterator ≡ node ∷ known.borrow-next.new =
@@ -523,104 +562,119 @@ walk-impl-Walk-follow-loop-node-preserved known =
           let now : new ≡ way.borrow-add.new = way.self-is in
           let stays : (tree : List ℕ) → IsMet tree known.loop-node.self → IsMet tree new =
             λ tree met. subst (IsMet tree) (sym now) ((way.add.ensures.met tree).1 (inl met)) in
-          ((λ tree met. stays tree (kept tree met)),
-            (λ tree has. elim (all tree has) [
+          (λ tree met. stays tree (kept tree met),
+            λ tree has. elim (all tree has) [
               | inl met ↦ inl (stays tree met)
-              | inr later ↦ elim (folder-cons tree node known.borrow-next.new
-                  (subst (HasFolder tree) head later)) [
-                | inl is_folder ↦ inl (subst (IsMet tree) (sym now)
-                  ((way.add.ensures.met tree).1 (inr (grind (is_folder, way.in-Folder.is)))))
-                | inr behind ↦ inr behind
-              ]
-            ]),
-            λ tree is_given. given tree (way.add.ensures.given tree (subst (IsGiven tree) now is_given)))
+              | inr later ↦
+                  elim (folder-cons tree node known.borrow-next.new
+                    (subst (HasFolder tree) head later)) [
+                      | inl is_folder ↦ inl (
+                          subst (IsMet tree) (sym now) (
+                            (way.add.ensures.met tree).1
+                              (inr (grind (is_folder, way.in-Folder.is)))))
+                      | inr behind ↦ inr behind
+                    ]
+            ],
+            λ tree is_given.
+              given tree (way.add.ensures.given tree (subst (IsGiven tree) now is_given)))
       | inr way ↦
           let now : new ≡ known.loop-node.self = way.self-is in
-          ((λ tree met. subst (IsMet tree) (sym now) (kept tree met)),
-            (λ tree has. elim (all tree has) [
+          (λ tree met. subst (IsMet tree) (sym now) (kept tree met),
+            λ tree has. elim (all tree has) [
               | inl met ↦ inl (subst (IsMet tree) (sym now) met)
-              | inr later ↦ elim (folder-cons tree node known.borrow-next.new
-                  (subst (HasFolder tree) head later)) [
-                | inl is_folder ↦ absurd (grind (is_folder, way.in_default.is))
-                | inr behind ↦ inr behind
-              ]
-            ]),
+              | inr later ↦
+                  elim (folder-cons tree node known.borrow-next.new
+                    (subst (HasFolder tree) head later)) [
+                      | inl is_folder ↦ absurd (grind (is_folder, way.in_default.is))
+                      | inr behind ↦ inr behind
+                    ]
+            ],
             λ tree is_given. given tree (subst (IsGiven tree) now is_given))
     ]
 
 pub walk-missing-loop-blob-init {𝓁} : walk-missing-loop-blob-init-goal {𝓁}
-walk-missing-loop-blob-init known blob has =
+walk-missing-loop-blob-init known ordered blob has =
     let node = known.in-Some.field-0.now in
     let head : known.loop-node.node-iterator ≡ node ∷ known.borrow-next.new =
       grind (known.next.ensures.value, known.in-Some.is) in
-    elim (known.loop-node.invariant blob has) [
+    elim (known.loop-node.invariant ordered blob has) [
       | inl found ↦ inl found
-      | inr later ↦ inr (elim (blob-cons blob node known.borrow-next.new (subst (HasBlob blob) head later)) [
-        | inl (blobs, is_file, there) ↦
-            let same : blobs ≡ known.into_iter-in-File.result =
-              grind (is_file, known.in-File.is, known.into_iter-in-File.ensures.value) in
-            inr (subst (IsAmong blob) same there)
-        | inr behind ↦ inl behind
-      ])
+      | inr later ↦
+          inr (elim (blob-cons blob node known.borrow-next.new (subst (HasBlob blob) head later)) [
+            | inl (blobs, is_file, there) ↦
+                let same : blobs ≡ known.into_iter-in-File.result =
+                  grind (is_file, known.in-File.is, known.into_iter-in-File.ensures.value) in
+                inr (subst (IsAmong blob) same there)
+            | inr behind ↦ inl behind
+          ])
     ]
 
 pub walk-missing-loop-blob-preserved {𝓁} : walk-missing-loop-blob-preserved-goal {𝓁}
-walk-missing-loop-blob-preserved known blob has =
+walk-missing-loop-blob-preserved known ordered blob has =
     let this = known.in-Some-next.field-0.now in
     let head : known.loop-blob.blob-iterator ≡ this ∷ known.borrow-next-in-File.new =
       grind (known.next-in-File.ensures.value, known.in-Some-next.is) in
     let index = known.args.index.now in
-    let (stays, this_is) :
-        (IsFound index blob known.loop-blob.missing → IsFound index blob known.if-is_empty.missing)
-          × IsFound index this known.if-is_empty.missing =
+    let (stays, this_is) : (IsFound index blob known.loop-blob.missing
+          → IsFound index blob known.if-is_empty.missing)
+        × IsFound index this known.if-is_empty.missing =
       elim known.if-is_empty.branch [
         | inl way ↦
             let pushed : known.if-is_empty.missing ≡ known.loop-blob.missing ++ [ this ] =
               way.missing-is ∙ way.push.ensures.value in
-            ((λ found. elim found [
-              | inl there ↦ inl (subst (IsAmong blob) (sym pushed)
-                (among-front blob known.loop-blob.missing [ this ] there))
+            (λ found. elim found [
+              | inl there ↦ inl (
+                  subst (IsAmong blob) (sym pushed)
+                    (among-front blob known.loop-blob.missing [ this ] there))
               | inr place ↦ inr place
-            ]), inl (subst (IsAmong this) (sym pushed)
-              (among-back this known.loop-blob.missing [ this ] (first-among this []))))
+            ],
+              inl (
+                subst (IsAmong this) (sym pushed)
+                  (among-back this known.loop-blob.missing [ this ] (first-among this []))))
         | inr way ↦
-            let (place, there) : (place : index-Place) × get_elem? known.find.result.now 0 ≡ some place =
-              has_some known.find.result.now 0 (grind (way.if-is_empty.is, known.is_empty.ensures.value)) in
-            ((λ found. subst (IsFound index blob) (sym way.missing-is) found),
-              inr (place, known.find.ensures.found place (0, there)))
+            let (place, there) : (place : index-Place) × get_elem? known.find.result.now 0
+                  ≡ some place =
+              has_some known.find.result.now 0
+                (grind (way.if-is_empty.is, known.is_empty.ensures.value)) in
+            (λ found. subst (IsFound index blob) (sym way.missing-is) found,
+              inr (place, (known.find.ensures.value ordered place).0 (0, there)))
       ] in
-    elim (known.loop-blob.invariant blob has) [
+    elim (known.loop-blob.invariant ordered blob has) [
       | inl found ↦ inl (stays found)
       | inr (inl later) ↦ inr (inl later)
-      | inr (inr there) ↦ elim (among-cons blob this known.borrow-next-in-File.new
-          (subst (IsAmong blob) head there)) [
-        | inl same ↦ inl (subst (λ it. IsFound index it known.if-is_empty.missing) (sym same) this_is)
-        | inr behind ↦ inr (inr behind)
-      ]
+      | inr (inr there) ↦
+          elim (among-cons blob this known.borrow-next-in-File.new
+            (subst (IsAmong blob) head there)) [
+              | inl same ↦
+                  inl (subst (λ it. IsFound index it known.if-is_empty.missing) (sym same) this_is)
+              | inr behind ↦ inr (inr behind)
+            ]
     ]
 
 pub walk-missing-loop-node-preserved {𝓁} : walk-missing-loop-node-preserved-goal {𝓁}
-walk-missing-loop-node-preserved known blob has =
+walk-missing-loop-node-preserved known ordered blob has =
     let node = known.in-Some.field-0.now in
     let index = known.args.index.now in
     elim known.after-match-content.branch [
       | inl way ↦
           let end : way.loop-blob.blob-iterator ≡ [] =
             grind (way.next-in-File.ensures.value, way.in-None.is) in
-          elim (way.loop-blob.invariant blob has) [
+          elim (way.loop-blob.invariant ordered blob has) [
             | inl found ↦ inl (subst (IsFound index blob) (sym way.missing-is) found)
             | inr (inl later) ↦ inr later
-            | inr (inr (i, there)) ↦ absurd (grind only (subst (λ list. get_elem? list i ≡ some blob) end there))
+            | inr (inr (i, there)) ↦
+                absurd (grind only (subst (λ list. get_elem? list i ≡ some blob) end there))
           ]
       | inr way ↦
           let head : known.loop-node.node-iterator ≡ node ∷ known.borrow-next.new =
             grind (known.next.ensures.value, known.in-Some.is) in
-          elim (known.loop-node.invariant blob has) [
+          elim (known.loop-node.invariant ordered blob has) [
             | inl found ↦ inl (subst (IsFound index blob) (sym way.missing-is) found)
-            | inr later ↦ elim (blob-cons blob node known.borrow-next.new (subst (HasBlob blob) head later)) [
-              | inl (blobs, is_file, there) ↦ absurd (grind (is_file, way.in_default.is))
-              | inr behind ↦ inr behind
-            ]
+            | inr later ↦
+                elim (blob-cons blob node known.borrow-next.new (subst (HasBlob blob) head later)) [
+                  | inl (blobs, is_file, there) ↦ absurd (grind (is_file, way.in_default.is))
+                  | inr behind ↦ inr behind
+                ]
           ]
     ]
 
@@ -629,14 +683,17 @@ tree-is_plain_part-loop-byte-preserved known =
     let this = known.in-Some.field-0.now in
     let head : known.loop-byte.byte-iterator ≡ this ∷ known.borrow-next.new =
       grind (known.next.ensures.value, known.in-Some.is) in
-    ((λ byte there. known.loop-byte.invariant.0 byte
-        (subst (IsAmong byte) (sym head) (among-behind byte this known.borrow-next.new there))),
+    (λ byte there.
+        known.loop-byte.invariant.0 byte
+          (subst (IsAmong byte) (sym head) (among-behind byte this known.borrow-next.new there)),
       λ i byte is_byte. elim (known.loop-byte.invariant.1 i byte is_byte) [
         | inl apart ↦ inl apart
-        | inr there ↦ elim (among-cons byte this known.borrow-next.new (subst (IsAmong byte) head there)) [
-          | inl same ↦ inl ((λ slash. known.if-byte-eq47.is (sym same ∙ slash)), λ zero. known.if-byte-eq0.is (sym same ∙ zero))
-          | inr behind ↦ inr behind
-        ]
+        | inr there ↦
+            elim (among-cons byte this known.borrow-next.new (subst (IsAmong byte) head there)) [
+              | inl same ↦ inl (λ slash. known.if-byte-eq47.is (sym same ∙ slash),
+                  λ zero. known.if-byte-eq0.is (sym same ∙ zero))
+              | inr behind ↦ inr behind
+            ]
       ])
 
 pub walk-impl-Walk-add-returns-clause-met {𝓁} : walk-impl-Walk-add-returns-clause-met-goal {𝓁}
@@ -645,12 +702,14 @@ walk-impl-Walk-add-returns-clause-met known other =
     let old = known.args.self.old.met in
     let new_is : known.args.self.new.met ≡ added (list_cmp nat_cmp key) key (names-same key) old =
       ap (λ (it : walk-Walk). it.met) known.end-self ∙ known.insert.ensures.value.1.1 in
-    ((λ met. only-key-added (list_cmp nat_cmp key) key (names-same key) old other
-        (subst (IsAmong (other, tt)) new_is met)),
+    (λ met.
+        only-key-added (list_cmp nat_cmp key) key (names-same key) old other
+          (subst (IsAmong (other, tt)) new_is met),
       λ sides. subst (IsAmong (other, tt)) (sym new_is) (elim sides [
         | inl met ↦ kept-in-set (list_cmp nat_cmp key) key (names-same key) old other met
-        | inr same ↦ subst (λ it. IsAmong (it, tt) (added (list_cmp nat_cmp key) key (names-same key) old)) (sym same)
-          (key-in-set (list_cmp nat_cmp key) key (names-same key) old)
+        | inr same ↦
+            subst (λ it. IsAmong (it, tt) (added (list_cmp nat_cmp key) key (names-same key) old))
+              (sym same) (key-in-set (list_cmp nat_cmp key) key (names-same key) old)
       ]))
 
 pub walk-impl-Walk-add-returns-clause-given {𝓁} : walk-impl-Walk-add-returns-clause-given-goal {𝓁}
@@ -665,25 +724,246 @@ walk-impl-Walk-add-returns-clause-given known other (met, not_waiting) =
       | inl way ↦
           let pushed : known.if-insert.self-waiting ≡ known.args.self.old.waiting ++ [ key ] =
             way.self-waiting-is ∙ way.push.ensures.value in
-          let apart : other ≢ key = λ same. not_waiting
-            (subst (IsAmong other) (sym (waiting_is ∙ pushed))
-              (subst (λ it. IsAmong it (known.args.self.old.waiting ++ [ key ])) (sym same)
+          let apart : other ≢ key = λ same. not_waiting (
+            subst (IsAmong other) (sym (waiting_is ∙ pushed)) (
+              subst (λ it. IsAmong it (known.args.self.old.waiting ++ [ key ])) (sym same)
                 (among-back key known.args.self.old.waiting [ key ] (first-among key [])))) in
           (elim (only-key-added (list_cmp nat_cmp key) key (names-same key) old other
               (subst (IsAmong (other, tt)) new_is met)) [
-              | inl was ↦ was
-              | inr same ↦ absurd (apart same)
-            ],
-            λ waits. not_waiting (subst (IsAmong other) (sym (waiting_is ∙ pushed))
-              (among-front other known.args.self.old.waiting [ key ] waits)))
+                | inl was ↦ was
+                | inr same ↦ absurd (apart same)
+              ],
+            λ waits. not_waiting (
+              subst (IsAmong other) (sym (waiting_is ∙ pushed))
+                (among-front other known.args.self.old.waiting [ key ] waits)))
       | inr way ↦
           let was_key : IsAmong (key, tt) old =
             known-in-set (list_cmp nat_cmp key) key (names-same key) old
               (grind (way.if-insert.is, known.insert.ensures.value.0)) in
           (elim (only-key-added (list_cmp nat_cmp key) key (names-same key) old other
               (subst (IsAmong (other, tt)) new_is met)) [
-              | inl was ↦ was
-              | inr same ↦ subst (λ it. IsAmong (it, tt) old) (sym same) was_key
-            ],
-            λ waits. not_waiting (subst (IsAmong other) (sym (waiting_is ∙ way.self-waiting-is)) waits))
+                | inl was ↦ was
+                | inr same ↦ subst (λ it. IsAmong (it, tt) old) (sym same) was_key
+              ],
+            λ waits.
+              not_waiting (subst (IsAmong other) (sym (waiting_is ∙ way.self-waiting-is)) waits))
     ]
+
+pub index-impl-Index-new-loop-pack-init {𝓁} : index-impl-Index-new-loop-pack-init-goal {𝓁}
+index-impl-Index-new-loop-pack-init known place =
+    let start : known.into_iter.result ≡ known.args.packs.now =
+      grind known.into_iter.ensures.value in
+    (λ sides. elim sides [
+      | inl none ↦
+          absurd (among-none place (subst (IsAmong place) known.new-places.ensures.value none))
+      | inr named ↦ subst (λ packs. IsNamedBy packs place) start named
+    ],
+      λ named. inr (subst (λ packs. IsNamedBy packs place) (sym start) named))
+
+pub index-impl-Index-new-loop-pack-preserved {𝓁} : index-impl-Index-new-loop-pack-preserved-goal {𝓁}
+index-impl-Index-new-loop-pack-preserved known place =
+    let end : known.loop-blob.blob-iterator ≡ [] =
+      grind (known.next-2.ensures.value, known.in-None.is) in
+    let (to, from) = known.loop-blob.invariant place in
+    (λ sides. elim sides [ inl there ↦ to (inl there) | inr later ↦ to (inr (inr later)) ],
+      λ named. elim (from named) [
+        | inl there ↦ inl there
+        | inr rest ↦ elim rest [
+          | inl here ↦ absurd (among-none place.blob (subst (IsAmong place.blob) end here.1))
+          | inr later ↦ inr later
+        ]
+      ])
+
+pub index-impl-Index-new-loop-blob-init {𝓁} : index-impl-Index-new-loop-blob-init-goal {𝓁}
+index-impl-Index-new-loop-blob-init known place =
+    let pack = known.in-Some.field-0.now in
+    let head : known.loop-pack.pack-iterator ≡ pack ∷ known.borrow-next.new =
+      grind (known.next.ensures.value, known.in-Some.is) in
+    let start : known.into_iter-2.result ≡ pack.blobs = grind known.into_iter-2.ensures.value in
+    let (to, from) = known.loop-pack.invariant place in
+    let (split, join) = named-cons place pack known.borrow-next.new in
+    (λ sides. elim sides [
+      | inl there ↦ to (inl there)
+      | inr rest ↦ to (inr (
+            subst (λ packs. IsNamedBy packs place) (sym head)
+              (join (elim rest [
+                | inl here ↦ inl (here.0, subst (IsAmong place.blob) start here.1)
+                | inr later ↦ inr later
+              ]))))
+    ],
+      λ named. elim (from named) [
+        | inl there ↦ inl there
+        | inr rest ↦ inr (elim (split (subst (λ packs. IsNamedBy packs place) head rest)) [
+          | inl here ↦ inl (here.0, subst (IsAmong place.blob) (sym start) here.1)
+          | inr later ↦ inr later
+        ])
+      ])
+
+pub index-impl-Index-new-loop-blob-preserved {𝓁} : index-impl-Index-new-loop-blob-preserved-goal {𝓁}
+index-impl-Index-new-loop-blob-preserved known place =
+    let blob = known.in-Some-next.field-0.now in
+    let new : index-Place = record { pack = known.in-Some.field-0.now.id; blob = blob } in
+    let head : known.loop-blob.blob-iterator ≡ blob ∷ known.borrow-next-2.new =
+      grind (known.next-2.ensures.value, known.in-Some-next.is) in
+    let pushed : known.borrow-push.new ≡ known.loop-blob.places ++ [ new ] =
+      known.push.ensures.value in
+    let (to, from) = known.loop-blob.invariant place in
+    (λ sides. elim sides [
+      | inl there ↦
+          elim (among-append place known.loop-blob.places [ new ]
+            (subst (IsAmong place) pushed there)) [
+              | inl before ↦ to (inl before)
+              | inr last ↦ elim (among-cons place new [] last) [
+                | inl same ↦ to (inr (
+                      inl (ap (λ (it : index-Place). it.pack) same,
+                        subst (IsAmong place.blob) (sym head)
+                          (zero, ap (λ (it : index-Place). some it.blob) (sym same)))))
+                | inr behind ↦ absurd (among-none place behind)
+              ]
+            ]
+      | inr rest ↦ to (inr (elim rest [
+        | inl here ↦ inl (here.0,
+            subst (IsAmong place.blob) (sym head)
+              (among-behind place.blob blob known.borrow-next-2.new here.1))
+        | inr later ↦ inr later
+      ]))
+    ],
+      λ named. elim (from named) [
+        | inl there ↦ inl (
+            subst (IsAmong place) (sym pushed)
+              (among-front place known.loop-blob.places [ new ] there))
+        | inr rest ↦ elim rest [
+          | inl here ↦
+              elim (among-cons place.blob blob known.borrow-next-2.new
+                (subst (IsAmong place.blob) head here.1)) [
+                  | inl same ↦
+                      let is_new : place ≡ new = λ i. record { pack = here.0 i; blob = same i } in
+                      inl (
+                        subst (IsAmong place) (sym pushed) (
+                          among-back place known.loop-blob.places [ new ]
+                            (subst (λ it. IsAmong it [ new ]) (sym is_new) (first-among new []))))
+                  | inr behind ↦ inr (inl (here.0, behind))
+                ]
+          | inr later ↦ inr (inr later)
+        ]
+      ])
+
+kinds : (x y : pack-Kind) → is_tree x ≡ is_tree y → x ≡ y
+kinds Data Data _ = refl
+kinds Data Tree same = absurd (cc only same)
+kinds Tree Data same = absurd (cc only same)
+kinds Tree Tree _ = refl
+
+moved : {old new : List index-Place}
+    → Permᴰ old new
+    → (place : index-Place) → IsAmong place old
+    → IsAmong place new
+moved moves place (i, there) = moves_to moves i place there
+
+pub index-impl-Index-new-returns-clause-places {𝓁} :
+    index-impl-Index-new-returns-clause-places-goal {𝓁}
+index-impl-Index-new-returns-clause-places known place =
+    let end : known.loop-pack.pack-iterator ≡ [] =
+      grind (known.next.ensures.value, known.in-None-next.is) in
+    let (to, from) = known.loop-pack.invariant place in
+    let moves = known.sort_unstable_by_key.ensures.moves in
+    (λ there. to (inl (
+          subst (IsAmong place) known.deref_mut.ensures.before (
+            moved (Permᴰ.symm moves) place
+              (subst (IsAmong place) (sym known.deref_mut.ensures.after) there)))),
+      λ named. elim (from named) [
+        | inl there ↦
+            subst (IsAmong place) known.deref_mut.ensures.after
+              (moved moves place (subst (IsAmong place) (sym known.deref_mut.ensures.before) there))
+        | inr named ↦ absurd (among-none _ (subst (λ packs. IsNamedBy packs place) end named).1)
+      ])
+
+pub index-impl-Index-new-returns-clause-order {𝓁} :
+    index-impl-Index-new-returns-clause-order-goal {𝓁}
+index-impl-Index-new-returns-clause-order known =
+    let sorted =
+      known.sort_unstable_by_key.ensures.sorts key_of λ it arguments result after reaches called.
+        called.lower.self-returns ∙ called.lower.key.ensures in
+    λ i j x y before at_x at_y greater.
+      sorted i j x y before
+        (subst (λ items. get_elem? items i ≡ some x) (sym known.deref_mut.ensures.after) at_x)
+        (subst (λ items. get_elem? items j ≡ some y) (sym known.deref_mut.ensures.after) at_y)
+        (ap (and_then (bool_cmp (is_tree x.blob.kind) (is_tree y.blob.kind)))
+            (then_nothing (list_cmp nat_cmp x.blob.id y.blob.id))
+          ∙ greater)
+
+pub index-impl-Index-find-returns {𝓁} : index-impl-Index-find-returns-goal {𝓁}
+index-impl-Index-find-returns known ordered place =
+    let places = known.args.self.now.places in
+    let wanted : Bool × List ℕ = (is_tree known.args.kind, known.args.id.now) in
+    let first = known.partition_point-first.result in
+    let count = known.partition_point-count.result in
+    let is_less : index-Place → Bool = λ it. is_lt (some (compare_keys (key_of it) wanted)) in
+    let is_same : index-Place → Bool = λ it. is_eq (compare_keys (key_of it) wanted) in
+    let less : (it : index-Place) → is_less it ≡ true ↔ compare_keys (key_of it) wanted ≡ Less =
+      λ it. less_iff (compare_keys (key_of it) wanted) in
+    let equal : (it : index-Place) → is_same it ≡ true ↔ key_of it ≡ wanted =
+      λ it. same_iff (key_of it) wanted in
+    let is_places : places ≡ known.deref.result.now = sym known.deref.ensures.value in
+    let is_rest : drop first places ≡ known.index-rest.result.now =
+      grind only (known.deref-2.ensures.value, known.index-rest.ensures.value) in
+    let splits : SplitsAt is_less places first =
+      subst (λ list. SplitsAt is_less list first) (sym is_places)
+        (known.partition_point-first.ensures.splits is_less
+          (each_call _ (λ it. it.wanted.now ≡ wanted) (λ it result. result ≡ is_less it.now)
+            (λ it arguments result after held called.
+              (ap (λ it. it.wanted.now) called.lower.end-value ∙ held,
+                let compared = called.lower.partial_cmp.ensures in
+                  let same : called.lower.partial_cmp.result ≡ some
+                        (compare_keys (key_of arguments.now) wanted) =
+                    compared
+                    ∙ partial-keys called.lower.key.result it.wanted.now
+                    ∙ ap
+                        (λ (keys : (Bool × List ℕ) × (Bool × List ℕ)).
+                          some (compare_keys keys.0 keys.1))
+                        λ i. (called.lower.key.ensures i, held i) in
+                  let less_or_not : called.lower.after-match-partial_cmp.value ≡ is_lt
+                        called.lower.partial_cmp.result =
+                    elim called.lower.after-match-partial_cmp.branch [
+                      | inl way ↦ grind only (way.value-is, way.in-Some.is, way.in-Less.is)
+                      | inr way ↦ elim way.not-in-Some.branch [
+                        | inl nothing ↦ grind only (way.value-is, nothing.in-None.is)
+                        | inr other ↦ elim other.in_default.is [
+                          | inl equal ↦ grind only (way.value-is, other.in-Some.is, equal.is)
+                          | inr greater ↦ grind only (way.value-is, other.in-Some.is, greater.is)
+                        ]
+                      ]
+                    ] in
+                  called.lower.self-returns ∙ less_or_not ∙ ap is_lt same))
+            known.key-wanted.ensures.value)
+          (subst (IsPartitioned is_less) is_places
+            (less-first keys_total keys_same key_of wanted places ordered is_less less))) in
+    let ends : SplitsAt is_same (drop first places) count =
+      subst (λ list. SplitsAt is_same list count) (sym is_rest)
+        (known.partition_point-count.ensures.splits is_same
+          (each_call _ (λ it. it.wanted.now ≡ wanted) (λ it result. result ≡ is_same it.now)
+            (λ it arguments result after held called.
+              (ap (λ it. it.wanted.now) called.lower.end-value ∙ held,
+                let compared = called.lower.eq.ensures in
+                  called.lower.self-returns
+                  ∙ compared
+                  ∙ equal-keys called.lower.key.result it.wanted.now
+                  ∙ ap
+                      (λ (keys : (Bool × List ℕ) × (Bool × List ℕ)).
+                        is_eq (compare_keys keys.0 keys.1))
+                      λ i. (called.lower.key.ensures i, held i)))
+            known.key-wanted.ensures.value)
+          (subst (IsPartitioned is_same) is_rest (
+            same-first keys_total keys_same key_of wanted places ordered is_less less first splits
+              is_same equal))) in
+    let result_is : known.index.result.now ≡ take count (drop first places) =
+      grind only (known.index.ensures.value, is_rest) in
+    let (to, from) =
+      found-are-same keys_total keys_same key_of wanted places ordered is_less less first splits
+        is_same equal count ends place in
+    (λ there.
+        let (among, is_key) = to (subst (IsAmong place) result_is there) in
+        (among, kinds place.blob.kind known.args.kind (ap (λ (it : Bool × List ℕ). it.0) is_key),
+          ap (λ (it : Bool × List ℕ). it.1) is_key),
+      λ (among, is_kind, is_id).
+        subst (IsAmong place) (sym result_is) (from (among, λ i. (is_tree (is_kind i), is_id i))))

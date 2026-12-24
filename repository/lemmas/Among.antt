@@ -2,52 +2,63 @@
 
 from Prim.Native.Nat use suc, zero, ℕ, ◌-◌, ◌<◌
 from Rattle.core.specs.Lemmas.Traits.CmpLists use same_if_list_cmp
-from Rattle.core.specs.Traits.Cmp use Equal, Greater, Less, Ordering, list_cmp, nat_cmp
-from Rattle.std.specs.Collections.BTree use altered, is_some, keyed, lookup, pick, put
-from Rattle.repository.specs use HasBlob, HasFolder, IsAmong
-from Rattle.repository.types use File, Folder, tree-Node
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_take
+from Rattle.core.specs.Traits.Cmp use Equal, Greater, Less, Ordering, list_cmp, nat_cmp
+from Rattle.repository.specs use HasBlob, HasFolder, IsAmong, IsNamedBy
+from Rattle.repository.types use File, Folder, index-Pack, index-Place, tree-Node
+from Rattle.std.specs.Collections.BTree use altered, is_some, keyed, lookup, pick, put
 from native.Decide use dec_lt
 from native.List use get_elem?, length, take
-from std.List use List, [], ◌++◌, ◌∷◌
-from std.Logic use inl, inr, ◌⊎◌
 from std.Bool use true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌↔◌, ◌⊎◌
 from std.Option use none, some, some_inj
-from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
 mod _ {A : Type 0} where
   pub first-among : (item : A) (rest : List A) → IsAmong item (item ∷ rest)
   first-among item rest = (zero, refl)
 
-  pub among-behind : (item first : A) (rest : List A) → IsAmong item rest → IsAmong item (first ∷ rest)
+  pub among-none : (item : A) → IsAmong item [] → ⊥
+  among-none item (i, there) = absurd (grind only there)
+
+  pub among-behind :
+      (item first : A) (rest : List A) → IsAmong item rest → IsAmong item (first ∷ rest)
   among-behind item first rest (i, there) = (suc i, there)
 
-  pub among-cons : (item first : A) (rest : List A) → IsAmong item (first ∷ rest) → (item ≡ first) ⊎ IsAmong item rest
+  pub among-cons : (item first : A) (rest : List A)
+      → IsAmong item (first ∷ rest)
+      → (item ≡ first) ⊎ IsAmong item rest
   among-cons item first rest (zero, there) = inl (grind only there)
   among-cons item first rest (suc i, there) = inr (i, there)
 
-  pub among-front : (item : A) (front back : List A) → IsAmong item front → IsAmong item (front ++ back)
+  pub among-front :
+      (item : A) (front back : List A) → IsAmong item front → IsAmong item (front ++ back)
   among-front item [] back (i, there) = absurd (grind only there)
   among-front item (x ∷ front) back (zero, there) = (zero, there)
   among-front item (x ∷ front) back (suc i, there) =
       among-behind item x (front ++ back) (among-front item front back (i, there))
 
-  pub among-back : (item : A) (front back : List A) → IsAmong item back → IsAmong item (front ++ back)
+  pub among-back :
+      (item : A) (front back : List A) → IsAmong item back → IsAmong item (front ++ back)
   among-back item [] back there = there
-  among-back item (x ∷ front) back there = among-behind item x (front ++ back) (among-back item front back there)
+  among-back item (x ∷ front) back there =
+      among-behind item x (front ++ back) (among-back item front back there)
 
-  pub among-append : (item : A) (front back : List A) → IsAmong item (front ++ back) → IsAmong item front ⊎ IsAmong item back
+  pub among-append : (item : A) (front back : List A)
+      → IsAmong item (front ++ back)
+      → IsAmong item front ⊎ IsAmong item back
   among-append item [] back there = inr there
   among-append item (x ∷ front) back (zero, there) = inl (zero, there)
-  among-append item (x ∷ front) back (suc i, there) = elim (among-append item front back (i, there)) [
-    | inl before ↦ inl (among-behind item x front before)
-    | inr behind ↦ inr behind
-  ]
+  among-append item (x ∷ front) back (suc i, there) =
+      elim (among-append item front back (i, there)) [
+        | inl before ↦ inl (among-behind item x front before)
+        | inr behind ↦ inr behind
+      ]
 
   pub at_end_or_before : (list : List A) (last : A)
       → get_elem? list (length list - 1) ≡ some last
-      → (item : A)
-      → IsAmong item list
+      → (item : A) → IsAmong item list
       → (item ≡ last) ⊎ IsAmong item (take (length list - 1) list)
   at_end_or_before list last is_last item (i, there) =
       let below : i < length list = at_bound list i there in
@@ -68,11 +79,13 @@ folder-cons tree node rest (other, there, is_folder) = elim (among-cons other no
 
 pub blob-cons : (blob : List ℕ) (node : tree-Node) (rest : List tree-Node)
     → HasBlob blob (node ∷ rest)
-    → ((blobs : List (List ℕ)) × (node.content ≡ File blobs) × IsAmong blob blobs) ⊎ HasBlob blob rest
-blob-cons blob node rest (other, blobs, there, is_file, has) = elim (among-cons other node rest there) [
-  | inl same ↦ inl (blobs, ap (λ (it : tree-Node). it.content) (sym same) ∙ is_file, has)
-  | inr behind ↦ inr (other, blobs, behind, is_file, has)
-]
+    → ((blobs : List (List ℕ)) × (node.content ≡ File blobs) × IsAmong blob blobs)
+      ⊎ HasBlob blob rest
+blob-cons blob node rest (other, blobs, there, is_file, has) =
+    elim (among-cons other node rest there) [
+      | inl same ↦ inl (blobs, ap (λ (it : tree-Node). it.content) (sym same) ∙ is_file, has)
+      | inr behind ↦ inr (other, blobs, behind, is_file, has)
+    ]
 
 -- ---- Adding a key to a set, which is a list of keys and `tt`
 
@@ -82,15 +95,20 @@ nat_cmp-same x y tie = grind
 pub names-same : (x y : List ℕ) → list_cmp nat_cmp x y ≡ Equal → x ≡ y
 names-same x y tie = same_if_list_cmp nat_cmp x y tie nat_cmp-same
 
-mod _ {A : Type 0} (query : A → Ordering) (key : A) (is_key : (x : A) → query x ≡ Equal → key ≡ x) where
+mod _ {A : Type 0} (query : A → Ordering) (key : A)
+    (is_key : (x : A) → query x ≡ Equal → key ≡ x) where
   abbrev pub added : List (A × Unit {0}) → List (A × Unit {0})
   added list = altered query (some (key, tt)) (some tt) list
 
-  abbrev pub placed : (order : Ordering) (first : A × Unit {0}) (rest : List (A × Unit {0})) → List (A × Unit {0})
+  abbrev pub placed :
+      (order : Ordering) (first : A × Unit {0}) (rest : List (A × Unit {0})) → List (A × Unit {0})
   placed order first rest =
-      pick order (put (some (key, tt)) (first ∷ rest)) (put (keyed first.0 (some tt)) rest) (first ∷ added rest)
+      pick order (put (some (key, tt)) (first ∷ rest)) (put (keyed first.0 (some tt)) rest)
+        (first ∷ added rest)
 
-  pub kept-in-set : (list : List (A × Unit {0})) (item : A) → IsAmong (item, tt) list → IsAmong (item, tt) (added list)
+  pub kept-in-set : (list : List (A × Unit {0})) (item : A)
+      → IsAmong (item, tt) list
+      → IsAmong (item, tt) (added list)
   kept-in-set [] item (i, there) = absurd (grind only there)
   kept-in-set (first ∷ rest) item there = place (query first.0) (kept-in-set rest item)
     where
@@ -142,7 +160,8 @@ mod _ {A : Type 0} (query : A → Ordering) (key : A) (is_key : (x : A) → quer
         ]
       ]
 
-  pub known-in-set : (list : List (A × Unit {0})) → is_some (lookup query list) ≡ true → IsAmong (key, tt) list
+  pub known-in-set :
+      (list : List (A × Unit {0})) → is_some (lookup query list) ≡ true → IsAmong (key, tt) list
   known-in-set [] found = absurd (cc only found)
   known-in-set (first ∷ rest) found = place (query first.0) refl found (known-in-set rest)
     where
@@ -154,3 +173,17 @@ mod _ {A : Type 0} (query : A → Ordering) (key : A) (is_key : (x : A) → quer
       place Less _ found _ = absurd (cc only found)
       place Equal tie _ _ = (zero, ap (λ it. some (it, tt)) (sym (is_key first.0 tie)))
       place Greater _ found later = among-behind (key, tt) first rest (later found)
+
+pub named-cons : (place : index-Place) (pack : index-Pack) (rest : List index-Pack)
+    → IsNamedBy (pack ∷ rest) place
+      ↔ (((place.pack ≡ pack.id) × IsAmong place.blob pack.blobs) ⊎ IsNamedBy rest place)
+named-cons place pack rest =
+    (λ named. elim (among-cons named.0 pack rest named.1) [
+      | inl same ↦ inl (named.2 ∙ ap (λ (it : index-Pack). it.id) same,
+          subst (λ (it : index-Pack). IsAmong place.blob it.blobs) same named.3)
+      | inr behind ↦ inr (named.0, behind, named.2, named.3)
+    ],
+      λ sides. elim sides [
+        | inl here ↦ (pack, first-among pack rest, here.0, here.1)
+        | inr behind ↦ (behind.0, among-behind behind.0 pack rest behind.1, behind.2, behind.3)
+      ])

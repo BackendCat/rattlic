@@ -1,0 +1,159 @@
+-- Looking up a key in a list that is in the order of its keys.
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Traits.Cmp use
+    at_most_unless_less, bool_total, equals_itself, flipped, less_of_at_most, list_ties, list_total,
+    nat_total, then_eq, then_partial, then_total, total_on
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_take
+from Rattle.core.specs.Sequences.Search use IsPartitioned, SplitsAt
+from Rattle.core.specs.Traits.Cmp use
+    Equal, Greater, IsAtMost, IsSorted, IsTotalOrder, Less, Ordering, and_then, bool_cmp, is_eq,
+    is_lt, list_cmp, list_eq, list_partial_cmp, nat_cmp, partial_then
+from Rattle.repository.specs use IsAmong, compare_keys
+from Rattle.repository.specs.Lemmas.Among use names-same
+from native.List use drop, get_elem?, length, length-take, take
+from std.Bool use Bool, false, true, ◌&&◌
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr, ◌↔◌, ◌≢◌, ◌⊎◌
+from std.Option use some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+pub keys_total : IsTotalOrder compare_keys
+keys_total =
+    then_total (total_on (λ (key : Bool × List ℕ). key.0) bool_total)
+      (total_on (λ (key : Bool × List ℕ). key.1) (list_total nat_total))
+
+pub keys_same : (x y : Bool × List ℕ) → compare_keys x y ≡ Equal → x ≡ y
+keys_same (a, xs) (b, ys) tie =
+    let (first, rest) = both (bool_cmp a b) _ tie in
+    λ i. (bools a b first i, names-same xs ys rest i)
+  where
+    both : (r s : Ordering) → and_then r s ≡ Equal → (r ≡ Equal) × (s ≡ Equal)
+    both Less _ tie = absurd (cc only tie)
+    both Equal _ tie = (refl, tie)
+    both Greater _ tie = absurd (cc only tie)
+
+    bools : (a b : Bool) → bool_cmp a b ≡ Equal → a ≡ b
+    bools false false _ = refl
+    bools false true tie = absurd (cc only tie)
+    bools true false tie = absurd (cc only tie)
+    bools true true _ = refl
+
+pub less_iff : (r : Ordering) → is_lt (some r) ≡ true ↔ r ≡ Less
+less_iff Less = (λ _. refl, λ _. refl)
+less_iff Equal = (λ e. absurd (cc only e), λ e. absurd (cc only e))
+less_iff Greater = (λ e. absurd (cc only e), λ e. absurd (cc only e))
+
+pub same_iff : (x y : Bool × List ℕ) → is_eq (compare_keys x y) ≡ true ↔ x ≡ y
+same_iff x y = (λ passes. keys_same x y (tie (compare_keys x y) passes),
+    λ same. ap (λ it. is_eq (compare_keys it y)) same ∙ ap is_eq (equals_itself keys_total y))
+  where
+    tie : (r : Ordering) → is_eq r ≡ true → r ≡ Equal
+    tie Less e = absurd (cc only e)
+    tie Equal _ = refl
+    tie Greater e = absurd (cc only e)
+
+-- A tuple is compared part by part, and then has no more parts.
+pub then_nothing : (r : Ordering) → and_then r Equal ≡ r
+then_nothing Less = refl
+then_nothing Equal = refl
+then_nothing Greater = refl
+
+partly : (xs ys : List ℕ)
+    → list_partial_cmp (λ x y. some (nat_cmp x y)) xs ys ≡ some (list_cmp nat_cmp xs ys)
+partly [] [] = refl
+partly [] (_ ∷ _) = refl
+partly (_ ∷ _) [] = refl
+partly (x ∷ xs) (y ∷ ys) = then_partial (nat_cmp x y) refl (partly xs ys)
+
+pub partial-keys : (x y : Bool × List ℕ)
+    → partial_then
+        (some (bool_cmp x.0 y.0))
+        (partial_then (list_partial_cmp (λ x y. some (nat_cmp x y)) x.1 y.1) (some Equal))
+      ≡ some (compare_keys x y)
+partial-keys x y = then_partial (bool_cmp x.0 y.0) refl (
+    then_partial (list_cmp nat_cmp x.1 y.1) (partly x.1 y.1) refl
+    ∙ ap (λ r. some r) (then_nothing (list_cmp nat_cmp x.1 y.1)))
+
+pub equal-keys : (x y : Bool × List ℕ)
+    → is_eq (bool_cmp x.0 y.0) && (list_eq (λ x y. is_eq (nat_cmp x y)) x.1 y.1 && true)
+      ≡ is_eq (compare_keys x y)
+equal-keys x y =
+    then_eq (bool_cmp x.0 y.0) (list_cmp nat_cmp x.1 y.1) refl
+      (ends _ ∙ list_ties (λ x y. is_eq (nat_cmp x y)) nat_cmp (λ _ _. refl) x.1 y.1)
+  where
+    ends : (b : Bool) → b && true ≡ b
+    ends false = refl
+    ends true = refl
+
+mod _ {A : Type 0} where
+  pub in-drop : (list : List A) (n i : ℕ) → get_elem? (drop n list) i ≡ get_elem? list (n + i)
+  in-drop list zero i = ap (get_elem? list) omega
+  in-drop [] (suc _) i = refl
+  in-drop (first ∷ rest) (suc n) i = in-drop rest n i ∙ ap (get_elem? (first ∷ rest)) (next n i)
+    where
+      next : (n i : ℕ) → suc (n + i) ≡ suc n + i
+      next _ _ = omega
+
+mod _ {A K : Type 0} {cmp : K → K → Ordering} (order : IsTotalOrder cmp)
+    (same : (x y : K) → cmp x y ≡ Equal → x ≡ y) (key : A → K) (wanted : K) (list : List A)
+    (sorted : IsSorted (λ x y. cmp (key x) (key y)) list) (is_less : A → Bool)
+    (less : (x : A) → is_less x ≡ true ↔ cmp (key x) wanted ≡ Less) where
+  pub less-first : IsPartitioned is_less list
+  less-first i j x y before at_x at_y passes = (less x).1 (
+      less_of_at_most order (key x) (key y) wanted (sorted i j x y before at_x at_y)
+        ((less y).0 passes))
+
+  mod _ (first : ℕ) (splits : SplitsAt is_less list first) (is_same : A → Bool)
+      (equal : (x : A) → is_same x ≡ true ↔ key x ≡ wanted) where
+    pub same-first : IsPartitioned is_same (drop first list)
+    same-first i j x y before at_x at_y passes =
+        let in_x : get_elem? list (first + i) ≡ some x = sym (in-drop list first i) ∙ at_x in
+        let in_y : get_elem? list (first + j) ≡ some y = sym (in-drop list first j) ∙ at_y in
+        let y_is = (equal y).0 passes in
+        let not_less : cmp (key x) wanted ≢ Less =
+          λ is. grind only ((less x).1 is, splits.1 (first + i) x omega in_x) in
+        let not_greater : cmp (key x) wanted ≢ Greater =
+          λ is. sorted (first + i) (first + j) x y omega in_x in_y (ap (cmp (key x)) y_is ∙ is) in
+        (equal x).1 (same (key x) wanted (tie (cmp (key x) wanted) not_less not_greater))
+      where
+        tie : (r : Ordering) → r ≢ Less → r ≢ Greater → r ≡ Equal
+        tie Less no_less _ = absurd (no_less refl)
+        tie Equal _ _ = refl
+        tie Greater _ no_greater = absurd (no_greater refl)
+
+    pub found-are-same : (count : ℕ)
+        → SplitsAt is_same (drop first list) count
+        → (x : A) → IsAmong x (take count (drop first list)) ↔ (IsAmong x list × (key x ≡ wanted))
+    found-are-same count ends x = (λ there. there_is there, λ sought. sought_is sought)
+      where
+        there_is : IsAmong x (take count (drop first list)) → IsAmong x list × (key x ≡ wanted)
+        there_is (i, there) =
+            let cases : (i < count) ⊎ (count ≤ i) = omega in
+            elim cases [
+              | inl before ↦
+                  let at : get_elem? (drop first list) i ≡ some x =
+                    sym (at_take (drop first list) count i before) ∙ there in
+                  ((first + i, sym (in-drop list first i) ∙ at), (equal x).0 (ends.0 i x before at))
+              | inr after ↦ absurd (
+                  omega (at_bound (take count (drop first list)) i there,
+                    length-take count (drop first list)))
+            ]
+
+        sought_is : IsAmong x list × (key x ≡ wanted) → IsAmong x (take count (drop first list))
+        sought_is ((i, there), is_key) =
+            let cases : (i < first) ⊎ (first ≤ i) = omega in
+            elim cases [
+              | inl before ↦ absurd (
+                  grind only ((less x).0 (splits.0 i x before there), ap (λ k. cmp k wanted) is_key,
+                    equals_itself order wanted))
+              | inr after ↦
+                  let at : get_elem? (drop first list) (i - first) ≡ some x =
+                    in-drop list first (i - first) ∙ ap (get_elem? list) omega ∙ there in
+                  let inside : (i - first < count) ⊎ (count ≤ i - first) = omega in
+                  elim inside [
+                    | inl before ↦
+                        (i - first, at_take (drop first list) count (i - first) before ∙ at)
+                    | inr outside ↦
+                        absurd (grind only ((equal x).1 is_key, ends.1 (i - first) x outside at))
+                  ]
+            ]

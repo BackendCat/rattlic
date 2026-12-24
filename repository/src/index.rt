@@ -75,10 +75,9 @@ impl Index {
 
     /// Every place that holds the blob: several, if backups that ran at the same time stored it twice.
     pub fn find(&self, kind: Kind, id: &Id) -> &[Place]
-        ensures found { (place : _) → specs.IsAmong place result.now → specs.IsPlaceOf self.now kind id.now place }
-        ensures all {
+        ensures {
             specs.IsInOrder self.now
-            → (place : _) → specs.IsPlaceOf self.now kind id.now place → specs.IsAmong place result.now
+            → (place : _) → specs.IsAmong place result.now ↔ specs.IsPlaceOf self.now kind id.now place
         }
     {
         let wanted = key(kind, id);
@@ -94,6 +93,8 @@ impl Index {
 }
 
 /// A tree may have the same bytes as a file, and so the same name.
-fn key(kind: Kind, id: &Id) -> (bool, Id) {
+fn key(kind: Kind, id: &Id) -> (bool, Id)
+    ensures { result ≡ (specs.is_tree kind, id.now) }
+{
     (kind == Kind::Tree, *id)
 }

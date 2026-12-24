@@ -4,24 +4,24 @@ from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌≤◌
 from Rattle.aes.specs.Aes128 use cipher
 from Rattle.aes.specs.Counter use ctr
 from Rattle.core.specs.Numbers.Bits use of_little_endian
-from Rattle.core.specs.Traits.Cmp use Equal, Greater, IsSorted, Less, Ordering, and_then, list_cmp, nat_cmp
+from Rattle.core.specs.Traits.Cmp use IsSorted, Ordering, and_then, bool_cmp, list_cmp, nat_cmp
 from Rattle.encoding.specs use AreBytes, to_base64, to_hex
 from Rattle.json.specs use IsLastNamed, IsWhole, members_of
+pub from Rattle.json.specs use WritesAll
 from Rattle.json.types use Array, Null, Text, value-Value, value-Value-list-view
 from Rattle.kdf.specs.Scrypt use IsPowerOfTwo, scrypt
 from Rattle.poly1305.specs use poly1305
 from Rattle.repository.types use
-    Data, File, Folder, Link, Special, Tree, index-Index, index-Pack, index-Place, key_file-Settings, pack-Blob, pack-Kind, plan-Piece,
-    sealed-Keys, tree-Content, tree-Node, walk-Walk
+    Data, File, Folder, Link, Special, Tree, index-Index, index-Pack, index-Place,
+    key_file-Settings, pack-Blob, pack-Kind, plan-Piece, sealed-Keys, tree-Content, tree-Node,
+    walk-Walk
+pub from Rattle.sha256.specs use sha256
 from native.List use get_elem?, length
+from std.Bool use Bool, false, true
 from std.List use List, [], ◌++◌, ◌∷◌
-from std.Logic use ◌⊎◌, ◌≢◌, ◌↔◌
+from std.Logic use ◌↔◌, ◌≢◌, ◌⊎◌
 from std.Option use Option, none, some
 from std.Path use ◌≡◌
-
-pub from Rattle.json.specs use WritesAll
-pub from Rattle.sha256.specs use sha256
-
 -- What each function may do besides computing: also to be read and trusted.
 pub mod Allows
 -- Theorems about the definitions. AnTT checks them, so a reader can skip their proofs.
@@ -32,14 +32,16 @@ pub mod Lemmas
 -- A nonce, the encrypted text, and the tag of that text under `r` and the nonce's AES-128.
 abbrev pub IsSplit : (keys : sealed-Keys) (sealed nonce encrypted : List ℕ) → Type 0
 IsSplit keys sealed nonce encrypted =
-    (sealed ≡ nonce ++ encrypted ++ poly1305 (keys.r ++ cipher keys.nonce nonce) encrypted) × (length nonce ≡ 16)
+    (sealed ≡ nonce ++ encrypted ++ poly1305 (keys.r ++ cipher keys.nonce nonce) encrypted)
+    × (length nonce ≡ 16)
 
 abbrev pub IsSealed : (keys : sealed-Keys) (sealed : List ℕ) → Type 0
 IsSealed keys sealed = (nonce encrypted : List ℕ) × IsSplit keys sealed nonce encrypted
 
 abbrev pub Unseals : (keys : sealed-Keys) (sealed text : List ℕ) → Type 0
 Unseals keys sealed text =
-    (nonce encrypted : List ℕ) × IsSplit keys sealed nonce encrypted × (text ≡ ctr keys.encryption nonce encrypted)
+    (nonce encrypted : List ℕ) × IsSplit keys sealed nonce encrypted
+    × (text ≡ ctr keys.encryption nonce encrypted)
 
 -- ---- JSON
 
@@ -48,7 +50,8 @@ abbrev pub HasMember : (object : value-Value) (name : List ℕ) (value : value-V
 HasMember object name value = IsLastNamed name (members_of object) value
 
 abbrev pub HasNumber : (object : value-Value) (name : List ℕ) (number : ℕ) → Type 0
-HasNumber object name number = (value : value-Value) × HasMember object name value × IsWhole value number
+HasNumber object name number =
+    (value : value-Value) × HasMember object name value × IsWhole value number
 
 -- The member is the Base64 of the bytes.
 abbrev pub HasBytes : (object : value-Value) (name bytes : List ℕ) → Type 0
@@ -72,19 +75,25 @@ function_name = [ 115, 99, 114, 121, 112, 116 ]
 abbrev pub AreSplit : (bytes : List ℕ) (keys : sealed-Keys) → Type 0
 AreSplit bytes keys =
     (bytes ≡ keys.encryption ++ keys.nonce ++ keys.r)
-    × (length keys.encryption ≡ 32) × (length keys.nonce ≡ 16) × (length keys.r ≡ 16)
+    × (length keys.encryption ≡ 32)
+    × (length keys.nonce ≡ 16)
+    × (length keys.r ≡ 16)
 
 -- The keys that the password gives for a key file, and what that file seals.
 abbrev pub DerivesKeys : (password file : List ℕ) (keys : sealed-Keys) (sealed : List ℕ) → Type 0
 DerivesKeys password file keys sealed =
-    (object : value-Value) × (settings : key_file-Settings) × WritesAll object file × AreSettings object settings
-    × (settings.function ≡ function_name) × IsPowerOfTwo settings.n × (sealed ≡ settings.sealed)
+    (object : value-Value) × (settings : key_file-Settings) × WritesAll object file
+    × AreSettings object settings
+    × (settings.function ≡ function_name)
+    × IsPowerOfTwo settings.n
+    × (sealed ≡ settings.sealed)
     × AreSplit (scrypt password settings.salt settings.n settings.r settings.p 64) keys
 
 -- The text is `{"mac":{"k":..,"r":..},"encrypt":..}`.
 abbrev pub WritesKeys : (keys : sealed-Keys) (text : List ℕ) → Type 0
 WritesKeys keys text =
-    (object signing : value-Value) × WritesAll object text × HasMember object [ 109, 97, 99 ] signing
+    (object signing : value-Value) × WritesAll object text
+    × HasMember object [ 109, 97, 99 ] signing
     × HasBytes object [ 101, 110, 99, 114, 121, 112, 116 ] keys.encryption
     × HasBytes signing [ 107 ] keys.nonce
     × HasBytes signing [ 114 ] keys.r
@@ -92,11 +101,13 @@ WritesKeys keys text =
 abbrev pub Opens : (password file : List ℕ) (keys : sealed-Keys) → Type 0
 Opens password file keys =
     (derived : sealed-Keys) × (sealed text : List ℕ) × DerivesKeys password file derived sealed
-    × Unseals derived sealed text × WritesKeys keys text
+    × Unseals derived sealed text
+    × WritesKeys keys text
 
 abbrev pub RefusesPassword : (password file : List ℕ) → Type 0
 RefusesPassword password file =
-    (derived : sealed-Keys) × (sealed : List ℕ) × DerivesKeys password file derived sealed × ¬ IsSealed derived sealed
+    (derived : sealed-Keys) × (sealed : List ℕ) × DerivesKeys password file derived sealed
+    × ¬ IsSealed derived sealed
 
 -- ---- Lists
 
@@ -126,40 +137,52 @@ IsPlainLength bytes (some number) = IsWord bytes number
 
 abbrev pub WritesEntry : (blob : pack-Blob) (text : List ℕ) → Type 0
 WritesEntry blob text =
-    (length_bytes plain_bytes : List ℕ)
-    × (text ≡ code_of blob.kind blob.plain_length ∷ length_bytes ++ plain_bytes ++ blob.id)
-    × IsWord length_bytes blob.length × IsPlainLength plain_bytes blob.plain_length × (length blob.id ≡ 32)
+    (length_bytes plain_bytes : List ℕ) × (text ≡ code_of blob.kind blob.plain_length ∷ length_bytes
+        ++ plain_bytes
+        ++ blob.id)
+    × IsWord length_bytes blob.length
+    × IsPlainLength plain_bytes blob.plain_length
+    × (length blob.id ≡ 32)
 
 -- The blobs lie one behind the other, the first at `offset`.
 abbrev pub WritesHeader : (offset : ℕ) (blobs : List pack-Blob) (text : List ℕ) → Type 0
 WritesHeader offset [] text = text ≡ []
 WritesHeader offset (blob ∷ more) text =
-    (first rest : List ℕ) × (text ≡ first ++ rest) × (blob.offset ≡ offset) × WritesEntry blob first
+    (first rest : List ℕ) × (text ≡ first ++ rest)
+    × (blob.offset ≡ offset)
+    × WritesEntry blob first
     × WritesHeader (offset + blob.length) more rest
 
 -- ---- Looking up a blob
 
-abbrev pub IsPlaceOf : (index : index-Index) (kind : pack-Kind) (id : List ℕ) (place : index-Place) → Type 0
-IsPlaceOf index kind id place = IsAmong place index.places × (place.blob.kind ≡ kind) × (place.blob.id ≡ id)
+abbrev pub is_tree : (kind : pack-Kind) → Bool
+is_tree Data = false
+is_tree Tree = true
+
+abbrev pub IsPlaceOf :
+    (index : index-Index) (kind : pack-Kind) (id : List ℕ) (place : index-Place) → Type 0
+IsPlaceOf index kind id place =
+    IsAmong place index.places × (place.blob.kind ≡ kind) × (place.blob.id ≡ id)
+
+abbrev pub IsNamedBy : (packs : List index-Pack) (place : index-Place) → Type 0
+IsNamedBy packs place =
+    (pack : index-Pack) × IsAmong pack packs
+    × (place.pack ≡ pack.id)
+    × IsAmong place.blob pack.blobs
 
 abbrev pub IsIndexOf : (packs : List index-Pack) (index : index-Index) → Type 0
-IsIndexOf packs index =
-    (place : index-Place)
-    → IsAmong place index.places
-      ↔ ((pack : index-Pack) × IsAmong pack packs × (place.pack ≡ pack.id) × IsAmong place.blob pack.blobs)
-
-abbrev pub compare_kinds : (x y : pack-Kind) → Ordering
-compare_kinds Data Tree = Less
-compare_kinds Tree Data = Greater
-compare_kinds _ _ = Equal
+IsIndexOf packs index = (place : index-Place) → IsAmong place index.places ↔ IsNamedBy packs place
 
 -- By the kind, data first, and then byte by byte.
-abbrev pub compare_places : (x y : index-Place) → Ordering
-compare_places x y = and_then (compare_kinds x.blob.kind y.blob.kind) (list_cmp nat_cmp x.blob.id y.blob.id)
+abbrev pub key_of : (place : index-Place) → Bool × List ℕ
+key_of place = (is_tree place.blob.kind, place.blob.id)
+
+abbrev pub compare_keys : (x y : Bool × List ℕ) → Ordering
+compare_keys x y = and_then (bool_cmp x.0 y.0) (list_cmp nat_cmp x.1 y.1)
 
 -- `find` relies on this.
 abbrev pub IsInOrder : (index : index-Index) → Type 0
-IsInOrder index = IsSorted compare_places index.places
+IsInOrder index = IsSorted (λ x y. compare_keys (key_of x) (key_of y)) index.places
 
 -- ---- What restic's JSON has
 
@@ -173,13 +196,16 @@ HasItems Null items = items ≡ []
 HasItems _ _ = ⊥
 
 abbrev pub HasList : (object : value-Value) (name : List ℕ) (items : List value-Value) → Type 0
-HasList object name items = (value : value-Value) × HasMember object name value × HasItems value items
+HasList object name items =
+    (value : value-Value) × HasMember object name value × HasItems value items
 
 -- ---- "Snapshots". The member is `tree`.
 
 abbrev pub NamesTree : (tree text : List ℕ) → Type 0
 NamesTree tree text =
-    (object value : value-Value) × WritesAll object text × HasMember object [ 116, 114, 101, 101 ] value × IsId value tree
+    (object value : value-Value) × WritesAll object text
+    × HasMember object [ 116, 114, 101, 101 ] value
+    × IsId value tree
 
 -- ---- "Trees and Data"
 
@@ -193,20 +219,25 @@ content_name Special = none
 abbrev pub HasName : (name : Option (List ℕ)) (kind : List ℕ) → Type 0
 HasName (some name) kind = kind ≡ name
 HasName none kind =
-    (kind ≢ [ 102, 105, 108, 101 ]) × (kind ≢ [ 100, 105, 114 ]) × (kind ≢ [ 115, 121, 109, 108, 105, 110, 107 ])
+    (kind ≢ [ 102, 105, 108, 101 ])
+    × (kind ≢ [ 100, 105, 114 ])
+    × (kind ≢ [ 115, 121, 109, 108, 105, 110, 107 ])
 
 -- The members are `content` and `subtree`.
 abbrev pub LeadsTo : (entry : value-Value) (content : tree-Content) → Type 0
 LeadsTo entry (File blobs) =
-    (items : List value-Value) × HasList entry [ 99, 111, 110, 116, 101, 110, 116 ] items × Pairwise IsId items blobs
+    (items : List value-Value) × HasList entry [ 99, 111, 110, 116, 101, 110, 116 ] items
+    × Pairwise IsId items blobs
 LeadsTo entry (Folder tree) =
-    (value : value-Value) × HasMember entry [ 115, 117, 98, 116, 114, 101, 101 ] value × IsId value tree
+    (value : value-Value) × HasMember entry [ 115, 117, 98, 116, 114, 101, 101 ] value
+    × IsId value tree
 LeadsTo _ _ = Unit {0}
 
 -- The member is `type`.
 abbrev pub IsContent : (entry : value-Value) (content : tree-Content) → Type 0
 IsContent entry content =
-    (kind : List ℕ) × HasMember entry [ 116, 121, 112, 101 ] (Text kind) × HasName (content_name content) kind
+    (kind : List ℕ) × HasMember entry [ 116, 121, 112, 101 ] (Text kind)
+    × HasName (content_name content) kind
     × LeadsTo entry content
 
 abbrev pub IsNode : (entry : value-Value) (node : tree-Node) → Type 0
@@ -216,18 +247,22 @@ IsNode entry node = IsContent entry node.content
 abbrev pub WritesTree : (nodes : List tree-Node) (text : List ℕ) → Type 0
 WritesTree nodes text =
     (object : value-Value) × (entries : List value-Value) × WritesAll object text
-    × HasList object [ 110, 111, 100, 101, 115 ] entries × Pairwise IsNode entries nodes
+    × HasList object [ 110, 111, 100, 101, 115 ] entries
+    × Pairwise IsNode entries nodes
 
 -- ---- Names of files
 
 -- Not empty, `.` or `..`, and without `/` or a zero. So a path that ends in it leads to an entry of the folder before it.
 abbrev pub IsPlainPart : (name : List ℕ) → Type 0
 IsPlainPart name =
-    (name ≢ []) × (name ≢ [ 46 ]) × (name ≢ [ 46, 46 ])
+    (name ≢ [])
+    × (name ≢ [ 46 ])
+    × (name ≢ [ 46, 46 ])
     × ((i byte : ℕ) → get_elem? name i ≡ some byte → (byte ≢ 47) × (byte ≢ 0))
 
 abbrev pub HavePlainNames : (nodes : List tree-Node) → Type 0
-HavePlainNames nodes = (i : ℕ) (node : tree-Node) → get_elem? nodes i ≡ some node → IsPlainPart node.name
+HavePlainNames nodes =
+    (i : ℕ) (node : tree-Node) → get_elem? nodes i ≡ some node → IsPlainPart node.name
 
 -- ---- Going through the trees
 
@@ -242,11 +277,14 @@ HasFolder tree nodes = (node : tree-Node) × IsAmong node nodes × (node.content
 
 abbrev pub HasBlob : (blob : List ℕ) (nodes : List tree-Node) → Type 0
 HasBlob blob nodes =
-    (node : tree-Node) × (blobs : List (List ℕ)) × IsAmong node nodes × (node.content ≡ File blobs) × IsAmong blob blobs
+    (node : tree-Node) × (blobs : List (List ℕ)) × IsAmong node nodes
+    × (node.content ≡ File blobs)
+    × IsAmong blob blobs
 
 -- The blob is in the index, or listed as missing.
 abbrev pub IsFound : (index : index-Index) (blob : List ℕ) (missing : List (List ℕ)) → Type 0
-IsFound index blob missing = IsAmong blob missing ⊎ ((place : index-Place) × IsPlaceOf index Data blob place)
+IsFound index blob missing =
+    IsAmong blob missing ⊎ ((place : index-Place) × IsPlaceOf index Data blob place)
 
 -- ---- Restoring a file
 

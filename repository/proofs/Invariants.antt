@@ -1,20 +1,19 @@
 from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
-from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌, ◌^◌
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
 from Rattle.json.types use value-Value
 from Rattle.repository.crate.given use
-    index-impl-Index-new-given, name-hexadecimal-given, name-unquoted-given,
-    pack-read_header-given, plan-plan-given, time-digits-given, time-fraction-given,
-    tree-hashes-given, tree-is_plain_part-given, tree-read_tree-given,
-    walk-impl-Walk-follow-given, walk-missing-given
+    index-impl-Index-new-given, name-hexadecimal-given, name-unquoted-given, pack-read_header-given,
+    plan-plan-given, time-digits-given, time-fraction-given, tree-hashes-given,
+    tree-is_plain_part-given, tree-read_tree-given, walk-impl-Walk-follow-given, walk-missing-given
 from Rattle.repository.specs use
-    HasBlob, HasFolder, HavePlainNames, IsAmong, IsFound, IsGiven, IsId, IsMet, IsNode, IsPlan,
-    Pairwise, WritesHeader
+    HasBlob, HasFolder, HavePlainNames, IsAmong, IsFound, IsGiven, IsId, IsInOrder, IsMet,
+    IsNamedBy, IsNode, IsPlan, Pairwise, WritesHeader
 from Rattle.repository.types use
-    index-Pack, pack-Blob, plan-Piece, tree-Node, walk-Walk
+    index-Pack, index-Place, pack-Blob, plan-Piece, tree-Node, walk-Walk
 from native.List use get_elem?, length
 from std.List use List, [], ◌++◌, ◌∷◌
-from std.Logic use ◌⊎◌, ◌≢◌, ◌↔◌
+from std.Logic use ◌↔◌, ◌≢◌, ◌⊎◌
 from std.Option use some
 from std.Path use ◌≡◌
 
@@ -23,8 +22,9 @@ from std.Path use ◌≡◌
 abbrev pub pack-read_header {𝓁} : pack-read_header-given {𝓁, _}
 pack-read_header = record {
   loop-rest = λ now.
-    (more : List pack-Blob) → WritesHeader now.offset more now.rest.now
-    → WritesHeader 0 (now.blobs ++ more) now.header.now;
+      (more : List pack-Blob)
+      → WritesHeader now.offset more now.rest.now
+      → WritesHeader 0 (now.blobs ++ more) now.header.now;
   loop-rest-measure = λ now. length now.rest;
 }
 
@@ -36,66 +36,87 @@ name-unquoted = record {
 
 abbrev pub name-hexadecimal {𝓁} : name-hexadecimal-given {𝓁, _}
 name-hexadecimal = record {
-  loop-value = λ now.
-    (now.value < 16 ^ now.for-counter) × (length now.rest.now ≤ length now.text.now);
+  loop-value =
+      λ now. (now.value < 16 ^ now.for-counter) × (length now.rest.now ≤ length now.text.now);
 }
 
 abbrev pub time-digits {𝓁} : time-digits-given {𝓁, _}
-time-digits = record { loop-value = λ now. now.value < 10 ^ now.for-counter; }
+time-digits = record { loop-value = λ now. now.value < 10 ^ now.for-counter }
 
 abbrev pub time-fraction {𝓁} : time-fraction-given {𝓁, _}
 time-fraction = record {
-  loop-rest = λ now.
-    (now.value + 10 * now.unit ≤ 1000000000) × (now.value < 1000000000) × (now.count ≤ 9);
+  loop-rest =
+      λ now. (now.value + 10 * now.unit ≤ 1000000000) × (now.value < 1000000000) × (now.count ≤ 9);
   loop-rest-measure = λ now. length now.rest;
 }
 
 abbrev pub plan-plan {𝓁} : plan-plan-given {𝓁, _}
 plan-plan = record {
   loop-blob = λ now.
-    (more : List plan-Piece) → IsPlan now.offset now.blob-iterator more
-    → IsPlan 0 now.content.now (now.pieces ++ more);
+      (more : List plan-Piece)
+      → IsPlan now.offset now.blob-iterator more
+      → IsPlan 0 now.content.now (now.pieces ++ more);
 }
 
 abbrev pub tree-read_tree {𝓁} : tree-read_tree-given {𝓁, _}
 tree-read_tree = record {
   loop-entry = λ now.
-    HavePlainNames now.nodes
-    × ((more : List tree-Node) → Pairwise IsNode now.entry-iterator more
-      → Pairwise IsNode now.entries.now (now.nodes ++ more));
+      HavePlainNames now.nodes
+      × ((more : List tree-Node)
+          → Pairwise IsNode now.entry-iterator more
+          → Pairwise IsNode now.entries.now (now.nodes ++ more));
 }
 
 abbrev pub tree-hashes {𝓁} : tree-hashes-given {𝓁, _}
 tree-hashes = record {
   loop-name = λ now.
-    (more : List (List ℕ)) → Pairwise IsId now.name-iterator more
-    → Pairwise IsId now.names.now (now.blobs ++ more);
+      (more : List (List ℕ))
+      → Pairwise IsId now.name-iterator more
+      → Pairwise IsId now.names.now (now.blobs ++ more);
 }
 
 abbrev pub tree-is_plain_part {𝓁} : tree-is_plain_part-given {𝓁, _}
 tree-is_plain_part = record {
   loop-byte = λ now.
-    ((byte : ℕ) → IsAmong byte now.byte-iterator → IsAmong byte now.name.now)
-    × ((i byte : ℕ) → get_elem? now.name.now i ≡ some byte
-      → ((byte ≢ 47) × (byte ≢ 0)) ⊎ IsAmong byte now.byte-iterator);
+      ((byte : ℕ) → IsAmong byte now.byte-iterator → IsAmong byte now.name.now)
+      × ((i byte : ℕ)
+          → get_elem? now.name.now i ≡ some byte
+          → ((byte ≢ 47) × (byte ≢ 0)) ⊎ IsAmong byte now.byte-iterator);
 }
 
 abbrev pub walk-impl-Walk-follow {𝓁} : walk-impl-Walk-follow-given {𝓁, _}
 walk-impl-Walk-follow = record {
   loop-node = λ now.
-    ((tree : List ℕ) → IsMet tree now.args.self.old → IsMet tree now.self.old)
-    × ((tree : List ℕ) → HasFolder tree now.nodes.now
-      → IsMet tree now.self.old ⊎ HasFolder tree now.node-iterator)
-    × ((tree : List ℕ) → IsGiven tree now.self.old → IsGiven tree now.args.self.old);
+      ((tree : List ℕ) → IsMet tree now.args.self.old → IsMet tree now.self.old)
+      × ((tree : List ℕ)
+          → HasFolder tree now.nodes.now
+          → IsMet tree now.self.old ⊎ HasFolder tree now.node-iterator)
+      × ((tree : List ℕ) → IsGiven tree now.self.old → IsGiven tree now.args.self.old);
+}
+
+abbrev pub index-impl-Index-new {𝓁} : index-impl-Index-new-given {𝓁, _}
+index-impl-Index-new = record {
+  loop-pack = λ now.
+      (place : index-Place)
+      → (IsAmong place now.places ⊎ IsNamedBy now.pack-iterator place)
+        ↔ IsNamedBy now.packs.now place;
+  loop-blob = λ now.
+      (place : index-Place)
+      → (IsAmong place now.places
+          ⊎ (((place.pack ≡ now.pack.now.id) × IsAmong place.blob now.blob-iterator)
+              ⊎ IsNamedBy now.pack-iterator place))
+        ↔ IsNamedBy now.packs.now place;
 }
 
 abbrev pub walk-missing {𝓁} : walk-missing-given {𝓁, _}
 walk-missing = record {
   loop-node = λ now.
-    (blob : List ℕ) → HasBlob blob now.nodes.now
-    → IsFound now.index.now blob now.missing ⊎ HasBlob blob now.node-iterator;
+      IsInOrder now.index.now
+      → (blob : List ℕ) → HasBlob blob now.nodes.now
+      → IsFound now.index.now blob now.missing ⊎ HasBlob blob now.node-iterator;
   loop-blob = λ now.
-    (blob : List ℕ) → HasBlob blob now.nodes.now
-    → IsFound now.index.now blob now.missing
-      ⊎ (HasBlob blob now.node-iterator ⊎ IsAmong blob now.blob-iterator);
+      IsInOrder now.index.now
+      → (blob : List ℕ) → HasBlob blob now.nodes.now
+      → IsFound now.index.now blob now.missing
+        ⊎ (HasBlob blob now.node-iterator ⊎ IsAmong blob now.blob-iterator);
 }
