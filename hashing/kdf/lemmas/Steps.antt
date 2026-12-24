@@ -1,0 +1,240 @@
+-- The recursive definitions one step at a time, and lists that a loop fills from the front.
+
+from Prim.Native.Nat use bit_and, bit_xor, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_drop, drop_next, written_next
+from Rattle.core.specs.Numbers.Bits use big_endian, little_endian, of_little_endian
+from Rattle.kdf.specs.Hmac use hmac
+from Rattle.kdf.specs.Pbkdf2 use block, blocks, chain, derived, mixed
+from Rattle.kdf.specs.Salsa20 use double_round, double_rounds, salsa20_8
+from Rattle.kdf.specs.Scrypt use
+    block_mix, bytes_of, first_words, integerify, joined, looked_up, mixing, part, table, words_of,
+    xor
+from native.Bits use bit_and-two-pow-sub-one
+from native.List use
+    drop, drop-drop, drop-set_of_lt, elements, get_elem?, get_elem?-eq-get_or, get_or, length,
+    lengths, set, take
+from native.Nat use mul-add-mod_self_left, pow-add
+from std.List use List, [], append_assoc, map, zip_with, ◌++◌, ◌∷◌
+from std.Option use some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+pub chain-zero : (password salt : List ℕ) (index : ℕ)
+    → chain password salt index 0 ≡ hmac password (salt ++ big_endian 4 index)
+unfolding chain
+chain-zero password salt index = refl
+
+pub chain-next : (password salt : List ℕ) (index step : ℕ)
+    → chain password salt index (step + 1) ≡ hmac password (chain password salt index step)
+unfolding chain
+chain-next password salt index step =
+    let next : step + 1 ≡ suc step = omega in ap (chain password salt index) next
+
+pub mixed-zero :
+    (password salt : List ℕ) (index : ℕ) → mixed password salt index 0 ≡ chain password salt index 0
+unfolding mixed
+mixed-zero password salt index = refl
+
+pub mixed-next : (password salt : List ℕ) (index more : ℕ)
+    → mixed password salt index (more + 1)
+      ≡ zip_with bit_xor (mixed password salt index more) (chain password salt index (more + 1))
+unfolding mixed
+mixed-next password salt index more =
+    let next : more + 1 ≡ suc more = omega in
+    ap (mixed password salt index) next
+    ∙ ap (λ n. zip_with bit_xor (mixed password salt index more) (chain password salt index n))
+        (sym next)
+
+pub blocks-zero : (password salt : List ℕ) (iterations : ℕ) → blocks password salt iterations 0 ≡ []
+unfolding blocks
+blocks-zero password salt iterations = refl
+
+pub blocks-next : (password salt : List ℕ) (iterations count : ℕ)
+    → blocks password salt iterations (count + 1)
+      ≡ blocks password salt iterations count ++ block password salt iterations (count + 1)
+unfolding blocks
+blocks-next password salt iterations count =
+    let next : count + 1 ≡ suc count = omega in
+    ap (blocks password salt iterations) next
+    ∙ ap (λ n. blocks password salt iterations count ++ block password salt iterations n) (sym next)
+
+pub double_rounds-zero : (x : List ℕ) → double_rounds x 0 ≡ x
+unfolding double_rounds
+double_rounds-zero x = refl
+
+pub double_rounds-next :
+    (x : List ℕ) (count : ℕ) → double_rounds x (count + 1) ≡ double_round (double_rounds x count)
+unfolding double_rounds
+double_rounds-next x count = let next : count + 1 ≡ suc count = omega in ap (double_rounds x) next
+
+pub bytes_of-nil : bytes_of [] ≡ []
+unfolding bytes_of
+bytes_of-nil = refl
+
+pub bytes_of-cons :
+    (word : ℕ) (rest : List ℕ) → bytes_of (word ∷ rest) ≡ little_endian 4 word ++ bytes_of rest
+unfolding bytes_of
+bytes_of-cons word rest = refl
+
+pub words_of-done : (bytes : List ℕ) → length bytes < 4 → words_of bytes ≡ []
+unfolding first_words
+words_of-done bytes short =
+    let none_left : length bytes / 4 ≡ 0 = omega in ap (first_words bytes) none_left
+
+pub words_of-next : (bytes : List ℕ)
+    → 4 ≤ length bytes
+    → words_of bytes ≡ of_little_endian (take 4 bytes) ∷ words_of (drop 4 bytes)
+unfolding first_words
+words_of-next bytes full =
+    let more : length bytes / 4 ≡ suc (length (drop 4 bytes) / 4) = grind lengths in
+    ap (first_words bytes) more
+
+pub joined-zero : (parts : ℕ → List ℕ) → joined parts 0 ≡ []
+unfolding joined
+joined-zero parts = refl
+
+pub joined-next :
+    (parts : ℕ → List ℕ) (count : ℕ) → joined parts (count + 1) ≡ joined parts count ++ parts count
+unfolding joined
+joined-next parts count = let next : count + 1 ≡ suc count = omega in ap (joined parts) next
+
+pub mixing-zero : (input : List ℕ) → mixing input 0 ≡ drop (length input - 16) input
+unfolding mixing
+mixing-zero input = refl
+
+pub mixing-next : (input : List ℕ) (i : ℕ)
+    → mixing input (i + 1) ≡ salsa20_8 (xor (mixing input i) (part 16 input i))
+unfolding mixing
+mixing-next input i = let next : i + 1 ≡ suc i = omega in ap (mixing input) next
+
+pub table-zero : (block : List ℕ) → table block 0 ≡ block
+unfolding table
+table-zero block = refl
+
+pub table-next : (block : List ℕ) (i : ℕ) → table block (i + 1) ≡ block_mix (table block i)
+unfolding table
+table-next block i = let next : i + 1 ≡ suc i = omega in ap (table block) next
+
+pub looked_up-zero : (block : List ℕ) (n : ℕ) → looked_up block n 0 ≡ table block n
+unfolding looked_up
+looked_up-zero block n = refl
+
+pub map-next : (f : ℕ → ℕ) (items : List ℕ) (i : ℕ)
+    → i < length items
+    → map f (take (i + 1) items) ≡ map f (take i items) ++ [ f (get_or items i 0) ]
+map-next f [] i within = absurd omega
+map-next f (x ∷ items) zero within = refl
+map-next f (x ∷ items) (suc i) within =
+    let next : suc i + 1 ≡ suc (i + 1) = omega in
+    ap (λ n. map f (take n (x ∷ items))) next ∙ ap (λ rest. f x ∷ rest) (map-next f items i omega)
+
+pub zip-next : (f : ℕ → ℕ → ℕ) (left right : List ℕ) (i : ℕ)
+    → i < length left
+    → i < length right
+    → zip_with f (take (i + 1) left) (take (i + 1) right)
+      ≡ zip_with f (take i left) (take i right) ++ [ f (get_or left i 0) (get_or right i 0) ]
+unfolding zip_with
+zip-next f [] right i in_left in_right = absurd omega
+zip-next f (x ∷ left) [] i in_left in_right = absurd omega
+zip-next f (x ∷ left) (y ∷ right) zero in_left in_right = refl
+zip-next f (x ∷ left) (y ∷ right) (suc i) in_left in_right =
+    let next : suc i + 1 ≡ suc (i + 1) = omega in
+    ap (λ n. zip_with f (take n (x ∷ left)) (take n (y ∷ right))) next
+    ∙ ap (λ rest. f x y ∷ rest) (zip-next f left right i omega omega)
+
+pub zip-nil : (f : ℕ → ℕ → ℕ) (right : List ℕ) → zip_with f [] right ≡ []
+unfolding zip_with
+zip-nil f right = refl
+
+-- ---- One more element of a list that is filled from the front
+
+at_place : (items : List ℕ) (i item : ℕ) → get_elem? items i ≡ some item → get_or items i 0 ≡ item
+at_place items i item is_item = grind (get_elem?-eq-get_or, elements)
+
+pub map-fill : (f : ℕ → ℕ) (items filled : List ℕ) (i item : ℕ)
+    → get_elem? items i ≡ some item
+    → i < length filled
+    → take i filled ≡ map f (take i items)
+    → take (i + 1) (set filled i (f item)) ≡ map f (take (i + 1) items)
+map-fill f items filled i item is_item within so_far =
+    let in_items : i < length items = grind elements in
+    let same : get_or items i 0 ≡ item = at_place items i item is_item in
+    let grown : take (i + 1) (set filled i (f item)) ≡ take i filled ++ [ f item ] =
+      written_next filled i (f item) within in
+    grown
+    ∙ ap (λ front. front ++ [ f item ]) so_far
+    ∙ ap (λ x. map f (take i items) ++ [ f x ]) (sym same)
+    ∙ sym (map-next f items i in_items)
+
+pub zip-fill : (f : ℕ → ℕ → ℕ) (left right filled : List ℕ) (i x y : ℕ)
+    → get_elem? left i ≡ some x
+    → get_elem? right i ≡ some y
+    → i < length filled
+    → take i filled ≡ zip_with f (take i left) (take i right)
+    → take (i + 1) (set filled i (f x y)) ≡ zip_with f (take (i + 1) left) (take (i + 1) right)
+zip-fill f left right filled i x y is_x is_y within so_far =
+    let in_left : i < length left = grind elements in
+    let in_right : i < length right = grind elements in
+    let same_x : get_or left i 0 ≡ x = at_place left i x is_x in
+    let same_y : get_or right i 0 ≡ y = at_place right i y is_y in
+    let grown : take (i + 1) (set filled i (f x y)) ≡ take i filled ++ [ f x y ] =
+      written_next filled i (f x y) within in
+    grown
+    ∙ ap (λ front. front ++ [ f x y ]) so_far
+    ∙ rw (sym same_x, sym same_y) (sym (zip-next f left right i in_left in_right))
+
+-- The same for a list that is changed in place: behind `i` it is still as at the start.
+pub zip-update : (f : ℕ → ℕ → ℕ) (start other items : List ℕ) (i x y : ℕ)
+    → get_elem? items i ≡ some x
+    → get_elem? other i ≡ some y
+    → (take i items ≡ zip_with f (take i start) (take i other)) × (drop i items ≡ drop i start)
+    → (take (i + 1) (set items i (f x y)) ≡ zip_with f (take (i + 1) start) (take (i + 1) other))
+      × (drop (i + 1) (set items i (f x y)) ≡ drop (i + 1) start)
+zip-update f start other items i x y is_x is_y (so_far, untouched) =
+    let within : i < length items = grind elements in
+    let is_start : get_elem? start i ≡ some x =
+      sym (at_drop start i)
+      ∙ ap (λ rest. get_elem? rest 0) (sym untouched)
+      ∙ at_drop items i
+      ∙ is_x in
+    let behind : drop (i + 1) items ≡ drop (i + 1) start =
+      sym (drop-drop 1 i items) ∙ ap (drop 1) untouched ∙ drop-drop 1 i start in
+    (zip-fill f start other items i x y is_start is_y within so_far,
+      drop-set_of_lt (i + 1) items i (f x y) omega ∙ behind)
+
+pub looked_up-next : (block : List ℕ) (n count : ℕ)
+    → looked_up block n (count + 1)
+      ≡ block_mix
+          (xor (looked_up block n count) (table block (integerify (looked_up block n count) % n)))
+unfolding looked_up
+looked_up-next block n count =
+    let next : count + 1 ≡ suc count = omega in ap (looked_up block n) next
+
+-- Integerify is taken modulo a power of two that divides 2^32, so it is about the first of the last sixteen words.
+word_is : (word : ℕ) (rest : List ℕ)
+    → word < 2 ^ 32
+    → of_little_endian (little_endian 4 word ++ rest) ≡ word + 2 ^ 32 * of_little_endian rest
+word_is word rest small = omega
+
+pub integerify-low : (words : List ℕ) (exponent word : ℕ)
+    → exponent ≤ 32
+    → word < 2 ^ 32
+    → get_elem? words (length words - 16) ≡ some word
+    → bit_and word (2 ^ exponent - 1) ≡ integerify words % 2 ^ exponent
+integerify-low words exponent word fits small is_word =
+    let last = drop (length words - 16) words in
+    let starts : last ≡ word ∷ drop (length words - 16 + 1) words =
+      drop_next words (length words - 16) is_word in
+    let value : integerify words
+        ≡ word + 2 ^ 32 * of_little_endian (bytes_of (drop (length words - 16 + 1) words)) =
+      ap (λ words. of_little_endian (bytes_of words)) starts
+      ∙ ap of_little_endian (bytes_of-cons word _)
+      ∙ word_is word (bytes_of (drop (length words - 16 + 1) words)) small in
+    let tail = of_little_endian (bytes_of (drop (length words - 16 + 1) words)) in
+    let split : 2 ^ 32 ≡ 2 ^ exponent * 2 ^ (32 - exponent) =
+      let parts : 32 ≡ exponent + (32 - exponent) = omega in
+      ap (λ n. 2 ^ n) parts ∙ pow-add 2 exponent (32 - exponent) in
+    let regrouped : word + 2 ^ 32 * tail ≡ 2 ^ exponent * (2 ^ (32 - exponent) * tail) + word =
+      ap (λ n. word + n * tail) split ∙ omega in
+    bit_and-two-pow-sub-one exponent word
+    ∙ sym (mul-add-mod_self_left (2 ^ exponent) (2 ^ (32 - exponent) * tail) word)
+    ∙ ap (λ n. n % 2 ^ exponent) (sym regrouped ∙ sym value)

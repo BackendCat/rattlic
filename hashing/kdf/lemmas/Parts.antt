@@ -1,0 +1,213 @@
+-- Lists made of parts of `width` words each.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_drop, at_take
+from Rattle.kdf.specs.Scrypt use joined, part
+from native.List use
+    drop, drop-append_of_le, drop-drop, drop-take, get_elem?, length, length-append, length-drop,
+    length-take, lengths, take, take-append-drop, take-append_of_le, take-take, take_of_length-le
+from native.Nat use min-eq_left, mul-le-mul_left
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub at_part : (width i k : ℕ) (words : List ℕ)
+    → k < width
+    → get_elem? (part width words i) k ≡ get_elem? words (width * i + k)
+at_part width i k words inside =
+    at_take (drop (width * i) words) width k inside
+    ∙ sym (at_drop (drop (width * i) words) k)
+    ∙ ap (λ rest. get_elem? rest 0) (drop-drop k (width * i) words)
+    ∙ at_drop words (width * i + k)
+
+drop_all : (front back : List ℕ) → drop (length front) (front ++ back) ≡ back
+drop_all [] back = refl
+drop_all (x ∷ front) back = drop_all front back
+
+take_all : (front back : List ℕ) → take (length front) (front ++ back) ≡ front
+take_all [] back = refl
+take_all (x ∷ front) back = ap (λ rest. x ∷ rest) (take_all front back)
+
+pub part-front : (width j : ℕ) (front back : List ℕ)
+    → width * j + width ≤ length front
+    → part width (front ++ back) j ≡ part width front j
+part-front width j front back within =
+    ap (take width) (drop-append_of_le (width * j) front back omega)
+    ∙ take-append_of_le width (drop (width * j) front) back (omega (length-drop (width * j) front))
+
+pub part-behind : (width j more : ℕ) (front back : List ℕ)
+    → length front ≡ width * j
+    → part width (front ++ back) (j + more) ≡ part width back more
+part-behind width j more front back whole =
+    let place : width * (j + more) ≡ length front + width * more = omega in
+    ap (λ n. take width (drop n (front ++ back))) place
+    ∙ ap (take width) (sym (drop-drop (width * more) (length front) (front ++ back)))
+    ∙ ap (λ rest. take width (drop (width * more) rest)) (drop_all front back)
+
+pub part-first :
+    (width : ℕ) (words back : List ℕ) → length words ≡ width → part width (words ++ back) 0 ≡ words
+part-first width words back whole =
+    let none : width * 0 ≡ 0 = omega in
+    ap (λ n. take width (drop n (words ++ back))) none
+    ∙ ap (λ n. take n (words ++ back)) (sym whole)
+    ∙ take_all words back
+
+pub part-here : (width j : ℕ) (front words back : List ℕ)
+    → length front ≡ width * j
+    → length words ≡ width
+    → part width (front ++ (words ++ back)) j ≡ words
+part-here width j front words back whole one =
+    let place : j ≡ j + 0 = omega in
+    ap (part width (front ++ (words ++ back))) place
+    ∙ part-behind width j 0 front (words ++ back) whole
+    ∙ part-first width words back one
+
+-- `words` in place of part `j`.
+abbrev pub replaced : (width j : ℕ) (old words : List ℕ) → List ℕ
+replaced width j old words = take (width * j) old ++ (words ++ drop (width * j + width) old)
+
+pub replaced-here : (width j : ℕ) (old words : List ℕ)
+    → width * j + width ≤ length old
+    → length words ≡ width
+    → part width (replaced width j old words) j ≡ words
+replaced-here width j old words within one =
+    part-here width j (take (width * j) old) words (drop (width * j + width) old) (grind lengths)
+      one
+
+times : (width a b : ℕ) → a ≤ b → width * a ≤ width * b
+times width a b below = mul-le-mul_left width below
+
+earlier : (width i j : ℕ) → i < j → width * i + width ≤ width * j
+earlier width i j before = omega (times width (suc i) j before)
+
+pub replaced-before : (width j other : ℕ) (old words : List ℕ)
+    → width * j + width ≤ length old
+    → other < j
+    → part width (replaced width j old words) other ≡ part width old other
+replaced-before width j other old words within before =
+    let front = take (width * j) old in
+    let rest = drop (width * j) old in
+    let inside_old : width * j ≤ length old = omega in
+    let inside : width * other + width ≤ length front =
+      omega (earlier width other j before, length-take (width * j) old, min-eq_left inside_old) in
+    part-front width other front (words ++ drop (width * j + width) old) inside
+    ∙ sym (part-front width other front rest inside)
+    ∙ ap (λ words. part width words other) (take-append-drop (width * j) old)
+
+pub replaced-behind : (width j more : ℕ) (old words : List ℕ)
+    → width * j + width ≤ length old
+    → length words ≡ width
+    → part width (replaced width j old words) (j + 1 + more) ≡ part width old (j + 1 + more)
+replaced-behind width j more old words within one =
+    let front = take (width * j) old in
+    let rest = drop (width * j + width) old in
+    let size : length front ≡ width * j = grind lengths in
+    let size_with : length (front ++ words) ≡ width * (j + 1) =
+      omega (length-append front words, size, one) in
+    let place : width * j + width + width * more ≡ width * (j + 1 + more) = omega in
+    ap (λ words. part width words (j + 1 + more)) (sym (append_assoc front words rest))
+    ∙ part-behind width (j + 1) more (front ++ words) rest size_with
+    ∙ ap (take width)
+        (drop-drop (width * more) (width * j + width) old ∙ ap (λ n. drop n old) place)
+
+pub replaced-other : (width j other : ℕ) (old words : List ℕ)
+    → width * j + width ≤ length old
+    → length words ≡ width
+    → other ≢ j
+    → part width (replaced width j old words) other ≡ part width old other
+replaced-other width j other old words within one apart =
+    let order : (other < j) ⊎ (j + 1 ≤ other) = grind in
+    elim order [
+      | inl before ↦ replaced-before width j other old words within before
+      | inr behind ↦
+          let place : j + 1 + (other - (j + 1)) ≡ other = omega in
+          subst (λ n. part width (replaced width j old words) n ≡ part width old n) place
+            (replaced-behind width j (other - (j + 1)) old words within one)
+    ]
+
+-- A list is known by its parts.
+pub from_parts : (width : ℕ) (words : List ℕ) (parts : ℕ → List ℕ) (count : ℕ)
+    → length words ≡ width * count
+    → ((j : ℕ) → j < count → part width words j ≡ parts j)
+    → words ≡ joined parts count
+unfolding joined
+from_parts width [] parts zero whole each = refl
+from_parts width (_ ∷ _) parts zero whole each = absurd (grind lengths)
+from_parts width words parts (suc count) whole each =
+    let front = take (width * count) words in
+    let size : length front ≡ width * count = grind lengths in
+    let split : front ++ drop (width * count) words ≡ words =
+      take-append-drop (width * count) words in
+    let last : drop (width * count) words ≡ parts count =
+      sym
+        (take_of_length-le (drop (width * count) words) (omega (length-drop (width * count) words)))
+      ∙ each count omega in
+    let before : front ≡ joined parts count = from_parts width front parts count size λ j below.
+      sym (
+        part-front width j front (drop (width * count) words)
+          (omega (earlier width j count below, size)))
+      ∙ ap (λ words. part width words j) split
+      ∙ each j omega in
+    sym split ∙ rw (before, last) refl
+
+-- One more part behind those that are there.
+pub grown : (width count : ℕ) (front words : List ℕ) (parts : ℕ → List ℕ)
+    → length front ≡ width * count
+    → length words ≡ width
+    → words ≡ parts count
+    → ((j : ℕ) → j < count → part width front j ≡ parts j)
+    → (j : ℕ) → j < count + 1
+    → part width (front ++ words) j ≡ parts j
+grown width count front words parts whole one is_next each j below =
+    let order : (j < count) ⊎ (j ≡ count) = omega in
+    elim order [
+      | inl before ↦
+          part-front width j front words (omega (earlier width j count before, whole))
+          ∙ each j before
+      | inr same ↦
+          ap (part width (front ++ words)) same
+          ∙ ap (λ words. part width (front ++ words) count) (sym (append-nil words))
+          ∙ part-here width count front words [] whole one
+          ∙ is_next
+          ∙ ap parts (sym same)
+    ]
+
+-- The first half of the parts and then the second.
+pub halves : (width half : ℕ) (words : List ℕ) (first second : ℕ → List ℕ)
+    → length words ≡ width * half + width * half
+    → ((j : ℕ) → j < half → part width words j ≡ first j)
+    → ((j : ℕ) → j < half → part width words (half + j) ≡ second j)
+    → words ≡ joined first half ++ joined second half
+halves width half words first second whole each_first each_second =
+    let front = take (width * half) words in
+    let back = drop (width * half) words in
+    let split : front ++ back ≡ words = take-append-drop (width * half) words in
+    let size : length front ≡ width * half = grind lengths in
+    let size_back : length back ≡ width * half = omega (length-drop (width * half) words) in
+    let is_front : front ≡ joined first half = from_parts width front first half size λ j below.
+      sym (part-front width j front back (omega (earlier width j half below, size)))
+      ∙ ap (λ words. part width words j) split
+      ∙ each_first j below in
+    let is_back : back ≡ joined second half = from_parts width back second half size_back λ j below.
+      sym (part-behind width half j front back size)
+      ∙ ap (λ words. part width words (half + j)) split
+      ∙ each_second j below in
+    sym split ∙ rw (is_front, is_back) refl
+
+pub between-part : (width j : ℕ) (words : List ℕ)
+    → drop (width * j) (take (width * (j + 1)) words) ≡ part width words j
+between-part width j words =
+    let reach : width * (j + 1) ≡ width * j + width = omega in
+    ap (λ n. drop (width * j) (take n words)) reach
+    ∙ drop-take (width * j) (width * j + width) words
+    ∙ let left : width * j + width - width * j ≡ width = omega in
+      ap (λ n. take n (drop (width * j) words)) left
+
+pub between-replaced : (width j : ℕ) (old words : List ℕ)
+    → (take (width * j) (take (width * j + width) old) ++ words) ++ drop (width * j + width) old
+      ≡ replaced width j old words
+between-replaced width j old words =
+    let inner : width * j ≤ width * j + width = omega in
+    append_assoc _ words _
+    ∙ ap (λ front. front ++ (words ++ drop (width * j + width) old))
+        (take-take (width * j) (width * j + width) old ∙ ap (λ n. take n old) (min-eq_left inner))

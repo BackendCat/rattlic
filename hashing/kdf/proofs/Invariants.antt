@@ -1,0 +1,110 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.kdf.crate.given use
+    hmac-xor_each-given, pbkdf2-block-given, pbkdf2-pbkdf2_hmac_sha256-given, pbkdf2-xor-given,
+    salsa20-salsa20_8-given, scrypt-block_mix-given, scrypt-bytes_of-given, scrypt-ro_mix-given,
+    scrypt-scrypt-given, scrypt-words_of-given, scrypt-xor-given
+from Rattle.kdf.specs.Hmac use xor_each
+from Rattle.kdf.specs.Pbkdf2 use blocks, chain, mixed, xor
+from Rattle.kdf.specs.Salsa20 use double_rounds
+from Rattle.kdf.specs.Scrypt use bytes_of, joined, looked_up, mixing, part, ro_mix, table, words_of
+from native.Bool use eqb
+from native.List use drop, length, take
+from std.Bool use cond
+from std.List use zip_with, ◌++◌
+from std.Path use ◌≡◌
+
+abbrev pub hmac-xor_each {𝓁} : hmac-xor_each-given {𝓁, _}
+hmac-xor_each = record {
+  loop-i = λ now. take now.i now.mixed ≡ xor_each (take now.i now.block.now) now.pad;
+}
+
+abbrev pub pbkdf2-xor {𝓁} : pbkdf2-xor-given {𝓁, _}
+pbkdf2-xor = record {
+  loop-i = λ now. take now.i now.mixed ≡ xor (take now.i now.left.now) (take now.i now.right.now);
+}
+
+abbrev pub pbkdf2-block {𝓁} : pbkdf2-block-given {𝓁, _}
+pbkdf2-block = record {
+  loop-password = λ now.
+      (1 ≤ now.for-counter)
+      × (now.latest ≡ chain now.password.now now.salt.now now.index (now.for-counter - 1))
+      × (now.mixed ≡ mixed now.password.now now.salt.now now.index (now.for-counter - 1));
+}
+
+abbrev pub pbkdf2-pbkdf2_hmac_sha256 {𝓁} : pbkdf2-pbkdf2_hmac_sha256-given {𝓁, _}
+pbkdf2-pbkdf2_hmac_sha256 = record {
+  loop-key = λ now.
+      (now.key ≡ blocks now.password.now now.salt.now now.iterations now.index)
+      × (length now.key ≡ 32 * now.index)
+      × (32 * now.index ≤ now.count + 31);
+  loop-key-measure = λ now. now.count - length now.key;
+}
+
+abbrev pub salsa20-salsa20_8 {𝓁} : salsa20-salsa20_8-given {𝓁, _}
+salsa20-salsa20_8 = record {
+  loop-state = λ now. now.state ≡ double_rounds now.block.now now.for-counter;
+  loop-i = λ now.
+      let rounds = double_rounds now.block.now 4 in
+      (take now.i now.state
+        ≡ zip_with (λ mixed word. (mixed + word) % 2 ^ 32) (take now.i rounds)
+            (take now.i now.block.now))
+      × (drop now.i now.state ≡ drop now.i rounds);
+}
+
+abbrev pub scrypt-words_of {𝓁} : scrypt-words_of-given {𝓁, _}
+scrypt-words_of = record {
+  loop-rest = λ now.
+      (now.words ++ words_of now.rest.now ≡ words_of now.args.bytes.now)
+      × (4 * length now.words + length now.rest.now ≡ length now.args.bytes.now);
+  loop-rest-measure = λ now. length now.rest;
+}
+
+abbrev pub scrypt-bytes_of {𝓁} : scrypt-bytes_of-given {𝓁, _}
+scrypt-bytes_of = record {
+  loop-word = λ now. now.bytes ++ bytes_of now.word-iterator ≡ bytes_of now.words.now;
+}
+
+abbrev pub scrypt-xor {𝓁} : scrypt-xor-given {𝓁, _}
+scrypt-xor = record {
+  loop-i = λ now.
+      (length now.mixed ≡ length now.left.now)
+      × (take now.i now.mixed ≡ xor (take now.i now.left.now) (take now.i now.right.now))
+      × (drop now.i now.mixed ≡ drop now.i now.left.now);
+}
+
+-- Y_j goes to the first half if j is even, and else to the second.
+abbrev pub place : (half j : ℕ) → ℕ
+place half j = cond (eqb (j % 2) 0) (j / 2) (half + j / 2)
+
+abbrev pub scrypt-block_mix {𝓁} : scrypt-block_mix-given {𝓁, _}
+scrypt-block_mix = record {
+  loop-i = λ now.
+      (now.latest ≡ mixing now.input.now now.i)
+      × (length now.output ≡ length now.input.now)
+      × ((j : ℕ)
+          → j < now.i
+          → part 16 now.output (place now.half j) ≡ mixing now.input.now (j + 1));
+  loop-k = λ now.
+      let before = mixing now.input.now now.i in
+      let words = part 16 now.input.now now.i in
+      (take now.k now.latest ≡ xor (take now.k before) (take now.k words))
+      × (drop now.k now.latest ≡ drop now.k before);
+}
+
+abbrev pub scrypt-ro_mix {𝓁} : scrypt-ro_mix-given {𝓁, _}
+scrypt-ro_mix = record {
+  loop-mixed = λ now.
+      (now.mixed ≡ table now.block.now now.for-counter)
+      × (length now.mixed ≡ now.width)
+      × (length now.table ≡ now.width * now.for-counter)
+      × ((j : ℕ) → j < now.for-counter → part now.width now.table j ≡ table now.block.now j);
+  loop-mixed-2 = λ now.
+      (now.mixed ≡ looked_up now.block.now now.n now.for-counter) × (length now.mixed ≡ now.width);
+}
+
+abbrev pub scrypt-scrypt {𝓁} : scrypt-scrypt-given {𝓁, _}
+scrypt-scrypt = record {
+  loop-i = λ now. now.mixed ≡ joined (λ i. ro_mix (part (32 * now.r) now.blocks i) now.n) now.i;
+}

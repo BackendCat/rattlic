@@ -14,7 +14,8 @@ use super::hmac::hmac_sha256;
 pub fn pbkdf2_hmac_sha256(password: &[u8], salt: &[u8], iterations: u32, count: usize) -> Vec<u8>
     requires iterations { 1 ≤ iterations }
     requires count { count ≤ (2 ^ 32 - 1) * 32 }
-    ensures { result ≡ specs.pbkdf2.derived password.now salt.now iterations count }
+    ensures length { length result ≡ count }
+    ensures value { result ≡ specs.pbkdf2.derived password.now salt.now iterations count }
 {
     let mut key = Vec::with_capacity(count + 32);
     let mut index = 0;

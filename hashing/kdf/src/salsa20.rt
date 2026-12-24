@@ -10,7 +10,7 @@ pub fn salsa20_8(block: &[u32; 16]) -> [u32; 16]
     ensures { result ≡ specs.salsa20.salsa20_8 block.now }
 {
     let mut state = *block;
-    for _ in 0..4 {
+    for _ in 0..4_usize {
         state = double_round(&state);
     }
 
