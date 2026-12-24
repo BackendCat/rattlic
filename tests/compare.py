@@ -11,11 +11,14 @@ import pathlib
 import random
 import subprocess
 import sys
+import unicodedata
 from compression import zstd
 
 DRIVER = sys.argv[1]
 SEED = int(sys.argv[2]) if len(sys.argv) > 2 else random.randrange(2**32)
 draw = random.Random(SEED)
+# The i without a dot is a letter of its own in Turkish, and its capital is the I of all others.
+KNOWN_AS_SAME = [["i", "\u0131"]]
 
 
 def shown(data):
@@ -292,7 +295,24 @@ def check_damaged_frames(count):
     print(f"damaged zstd: {refused} of {count} refused, the others as in libzstd")
 
 
+def check_every_letter():
+    """Two characters must be the same for `find` where Unicode's full case folding says so, which is `str.casefold`, and nowhere
+    else but where that is known. Characters that Python's Unicode does not have yet are left out."""
+    folded = {letter: letter.casefold() for letter in map(chr, range(0x110000)) if unicodedata.category(letter) not in ("Cn", "Cs")}
+    texts = list(folded.keys() | set(folded.values()))
+    ours = dict(zip(texts, answers([f"without_case {text.encode().hex()}" for text in texts]), strict=True))
+    apart = [letter for letter, text in folded.items() if ours[letter] != ours[text]]
+    together = {}
+    for text in set(folded.values()):
+        together.setdefault(ours[text], []).append(text)
+    more = sorted(sorted(texts) for texts in together.values() if len(texts) > 1)
+    if apart or more != KNOWN_AS_SAME:
+        sys.exit(f"case: kept apart, but the same in Unicode: {apart}\nthe same, but apart in Unicode: {more}")
+    print(f"case: {len(folded)} characters agree with Unicode {unicodedata.unidata_version}, but for {more}")
+
+
 check("the standards' vectors", vectors())
+check_every_letter()
 check("SHA-256", list(sha256_cases()))
 check("HMAC", list(hmac_cases()))
 check("PBKDF2", list(pbkdf2_cases()))

@@ -6,7 +6,7 @@ use encoding::{from_base64, from_hex, to_hex};
 use json::Value;
 use kdf::{ScryptParams, hmac_sha256, pbkdf2_hmac_sha256, scrypt};
 use poly1305::{poly1305, verify};
-use repository::{Blob, KeyError, Keys, Kind, open_header, open_key_file, read_index, unseal};
+use repository::{Blob, KeyError, Keys, Kind, open_header, open_key_file, read_index, unseal, without_case};
 use sha256::{sha256, sha256_after};
 use std::io;
 use unpacking::{open_blob, open_file};
@@ -73,6 +73,7 @@ fn answer(words: &[&str]) -> Option<String> {
         }
         ("unzstd", [limit, input]) => decompress(&bytes(input), number(limit) as usize).ok()?,
         ("from_base64", [text]) => from_base64(&bytes(text))?,
+        ("without_case", [text]) => without_case(&bytes(text)),
         ("from_hex", [text]) => from_hex(&bytes(text))?,
         _ => return Some(format!("unknown: {}", words[0])),
     };
