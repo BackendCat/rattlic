@@ -10,6 +10,46 @@ pub fn read(text: &[u8]) -> Option<Value>
     json::read(str::from_utf8(text).ok()?)
 }
 
+/// The member of that name.
+pub fn field<'a>(object: &'a Value, name: &[u8]) -> Option<&'a Value>
+    ensures { (value : _) → result ≡ Some value → specs.HasMember object.now name.now value.now }
+{
+    optional_field(object, name)?
+}
+
+/// The member of that name, if there is one. `None` if there are two, or if it is spelled with other capitals: Go takes that for
+/// the same name, and of several the last, and others don't. So two readers could see different files.
+pub fn optional_field<'a>(object: &'a Value, name: &[u8]) -> Option<Option<&'a Value>>
+    ensures { (value : _) → result ≡ Some (Some value) → specs.HasMember object.now name.now value.now }
+{
+    let Value::Object(members) = object else { return Some(None) };
+    let mut is_there = false;
+    for member in members {
+        if is_like(&member.name, name) {
+            if is_there || member.name.as_slice() != name {
+                return None;
+            }
+            is_there = true;
+        }
+    }
+    Some(object.member(name))
+}
+
+/// Whether Go takes the text for this name of ASCII letters. Two other letters count as a small one: a long s, and the sign for
+/// kelvin.
+fn is_like(text: &[u8], name: &[u8]) -> bool {
+    let mut rest = text;
+    for &letter in name {
+        rest = match rest {
+            [first, after @ ..] if first.eq_ignore_ascii_case(&letter) => after,
+            [0xc5, 0xbf, after @ ..] if letter == b's' => after,
+            [0xe2, 0x84, 0xaa, after @ ..] if letter == b'k' => after,
+            _ => return false,
+        };
+    }
+    rest.is_empty()
+}
+
 pub fn id(value: &Value) -> Option<Id>
     ensures { (id : _) → result ≡ Some id → specs.IsId value.now id }
 {

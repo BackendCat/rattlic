@@ -192,14 +192,14 @@ key_file-key-returns generics known it is_it = elim known.if-len.branch [
       let all : it ≡ known.in_ok-bytes.field-0 = grind (way.value-is, is_it,
         way.deref.ensures.value, way.first_chunk.ensures.value, way.copied.ensures.value, size,
         take_of_length-le known.in_ok-bytes.field-0 {i = generics.N} (omega size)) in
-      let is_text : known.in_ok-member.field-0.now ≡ Text known.in_ok-as_text.field-0.now =
+      let is_text : known.in_ok-field.field-0.now ≡ Text known.in_ok-as_text.field-0.now =
         (known.as_text.ensures.value known.in_ok-as_text.field-0).0 known.in_ok-as_text.is in
       let written : known.in_ok-as_text.field-0.now ≡ to_base64 it =
         sym (known.from_base64-bytes.ensures.read known.in_ok-bytes.field-0 known.in_ok-bytes.is)
         ∙ ap to_base64 (sym all) in
       ((subst (IsLastNamed known.args.name.now (members_of known.args.value.now))
             (is_text ∙ ap Text written)
-            (known.member.ensures.found known.in_ok-member.field-0 known.in_ok-member.is),
+            (known.field.ensures.value known.in_ok-field.field-0 known.in_ok-field.is),
           subst AreBytes (sym all)
             λ i byte is_byte. grind (way.deref.range-items, way.deref.ensures.value, is_byte)),
         ap length all ∙ size)
@@ -230,18 +230,18 @@ key_file-settings-returns known it is_it =
       (subst (HasMember object _)
           ((known.as_text.ensures.value known.in_ok-as_text.field-0).0 known.in_ok-as_text.is
             ∙ ap Text (grind (with_elements, known.to_vec.ensures.value)))
-          (known.member.ensures.found _ known.in_ok-member.is),
-        (known.in_ok-member-2.field-0.now, known.member-2.ensures.found _ known.in_ok-member-2.is,
+          (known.field.ensures.value _ known.in_ok-field.is),
+        (known.in_ok-field-2.field-0.now, known.field-2.ensures.value _ known.in_ok-field-2.is,
           known.as_u64.ensures.read _ known.in_ok-as_u64.is),
-        (known.in_ok-member-3.field-0.now, known.member-3.ensures.found _ known.in_ok-member-3.is,
+        (known.in_ok-field-3.field-0.now, known.field-3.ensures.value _ known.in_ok-field-3.is,
           known.as_u64-2.ensures.read _ known.in_ok-as_u64-2.is),
-        (known.in_ok-member-4.field-0.now, known.member-4.ensures.found _ known.in_ok-member-4.is,
+        (known.in_ok-field-4.field-0.now, known.field-4.ensures.value _ known.in_ok-field-4.is,
           known.as_u64-3.ensures.read _ known.in_ok-as_u64-3.is),
-        bytes-member object _ _ _ _ (known.member-5.ensures.found _ known.in_ok-member-5.is)
+        bytes-member object _ _ _ _ (known.field-5.ensures.value _ known.in_ok-field-5.is)
           ((known.as_text-2.ensures.value known.in_ok-as_text-2.field-0).0 known.in_ok-as_text-2.is)
           (known.from_base64.ensures.read _ known.in_ok-from_base64.is)
           known.ranges-value-field-0-6.value-facts.1,
-        bytes-member object _ _ _ _ (known.member-6.ensures.found _ known.in_ok-member-6.is)
+        bytes-member object _ _ _ _ (known.field-6.ensures.value _ known.in_ok-field-6.is)
           ((known.as_text-3.ensures.value known.in_ok-as_text-3.field-0).0 known.in_ok-as_text-3.is)
           (known.from_base64-2.ensures.read _ known.in_ok-from_base64-2.is)
           known.ranges-value-field-0-8.value-facts.1)
@@ -353,8 +353,8 @@ tree-read_tree-returns-clause-read known nodes is_nodes =
     let all : nodes ≡ known.loop-entry.nodes ++ [] =
       grind (is_nodes, append-nil known.loop-entry.nodes) in
     (known.in_ok-file.field-0, known.in_ok-entries.field-0.now,
-      known.read-file.ensures.value _ known.in_ok-file.is, (known.in_ok-member.field-0.now,
-        known.member.ensures.found _ known.in_ok-member.is,
+      known.read-file.ensures.value _ known.in_ok-file.is, (known.in_ok-field.field-0.now,
+        known.field.ensures.value _ known.in_ok-field.is,
         known.items-entries.ensures.value _ known.in_ok-entries.is),
       subst (Pairwise IsNode known.in_ok-entries.field-0.now) (sym all)
         (known.loop-entry.invariant.1 [] (subst (λ list. Pairwise IsNode list []) (sym end) tt)))
@@ -387,7 +387,7 @@ tree-content-returns known content is_content =
       | inl way ↦
           subst (IsContent known.args.entry.now) (some_inj.0 (sym way.value-is ∙ is_content)) (kind,
             type_member known.args.entry.now _ kind
-              (known.member.ensures.found _ known.in_ok-member.is)
+              (known.field.ensures.value _ known.in_ok-field.is)
               ((known.as_text-kind.ensures.value known.in_ok-kind.field-0).0 known.in_ok-kind.is),
             grind (with_lists, known.eq.ensures.value, known.if-eq.is, known.eq-2.ensures.value,
               known.if-eq-2.is, known.eq-3.ensures.value, known.if-eq-3.is),
@@ -400,29 +400,29 @@ tree-content-returns-then-eq known content is_content =
     let kind = known.in_ok-kind.field-0.now in
     let (names, has_names, are_names) = known.hashes.ensures.value _ known.in_ok-hashes.is in
     subst (IsContent known.args.entry.now) (some_inj.0 is_content) (kind,
-      type_member known.args.entry.now _ kind (known.member.ensures.found _ known.in_ok-member.is)
+      type_member known.args.entry.now _ kind (known.field.ensures.value _ known.in_ok-field.is)
         ((known.as_text-kind.ensures.value known.in_ok-kind.field-0).0 known.in_ok-kind.is),
       grind (with_lists, known.eq.ensures.value, known.if-eq.is), (names,
-      (known.in_ok-member-2.field-0.now,
-        known.member-then-eq.ensures.found _ known.in_ok-member-2.is, has_names),
+      (known.in_ok-field-2.field-0.now, known.field-then-eq.ensures.value _ known.in_ok-field-2.is,
+        has_names),
       are_names))
 
 pub tree-content-returns-then-eq-2 {𝓁} : tree-content-returns-then-eq-2-goal {𝓁}
 tree-content-returns-then-eq-2 known content is_content =
     let kind = known.in_ok-kind.field-0.now in
     subst (IsContent known.args.entry.now) (some_inj.0 is_content) (kind,
-      type_member known.args.entry.now _ kind (known.member.ensures.found _ known.in_ok-member.is)
+      type_member known.args.entry.now _ kind (known.field.ensures.value _ known.in_ok-field.is)
         ((known.as_text-kind.ensures.value known.in_ok-kind.field-0).0 known.in_ok-kind.is),
       grind (with_lists, known.eq-2.ensures.value, known.if-eq-2.is),
-      (known.in_ok-member-3.field-0.now,
-      known.member-then-eq-2.ensures.found _ known.in_ok-member-3.is,
+      (known.in_ok-field-3.field-0.now,
+      known.field-then-eq-2.ensures.value _ known.in_ok-field-3.is,
       known.id.ensures.value _ known.in_ok-id.is))
 
 pub tree-content-returns-then-eq-3 {𝓁} : tree-content-returns-then-eq-3-goal {𝓁}
 tree-content-returns-then-eq-3 known content is_content =
     let kind = known.in_ok-kind.field-0.now in
     subst (IsContent known.args.entry.now) (some_inj.0 is_content) (kind,
-      type_member known.args.entry.now _ kind (known.member.ensures.found _ known.in_ok-member.is)
+      type_member known.args.entry.now _ kind (known.field.ensures.value _ known.in_ok-field.is)
         ((known.as_text-kind.ensures.value known.in_ok-kind.field-0).0 known.in_ok-kind.is),
       grind (with_lists, known.eq-3.ensures.value, known.if-eq-3.is), tt)
 

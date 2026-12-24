@@ -1,7 +1,7 @@
 //! Index files, "Indexing" in restic's document, and looking up a blob in all of them.
 
 use super::blob::Id;
-use super::fields::{id, items, read};
+use super::fields::{field, id, items, optional_field, read};
 use super::pack::{Blob, Kind};
 use json::Value;
 
@@ -15,31 +15,31 @@ pub struct Pack {
 pub fn read_index(text: &[u8]) -> Option<Vec<Pack>> {
     let file = read(text)?;
     let mut packs = Vec::new();
-    for pack in items(file.member(b"packs")?)? {
+    for pack in items(field(&file, b"packs")?)? {
         let mut blobs = Vec::new();
-        for entry in items(pack.member(b"blobs")?)? {
+        for entry in items(field(pack, b"blobs")?)? {
             blobs.push(blob(entry)?);
         }
-        packs.push(Pack { id: id(pack.member(b"id")?)?, blobs });
+        packs.push(Pack { id: id(field(pack, b"id")?)?, blobs });
     }
     Some(packs)
 }
 
 fn blob(entry: &Value) -> Option<Blob> {
-    let kind = match entry.member(b"type")?.as_text()? {
+    let kind = match field(entry, b"type")?.as_text()? {
         b"data" => Kind::Data,
         b"tree" => Kind::Tree,
         _ => return None,
     };
-    let plain_length = match entry.member(b"uncompressed_length") {
+    let plain_length = match optional_field(entry, b"uncompressed_length")? {
         Some(length) => Some(u32::try_from(length.as_u64()?).ok()?),
         None => None,
     };
     Some(Blob {
         kind,
-        id: id(entry.member(b"id")?)?,
-        offset: entry.member(b"offset")?.as_u64()?,
-        length: u32::try_from(entry.member(b"length")?.as_u64()?).ok()?,
+        id: id(field(entry, b"id")?)?,
+        offset: field(entry, b"offset")?.as_u64()?,
+        length: u32::try_from(field(entry, b"length")?.as_u64()?).ok()?,
         plain_length,
     })
 }

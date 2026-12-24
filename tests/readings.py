@@ -5,11 +5,12 @@ Usage: readings.py SNAPSHOT_STORE. It needs restic.
 """
 
 import datetime
+import json
 import os
 import pathlib
 import tempfile
 
-from forge import Forged, node
+from forge import Forged, node, seal, write_named
 from helpers import PASSWORD, expect, program, remove
 
 
@@ -135,9 +136,49 @@ def check_sizes(parent):
         remove(it.folder)
 
 
+def check_spellings(parent):
+    """Go reads `Content` as `content`, and of several the last. A repository with two spellings has two readings."""
+    def attempt(what, part, tree=lambda text: text, index=lambda text: text, snapshot=lambda text: text):
+        it = forged(parent)
+        first, second = it.blob("data", b"abc"), it.blob("data", b"xyz")
+        entry = json.dumps({"nodes": [node("a", "file", content=[first], size=3)]})
+        root = it.blob("tree", tree(entry.replace("SECOND", second)).replace("SECOND", second).encode())
+        pack = it.close_pack()
+        write_named(it.folder / "index", seal(index(json.dumps({"packs": [pack]})).encode()))
+        text = json.dumps({"time": "2026-01-02T03:04:05Z", "tree": root, "paths": ["/x"]})
+        write_named(it.folder / "snapshots", seal(snapshot(text).encode()))
+        for depth in ([], ["--read-data"]):
+            run = program("check", *depth, it.folder)
+            expect(f"check {depth} of {what}", (run.returncode, part.encode() in run.stdout), (int(bool(part)), True))
+        run = program("restore", it.folder, "latest", parent / "target")
+        expect(f"restore of {what}", run.returncode in (1, 2), bool(part))
+        remove(it.folder)
+        for path in parent.iterdir():
+            remove(path)
+
+    before = lambda more: lambda text: text.replace('"content":', more + ', "content":')
+    after = lambda more: lambda text: text.replace('"size":', more + ', "size":')
+    attempt("one spelling", "")
+    attempt("a name that is only longer", "", tree=after('"contents": ["SECOND"], "conten": 1, "": 2'))
+    for name in ("Content", "CONTENT", "content"):
+        for place in (before, after):
+            attempt(f"a second {name}", "is not in restic's format", tree=place(f'"{name}": ["SECOND"]'))
+    # A long s, which Go takes for an s. JSON may also write a letter as an escape.
+    for name in ("\u017fize", "si\\u007ae", "Size", "Mode", "mtIme", "TYPE", "Name", "linkS", "lin\u212as", "Uid", "Extended_attributes"):
+        attempt(f"a second spelling {name}", "is not in restic's format", tree=after(f'"{name}": 3'))
+    attempt("Nodes", "is not in restic's format", tree=lambda text: text[:-1] + ', "Nodes": []}')
+    for name in ("Packs", "Blobs", "ID", "Offset", "Length", "Uncompressed_length", "Type"):
+        old = name.lower() if name.lower() != "uncompressed_length" else "length"
+        attempt(f"{name} in the index", "is not in restic's format",
+                index=lambda text: text.replace(f'"{old}":', f'"{name}": 7, "{old}":', 1))
+    for name in ("Tree", "Time", "Paths", "Hostname"):
+        attempt(f"{name} in a snapshot", "is not in restic's format", snapshot=lambda text: text[:-1] + f', "{name}": null}}')
+
+
 with tempfile.TemporaryDirectory() as folder:
     parent = pathlib.Path(folder)
     check_times(parent)
     check_names(parent)
     check_sizes(parent)
+    check_spellings(parent)
 print("what the repositories have is restored, and what is wrong with them is told")

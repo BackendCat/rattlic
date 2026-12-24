@@ -1,7 +1,7 @@
 //! Snapshots, "Snapshots" in restic's document.
 
 use super::blob::Id;
-use super::fields::{id, items, read};
+use super::fields::{field, id, items, optional_field, read};
 use super::time::{Time, read_time};
 use json::Value;
 
@@ -19,17 +19,17 @@ pub fn read_snapshot(text: &[u8]) -> Option<Snapshot>
     ensures { (snapshot : _) → result ≡ Some snapshot → specs.NamesTree snapshot.tree text.now }
 {
     let file = read(text)?;
-    let written_time = file.member(b"time")?.as_text()?;
+    let written_time = field(&file, b"time")?.as_text()?;
     let mut paths = Vec::new();
-    for path in items(file.member(b"paths")?)? {
+    for path in items(field(&file, b"paths")?)? {
         paths.push(path.as_text()?.to_vec());
     }
     Some(Snapshot {
-        tree: id(file.member(b"tree")?)?,
+        tree: id(field(&file, b"tree")?)?,
         time: read_time(written_time)?,
         written_time: written_time.to_vec(),
         paths,
-        hostname: match file.member(b"hostname") {
+        hostname: match optional_field(&file, b"hostname")? {
             Some(name) => name.as_text()?.to_vec(),
             None => Vec::new(),
         },
@@ -38,6 +38,6 @@ pub fn read_snapshot(text: &[u8]) -> Option<Snapshot>
 
 /// Whether the config names a version of the format that these readers know: 1 or 2.
 pub fn is_known_version(config: &[u8]) -> Option<bool> {
-    let version = read(config)?.member(b"version")?.as_u64()?;
+    let version = field(&read(config)?, b"version")?.as_u64()?;
     Some(version == 1 || version == 2)
 }

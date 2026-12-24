@@ -1,6 +1,6 @@
 //! A key file holds the repository's keys, sealed under keys that scrypt makes of a password.
 
-use super::fields::read;
+use super::fields::{field, read};
 use super::sealed::{Keys, unseal};
 use encoding::from_base64;
 use json::Value;
@@ -52,12 +52,12 @@ fn settings(file: &Value) -> Option<Settings>
     ensures { (it : _) → result ≡ Some it → specs.AreSettings file.now it }
 {
     Some(Settings {
-        function: file.member(b"kdf")?.as_text()?.to_vec(),
-        n: file.member(b"N")?.as_u64()?,
-        r: file.member(b"r")?.as_u64()?,
-        p: file.member(b"p")?.as_u64()?,
-        salt: from_base64(file.member(b"salt")?.as_text()?)?,
-        sealed: from_base64(file.member(b"data")?.as_text()?)?,
+        function: field(file, b"kdf")?.as_text()?.to_vec(),
+        n: field(file, b"N")?.as_u64()?,
+        r: field(file, b"r")?.as_u64()?,
+        p: field(file, b"p")?.as_u64()?,
+        salt: from_base64(field(file, b"salt")?.as_text()?)?,
+        sealed: from_base64(field(file, b"data")?.as_text()?)?,
     })
 }
 
@@ -78,7 +78,7 @@ fn keys_in(text: &[u8]) -> Option<Keys>
     ensures { (keys : _) → result ≡ Some keys → specs.WritesKeys keys text.now }
 {
     let value = read(text)?;
-    let signing = value.member(b"mac")?;
+    let signing = field(&value, b"mac")?;
     Some(Keys {
         encryption: key(&value, b"encrypt")?,
         nonce: key(signing, b"k")?,
@@ -90,6 +90,6 @@ fn keys_in(text: &[u8]) -> Option<Keys>
 fn key<const N: usize>(value: &Value, name: &[u8]) -> Option<[u8; N]>
     ensures { (it : _) → result ≡ Some it → specs.HasBytes value.now name.now it × (length it ≡ N) }
 {
-    let bytes = from_base64(value.member(name)?.as_text()?)?;
+    let bytes = from_base64(field(value, name)?.as_text()?)?;
     if bytes.len() == N { bytes.first_chunk::<N>().copied() } else { None }
 }

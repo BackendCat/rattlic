@@ -1,7 +1,7 @@
 //! Trees, "Trees and Data" in restic's document. A tree is one folder: a list of its entries.
 
 use super::blob::Id;
-use super::fields::{id, items, read};
+use super::fields::{field, id, items, optional_field, read};
 use super::name::unquoted;
 use super::time::{Time, read_time};
 use encoding::from_base64;
@@ -55,7 +55,7 @@ pub fn read_tree(text: &[u8]) -> Option<Vec<Node>>
     ensures read { (nodes : _) → result ≡ Some nodes → specs.WritesTree nodes text.now }
 {
     let file = read(text)?;
-    let entries = items(file.member(b"nodes")?)?;
+    let entries = items(field(&file, b"nodes")?)?;
     let mut nodes = Vec::new();
     for entry in entries {
         nodes.push(node(entry)?);
@@ -67,22 +67,26 @@ fn node(entry: &Value) -> Option<Node>
     ensures plain { (node : _) → result ≡ Some node → specs.IsPlainPart node.name }
     ensures read { (node : _) → result ≡ Some node → specs.IsNode entry.now node }
 {
-    let name = unquoted(entry.member(b"name")?.as_text()?)?;
+    let name = unquoted(field(entry, b"name")?.as_text()?)?;
     if !is_plain_part(&name) {
         return None;
     }
     let content = content(entry)?;
-    let mode = match entry.member(b"mode") {
-        Some(mode) => u32::try_from(mode.as_u64()?).ok()?,
+    let mode = match optional_field(entry, b"mode")? {
+        Some(mode) => number(mode)?,
         None => 0,
     };
-    let links = match entry.member(b"links") {
+    let links = match optional_field(entry, b"links")? {
         Some(links) => links.as_u64()?,
         None => 1,
     };
-    let size = match entry.member(b"size") {
+    let size = match optional_field(entry, b"size")? {
         Some(size) => Some(size.as_u64()?),
         None => None,
+    };
+    let owner = match (optional_field(entry, b"uid")?, optional_field(entry, b"gid")?) {
+        (Some(user), Some(group)) => Some((number(user)?, number(group)?)),
+        _ => None,
     };
     let is_file = match &content {
         Content::File(_) => true,
@@ -93,31 +97,29 @@ fn node(entry: &Value) -> Option<Node>
         content,
         size,
         permissions: mode & 0o777,
-        modified: read_time(entry.member(b"mtime")?.as_text()?)?,
+        modified: read_time(field(entry, b"mtime")?.as_text()?)?,
         extras: Extras {
             special_bits: mode & SPECIAL_BITS != 0,
-            attributes: entry.member(b"extended_attributes").is_some(),
+            attributes: optional_field(entry, b"extended_attributes")?.is_some(),
             hard_linked: is_file && links > 1,
-            owner: owner(entry),
+            owner,
         },
     })
 }
 
-fn owner(entry: &Value) -> Option<(u32, u32)> {
-    let user = u32::try_from(entry.member(b"uid")?.as_u64()?).ok()?;
-    let group = u32::try_from(entry.member(b"gid")?.as_u64()?).ok()?;
-    Some((user, group))
+fn number(value: &Value) -> Option<u32> {
+    u32::try_from(value.as_u64()?).ok()
 }
 
 fn content(entry: &Value) -> Option<Content>
     ensures { (content : _) → result ≡ Some content → specs.IsContent entry.now content }
 {
-    let kind = entry.member(b"type")?.as_text()?;
+    let kind = field(entry, b"type")?.as_text()?;
     if kind == b"file" {
-        return Some(Content::File(hashes(entry.member(b"content")?)?));
+        return Some(Content::File(hashes(field(entry, b"content")?)?));
     }
     if kind == b"dir" {
-        return Some(Content::Folder(id(entry.member(b"subtree")?)?));
+        return Some(Content::Folder(id(field(entry, b"subtree")?)?));
     }
     if kind == b"symlink" {
         return Some(Content::Link(target(entry)?));
@@ -148,9 +150,9 @@ fn is_special(kind: &[u8]) -> bool {
 
 /// A target that is not UTF-8 is also given in Base64, and then only that is right.
 fn target(entry: &Value) -> Option<Vec<u8>> {
-    match entry.member(b"linktarget_raw") {
+    match optional_field(entry, b"linktarget_raw")? {
         Some(raw) => from_base64(raw.as_text()?),
-        None => Some(entry.member(b"linktarget")?.as_text()?.to_vec()),
+        None => Some(field(entry, b"linktarget")?.as_text()?.to_vec()),
     }
 }
 
