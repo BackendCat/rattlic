@@ -1,0 +1,115 @@
+//! Poly1305, the authenticator of "The Poly1305-AES message-authentication code" and RFC 8439, section 2.5.
+//!
+//! Ported from the `poly1305` crate of RustCrypto, version 0.9.1, commit eeae3f3ca8ec0000ff1d8c463357d6f1ed134f85, file
+//! `src/hazmat.rs`, licensed MIT or Apache-2.0.
+//!
+//! What differs, and why:
+//! - The message is one slice, so there is no state between calls.
+//! - `as` may not lose bits in Rattle, so `low_half` says where the upper ones are dropped.
+//! - Functions return the new accumulator instead of changing it, which makes their contracts shorter.
+
+#![targets("x86_64-linux")]
+#![total]
+
+/// The tag of a message under the one-time key `(r, s)`. A second message under the same key gives the key away.
+pub fn poly1305(r: &[u8; 16], s: &[u8; 16], message: &[u8]) -> [u8; 16]
+    ensures { result ≡ specs.poly1305 r.now s.now message.now }
+{
+    let r = clamped(r);
+    let mut h = [0; 3];
+    let mut rest = message;
+    while let Some((block, after)) = rest.split_first_chunk::<16>() {
+        h = absorb(h, block, 1, r);
+        rest = after;
+    }
+
+    if !rest.is_empty() {
+        let mut block = [0; 16];
+        block[..rest.len()].copy_from_slice(rest);
+        block[rest.len()] = 1;
+        h = absorb(h, &block, 0, r);
+    }
+    tag(h, s)
+}
+
+/// Two limbs, each below 2^60: the products in `absorb` rely on that.
+fn clamped(r: &[u8; 16]) -> [u64; 2]
+    ensures value { specs.number2 result ≡ specs.clamped r.now }
+    ensures small { specs.AreClamped result }
+{
+    let r = u128::from_le_bytes(*r) & 0x0fff_fffc_0fff_fffc_0fff_fffc_0fff_ffff;
+    [low_half(r), (r >> 64) as u64]
+}
+
+/// `(h + block + high * 2^128) * r` modulo 2^130 - 5, up to a multiple of that.
+#[inline]
+fn absorb(h: [u64; 3], block: &[u8; 16], high: u64, r: [u64; 2]) -> [u64; 3]
+    requires h { specs.IsReduced h }
+    requires high { high ≤ 1 }
+    requires r { specs.AreClamped r }
+    ensures reduced { specs.IsReduced result }
+    ensures value {
+        specs.number3 result % specs.prime
+            ≡ (specs.number3 h + specs.little_endian_number block.now + high * 2 ^ 128) * specs.number2 r % specs.prime
+    }
+{
+    let [r0, r1] = r;
+    let [h0, h1, h2] = h;
+
+    let message = u128::from_le_bytes(*block);
+    let (h0, h1, carry) = add(h0, h1, low_half(message), (message >> 64) as u64);
+    let h2 = h2 + carry + high;
+
+    let d0 = h0 as u128 * r0 as u128;
+    let d1 = h1 as u128 * r0 as u128 + h0 as u128 * r1 as u128 + (d0 >> 64);
+    let d2 = (h2 * r0) as u128 + h1 as u128 * r1 as u128 + (d1 >> 64);
+    let d3 = h2 * r1 + (d2 >> 64) as u64;
+
+    // The part c above bit 129 comes back as 5 * c = 4 * c + c, because 2^130 is 5 modulo the prime.
+    let d2 = low_half(d2);
+    let (low, middle, carry) = add(low_half(d0), low_half(d1), d2 & !3, d3);
+    let c = (d2 as u128 | (d3 as u128) << 64) >> 2;
+    let (low, middle, second_carry) = add(low, middle, low_half(c), (c >> 64) as u64);
+    [low, middle, (d2 & 3) + carry + second_carry]
+}
+
+/// The accumulator modulo 2^130 - 5, plus `s` modulo 2^128.
+fn tag(h: [u64; 3], s: &[u8; 16]) -> [u8; 16]
+    requires { specs.IsReduced h }
+    ensures { result ≡ specs.tag (specs.number3 h % specs.prime) s.now }
+{
+    let [h0, h1, h2] = h;
+
+    // h is below twice the prime. So h + 5 reaches 2^130 exactly if h reaches the prime, and then its low bits are those
+    // of h minus the prime. The mask chooses without a branch.
+    let (g0, carry) = h0.overflowing_add(5);
+    let (g1, carry) = h1.overflowing_add(carry as u64);
+    let g2 = h2 + carry as u64;
+    let mask = (g2 >> 2).wrapping_neg();
+    let h0 = (h0 & !mask) | (g0 & mask);
+    let h1 = (h1 & !mask) | (g1 & mask);
+
+    let h = h0 as u128 | (h1 as u128) << 64;
+    h.wrapping_add(u128::from_le_bytes(*s)).to_le_bytes()
+}
+
+/// The sum of two numbers of two limbs, as two limbs and a carry. It has no branch that depends on the limbs.
+#[inline]
+fn add(low: u64, high: u64, other_low: u64, other_high: u64) -> (u64, u64, u64)
+    ensures {
+        result.0 + result.1 * 2 ^ 64 + result.2 * 2 ^ 128
+            ≡ (low + high * 2 ^ 64) + (other_low + other_high * 2 ^ 64)
+    }
+{
+    let (low, carry) = low.overflowing_add(other_low);
+    let (high, over) = high.overflowing_add(other_high);
+    let (high, over_again) = high.overflowing_add(carry as u64);
+    (low, high, over as u64 + over_again as u64)
+}
+
+#[inline]
+fn low_half(number: u128) -> u64
+    ensures { result ≡ number % 2 ^ 64 }
+{
+    (number % (1 << 64)) as u64
+}

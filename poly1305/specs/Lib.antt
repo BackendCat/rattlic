@@ -1,0 +1,46 @@
+-- Poly1305 as RFC 8439, section 2.5.1, states it. A reader has to trust `poly1305` and what it uses. The predicates at the
+-- end only serve the contracts of private functions.
+
+from Prim.Native.Nat use bit_and, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.core.specs.Numbers.Bits use little_endian, of_little_endian
+from native.List use drop, get_or, length, take
+from std.List use List, [], ◌++◌, ◌∷◌
+
+-- What each function may do besides computing: also to be read and trusted.
+pub mod Allows
+
+abbrev pub prime : ℕ
+prime = 2 ^ 130 - 5
+
+abbrev pub little_endian_number : (bytes : List ℕ) → ℕ
+little_endian_number bytes = of_little_endian bytes
+
+abbrev pub clamped : (r : List ℕ) → ℕ
+clamped r = bit_and (of_little_endian r) 0x0ffffffc0ffffffc0ffffffc0fffffff
+
+-- The accumulator `a` after `count` more blocks of 16 bytes, each with one more byte 1 behind it. The last may be shorter.
+unfoldable pub absorbed : (r : ℕ) (message : List ℕ) (count a : ℕ) → ℕ
+absorbed r message zero a = a
+absorbed r message (suc more) a =
+    absorbed r (drop 16 message) more ((a + of_little_endian (take 16 message ++ [ 1 ])) * r % prime)
+
+abbrev pub tag : (a : ℕ) (s : List ℕ) → List ℕ
+tag a s = little_endian 16 ((a + of_little_endian s) % 2 ^ 128)
+
+unfoldable pub poly1305 : (r s message : List ℕ) → List ℕ
+poly1305 r s message = tag (absorbed (clamped r) message ((length message + 15) / 16) 0) s
+
+-- ---- Limbs of 64 bits
+
+abbrev pub number2 : List ℕ → ℕ
+number2 limbs = get_or limbs 0 0 + get_or limbs 1 0 * 2 ^ 64
+
+abbrev pub number3 : List ℕ → ℕ
+number3 limbs = number2 limbs + get_or limbs 2 0 * 2 ^ 128
+
+abbrev pub AreClamped : List ℕ → Type 0
+AreClamped limbs = (get_or limbs 0 0 < 2 ^ 60) × (get_or limbs 1 0 < 2 ^ 60)
+
+-- A little above 2^130, so below twice the prime.
+abbrev pub IsReduced : List ℕ → Type 0
+IsReduced limbs = get_or limbs 2 0 ≤ 5
