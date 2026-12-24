@@ -1,0 +1,52 @@
+//! Polynomials whose coefficients are bits. Each repository has its own, so that the lengths of pieces tell nobody what is in them.
+
+/// The degree of all that restic chooses. It is a prime, which `is_irreducible` relies on.
+pub const DEGREE: u32 = 53;
+
+/// An irreducible polynomial of that degree. The bit `i` is the coefficient of `x^i`.
+#[derive(Clone, Copy, PartialEq)]
+pub struct Polynomial {
+    bits: u64,
+}
+
+impl Polynomial {
+    /// `None` if it has another degree or is a product. restic opens no repository with a product.
+    pub fn new(bits: u64) -> Option<Polynomial> {
+        if bits >> DEGREE == 1 && is_irreducible(bits) { Some(Polynomial { bits }) } else { None }
+    }
+
+    pub fn bits(&self) -> u64 {
+        self.bits
+    }
+}
+
+/// The polynomial that random bits stand for, if it is irreducible. About one of 27 is.
+pub fn chosen(random: u64) -> Option<Polynomial> {
+    Polynomial::new(random & ((1 << DEGREE) - 1) | 1 << DEGREE | 1)
+}
+
+/// Rabin's test. For a prime degree `n`, it says that `x^(2^n)` leaves the rest `x`, and that neither 0 nor 1 is a root.
+fn is_irreducible(bits: u64) -> bool {
+    let mut power = 2;
+    for _ in 0..DEGREE {
+        power = times(power, power, bits);
+    }
+    power == 2 && bits & 1 == 1 && bits.count_ones() % 2 == 1
+}
+
+/// The product's rest after division by `divisor`.
+fn times(left: u64, right: u64, divisor: u64) -> u64 {
+    let mut product = 0;
+    for i in 0..DEGREE {
+        product = times_x(product, divisor);
+        if right >> (DEGREE - 1 - i) & 1 == 1 {
+            product ^= left;
+        }
+    }
+    product
+}
+
+pub fn times_x(factor: u64, divisor: u64) -> u64 {
+    let product = factor << 1;
+    if product >> DEGREE & 1 == 1 { product ^ divisor } else { product }
+}

@@ -1,0 +1,15 @@
+//! Cuts files into pieces at the places where restic cuts them, so that a file has the same pieces from both programs.
+//!
+//! Ported from https://github.com/restic/chunker, version 0.5.0: a piece ends where a Rabin fingerprint of its last 64 bytes has
+//! 20 zero bits at its end.
+
+#![targets("x86_64-linux")]
+#![total]
+
+mod cutter;
+mod polynomial;
+mod uncut;
+
+pub use cutter::{Cutter, LARGEST};
+pub use polynomial::{Polynomial, chosen};
+pub use uncut::Uncut;

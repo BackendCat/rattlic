@@ -1,0 +1,51 @@
+//! The bytes of a file on their way into pieces.
+
+use super::cutter::Cutter;
+
+/// What was read of a file and is in no piece yet.
+#[derive(Drop)]
+pub struct Uncut {
+    bytes: Vec<u8>,
+    /// So many of them are in pieces already.
+    start: usize,
+}
+
+impl Uncut {
+    pub fn new() -> Uncut
+        ensures { specs.left result ≡ [] }
+    {
+        Uncut { bytes: Vec::new(), start: 0 }
+    }
+
+    pub fn len(&self) -> usize
+        ensures { result ≡ length (specs.left self.now) }
+    {
+        self.bytes.len().saturating_sub(self.start)
+    }
+
+    pub fn push(&mut self, read: &[u8])
+        ensures { specs.left self.new ≡ specs.left self.old ++ read.now }
+    {
+        if self.start > 0 {
+            self.bytes.drain(..self.start);
+            self.start = 0;
+        }
+        self.bytes.extend_from_slice(read);
+    }
+
+    /// The next piece. As long as more can be read, `LARGEST` bytes have to be here.
+    pub fn next_piece(&mut self, cutter: &Cutter) -> Option<Vec<u8>>
+        ensures joined { (piece : _) → result ≡ Some piece → specs.left self.old ≡ piece ++ specs.left self.new }
+        ensures some { (piece : _) → result ≡ Some piece → piece ≢ [] }
+        ensures none { result ≡ None → specs.left self.old ≡ [] × specs.left self.new ≡ [] }
+    {
+        let left = &self.bytes[self.start..];
+        let length = cutter.first_piece(left);
+        if length == 0 {
+            return None;
+        }
+        let piece = left[..length].to_vec();
+        self.start += length;
+        Some(piece)
+    }
+}

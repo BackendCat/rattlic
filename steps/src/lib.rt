@@ -1,0 +1,104 @@
+//! The order in which a backup writes its files, so that a power cut at any moment leaves no index file that names a pack that is
+//! lost, and no snapshot that lacks something.
+//!
+//! This does no IO. Whoever writes the files tells each step here when it is done, and asks before the next.
+
+#![targets("x86_64-linux")]
+#![total]
+
+use repository::{Id, Kind, Pack};
+use std::collections::BTreeSet;
+
+/// A tree may have the same bytes as a file, and so the same name.
+type Key = (bool, Id);
+
+#[derive(Drop)]
+pub struct Steps {
+    /// The blobs in the index files that were read or written.
+    listed: BTreeSet<Key>,
+    /// Blobs that the snapshot needs and no index file has yet.
+    unlisted: BTreeSet<Key>,
+    /// Packs that are on the disk with their names, and in no index file yet.
+    packs: Vec<Pack>,
+    /// All index files that were read or written are on the disk with their names.
+    is_index_safe: bool,
+    is_snapshot_written: bool,
+    is_snapshot_safe: bool,
+}
+
+impl Steps {
+    /// `packs` is what the index files say that were read, without the packs that are not there.
+    pub fn new(packs: &[Pack]) -> Steps {
+        let mut listed = BTreeSet::new();
+        for pack in packs {
+            for blob in &pack.blobs {
+                listed.insert(key(blob.kind, &blob.id));
+            }
+        }
+        Steps {
+            listed,
+            unlisted: BTreeSet::new(),
+            packs: Vec::new(),
+            is_index_safe: false,
+            is_snapshot_written: false,
+            is_snapshot_safe: false,
+        }
+    }
+
+    /// Says that the snapshot needs this blob. True if the blob is new, and so has to be put into a pack.
+    pub fn need(&mut self, kind: Kind, id: &Id) -> bool {
+        let key = key(kind, id);
+        !self.listed.contains(&key) && self.unlisted.insert(key)
+    }
+
+    /// The pack was written, and then its folder was synced.
+    pub fn pack_is_safe(&mut self, pack: Pack) {
+        self.packs.push(pack);
+    }
+
+    /// What the next index file may list: nothing but packs that are safe.
+    pub fn packs_to_list(&self) -> &[Pack] {
+        &self.packs
+    }
+
+    /// The index file with `packs_to_list` was written.
+    pub fn index_is_written(&mut self) {
+        for pack in &self.packs {
+            for blob in &pack.blobs {
+                let key = key(blob.kind, &blob.id);
+                self.unlisted.remove(&key);
+                self.listed.insert(key);
+            }
+        }
+        self.packs = Vec::new();
+        self.is_index_safe = false;
+    }
+
+    /// The folder of the index files was synced.
+    pub fn index_is_safe(&mut self) {
+        self.is_index_safe = true;
+    }
+
+    /// Whether each blob that the snapshot needs is in an index file that is safe.
+    pub fn may_write_snapshot(&self) -> bool {
+        self.unlisted.is_empty() && self.is_index_safe
+    }
+
+    pub fn snapshot_is_written(&mut self) {
+        self.is_snapshot_written = true;
+        self.is_snapshot_safe = false;
+    }
+
+    /// The folder of the snapshots was synced.
+    pub fn snapshot_is_safe(&mut self) {
+        self.is_snapshot_safe = self.is_snapshot_written;
+    }
+
+    pub fn may_report(&self) -> bool {
+        self.is_snapshot_safe
+    }
+}
+
+fn key(kind: Kind, id: &Id) -> Key {
+    (kind == Kind::Tree, *id)
+}
