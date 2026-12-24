@@ -2,12 +2,14 @@
 -- the ones below it touch the heap.
 
 from Prim.Native.String use String
-from RattleDescriptions.Mode use Allowance, allocations, no_more
+from RattleDescriptions.Mode use Allowance, allocations, fallible_allocations, no_more
 from std.List use List, [], ◌∷◌
 
 abbrev pub allowances {𝓁} : List (String × Allowance {𝓁})
 allowances = [
   ("", no_more),
+  ("value::Value::impl-Drop", fallible_allocations),
+  ("value::Member::impl-Drop", fallible_allocations),
   ("value::read", allocations),
   ("value::padded_value", allocations),
   ("value::items", allocations),

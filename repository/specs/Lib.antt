@@ -4,7 +4,7 @@ from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌≤◌
 from Rattle.aes.specs.Aes128 use cipher
 from Rattle.aes.specs.Counter use ctr
 from Rattle.encoding.specs use AreBytes, to_base64
-from Rattle.json.specs use IsLastNamed, IsWhole, Writes, members_of
+from Rattle.json.specs use IsLastNamed, IsWhole, members_of
 from Rattle.json.types use Text, value-Value
 from Rattle.kdf.specs.Scrypt use IsPowerOfTwo, scrypt
 from Rattle.poly1305.specs use poly1305
@@ -12,6 +12,8 @@ from Rattle.repository.types use key_file-Settings, sealed-Keys
 from native.List use length
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Path use ◌≡◌
+
+pub from Rattle.json.specs use Writes
 
 -- What each function may do besides computing: also to be read and trusted.
 pub mod Allows
