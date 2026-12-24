@@ -31,7 +31,7 @@ It is early, and nobody has audited it. It reads repositories in a folder of thi
     snapshot_store restore [--skip-space-check] [--path PATH] REPOSITORY SNAPSHOT TARGET
 
 `SNAPSHOT` is the start of an id, or `latest`, the last one of all hosts and paths. `latest` is refused while a
-snapshot can't be read, since that one might be it. The password comes from the file that `RESTIC_PASSWORD_FILE`
+snapshot can't be read, since that one might be it, and if two have the same time. The password comes from the file that `RESTIC_PASSWORD_FILE`
 names, else from `RESTIC_PASSWORD`, else from the first line of the standard input.
 
     $ snapshot_store list /mnt/backup latest /home/ada
@@ -111,8 +111,8 @@ texts with one SHA-256.
 ## Limits
 
 - x86-64 Linux, and repositories of format versions 1 and 2.
-- Each thread holds one piece of a file, or one pack during `check --read-data`. Large index files need several times
-  their size. Too little memory for a file is told as a fault. Elsewhere it ends the program.
+- Each thread holds one piece of a file, or one pack during `check --read-data`. Index files are held in memory: 60 MB of
+  them take about 430 MB. Too little memory for a file is told as a fault. Elsewhere it ends the program.
 - Zstandard windows over 8 MiB and dictionaries are refused. restic uses neither.
 
 ## Build and test
