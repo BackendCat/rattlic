@@ -1,9 +1,0 @@
-load("@rattle//bazel:rules.bzl", "rattle_binary")
-
-rattle_binary(
-    name = "sha256sum",
-    deps = [
-        "//hashing/sha256",
-        "@rattle//library/std",
-    ],
-)
