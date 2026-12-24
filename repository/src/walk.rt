@@ -1,8 +1,6 @@
 //! Going through all trees that belong to a snapshot, each tree once.
 
 use super::blob::Id;
-use super::index::Index;
-use super::pack::Kind;
 use super::tree::{Content, Node};
 use std::collections::BTreeSet;
 
@@ -53,21 +51,9 @@ impl Walk {
     {
         self.waiting.pop()
     }
-}
 
-/// The blobs of these files that no index file names.
-pub fn missing(nodes: &[Node], index: &Index) -> Vec<Id>
-    ensures { (blob : _) → specs.HasBlob blob nodes.now → specs.IsFound index.now blob result }
-{
-    let mut missing = Vec::new();
-    for node in nodes {
-        if let Content::File(blobs) = &node.content {
-            for blob in blobs {
-                if index.find(Kind::Data, blob).is_empty() {
-                    missing.push(*blob);
-                }
-            }
-        }
+    /// How many trees were met.
+    pub fn count(&self) -> usize {
+        self.met.len()
     }
-    missing
 }

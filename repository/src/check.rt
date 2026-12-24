@@ -1,0 +1,159 @@
+//! Whether a repository holds all that its snapshots need.
+
+use super::blob::{Id, Named, Seen};
+use super::index::{Index, Place};
+use super::pack::Kind;
+use super::snapshot::Snapshot;
+use super::tree::{Content, Node, read_tree};
+use super::walk::Walk;
+use std::collections::BTreeSet;
+
+/// Where blobs are read from. It may give any answer, also another one each time.
+pub trait Store {
+    type Error: Drop;
+
+    fn open(&mut self, place: &Place) -> Result<Named, Self::Error>;
+}
+
+/// Why a blob can't be used.
+#[derive(Drop)]
+pub enum Fault<E> {
+    /// No index file names a pack that holds it.
+    Unlisted(Kind, Id),
+    Unread(E),
+    /// It has the hash that is its name, but is not a tree in restic's format.
+    BadTree(Id),
+    /// It belongs to a file, and was in no pack that could be read.
+    Unseen(Id),
+}
+
+#[derive(Drop)]
+pub struct Checked<E> {
+    pub faults: Vec<Fault<E>>,
+    pub trees: usize,
+}
+
+/// Reads all trees of these snapshots. `seen` names the blobs that were read, if all packs were.
+///
+/// If there is no fault, some list of trees has the tree of each snapshot, and each tree in it is complete: a text with that hash
+/// was read, the trees of the folders in there are in the list too, and each blob of its files is in the index, and was seen.
+#[partial]
+pub fn check<S: Store>(
+    snapshots: &[Snapshot],
+    index: &Index,
+    seen: Option<&[Seen]>,
+    store: &mut S,
+) -> Checked<S::Error>
+    ensures {
+        result.faults ≡ []
+        → (trees : List (List ℕ))
+          × ((snapshot : _) → specs.IsAmong snapshot snapshots.now → specs.IsAmong snapshot.tree trees)
+          × ((tree : _)
+              → specs.IsAmong tree trees
+              → specs.IsComplete index.now (specs.is_given seen) (λ it. specs.IsAmong it trees) tree)
+    }
+{
+    let names = match seen {
+        Some(seen) => Some(names_of(seen)),
+        None => None,
+    };
+    let mut walk = Walk::new();
+    for snapshot in snapshots {
+        walk.add(&snapshot.tree);
+    }
+    let mut faults = Vec::new();
+    while let Some(tree) = walk.next() {
+        match open_tree(store, index, &tree) {
+            Ok(nodes) => {
+                add_faults(&blobs_of(&nodes), index, names.as_ref(), &mut faults);
+                walk.follow(&nodes);
+            }
+            Err(fault) => faults.push(fault),
+        }
+    }
+    Checked { faults, trees: walk.count() }
+}
+
+/// The tree, from the first place that has it undamaged.
+#[partial]
+pub fn open_tree<S: Store>(store: &mut S, index: &Index, id: &Id) -> Result<Vec<Node>, Fault<S::Error>>
+    ensures plain { (nodes : _) → result ≡ Ok nodes → specs.HavePlainNames nodes }
+    ensures read {
+        (nodes : _) → result ≡ Ok nodes → (text : List ℕ) × (specs.sha256 text ≡ id.now) × specs.WritesTree nodes text
+    }
+{
+    let blob = open_blob(store, index, Kind::Tree, id)?;
+    match read_tree(blob.bytes()) {
+        Some(nodes) => Ok(nodes),
+        None => Err(Fault::BadTree(*id)),
+    }
+}
+
+/// The blob, from the first place that has it undamaged.
+#[partial]
+pub fn open_blob<S: Store>(store: &mut S, index: &Index, kind: Kind, id: &Id) -> Result<Named, Fault<S::Error>>
+    ensures { (blob : _) → result ≡ Ok blob → blob.id ≡ id.now }
+{
+    let mut fault = Fault::Unlisted(kind, *id);
+    for place in index.find(kind, id) {
+        match store.open(place) {
+            Ok(blob) => {
+                if blob.id() == id {
+                    return Ok(blob);
+                }
+            }
+            Err(error) => fault = Fault::Unread(error),
+        }
+    }
+    Err(fault)
+}
+
+/// Adds what is wrong with each of these blobs of files.
+fn add_faults<E: Drop>(blobs: &[Id], index: &Index, names: Option<&BTreeSet<Id>>, faults: &mut Vec<Fault<E>>)
+    ensures {
+        faults.new ≡ []
+        → (faults.old ≡ [])
+          × ((blob : _) → specs.IsAmong blob blobs.now → specs.IsListed index.now types.Data blob)
+          × ((blob set : _) → specs.IsAmong blob blobs.now → names ≡ Some set → specs.IsAmong (blob, tt) set.now)
+    }
+{
+    for blob in blobs {
+        if index.find(Kind::Data, blob).is_empty() {
+            faults.push(Fault::Unlisted(Kind::Data, *blob));
+        } else if is_unseen(blob, names) {
+            faults.push(Fault::Unseen(*blob));
+        }
+    }
+}
+
+fn is_unseen(blob: &Id, names: Option<&BTreeSet<Id>>) -> bool
+    ensures { result ≡ false → (set : _) → names ≡ Some set → specs.IsAmong (blob.now, tt) set.now }
+{
+    match names {
+        Some(names) => !names.contains(blob),
+        None => false,
+    }
+}
+
+fn names_of(seen: &[Seen]) -> BTreeSet<Id>
+    ensures { (id : _) → specs.IsAmong (id, tt) result → specs.IsNameOfBytes id }
+{
+    let mut names = BTreeSet::new();
+    for blob in seen {
+        names.insert(*blob.id());
+    }
+    names
+}
+
+/// The blobs of all files among these entries.
+fn blobs_of(nodes: &[Node]) -> Vec<Id>
+    ensures { (blob : _) → specs.HasBlob blob nodes.now → specs.IsAmong blob result }
+{
+    let mut all = Vec::new();
+    for node in nodes {
+        if let Content::File(blobs) = &node.content {
+            all.extend_from_slice(blobs);
+        }
+    }
+    all
+}

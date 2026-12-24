@@ -67,3 +67,12 @@ pub struct Seen {
     id: Id,
     ghost is_name: { specs.IsNameOfBytes id },
 }
+
+impl Seen {
+    pub fn id(&self) -> &Id
+        ensures named { result.now ≡ self.now.id }
+        ensures is_name { specs.IsNameOfBytes result.now }
+    {
+        &self.id
+    }
+}

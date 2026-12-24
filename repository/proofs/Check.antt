@@ -1,0 +1,262 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Check ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ℕ
+from Rattle.core.specs.Lemmas.Unsafe.Elements use has_some
+from Rattle.core.specs.Traits.Clone use all_equal, same
+from Rattle.core.specs.Traits.Cmp use list_cmp, nat_cmp
+from Rattle.repository.crate.needs use
+    check-add_faults-loop-blob-preserved-goal, check-blobs_of-loop-node-preserved-goal,
+    check-check-loop-snapshot-preserved-goal, check-check-loop-walk-preserved-goal,
+    check-check-returns-goal, check-is_unseen-returns-goal, check-names_of-loop-blob-preserved-goal
+from Rattle.repository.specs use
+    HasBlob, HasFolder, IsAmong, IsComplete, IsGiven, IsListed, IsMet, IsNameOfBytes, IsPlaceOf,
+    is_given
+from Rattle.repository.specs.Lemmas.Among use
+    added, among-back, among-behind, among-cons, among-front, among-none, blob-cons, first-among,
+    known-in-set, names-same, only-key-added
+from Rattle.repository.types use Data, File, index-Index, index-Place, snapshot-Snapshot, walk-Walk
+from Rattle.std.contracts use
+    collections-btree_set-BTreeSet-kept_invariants-Hidden,
+    collections-btree_set-BTreeSet-read-Hidden
+from RattleOwnership.References use RefValue
+from native.List use get_elem?, length
+from std.Bool use Bool, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, none, some, some_inj
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub check-names_of-loop-blob-preserved {𝓁} : check-names_of-loop-blob-preserved-goal {𝓁}
+check-names_of-loop-blob-preserved known id there =
+    let key = known.id.result.now in
+    let old = known.loop-blob.names in
+    elim (only-key-added (list_cmp nat_cmp key) key (names-same key) old id
+      (subst (IsAmong (id, tt)) known.insert.ensures.value.1.1 there)) [
+        | inl was ↦ known.loop-blob.invariant id was
+        | inr is_key ↦ subst IsNameOfBytes (sym is_key) known.id.ensures.is_name
+      ]
+
+pub check-is_unseen-returns {𝓁} : check-is_unseen-returns-goal {𝓁}
+check-is_unseen-returns known is_false set is_set =
+    let key = known.args.blob.now in
+    elim known.match-names.branch [
+      | inl way ↦
+          let found : IsAmong (key, tt) way.in-Some.field-0.now =
+            known-in-set (list_cmp nat_cmp key) key (names-same key) way.in-Some.field-0.now
+              (grind (way.contains.ensures.value, way.value-is, is_false)) in
+          subst (λ it. IsAmong {A = List ℕ × Unit {0}} (key, tt) it.now)
+            (some_inj.0 (sym way.in-Some.is ∙ is_set)) found
+      | inr way ↦ absurd (grind (way.in-None.is, is_set))
+    ]
+
+pub check-blobs_of-loop-node-preserved {𝓁} : check-blobs_of-loop-node-preserved-goal {𝓁}
+check-blobs_of-loop-node-preserved known blob has =
+    let node = known.in-Some.field-0.now in
+    let head : known.loop-node.node-iterator ≡ node ∷ known.borrow-next.new =
+      grind (known.next.ensures.value, known.in-Some.is) in
+    let old = known.loop-node.all in
+    elim known.after-match-content.branch [
+      | inl way ↦
+          let (clones, are_clones, appended) = way.extend_from_slice.ensures.value in
+          let same_blobs : clones ≡ way.in-File.field-0 =
+            all_equal same way.deref.result.now clones are_clones ∙ way.deref.ensures.value in
+          let all_is : known.after-match-content.all ≡ old ++ way.in-File.field-0 =
+            way.all-is ∙ appended ∙ ap (λ it. old ++ it) same_blobs in
+          elim (known.loop-node.invariant blob has) [
+            | inl there ↦
+                inl (
+                  subst (IsAmong blob) (sym all_is)
+                    (among-front blob old way.in-File.field-0 there))
+            | inr later ↦
+                elim (blob-cons blob node known.borrow-next.new (subst (HasBlob blob) head later)) [
+                  | inl (blobs, is_file, there) ↦
+                      let is_same : blobs ≡ way.in-File.field-0 = grind (is_file, way.in-File.is) in
+                      inl (
+                        subst (IsAmong blob) (sym all_is) (
+                          among-back blob old way.in-File.field-0
+                            (subst (IsAmong blob) is_same there)))
+                  | inr behind ↦ inr behind
+                ]
+          ]
+      | inr way ↦ elim (known.loop-node.invariant blob has) [
+        | inl there ↦ inl (subst (IsAmong blob) (sym way.all-is) there)
+        | inr later ↦
+            elim (blob-cons blob node known.borrow-next.new (subst (HasBlob blob) head later)) [
+              | inl (blobs, is_file, there) ↦ absurd (grind (is_file, way.in_default.is))
+              | inr behind ↦ inr behind
+            ]
+      ]
+    ]
+
+-- A list that something was added to is not empty.
+pushed-not-empty : {A : Type 0} (list : List A) (item : A) → list ++ [ item ] ≡ [] → ⊥
+pushed-not-empty [] item empty = absurd (cc only empty)
+pushed-not-empty (_ ∷ _) item empty = absurd (cc only empty)
+
+pub check-add_faults-loop-blob-preserved {𝓁} :
+    ⦃the-collections-btree_set-BTreeSet-read : collections-btree_set-BTreeSet-read-Hidden {𝓁}⦄
+    ⦃the-collections-btree_set-BTreeSet-kept_invariants : collections-btree_set-BTreeSet-kept_invariants-Hidden
+      {𝓁}⦄
+    → check-add_faults-loop-blob-preserved-goal {𝓁}
+check-add_faults-loop-blob-preserved generics known no_faults =
+    let this = known.in-Some.field-0.now in
+    let index = known.args.index.now in
+    let head : known.loop-blob.blob-iterator ≡ this ∷ known.borrow-next.new =
+      grind (known.next.ensures.value, known.in-Some.is) in
+    elim known.if-is_empty.branch [
+      | inl way ↦ absurd (
+          pushed-not-empty known.loop-blob.faults _
+            (sym (way.faults-is ∙ way.push.ensures.value) ∙ no_faults))
+      | inr way ↦ elim way.if-is_unseen.branch [
+        | inl unseen ↦ absurd (
+            pushed-not-empty known.loop-blob.faults _ (
+              sym (way.faults-is ∙ unseen.faults-is ∙ unseen.push-then-is_unseen.ensures.value)
+              ∙ no_faults))
+        | inr is_seen ↦
+            let (began, kept) =
+              known.loop-blob.invariant (sym (way.faults-is ∙ is_seen.faults-is) ∙ no_faults) in
+            let (place, there) : (place : index-Place) × get_elem? known.find.result.now 0
+                  ≡ some place =
+              has_some known.find.result.now 0
+                (grind (way.if-is_empty.is, known.is_empty.ensures.value)) in
+            let is_listed : IsListed index Data this =
+              (place, (known.find.ensures.value place).0 (0, there)) in
+            (began,
+              λ blob among. elim (kept blob among) [
+                | inl done ↦ inl done
+                | inr later ↦
+                    elim (among-cons blob this known.borrow-next.new
+                      (subst (IsAmong blob) head later)) [
+                        | inl is_this ↦ inl (subst (IsListed index Data) (sym is_this) is_listed,
+                            λ set is_set.
+                              subst (λ it. IsAmong (it, tt) set.now) (sym is_this)
+                                (way.is_unseen.ensures.value is_seen.if-is_unseen.is set is_set))
+                        | inr behind ↦ inr behind
+                      ]
+              ])
+      ]
+    ]
+
+pub check-check-loop-snapshot-preserved {𝓁} : check-check-loop-snapshot-preserved-goal {𝓁}
+check-check-loop-snapshot-preserved generics known =
+    let this = known.in-Some-next.field-0.now in
+    let head : known.loop-snapshot.snapshot-iterator ≡ this ∷ known.borrow-next.new =
+      grind (known.next.ensures.value, known.in-Some-next.is) in
+    let (met, none_given) = known.loop-snapshot.invariant in
+    (λ snapshot among. elim (met snapshot among) [
+      | inl was ↦ inl ((known.add.ensures.met snapshot.tree).1 (inl was))
+      | inr later ↦
+          elim (among-cons snapshot this known.borrow-next.new
+            (subst (IsAmong snapshot) head later)) [
+              | inl is_this ↦ inl (
+                  (known.add.ensures.met snapshot.tree).1
+                    (inr (ap (λ (it : snapshot-Snapshot). it.tree) is_this)))
+              | inr behind ↦ inr behind
+            ]
+    ],
+      λ tree is_given. none_given tree (known.add.ensures.given tree is_given))
+
+as_reference : {A : Type 0} (maybe : Option (RefValue A)) (value : A)
+    → elim maybe [ some it ↦ some it.now | none ↦ none ] ≡ some value
+    → maybe ≡ some (record { now = value })
+as_reference none value never = absurd (cc only never)
+as_reference (some it) value same = ap (λ now. some (record { now = now })) (some_inj.0 same)
+
+-- More trees may be met, and what was complete stays so.
+stays-complete : (index : index-Index) (was_read : Bool) (walk more : walk-Walk) (tree : List ℕ)
+    → ((it : List ℕ) → IsMet it walk → IsMet it more)
+    → IsComplete index was_read (λ it. IsMet it walk) tree
+    → IsComplete index was_read (λ it. IsMet it more) tree
+stays-complete index was_read walk more tree stays
+      (text, nodes, named, writes, below, listed, read) =
+    (text, nodes, named, writes, λ it has. stays it (below it has), listed, read)
+
+pub check-check-loop-walk-preserved {𝓁} : check-check-loop-walk-preserved-goal {𝓁}
+check-check-loop-walk-preserved generics known no_faults =
+    let index = known.args.index.now in
+    let tree = known.in-Some-next-2.field-0 in
+    elim known.match-open_tree.branch [
+      | inr way ↦ absurd (
+          pushed-not-empty known.loop-walk.faults _
+            (sym (way.faults-is ∙ way.push.ensures.value) ∙ no_faults))
+      | inl way ↦
+          let nodes = way.in-Ok.field-0 in
+          let (were_none, listed, seen) =
+            way.add_faults.ensures.value (sym way.faults-is ∙ no_faults) in
+          let (snapshots, complete) = known.loop-walk.invariant were_none in
+          let stays : (it : List ℕ)
+              → IsMet it known.loop-walk.walk
+              → IsMet it known.match-open_tree.walk =
+            λ it met.
+              subst (IsMet it) (sym way.walk-is)
+                (way.follow.ensures.old it ((known.next-2.ensures.met it).1 met)) in
+          let (text, named, writes) = known.open_tree.ensures.read nodes way.in-Ok.is in
+          let among : (blob : List ℕ)
+              → HasBlob blob nodes
+              → IsAmong blob way.deref-in-Ok.result.now =
+            λ blob has. subst (IsAmong blob) (sym way.deref-in-Ok.ensures.value) (
+              way.blobs_of.ensures.value blob
+                (subst (HasBlob blob) (sym way.deref.ensures.value) has)) in
+          let this_too : IsComplete index (is_given known.args.seen)
+              (λ it. IsMet it known.match-open_tree.walk) tree =
+            (text, nodes, named, writes,
+              λ below has. subst (IsMet below) (sym way.walk-is) (
+                way.follow.ensures.all below
+                  (subst (HasFolder below) (sym way.deref-in-Ok-2.ensures.value) has)),
+              λ blob has. listed blob (among blob has),
+              λ blob has was_read. elim known.match-seen.branch [
+                | inl is_read ↦ is_read.names_of.ensures.value blob (
+                    seen blob (record { now = is_read.names_of.result }) (among blob has)
+                      (as_reference way.as_ref.result is_read.names_of.result
+                        (sym way.as_ref.ensures.value ∙ is_read.names-is)))
+                | inr not_read ↦ absurd (grind (not_read.in-None.is, was_read))
+              ]) in
+          (λ snapshot is_one. stays snapshot.tree (snapshots snapshot is_one),
+            λ it given.
+              elim (known.next-2.ensures.some tree known.in-Some-next-2.is it
+                (way.follow.ensures.given it (subst (IsGiven it) way.walk-is given))) [
+                  | inl before ↦
+                      stays-complete index (is_given known.args.seen) known.loop-walk.walk
+                        known.match-open_tree.walk it stays (complete it before)
+                  | inr is_this ↦
+                      subst
+                        (IsComplete index (is_given known.args.seen)
+                          λ it. IsMet it known.match-open_tree.walk)
+                        (sym is_this) this_too
+                ])
+    ]
+
+names : List (List ℕ × Unit {0}) → List (List ℕ)
+names [] = []
+names (first ∷ rest) = first.0 ∷ names rest
+
+to_names : (set : List (List ℕ × Unit {0})) (name : List ℕ)
+    → IsAmong (name, tt) set
+    → IsAmong name (names set)
+unfolding names
+to_names [] name never = absurd (among-none (name, tt) never)
+to_names (first ∷ rest) name there = elim (among-cons (name, tt) first rest there) [
+  | inl same ↦ (0, ap (λ (it : List ℕ × Unit {0}). some it.0) (sym same))
+  | inr behind ↦ among-behind name first.0 (names rest) (to_names rest name behind)
+]
+
+from_names : (set : List (List ℕ × Unit {0})) (name : List ℕ)
+    → IsAmong name (names set)
+    → IsAmong (name, tt) set
+unfolding names
+from_names [] name never = absurd (among-none name never)
+from_names (first ∷ rest) name there = elim (among-cons name first.0 (names rest) there) [
+  | inl same ↦ (0, ap (λ it. some (it, tt)) (sym same))
+  | inr behind ↦ among-behind (name, tt) first rest (from_names rest name behind)
+]
+
+pub check-check-returns {𝓁} : check-check-returns-goal {𝓁}
+check-check-returns generics known no_faults =
+    let walk = known.loop-walk.walk in
+    let (snapshots, complete) = known.loop-walk.invariant no_faults in
+    (names walk.met, λ snapshot is_one. to_names walk.met snapshot.tree (snapshots snapshot is_one),
+      λ tree there.
+        let (text, nodes, named, writes, below, listed, read) = complete tree (
+          known.next-2.ensures.none known.in-None-next-2.is tree
+            ((known.next-2.ensures.met tree).1 (from_names walk.met tree there))) in
+        (text, nodes, named, writes, λ it has. to_names walk.met it (below it has), listed, read))

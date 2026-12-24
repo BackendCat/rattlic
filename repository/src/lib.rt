@@ -6,6 +6,7 @@
 #![total]
 
 mod blob;
+mod check;
 mod fields;
 mod index;
 mod key_file;
@@ -19,6 +20,7 @@ mod tree;
 mod walk;
 
 pub use blob::{Damage, Id, Named, Seen, is_named};
+pub use check::{Checked, Fault, Store, check, open_blob, open_tree};
 pub use index::{Index, Pack, Place, read_index};
 pub use key_file::{KeyError, open_key_file};
 pub use pack::{Blob, Kind, open_header};
@@ -27,4 +29,3 @@ pub use sealed::{Keys, unseal};
 pub use snapshot::{Snapshot, is_known_version, read_snapshot};
 pub use time::Time;
 pub use tree::{Content, Extras, Node, read_tree};
-pub use walk::{Walk, missing};

@@ -285,10 +285,25 @@ HasBlob blob nodes =
     × (node.content ≡ File blobs)
     × IsAmong blob blobs
 
--- The blob is in the index, or listed as missing.
-abbrev pub IsFound : (index : index-Index) (blob : List ℕ) (missing : List (List ℕ)) → Type 0
-IsFound index blob missing =
-    IsAmong blob missing ⊎ ((place : index-Place) × IsPlaceOf index Data blob place)
+-- ---- A repository that holds all
+
+abbrev pub IsListed : (index : index-Index) (kind : pack-Kind) (id : List ℕ) → Type 0
+IsListed index kind id = (place : index-Place) × IsPlaceOf index kind id place
+
+abbrev pub is_given : {A : Type 0} (maybe : Option A) → Bool
+is_given none = false
+is_given (some _) = true
+
+-- A text with the tree's hash is at hand, `IsRead` holds for the tree of each folder in it, and each blob of its files is
+-- in the index. If the data was read, bytes with that blob's hash were at hand too.
+abbrev pub IsComplete :
+    (index : index-Index) (data_was_read : Bool) (IsRead : List ℕ → Type 0) (tree : List ℕ) → Type 0
+IsComplete index data_was_read IsRead tree =
+    (text : List ℕ) × (nodes : List tree-Node) × (sha256 text ≡ tree)
+    × WritesTree nodes text
+    × ((below : List ℕ) → HasFolder below nodes → IsRead below)
+    × ((blob : List ℕ) → HasBlob blob nodes → IsListed index Data blob)
+    × ((blob : List ℕ) → HasBlob blob nodes → data_was_read ≡ true → IsNameOfBytes blob)
 
 -- ---- Restoring a file
 

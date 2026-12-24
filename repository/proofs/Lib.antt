@@ -29,12 +29,11 @@ from Rattle.repository.crate.needs use
     tree-is_plain_part-returns-then-byte-eq0-goal, tree-read_tree-loop-entry-preserved-goal,
     tree-read_tree-returns-clause-read-goal, walk-impl-Walk-add-returns-clause-given-goal,
     walk-impl-Walk-add-returns-clause-met-goal, walk-impl-Walk-follow-loop-node-preserved-goal,
-    walk-impl-Walk-next-returns-clause-some-goal, walk-missing-loop-blob-init-goal,
-    walk-missing-loop-blob-preserved-goal, walk-missing-loop-node-preserved-goal
+    walk-impl-Walk-next-returns-clause-some-goal
 from Rattle.repository.specs use
     AreSettings, AreSplit, DerivesKeys, HasBlob, HasBytes, HasFolder, HasItems, HasMember, IsAmong,
-    IsContent, IsFound, IsGiven, IsId, IsMet, IsNamedBy, IsNode, IsPlaceOf, IsPlainLength,
-    IsPlainPart, IsSealed, IsSplit, Pairwise, WritesHeader, code_of, compare_keys, is_tree, key_of
+    IsContent, IsGiven, IsId, IsMet, IsNamedBy, IsNode, IsPlaceOf, IsPlainLength, IsPlainPart,
+    IsSealed, IsSplit, Pairwise, WritesHeader, code_of, compare_keys, is_tree, key_of
 from Rattle.repository.specs.Lemmas.Among use
     added, among-append, among-back, among-behind, among-cons, among-front, among-none,
     at_end_or_before, blob-cons, first-among, folder-cons, kept-in-set, key-in-set, known-in-set,
@@ -56,6 +55,7 @@ use std.List.Permᴰ
 from std.Logic use inl, inr, ◌↔◌, ◌≢◌
 from std.Option use some, some_inj
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+pub mod Check
 
 pub ruleset default_tactic = (with_elements, append-nil, append_assoc)
 
@@ -590,92 +590,6 @@ walk-impl-Walk-follow-loop-node-preserved known =
                     ]
             ],
             λ tree is_given. given tree (subst (IsGiven tree) now is_given))
-    ]
-
-pub walk-missing-loop-blob-init {𝓁} : walk-missing-loop-blob-init-goal {𝓁}
-walk-missing-loop-blob-init known blob has =
-    let node = known.in-Some.field-0.now in
-    let head : known.loop-node.node-iterator ≡ node ∷ known.borrow-next.new =
-      grind (known.next.ensures.value, known.in-Some.is) in
-    elim (known.loop-node.invariant blob has) [
-      | inl found ↦ inl found
-      | inr later ↦
-          inr (elim (blob-cons blob node known.borrow-next.new (subst (HasBlob blob) head later)) [
-            | inl (blobs, is_file, there) ↦
-                let same : blobs ≡ known.into_iter-in-File.result =
-                  grind (is_file, known.in-File.is, known.into_iter-in-File.ensures.value) in
-                inr (subst (IsAmong blob) same there)
-            | inr behind ↦ inl behind
-          ])
-    ]
-
-pub walk-missing-loop-blob-preserved {𝓁} : walk-missing-loop-blob-preserved-goal {𝓁}
-walk-missing-loop-blob-preserved known blob has =
-    let this = known.in-Some-next.field-0.now in
-    let head : known.loop-blob.blob-iterator ≡ this ∷ known.borrow-next-in-File.new =
-      grind (known.next-in-File.ensures.value, known.in-Some-next.is) in
-    let index = known.args.index.now in
-    let (stays, this_is) : (IsFound index blob known.loop-blob.missing
-          → IsFound index blob known.if-is_empty.missing)
-        × IsFound index this known.if-is_empty.missing =
-      elim known.if-is_empty.branch [
-        | inl way ↦
-            let pushed : known.if-is_empty.missing ≡ known.loop-blob.missing ++ [ this ] =
-              way.missing-is ∙ way.push.ensures.value in
-            (λ found. elim found [
-              | inl there ↦ inl (
-                  subst (IsAmong blob) (sym pushed)
-                    (among-front blob known.loop-blob.missing [ this ] there))
-              | inr place ↦ inr place
-            ],
-              inl (
-                subst (IsAmong this) (sym pushed)
-                  (among-back this known.loop-blob.missing [ this ] (first-among this []))))
-        | inr way ↦
-            let (place, there) : (place : index-Place) × get_elem? known.find.result.now 0
-                  ≡ some place =
-              has_some known.find.result.now 0
-                (grind (way.if-is_empty.is, known.is_empty.ensures.value)) in
-            (λ found. subst (IsFound index blob) (sym way.missing-is) found,
-              inr (place, (known.find.ensures.value place).0 (0, there)))
-      ] in
-    elim (known.loop-blob.invariant blob has) [
-      | inl found ↦ inl (stays found)
-      | inr (inl later) ↦ inr (inl later)
-      | inr (inr there) ↦
-          elim (among-cons blob this known.borrow-next-in-File.new
-            (subst (IsAmong blob) head there)) [
-              | inl same ↦
-                  inl (subst (λ it. IsFound index it known.if-is_empty.missing) (sym same) this_is)
-              | inr behind ↦ inr (inr behind)
-            ]
-    ]
-
-pub walk-missing-loop-node-preserved {𝓁} : walk-missing-loop-node-preserved-goal {𝓁}
-walk-missing-loop-node-preserved known blob has =
-    let node = known.in-Some.field-0.now in
-    let index = known.args.index.now in
-    elim known.after-match-content.branch [
-      | inl way ↦
-          let end : way.loop-blob.blob-iterator ≡ [] =
-            grind (way.next-in-File.ensures.value, way.in-None.is) in
-          elim (way.loop-blob.invariant blob has) [
-            | inl found ↦ inl (subst (IsFound index blob) (sym way.missing-is) found)
-            | inr (inl later) ↦ inr later
-            | inr (inr (i, there)) ↦
-                absurd (grind only (subst (λ list. get_elem? list i ≡ some blob) end there))
-          ]
-      | inr way ↦
-          let head : known.loop-node.node-iterator ≡ node ∷ known.borrow-next.new =
-            grind (known.next.ensures.value, known.in-Some.is) in
-          elim (known.loop-node.invariant blob has) [
-            | inl found ↦ inl (subst (IsFound index blob) (sym way.missing-is) found)
-            | inr later ↦
-                elim (blob-cons blob node known.borrow-next.new (subst (HasBlob blob) head later)) [
-                  | inl (blobs, is_file, there) ↦ absurd (grind (is_file, way.in_default.is))
-                  | inr behind ↦ inr behind
-                ]
-          ]
     ]
 
 pub tree-is_plain_part-loop-byte-preserved {𝓁} : tree-is_plain_part-loop-byte-preserved-goal {𝓁}

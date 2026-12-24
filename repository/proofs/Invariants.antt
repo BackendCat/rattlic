@@ -3,14 +3,18 @@ mod invariants ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
 from Rattle.json.types use value-Value
 from Rattle.repository.crate.given use
+    check-add_faults-given, check-blobs_of-given, check-check-given, check-names_of-given,
     index-impl-Index-new-given, name-hexadecimal-given, name-unquoted-given, pack-read_header-given,
     plan-plan-given, time-digits-given, time-fraction-given, tree-hashes-given,
-    tree-is_plain_part-given, tree-read_tree-given, walk-impl-Walk-follow-given, walk-missing-given
+    tree-is_plain_part-given, tree-read_tree-given, walk-impl-Walk-follow-given
 from Rattle.repository.specs use
-    HasBlob, HasFolder, HavePlainNames, IsAmong, IsFound, IsGiven, IsId, IsMet, IsNamedBy, IsNode,
-    IsPlan, Pairwise, WritesHeader
+    HasBlob, HasFolder, HavePlainNames, IsAmong, IsComplete, IsGiven, IsId, IsListed, IsMet,
+    IsNameOfBytes, IsNamedBy, IsNode, IsPlan, Pairwise, WritesHeader, is_given
 from Rattle.repository.types use
-    index-Pack, index-Place, pack-Blob, plan-Piece, tree-Node, walk-Walk
+    Data, index-Pack, index-Place, pack-Blob, plan-Piece, snapshot-Snapshot, tree-Node, walk-Walk
+from Rattle.std.contracts use
+    collections-btree_set-BTreeSet-kept_invariants-Hidden,
+    collections-btree_set-BTreeSet-read-Hidden
 from native.List use get_elem?, length
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Logic use ◌↔◌, ◌≢◌, ◌⊎◌
@@ -108,15 +112,49 @@ index-impl-Index-new = record {
         ↔ IsNamedBy now.packs.now place;
 }
 
-abbrev pub walk-missing {𝓁} : walk-missing-given {𝓁, _}
-walk-missing = record {
+abbrev pub check-blobs_of {𝓁} : check-blobs_of-given {𝓁, _}
+check-blobs_of = record {
   loop-node = λ now.
       (blob : List ℕ)
       → HasBlob blob now.nodes.now
-      → IsFound now.index.now blob now.missing ⊎ HasBlob blob now.node-iterator;
+      → IsAmong blob now.all ⊎ HasBlob blob now.node-iterator;
+}
+
+abbrev pub check-names_of {𝓁} : check-names_of-given {𝓁, _}
+check-names_of = record {
+  loop-blob = λ now. (id : List ℕ) → IsAmong (id, tt) now.names → IsNameOfBytes id;
+}
+
+abbrev pub check-add_faults {𝓁} :
+    ⦃the-collections-btree_set-BTreeSet-read : collections-btree_set-BTreeSet-read-Hidden {𝓁}⦄
+    ⦃the-collections-btree_set-BTreeSet-kept_invariants : collections-btree_set-BTreeSet-kept_invariants-Hidden
+      {𝓁}⦄
+    (generics : _)
+    → check-add_faults-given {𝓁, _} generics
+check-add_faults generics = record {
   loop-blob = λ now.
-      (blob : List ℕ)
-      → HasBlob blob now.nodes.now
-      → IsFound now.index.now blob now.missing
-        ⊎ (HasBlob blob now.node-iterator ⊎ IsAmong blob now.blob-iterator);
+      now.faults.old ≡ []
+      → (now.args.faults.old ≡ [])
+        × ((blob : List ℕ)
+            → IsAmong blob now.blobs.now
+            → (IsListed now.index.now Data blob
+                × ((set : _) → now.names ≡ some set → IsAmong (blob, tt) set.now))
+              ⊎ IsAmong blob now.blob-iterator);
+}
+
+abbrev pub check-check {𝓁} : (generics : _) → check-check-given {𝓁, _} generics
+check-check generics = record {
+  loop-snapshot = λ now.
+      ((snapshot : snapshot-Snapshot)
+        → IsAmong snapshot now.snapshots.now
+        → IsMet snapshot.tree now.walk ⊎ IsAmong snapshot now.snapshot-iterator)
+      × ((tree : List ℕ) → ¬ IsGiven tree now.walk);
+  loop-walk = λ now.
+      now.faults ≡ []
+      → ((snapshot : snapshot-Snapshot)
+          → IsAmong snapshot now.snapshots.now
+          → IsMet snapshot.tree now.walk)
+        × ((tree : List ℕ)
+            → IsGiven tree now.walk
+            → IsComplete now.index.now (is_given now.seen) (λ it. IsMet it now.walk) tree);
 }
