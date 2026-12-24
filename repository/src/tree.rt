@@ -9,6 +9,22 @@ use json::Value;
 
 ghost { from Rattle.json.types use value-Value as Json };
 
+#[derive(Drop)]
+pub struct Tree {
+    pub nodes: Vec<Node>,
+    /// The entries that are not in restic's format, or have a name that is no single part of a path. The others don't depend on them.
+    pub odd: Vec<Odd>,
+}
+
+/// An entry that could not be read.
+#[derive(Drop)]
+pub struct Odd {
+    /// Its place among all entries of the tree, counted from 1.
+    pub number: usize,
+    /// What it is called, if that can be read. It may be any bytes.
+    pub name: Option<Vec<u8>>,
+}
+
 /// An entry of a folder.
 #[derive(Drop)]
 pub struct Node {
@@ -50,17 +66,32 @@ pub struct Extras {
 /// Go's bits for setuid, setgid and sticky.
 const SPECIAL_BITS: u32 = 1 << 23 | 1 << 22 | 1 << 20;
 
-pub fn read_tree(text: &[u8]) -> Option<Vec<Node>>
-    ensures plain { (nodes : _) → result ≡ Some nodes → specs.HavePlainNames nodes }
-    ensures read { (nodes : _) → result ≡ Some nodes → specs.WritesTree nodes text.now }
+pub fn read_tree(text: &[u8]) -> Option<Tree>
+    ensures plain { (tree : _) → result ≡ Some tree → specs.HavePlainNames tree.nodes }
+    ensures read { (tree : _) → result ≡ Some tree → specs.ReadsTree tree text.now }
 {
     let file = read(text)?;
     let entries = items(field(&file, b"nodes")?)?;
     let mut nodes = Vec::new();
+    let mut odd = Vec::new();
+    let mut number: usize = 0;
     for entry in entries {
-        nodes.push(node(entry)?);
+        number = number.saturating_add(1);
+        match node(entry) {
+            Some(node) => nodes.push(node),
+            None => odd.push(Odd { number, name: readable_name(entry) }),
+        }
     }
-    Some(nodes)
+    Some(Tree { nodes, odd })
+}
+
+/// If it is not written as restic does it, it is given as it stands there.
+fn readable_name(entry: &Value) -> Option<Vec<u8>> {
+    let written = field(entry, b"name")?.as_text()?;
+    match unquoted(written) {
+        Some(name) => Some(name),
+        None => Some(written.to_vec()),
+    }
 }
 
 fn node(entry: &Value) -> Option<Node>

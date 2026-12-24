@@ -16,7 +16,7 @@ mod room;
 mod work;
 
 pub use check::{Depth, Report};
-pub use error::Error;
+pub use error::{Error, ODD_ENTRY};
 pub use folder::{Found, Repository, Snapshots};
 pub use list::{Entry, EntryKind};
 pub use quoted::quoted;

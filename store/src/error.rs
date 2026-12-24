@@ -1,6 +1,6 @@
 use crate::quoted::quoted;
 use encoding::to_hex;
-use repository::{Damage, Fault, Id, Kind};
+use repository::{Damage, Fault, Id, Kind, Odd};
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::{fmt, io};
@@ -20,8 +20,12 @@ pub enum Error {
     Unlisted(&'static str, String),
     /// A file needs this blob, and no pack that was read has it undamaged.
     Unseen(String),
-    /// This tree has its own hash, but is not in restic's format, or names a file by more than one part of a path.
+    /// This tree has its own hash, but is not in restic's format.
     BadTree(String),
+    /// These entries of this tree are not in restic's format, or have a name that is no single part of a path.
+    OddEntries(String, Vec<String>),
+    /// In this tree, this name does not come after the one before it.
+    Unordered(String, Vec<u8>),
     /// Two entries of this tree have this name.
     RepeatedName(String, Vec<u8>),
     /// The file with this name in this tree has a size, and it is not that of its blobs.
@@ -80,6 +84,8 @@ impl From<Fault<Error>> for Error {
             Fault::Unlisted(kind, blob) => Error::unlisted(kind, &blob),
             Fault::Unread(error) => error,
             Fault::BadTree(tree) => Error::BadTree(hex(&tree)),
+            Fault::Odd(tree, odd) => Error::OddEntries(hex(&tree), odd.iter().map(entry).collect()),
+            Fault::Unordered(tree, name) => Error::Unordered(hex(&tree), name),
             Fault::Unseen(blob) => Error::Unseen(hex(&blob)),
             Fault::Repeated(tree, name) => Error::RepeatedName(hex(&tree), name),
             Fault::WrongSize(tree, name) => Error::WrongSize(hex(&tree), name),
@@ -101,6 +107,16 @@ pub(crate) fn hex(id: &[u8]) -> String {
     String::from_utf8(to_hex(id)).unwrap()
 }
 
+/// What is wrong with an entry that can't be read.
+pub const ODD_ENTRY: &str = "not in restic's format, or has a name that is no single part of a path";
+
+pub(crate) fn entry(odd: &Odd) -> String {
+    match &odd.name {
+        Some(name) => format!("entry {}, called {}", odd.number, quoted(name)),
+        None => format!("entry {}, without a name", odd.number),
+    }
+}
+
 fn shown(path: &Path) -> String {
     quoted(path.as_os_str().as_bytes())
 }
@@ -118,8 +134,12 @@ impl fmt::Display for Error {
             }
             Error::Unlisted(kind, blob) => write!(f, "{kind} blob {blob} is missing: no pack is known to hold it"),
             Error::Unseen(blob) => write!(f, "data blob {blob} is missing: a file needs it, and no copy that an index file names is undamaged"),
-            Error::BadTree(tree) => {
-                write!(f, "tree {tree} is not in restic's format, or has a name that is no single part of a path")
+            Error::BadTree(tree) => write!(f, "tree {tree} is not in restic's format"),
+            Error::OddEntries(tree, entries) => {
+                write!(f, "tree {tree} has something in it that is {ODD_ENTRY}: {}", entries.join("; "))
+            }
+            Error::Unordered(tree, name) => {
+                write!(f, "tree {tree} has the name {} out of order: a restore here is right, but restic may refuse it", quoted(name))
             }
             Error::RepeatedName(tree, name) => {
                 write!(f, "tree {tree} has the name {} twice", quoted(name))

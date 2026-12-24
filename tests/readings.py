@@ -295,6 +295,93 @@ def check_paths(parent):
     remove(it.folder)
 
 
+def check_odd_entries(parent):
+    """An entry that can't be read is told, and all others are restored."""
+    good = lambda it, name: node(name, "file", content=[it.blob("data", name.encode())])
+    late = "2026-01-02T03:04:05.1234567891Z"
+    odd = [(node("b", ""), "entry 2, called b"), (node("c\\\\ d", "door"), "entry 2, called 'c\\ d'"), (node("e", "file", content=[], mtime=late), "entry 2, called e"),
+           (node("..", "file", content=[]), "entry 2, called .."), (node("f\\q", "dir"), "entry 2, called 'f\\q'"),
+           ({"type": "file"}, "entry 2, without a name"), (7, "entry 2, without a name")]
+    for entry, called in odd:
+        for is_top in (True, False):
+            it = forged(parent)
+            tree = it.tree([good(it, "a"), entry, good(it, "z")])
+            it.finish(tree if is_top else it.tree([node("top", "dir", subtree=tree), good(it, "zz")]))
+            wanted = {b"a": b"a", b"z": b"z"} if is_top else {b"top/a": b"a", b"top/z": b"z", b"zz": b"zz"}
+            place = "the snapshot" if is_top else "top"
+            remove(expect_restore(f"beside {called}", it, wanted, [f"{called}, in {place}: it is not in restic's format"]))
+            expect_check(f"beside {called}", it, [called])
+            run = program("list", it.folder, "latest")
+            expect(f"the list beside {called}", (run.returncode, len(listed(run)), run.stdout.count(b"fault: ")), (1, 2 if is_top else 4, 1))
+            above = "" if is_top else "/top"
+            remove(expect_part(it, f"{above}/z".encode(), {b"z": b"z"}))
+            if entry == odd[0][0]:
+                run = program("restore", it.folder, "latest", "--path", f"{above}/b", parent / "target")
+                expect("the odd entry alone", (run.returncode, b"entry 2, called b" in run.stderr, names_in(parent)), (2, True, ["repository"]))
+            remove(it.folder)
+
+
+def check_order(parent):
+    """Restic refuses entries that are out of order, so a check says it. A restore here needs no order."""
+    it = forged(parent)
+    it.finish(it.tree([node(name, "file", content=[it.blob("data", name.encode())]) for name in ("z", "b")]))
+    by_restic = subprocess.run(["restic", "--no-cache", "-r", it.folder, "restore", "latest", "--target", parent / "theirs"],
+                               env=os.environ | {"RESTIC_PASSWORD": PASSWORD}, capture_output=True)
+    expect("restic's restore", (by_restic.returncode, b"not ordered" in by_restic.stderr), (1, True))
+    remove(parent / "theirs")
+    expect_check("names out of order", it, ["has the name b out of order"])
+    remove(expect_restore("names out of order", it, {b"z": b"z", b"b": b"b"}))
+    remove(it.folder)
+
+
+def check_unfinished(parent):
+    """A snapshot whose file has the name of an unfinished one is told, and changes no status."""
+    for end in (".partial", "-tmp-1234", "-restic-temp-0a1b", ".rest-server-temp99"):
+        it = forged(parent)
+        with_file(it, b"old")
+        name = it.snapshot("0" * 64, time="2026-02-02T03:04:05Z")
+        (it.folder / "snapshots" / name).rename(it.folder / "snapshots" / (name + end))
+        line = f"not finished: {it.folder}/snapshots/{name}{end}: "
+        for command in (["snapshots"], ["check"], ["list", "latest"]):
+            run = program(command[0], it.folder, *command[1:])
+            expect(f"{command[0]} beside {end}", (run.returncode, run.stdout.decode().count(line)), (0, 1))
+        run = program("restore", it.folder, "latest", parent / "target")
+        expect(f"the restore beside {end}", (run.returncode, run.stdout.decode().count(line), files(parent / "target")), (0, 1, {b"a": b"old"}))
+        remove(parent / "target")
+        for path in (it.folder / "snapshots").glob("?" * 64):
+            path.unlink()
+        run = program("restore", it.folder, "latest", parent / "target")
+        expect(f"only {end}", (run.returncode, run.stderr.decode().count(line)), (2, 1))
+        remove(it.folder)
+
+
+def check_stray_pack(parent):
+    """A pack that has lost its name is told where it is missed."""
+    it = forged(parent)
+    with_file(it, b"text")
+    [pack] = it.packs
+    path = it.pack_path(pack)
+    stray = path.with_name(path.name + ".bak")
+    stray.write_bytes(b"")
+    expect_check("a file beside a pack", it, [f"{stray} was not read"])
+    remove(expect_restore("a file beside a pack", it, {b"a": b"text"}))
+    path.rename(stray)
+    run = program("restore", it.folder, "latest", parent / "target")
+    expect("a pack with another name", (run.returncode, run.stdout.decode().count(f"fault: {stray} was not read")), (1, 1))
+    remove(parent / "target.incomplete")
+    remove(it.folder)
+
+
+def check_empty_path(parent):
+    it = forged(parent)
+    with_file(it, b"text")
+    for command in (["list", it.folder, "latest", ""], ["restore", "--path", "", it.folder, "latest", parent / "target"]):
+        run = program(*command)
+        expect(f"{command[0]} of an empty path", (run.returncode, run.stdout, b"PATH is empty" in run.stderr), (2, b"", True))
+    remove(expect_part(it, b"/", {b"a": b"text"}))
+    remove(it.folder)
+
+
 def check_random_paths(parent):
     """Names of the parts that a shell could take for something else, in any order."""
     parts = [b"\\", b"\\", b"'", b'"', b"\n", b"\r", b"\t", b"\x1b", b"\x7f", b"\xff", b"\xe2\x80", b"\xe2\x80\xae", "\u0301".encode(),
@@ -335,7 +422,7 @@ def check_quotes(parent):
                (name is not None, {name: b"x"} if name else None))
         if name is None:
             expect_check(f"the name {text!r}", it, ["is not in restic's format"])
-            expect_restore(f"the name {text!r}", it, {}, ["what was in the snapshot: "])
+            expect_restore(f"the name {text!r}", it, {}, ["entry 1, called "])
         else:
             expect_check(f"the name {text!r}", it, [])
             expect_restore(f"the name {text!r}", it, {name: b"x"})
@@ -438,6 +525,11 @@ with tempfile.TemporaryDirectory() as folder:
     check_quotes(parent)
     check_paths(parent)
     check_random_paths(parent)
+    check_odd_entries(parent)
+    check_order(parent)
+    check_unfinished(parent)
+    check_stray_pack(parent)
+    check_empty_path(parent)
     check_unlisted(parent)
     check_two_lengths(parent)
 print("what the repositories have is restored, and what is wrong with them is told")

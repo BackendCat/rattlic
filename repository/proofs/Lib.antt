@@ -31,9 +31,10 @@ from Rattle.repository.crate.needs use
     walk-impl-Walk-add-returns-clause-met-goal, walk-impl-Walk-follow-loop-node-preserved-goal,
     walk-impl-Walk-next-returns-clause-some-goal
 from Rattle.repository.specs use
-    AreSettings, AreSplit, DerivesKeys, HasBlob, HasBytes, HasFolder, HasItems, HasMember, IsAmong,
-    IsContent, IsGiven, IsId, IsMet, IsNamedBy, IsNode, IsPlaceOf, IsPlainLength, IsPlainPart,
-    IsSealed, IsSplit, Pairwise, WritesHeader, code_of, compare_keys, is_tree, key_of
+    AreSettings, AreSplit, DerivesKeys, HasBlob, HasBytes, HasFolder, HasItems, HasMember,
+    HavePlainNames, IsAmong, IsContent, IsGiven, IsId, IsMet, IsNamedBy, IsPlaceOf, IsPlainLength,
+    IsPlainPart, IsSealed, IsSplit, Pairwise, ReadsEach, WritesHeader, code_of, compare_keys,
+    is_tree, key_of
 from Rattle.repository.specs.Lemmas.Among use
     added, among-append, among-back, among-behind, among-cons, among-front, among-none,
     at_end_or_before, blob-cons, first-among, folder-cons, kept-in-set, key-in-set, known-in-set,
@@ -43,7 +44,7 @@ from Rattle.repository.specs.Lemmas.Order use
     same-first, same_iff, then_nothing
 from Rattle.repository.specs.Lemmas.Sealed use drop-front, in_parts, parts-of, take-front
 from Rattle.repository.types use
-    Data, Tree, index-Place, key_file-Settings, pack-Blob, pack-Kind, tree-Node, walk-Walk
+    Data, Tree, index-Place, key_file-Settings, pack-Blob, pack-Kind, tree-Node, tree-Odd, walk-Walk
 from native.Decide use ℕ_discrete
 from native.List use
     drop, get_elem?, length, length-take, lengths, replicate, take, take-append-drop,
@@ -325,40 +326,82 @@ pub tree-read_tree-loop-entry-preserved {𝓁} : tree-read_tree-loop-entry-prese
 tree-read_tree-loop-entry-preserved known =
     let head : known.loop-entry.entry-iterator ≡ known.in-Some.field-0.now ∷ known.borrow-next.new =
       grind (known.next.ensures.value, known.in-Some.is) in
-    let node = known.in_ok-node.field-0 in
-    let pushed : known.borrow-push.new ≡ known.loop-entry.nodes ++ [ node ] =
-      known.push.ensures.value in
-    (λ i other is_other.
-        elim (among-append other known.loop-entry.nodes [ node ]
-          (i, subst (λ list. get_elem? list i ≡ some other) pushed is_other)) [
-            | inl (j, before) ↦ known.loop-entry.invariant.0 j other before
-            | inr last ↦ elim (among-cons other node [] last) [
-              | inl same ↦
-                  subst (λ it. IsPlainPart it.name) (sym same)
-                    (known.node.ensures.plain node known.in_ok-node.is)
-              | inr (j, none) ↦ absurd (grind only none)
-            ]
-          ],
-      λ more rest.
-        subst (Pairwise IsNode known.in_ok-entries.field-0.now)
-          (sym
-            (ap (λ list. list ++ more) pushed ∙ append_assoc known.loop-entry.nodes [ node ] more))
-          (known.loop-entry.invariant.1 (node ∷ more) (
-            subst (λ list. Pairwise IsNode list (node ∷ more)) (sym head)
-              (known.node.ensures.read node known.in_ok-node.is, rest))))
+    let (plain, read) = known.loop-entry.invariant in
+    elim known.match-node.branch [
+      | inl way ↦
+          let node = way.in-Some-node.field-0 in
+          let pushed : known.match-node.nodes ≡ known.loop-entry.nodes ++ [ node ] =
+            way.nodes-is ∙ way.push.ensures.value in
+          (λ i other is_other.
+              elim (among-append other known.loop-entry.nodes [ node ]
+                (i, subst (λ list. get_elem? list i ≡ some other) pushed is_other)) [
+                  | inl (j, before) ↦ plain j other before
+                  | inr last ↦ elim (among-cons other node [] last) [
+                    | inl same ↦
+                        subst (λ it. IsPlainPart it.name) (sym same)
+                          (known.node.ensures.plain node way.in-Some-node.is)
+                    | inr (j, none) ↦ absurd (grind only none)
+                  ]
+                ],
+            λ more others rest.
+              subst
+                (λ list.
+                  ReadsEach known.in_ok-entries.field-0.now list (known.match-node.odd ++ others))
+                (sym (
+                  ap (λ list. list ++ more) pushed
+                  ∙ append_assoc known.loop-entry.nodes [ node ] more))
+                (subst
+                  (λ list.
+                    ReadsEach known.in_ok-entries.field-0.now
+                      (known.loop-entry.nodes ++ node ∷ more) (list ++ others))
+                  (sym way.odd-is)
+                  (read (node ∷ more) others (
+                    subst (λ list. ReadsEach list (node ∷ more) others) (sym head)
+                      (inl (node, more, refl, known.node.ensures.read node way.in-Some-node.is,
+                        rest))))))
+      | inr way ↦
+          let one : tree-Odd = record {
+            number = known.saturating_add-number.result;
+            name = way.readable_name.result;
+          } in
+          let pushed : known.match-node.odd ≡ known.loop-entry.odd ++ [ one ] =
+            way.odd-is ∙ way.push-in-None.ensures.value in
+          (subst HavePlainNames (sym way.nodes-is) plain,
+            λ more others rest.
+              subst
+                (λ list.
+                  ReadsEach known.in_ok-entries.field-0.now list (known.match-node.odd ++ others))
+                (ap (λ list. list ++ more) (sym way.nodes-is))
+                (subst
+                  (λ list.
+                    ReadsEach known.in_ok-entries.field-0.now (known.loop-entry.nodes ++ more) list)
+                  (sym (
+                    ap (λ list. list ++ others) pushed
+                    ∙ append_assoc known.loop-entry.odd [ one ] others))
+                  (read more (one ∷ others) (
+                    subst (λ list. ReadsEach list more (one ∷ others)) (sym head)
+                      (inr (one, others, refl, rest))))))
+    ]
 
 pub tree-read_tree-returns-clause-read {𝓁} : tree-read_tree-returns-clause-read-goal {𝓁}
-tree-read_tree-returns-clause-read known nodes is_nodes =
+tree-read_tree-returns-clause-read known tree is_tree =
     let end : known.loop-entry.entry-iterator ≡ [] =
-      grind (known.next.ensures.value, known.in-None.is) in
-    let all : nodes ≡ known.loop-entry.nodes ++ [] =
-      grind (is_nodes, append-nil known.loop-entry.nodes) in
+      grind (known.next.ensures.value, known.in-None-next.is) in
+    let (_, read) = known.loop-entry.invariant in
+    let all : ReadsEach known.in_ok-entries.field-0.now known.loop-entry.nodes
+        known.loop-entry.odd =
+      subst (λ list. ReadsEach known.in_ok-entries.field-0.now list known.loop-entry.odd)
+        (append-nil known.loop-entry.nodes)
+        (subst
+          (λ list. ReadsEach known.in_ok-entries.field-0.now (known.loop-entry.nodes ++ []) list)
+          (append-nil known.loop-entry.odd)
+          (read [] [] (subst (λ list. ReadsEach list [] []) (sym end) (refl, refl)))) in
     (known.in_ok-file.field-0, known.in_ok-entries.field-0.now,
       known.read-file.ensures.value _ known.in_ok-file.is, (known.in_ok-field.field-0.now,
         known.field.ensures.value _ known.in_ok-field.is,
         known.items-entries.ensures.value _ known.in_ok-entries.is),
-      subst (Pairwise IsNode known.in_ok-entries.field-0.now) (sym all)
-        (known.loop-entry.invariant.1 [] (subst (λ list. Pairwise IsNode list []) (sym end) tt)))
+      subst (λ it. ReadsEach known.in_ok-entries.field-0.now it.nodes it.odd) (some_inj.0 is_tree)
+        all)
 
 pub tree-is_plain_part-returns-then-byte-eq0 {𝓁} : tree-is_plain_part-returns-then-byte-eq0-goal {𝓁}
 tree-is_plain_part-returns-then-byte-eq0 known =

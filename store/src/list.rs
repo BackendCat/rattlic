@@ -3,7 +3,7 @@
 use crate::error::Error;
 use crate::folder::{Found, Packs, Repository, Top};
 use crate::listing::WholeIndex;
-use repository::{Content, Fault, Node, open_tree, plan, repeated_name, size_of};
+use repository::{Content, Fault, Node, Tree, open_tree, plan, repeated_name, size_of};
 use std::ffi::OsStr;
 use std::ops::ControlFlow;
 use std::os::unix::ffi::OsStrExt;
@@ -37,7 +37,7 @@ impl Repository {
         mut tell: impl FnMut(Entry) -> ControlFlow<()>,
     ) -> Result<Vec<Error>, Error> {
         let mut faults = Vec::new();
-        let WholeIndex { index, .. } = self.whole_index(&mut faults);
+        let WholeIndex { index, unread, .. } = self.whole_index(&mut faults);
         let mut reader = Packs::new(self);
         let top = self.top(found, from, &index)?;
         let mut folder: PathBuf = Path::new("/").join(from).components().collect();
@@ -52,7 +52,11 @@ impl Repository {
                 let nodes = match top {
                     Top::One(node) => vec![node],
                     Top::Tree(tree) => match open_tree(&mut reader, &index, &tree) {
-                        Ok(nodes) => {
+                        Ok(Tree { nodes, odd }) => {
+                            if !odd.is_empty() {
+                                let odd = Error::from(Fault::Odd(tree, odd));
+                                faults.push(Error::Unlistable(folder.clone(), Box::new(odd)));
+                            }
                             faults.extend(repeated_name(&nodes).map(|name| Error::from(Fault::Repeated(tree, name))));
                             nodes
                         }
@@ -64,7 +68,12 @@ impl Repository {
                 };
                 waiting.extend(nodes.into_iter().rev().map(|node| (folder.join(OsStr::from_bytes(&node.name)), node)));
             }
-            let Some((path, node)) = waiting.pop() else { return Ok(faults) };
+            let Some((path, node)) = waiting.pop() else {
+                if !faults.is_empty() {
+                    faults.extend(unread);
+                }
+                return Ok(faults);
+            };
             let (kind, size) = match &node.content {
                 Content::File(blobs) => {
                     let pieces = plan(blobs, &index).unwrap_or_else(|unplaced| unplaced.before);

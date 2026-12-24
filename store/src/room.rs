@@ -122,7 +122,7 @@ impl Free {
 impl Folder {
     /// What can't be read is not restored, and so takes no room.
     fn read(tree: &Id, index: &Index, reader: &mut Packs, unread: &mut BTreeSet<Id>) -> Folder {
-        let nodes = open_tree(reader, index, tree).unwrap_or_else(|_| {
+        let nodes = open_tree(reader, index, tree).map(|tree| tree.nodes).unwrap_or_else(|_| {
             unread.insert(*tree);
             Vec::new()
         });

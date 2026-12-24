@@ -1,10 +1,10 @@
-use crate::error::Error;
+use crate::error::{Error, entry};
 use crate::folder::{Found, Packs, Repository, Top};
 use crate::listing::WholeIndex;
 use crate::open_folder::OpenFolder;
 use crate::room::{Extent, Free, Room};
 use crate::work::in_parallel;
-use repository::{Content, Id, Index, Kind, Piece, Time, Unplaced, open_tree, plan, size_of};
+use repository::{Content, Id, Index, Kind, Piece, Time, Tree, Unplaced, open_tree, plan, size_of};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{OsStr, OsString};
 use std::fs::{File, Permissions};
@@ -64,6 +64,8 @@ pub enum Missing {
     Entry(io::Error),
     /// The repository does not have its content. A folder is there and empty, a file is not there.
     Content(Error),
+    /// This entry of the folder could not be read. The others don't depend on it.
+    Skipped(String),
     /// The file could not be written to its end.
     End(io::Error),
     /// The file has zeros in place of so many pieces out of so many. The error is that of the first one.
@@ -247,10 +249,13 @@ impl Repository {
             let nodes = match top {
                 Top::One(node) => vec![node],
                 Top::Tree(tree) => match open_tree(&mut reader, index, &tree) {
-                    Ok(nodes) => {
+                    Ok(Tree { nodes, odd }) => {
                         if root.unmeasured.contains(&tree) {
                             let free = Free::around(&root.folder).map_err(|error| in_file(root.path, error))?;
                             Extent::of(&Top::Tree(tree), index, &mut reader, &mut BTreeSet::new()).fits(free, root.room)?;
+                        }
+                        for odd in &odd {
+                            restored.add_missing(&folder, Missing::Skipped(entry(odd)));
                         }
                         nodes
                     }

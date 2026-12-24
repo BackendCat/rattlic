@@ -11,7 +11,7 @@ pub(crate) struct WholeIndex {
     pub(crate) index: Index,
     /// How many packs no index file names.
     pub(crate) unlisted_packs: usize,
-    /// Why others of those could not be read. That only matters if something is missing.
+    /// Why others of those could not be read, or have a name that nobody finds. That only matters if something is missing.
     pub(crate) unread: Vec<Error>,
 }
 
@@ -34,7 +34,10 @@ impl Repository {
                 continue;
             }
             match names(&entry.path()) {
-                Ok(names) => unlisted.extend(names.ids.into_iter().filter(|name| !listed.contains(name))),
+                Ok(names) => {
+                    unlisted.extend(names.ids.into_iter().filter(|name| !listed.contains(name)));
+                    faults.extend(names.others.into_iter().map(Error::OddName));
+                }
                 Err(fault) => faults.push(fault),
             }
         }
@@ -57,7 +60,8 @@ impl Repository {
     pub(crate) fn whole_index(&self, faults: &mut Vec<Error>) -> WholeIndex {
         let mut packs = self.readable_packs(faults);
         let mut unread = Vec::new();
-        let unlisted = self.described(&self.unlisted_packs(&packs, faults), &mut unread);
+        let unlisted = self.unlisted_packs(&packs, &mut unread);
+        let unlisted = self.described(&unlisted, &mut unread);
         let unlisted_packs = unlisted.len();
         packs.extend(unlisted);
         WholeIndex { index: self.index(&packs, faults), unlisted_packs, unread }

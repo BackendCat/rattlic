@@ -3,16 +3,20 @@
 use super::blob::Id;
 use super::check::{Fault, Store, open_tree};
 use super::index::Index;
-use super::tree::{Content, Node};
+use super::tree::{Content, Node, Odd, Tree};
 
 /// The entry that these names lead to from the tree, one in the other. `None` if there is none, or if there are no names. Fails if
-/// a tree on the way can't be read, or has the next name twice, since then nobody knows which one is meant.
+/// a tree on the way can't be read, or the entry with the next name can't, or if two have that name, since then nobody knows which
+/// one is meant.
 #[partial]
 pub fn find<S: Store>(store: &mut S, index: &Index, tree: &Id, names: &[Vec<u8>]) -> Result<Option<Node>, Fault<S::Error>>
     ensures { (node : _) → result ≡ Ok (Some node) → specs.IsAtPath tree.now names.now node }
 {
     let Some((name, more)) = names.split_first() else { return Ok(None) };
-    let nodes = open_tree(store, index, tree)?;
+    let Tree { nodes, odd } = open_tree(store, index, tree)?;
+    if is_odd(&odd, name) {
+        return Err(Fault::Odd(*tree, odd));
+    }
     if count(&nodes, name) > 1 {
         return Err(Fault::Repeated(*tree, name.to_vec()));
     }
@@ -24,6 +28,17 @@ pub fn find<S: Store>(store: &mut S, index: &Index, tree: &Id, names: &[Vec<u8>]
         Content::Folder(below) => find(store, index, below, more),
         _ => Ok(None),
     }
+}
+
+fn is_odd(odd: &[Odd], wanted: &[u8]) -> bool {
+    for entry in odd {
+        if let Some(name) = &entry.name {
+            if name.as_slice() == wanted {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 fn count(nodes: &[Node], name: &[u8]) -> usize {

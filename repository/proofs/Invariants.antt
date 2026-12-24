@@ -10,10 +10,10 @@ from Rattle.repository.crate.given use
     walk-impl-Walk-follow-given
 from Rattle.repository.specs use
     HasBlob, HasFolder, HavePlainNames, IsAmong, IsComplete, IsGiven, IsId, IsListed, IsMet,
-    IsNamedBy, IsNode, IsPlan, IsSeen, Pairwise, WritesHeader
+    IsNamedBy, IsPlan, IsSeen, Pairwise, ReadsEach, WritesHeader
 from Rattle.repository.types use
     Data, blob-Seen, index-Pack, index-Place, pack-Blob, plan-Piece, snapshot-Snapshot, tree-Node,
-    walk-Walk
+    tree-Odd, walk-Walk
 from Rattle.std.contracts use
     collections-btree_set-BTreeSet-kept_invariants-Hidden,
     collections-btree_set-BTreeSet-read-Hidden
@@ -68,9 +68,9 @@ abbrev pub tree-read_tree {𝓁} : tree-read_tree-given {𝓁, _}
 tree-read_tree = record {
   loop-entry = λ now.
       HavePlainNames now.nodes
-      × ((more : List tree-Node)
-          → Pairwise IsNode now.entry-iterator more
-          → Pairwise IsNode now.entries.now (now.nodes ++ more));
+      × ((more : List tree-Node) (others : List tree-Odd)
+          → ReadsEach now.entry-iterator more others
+          → ReadsEach now.entries.now (now.nodes ++ more) (now.odd ++ others));
 }
 
 abbrev pub tree-hashes {𝓁} : tree-hashes-given {𝓁, _}

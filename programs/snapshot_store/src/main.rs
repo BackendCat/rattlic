@@ -8,9 +8,9 @@ use std::ffi::OsString;
 use std::io::{self, BufWriter, Write};
 use std::ops::ControlFlow;
 use std::os::unix::ffi::OsStrExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use store::{Depth, EntryKind, Error, Found, LeftOut, Missing, Report, Repository, Restored, Room, Snapshots, quoted};
+use store::{Depth, EntryKind, Error, Found, LeftOut, Missing, ODD_ENTRY, Report, Repository, Restored, Room, Snapshots, quoted};
 
 const USAGE: &str = "\
 usage: snapshot_store snapshots [--full-ids] REPOSITORY
@@ -109,6 +109,10 @@ fn run(arguments: &[OsString]) -> Result<bool, Failure> {
     let usage = || Failure::from(USAGE.to_string());
     let (command, others) = arguments.split_first().ok_or_else(usage)?;
     let given = Given::read(others).ok_or_else(usage)?;
+    // A script may give a variable that has no value, and does not mean all by it.
+    if given.path.is_some_and(is_empty) || command == "list" && given.places.get(2).copied().is_some_and(is_empty) {
+        return Err("PATH is empty: name something, or give `/` for all".to_string().into());
+    }
     match (command.as_bytes(), &given.flags[..], given.path, &given.places[..]) {
         (b"snapshots", [], None, [folder]) => print_snapshots(&open(folder)?.snapshots(), LEAST_DIGITS),
         (b"snapshots", [b"--full-ids"], None, [folder]) => print_snapshots(&open(folder)?.snapshots(), ID_DIGITS),
@@ -128,11 +132,16 @@ fn run(arguments: &[OsString]) -> Result<bool, Failure> {
     }
 }
 
+fn is_empty(path: &Path) -> bool {
+    path.as_os_str().is_empty()
+}
+
 fn restore(folder: &Path, snapshot: &Path, from: &Path, target: &Path, room: Room) -> Result<bool, Failure> {
     let repository = open(folder)?;
     let snapshots = repository.snapshots();
     let found = chosen(&snapshots, snapshot.as_os_str().as_bytes())?;
-    print(&[format!("restoring {}", described(found, digits(&snapshots.ids, LEAST_DIGITS)))])?;
+    let what = format!("restoring {}", described(found, digits(&snapshots.ids, LEAST_DIGITS)));
+    print(&[what].into_iter().chain(as_unfinished(&snapshots.unfinished)).collect::<Vec<_>>())?;
     let mut restored = repository.restore(found, from, target, room)?;
     restored.faults.extend(snapshots.faults);
     print_restored(&restored)
@@ -159,7 +168,7 @@ fn list(folder: &Path, snapshot: &Path, from: &Path) -> Result<bool, Failure> {
     end.and_then(|()| output.flush()).map_err(unprinted)?;
     drop(output);
     faults.extend(snapshots.faults);
-    print(&as_faults(&faults).collect::<Vec<_>>())?;
+    print(&as_unfinished(&snapshots.unfinished).chain(as_faults(&faults)).collect::<Vec<_>>())?;
     Ok(!faults.is_empty())
 }
 
@@ -168,7 +177,7 @@ fn open(folder: &Path) -> Result<Repository, Failure> {
 }
 
 fn chosen<'a>(snapshots: &'a Snapshots, wanted: &[u8]) -> Result<&'a Found, String> {
-    let Snapshots { found, ids, faults } = snapshots;
+    let Snapshots { found, ids, unfinished, faults } = snapshots;
     let name_one = "name the one that you want: `snapshots` lists them";
     if wanted == b"latest" {
         if let Some(fault) = faults.first() {
@@ -179,7 +188,10 @@ fn chosen<'a>(snapshots: &'a Snapshots, wanted: &[u8]) -> Result<&'a Found, Stri
         {
             return Err(format!("{} and {} have the same time, so {name_one}", other.id, last.id));
         }
-        return found.last().ok_or_else(|| "the repository has no snapshot".to_string());
+        return found.last().ok_or_else(|| {
+            let no_snapshot = "the repository has no snapshot".to_string();
+            [no_snapshot].into_iter().chain(as_unfinished(unfinished)).collect::<Vec<_>>().join("\n")
+        });
     }
     let name = quoted(wanted);
     let fitting: Vec<&String> = ids.iter().filter(|id| !wanted.is_empty() && id.as_bytes().starts_with(wanted)).collect();
@@ -223,10 +235,11 @@ fn digits(ids: &[String], least: usize) -> usize {
 }
 
 fn print_snapshots(snapshots: &Snapshots, least_digits: usize) -> Result<bool, Failure> {
-    let Snapshots { found, ids, faults } = snapshots;
+    let Snapshots { found, ids, unfinished, faults } = snapshots;
     let digits = digits(ids, least_digits);
     let mut lines: Vec<String> = found.iter().map(|found| described(found, digits)).collect();
     lines.push(counted(found.len(), "snapshot"));
+    lines.extend(as_unfinished(unfinished));
     lines.extend(as_faults(faults));
     print(&lines)?;
     Ok(!faults.is_empty())
@@ -241,12 +254,18 @@ fn as_faults(faults: &[Error]) -> impl Iterator<Item = String> + '_ {
     faults.iter().map(|fault| format!("fault: {fault}"))
 }
 
+/// Snapshots that may be there and are not looked at. That changes no status, since a backup that was cut off leaves such files.
+fn as_unfinished(files: &[PathBuf]) -> impl Iterator<Item = String> + '_ {
+    let why = "a file has such a name until it is whole. If the repository was copied, this may be its last snapshot";
+    files.iter().map(move |file| format!("not finished: {}: {why}", shown(file)))
+}
+
 fn shown(path: &Path) -> String {
     quoted(path.as_os_str().as_bytes())
 }
 
 fn print_report(report: &Report) -> Result<bool, Failure> {
-    let mut lines: Vec<String> = as_faults(&report.faults).collect();
+    let mut lines: Vec<String> = as_unfinished(&report.unfinished).chain(as_faults(&report.faults)).collect();
     let snapshots = counted(report.snapshots, "snapshot");
     let trees = counted(report.trees, "tree");
     lines.push(format!("{snapshots}, {trees} and {} checked", counted(report.packs, "pack")));
@@ -288,6 +307,7 @@ fn print_restored(restored: &Restored) -> Result<bool, Failure> {
         lines.push(match what {
             Missing::Entry(error) => format!("missing: {path}: {error}"),
             Missing::Content(error) => format!("missing: what was in {path}: {error}"),
+            Missing::Skipped(entry) => format!("missing: {entry}, in {path}: it is {ODD_ENTRY}"),
             Missing::End(error) => format!("missing: the end of {path}: {error}"),
             Missing::Pieces(count, all, error) => {
                 format!("missing: {count} of the {all} pieces of {path}, which has zeros there: {error}")

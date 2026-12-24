@@ -5,7 +5,7 @@ use super::index::{Index, Place};
 use super::pack::Kind;
 use super::plan::{plan, size_of};
 use super::snapshot::Snapshot;
-use super::tree::{Content, Node, read_tree};
+use super::tree::{Content, Node, Odd, Tree, read_tree};
 use super::walk::Walk;
 use std::collections::BTreeSet;
 
@@ -26,6 +26,11 @@ pub enum Fault<E> {
     BadTree(Id),
     /// It belongs to a file, and was in no pack that could be read.
     Unseen(Id),
+    /// These entries of this tree could not be read.
+    Odd(Id, Vec<Odd>),
+    /// The entry with this name does not come after the one before it. Restic writes them in the order of their bytes, and may not
+    /// restore others.
+    Unordered(Id, Vec<u8>),
     /// Two entries of this tree have one name, so only one of them can be restored.
     Repeated(Id, Vec<u8>),
     /// The file with this name in this tree has a size, and it is not that of its blobs.
@@ -73,9 +78,12 @@ pub fn check<S: Store>(
     let mut faults = Vec::new();
     while let Some(tree) = walk.next() {
         match open_tree(store, index, &tree) {
-            Ok(nodes) => {
-                if let Some(name) = repeated_name(&nodes) {
-                    faults.push(Fault::Repeated(tree, name));
+            Ok(Tree { nodes, odd }) => {
+                if !odd.is_empty() {
+                    faults.push(Fault::Odd(tree, odd));
+                }
+                if let Some(fault) = disorder(&tree, &nodes) {
+                    faults.push(fault);
                 }
                 add_faults(&blobs_of(&nodes), index, names.as_ref(), &mut faults);
                 add_wrong_sizes(&tree, &nodes, index, &mut faults);
@@ -87,17 +95,17 @@ pub fn check<S: Store>(
     Checked { faults, trees: walk.count() }
 }
 
-/// The tree, from the first place that has it undamaged.
+/// The tree, from the first place that has it undamaged. Each entry is read, or is one of the odd ones.
 #[partial]
-pub fn open_tree<S: Store>(store: &mut S, index: &Index, id: &Id) -> Result<Vec<Node>, Fault<S::Error>>
-    ensures plain { (nodes : _) → result ≡ Ok nodes → specs.HavePlainNames nodes }
+pub fn open_tree<S: Store>(store: &mut S, index: &Index, id: &Id) -> Result<Tree, Fault<S::Error>>
+    ensures plain { (tree : _) → result ≡ Ok tree → specs.HavePlainNames tree.nodes }
     ensures read {
-        (nodes : _) → result ≡ Ok nodes → (text : List ℕ) × (specs.sha256 text ≡ id.now) × specs.WritesTree nodes text
+        (tree : _) → result ≡ Ok tree → (text : List ℕ) × (specs.sha256 text ≡ id.now) × specs.ReadsTree tree text
     }
 {
     let blob = open_blob(store, index, Kind::Tree, id)?;
     match read_tree(blob.bytes()) {
-        Some(nodes) => Ok(nodes),
+        Some(tree) => Ok(tree),
         None => Err(Fault::BadTree(*id)),
     }
 }
@@ -119,6 +127,21 @@ pub fn open_blob<S: Store>(store: &mut S, index: &Index, kind: Kind, id: &Id) ->
         }
     }
     Err(fault)
+}
+
+fn disorder<E: Drop>(tree: &Id, nodes: &[Node]) -> Option<Fault<E>> {
+    if let Some(name) = repeated_name(nodes) {
+        return Some(Fault::Repeated(*tree, name));
+    }
+    let mut before: &[u8] = &[];
+    for node in nodes {
+        // No name is empty, so the first one comes after this.
+        if node.name.as_slice() <= before {
+            return Some(Fault::Unordered(*tree, node.name.to_vec()));
+        }
+        before = node.name.as_slice();
+    }
+    None
 }
 
 /// A name that two of them have.

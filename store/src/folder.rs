@@ -36,6 +36,8 @@ pub struct Snapshots {
     pub found: Vec<Found>,
     /// Those that can't be read have names too, and a name that is cut short must not be taken for another.
     pub ids: Vec<String>,
+    /// Files with a name that is given until a file is whole. In a copy that was cut off, one of them may be the last snapshot.
+    pub unfinished: Vec<PathBuf>,
     pub faults: Vec<Error>,
 }
 
@@ -89,15 +91,15 @@ impl Repository {
         let mut faults = Vec::new();
         let mut found = Vec::new();
         let names = self.names("snapshots", &mut faults);
-        let ids = names.iter().map(|name| hex(name)).collect();
-        for name in names {
+        let ids = names.ids.iter().map(|name| hex(name)).collect();
+        for name in names.ids {
             match self.named_file("snapshots", &name, read_snapshot) {
                 Ok(snapshot) => found.push(Found { id: hex(&name), snapshot }),
                 Err(fault) => faults.push(fault),
             }
         }
         found.sort_by_key(|found| (found.snapshot.time.seconds, found.snapshot.time.nanoseconds));
-        Snapshots { found, ids, faults }
+        Snapshots { found, ids, unfinished: names.unfinished, faults }
     }
 
     /// What this path of the snapshot leads to. An empty one, or `/`, is that of all.
@@ -116,8 +118,8 @@ impl Repository {
 
     /// The names of all snapshots and index files. If they differ later, another program added or removed something.
     pub(crate) fn listing(&self) -> Vec<Id> {
-        let mut listing = self.names("snapshots", &mut Vec::new());
-        listing.extend(self.names("index", &mut Vec::new()));
+        let mut listing = self.names("snapshots", &mut Vec::new()).ids;
+        listing.extend(self.names("index", &mut Vec::new()).ids);
         listing
     }
 
@@ -141,7 +143,7 @@ impl Repository {
 
     /// Key files that don't have the hash that is their name.
     pub(crate) fn check_keys(&self, faults: &mut Vec<Error>) {
-        for name in self.names("keys", faults) {
+        for name in self.names("keys", faults).ids {
             let path = self.folder.join("keys").join(hex(&name));
             match read(&path) {
                 Ok(file) if is_named(&name, &file) => {}
@@ -153,7 +155,7 @@ impl Repository {
 
     pub(crate) fn readable_packs(&self, faults: &mut Vec<Error>) -> Vec<Pack> {
         let mut packs = Vec::new();
-        for name in self.names("index", faults) {
+        for name in self.names("index", faults).ids {
             match self.named_file("index", &name, read_index) {
                 Ok(more) => packs.extend(more),
                 Err(fault) => faults.push(fault),
@@ -162,18 +164,14 @@ impl Repository {
         packs
     }
 
-    /// The ids in this folder. Each other name is a fault, since a file that lost its name is one that nobody finds.
-    fn names(&self, folder: &str, faults: &mut Vec<Error>) -> Vec<Id> {
-        match names(&self.folder.join(folder)) {
-            Ok(names) => {
-                faults.extend(names.others.into_iter().map(Error::OddName));
-                names.ids
-            }
-            Err(fault) => {
-                faults.push(fault);
-                Vec::new()
-            }
-        }
+    /// The names in this folder. Each of the others is a fault, since a file that lost its name is one that nobody finds.
+    fn names(&self, folder: &str, faults: &mut Vec<Error>) -> Names {
+        let mut names = names(&self.folder.join(folder)).unwrap_or_else(|fault| {
+            faults.push(fault);
+            Names::default()
+        });
+        faults.extend(names.others.drain(..).map(Error::OddName));
+        names
     }
 
     fn named_file<T>(&self, folder: &str, name: &Id, read_text: fn(&[u8]) -> Option<T>) -> Result<T, Error> {
@@ -297,7 +295,8 @@ impl Store for Packs<'_> {
 #[derive(Default)]
 pub(crate) struct Names {
     pub(crate) ids: Vec<Id>,
-    /// Neither an id nor what a backup that was cut off leaves behind.
+    /// An id and what stands behind it until the file is whole. A backup or a copy that was cut off leaves them.
+    pub(crate) unfinished: Vec<PathBuf>,
     pub(crate) others: Vec<PathBuf>,
 }
 
@@ -313,11 +312,12 @@ pub(crate) fn names(folder: &Path) -> Result<Names, Error> {
             let (start, end) = name.as_encoded_bytes().split_at_checked(ID_DIGITS).unwrap_or_default();
             match from_hex(start).and_then(|bytes| <Id>::try_from(bytes.as_slice()).ok()) {
                 Some(id) if end.is_empty() => names.ids.push(id),
-                Some(_) if TEMPORARY.iter().any(|temporary| end.starts_with(temporary)) => {}
+                Some(_) if TEMPORARY.iter().any(|temporary| end.starts_with(temporary)) => names.unfinished.push(entry.path()),
                 _ => names.others.push(entry.path()),
             }
         }
         names.ids.sort();
+        names.unfinished.sort();
         names.others.sort();
         Ok(names)
     };

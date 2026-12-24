@@ -14,7 +14,7 @@ from Rattle.poly1305.specs use poly1305
 from Rattle.repository.types use
     Data, File, Folder, Link, Special, Tree, blob-Seen, index-Index, index-Pack, index-Place,
     key_file-Settings, pack-Blob, pack-Kind, plan-Piece, sealed-Keys, tree-Content, tree-Node,
-    walk-Walk
+    tree-Odd, tree-Tree, walk-Walk
 pub from Rattle.sha256.specs use sha256
 from native.List use get_elem?, length
 from std.Bool use Bool, false, true
@@ -254,6 +254,24 @@ WritesTree nodes text =
     × HasList object [ 110, 111, 100, 101, 115 ] entries
     × Pairwise IsNode entries nodes
 
+-- Each entry is one of the nodes, or one of the odd ones, and both are in the order of the entries. So if none is odd, the nodes are
+-- those of all entries.
+abbrev pub ReadsEach :
+    (entries : List value-Value) (nodes : List tree-Node) (odd : List tree-Odd) → Type 0
+ReadsEach [] nodes odd = (nodes ≡ []) × (odd ≡ [])
+ReadsEach (entry ∷ more) nodes odd =
+    ((node : tree-Node) × (rest : List tree-Node) × (nodes ≡ node ∷ rest)
+      × IsNode entry node
+      × ReadsEach more rest odd)
+    ⊎ ((one : tree-Odd) × (others : List tree-Odd) × (odd ≡ one ∷ others)
+        × ReadsEach more nodes others)
+
+abbrev pub ReadsTree : (tree : tree-Tree) (text : List ℕ) → Type 0
+ReadsTree tree text =
+    (object : value-Value) × (entries : List value-Value) × WritesAll object text
+    × HasList object [ 110, 111, 100, 101, 115 ] entries
+    × ReadsEach entries tree.nodes tree.odd
+
 -- ---- Names of files
 
 -- Not empty, `.` or `..`, and without `/` or a zero. So a path that ends in it leads to an entry of the folder before it.
@@ -310,9 +328,9 @@ IsComplete index HasData IsRead tree =
 -- A text with the tree's hash has an entry of this name.
 abbrev pub IsNamedIn : (tree name : List ℕ) (node : tree-Node) → Type 0
 IsNamedIn tree name node =
-    (text : List ℕ) × (nodes : List tree-Node) × (sha256 text ≡ tree)
-    × WritesTree nodes text
-    × IsAmong node nodes
+    (text : List ℕ) × (listing : tree-Tree) × (sha256 text ≡ tree)
+    × ReadsTree listing text
+    × IsAmong node listing.nodes
     × (node.name ≡ name)
 
 abbrev pub IsAtPath : (tree : List ℕ) (names : List (List ℕ)) (node : tree-Node) → Type 0

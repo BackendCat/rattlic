@@ -3,6 +3,7 @@ use crate::folder::{Packs, Repository, Snapshots};
 use crate::work::in_parallel;
 use repository::{Blob, Checked, Damage, Id, Index, Pack, Seen, Snapshot, is_named};
 use std::collections::BTreeMap;
+use std::path::PathBuf;
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Depth {
@@ -16,6 +17,8 @@ pub enum Depth {
 pub struct Report {
     pub faults: Vec<Error>,
     pub snapshots: usize,
+    /// As in `Snapshots`. That is no fault.
+    pub unfinished: Vec<PathBuf>,
     pub trees: usize,
     pub packs: usize,
     /// Packs that no index file names, as a backup that was cut off leaves them. That is no fault.
@@ -30,7 +33,7 @@ impl Repository {
     pub fn check(&self, depth: Depth) -> Report {
         let listing = self.listing();
         // Snapshots are read first. So the index has all blobs of each one, also if a backup ends at this moment.
-        let Snapshots { found, mut faults, .. } = self.snapshots();
+        let Snapshots { found, unfinished, mut faults, .. } = self.snapshots();
         let snapshots: Vec<Snapshot> = found.into_iter().map(|found| found.snapshot).collect();
         self.check_keys(&mut faults);
         let packs = merged(self.readable_packs(&mut faults));
@@ -58,6 +61,7 @@ impl Repository {
         Report {
             faults,
             snapshots: snapshots.len(),
+            unfinished,
             trees: checked.trees,
             packs: checked_packs,
             unlisted_packs,
