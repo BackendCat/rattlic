@@ -1,12 +1,14 @@
 #!/bin/bash
 # Compiles a program and the packages that it uses without proofs, optimized, into `.scratch/unproved/`.
-# Usage: tools/unproved.sh FOLDER [CRATE]..., with the crates in the order in which they use each other.
+# Usage: tools/unproved.sh FOLDER
 # The compiler's checkout is `.cache/upstream`, where `bazel build --output_groups=code` has built the library.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
 upstream=.cache/upstream/rattle
 library=(core os access heap global alloc std)
+# In the order in which they use each other.
+crates=(third_party/zstd_decoder hashing/sha256 hashing/kdf encoding json sealing/poly1305 sealing/aes repository unpacking store)
 out=.scratch/unproved
 mkdir -p $out
 
@@ -17,10 +19,9 @@ done
 
 folder=$1
 program=$(basename "$folder")
-shift
 below=core,std
 roots=()
-for crate in "$@"; do
+for crate in "${crates[@]}"; do
   name=$(basename "$crate")
   roots+=("$name=$(ls "$crate"/src/lib.r[st]),$below")
   below+=,$name

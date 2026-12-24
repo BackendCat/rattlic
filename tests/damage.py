@@ -18,7 +18,6 @@ from forge import Forged, key_file, name_of, node
 from helpers import PASSWORD, contents, expect, expect_ends_well, expect_same, program, remove, restic
 
 
-
 # ---- Damage
 
 
