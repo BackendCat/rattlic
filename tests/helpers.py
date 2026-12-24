@@ -2,6 +2,7 @@
 
 import hashlib
 import os
+import shutil
 import stat
 import subprocess
 import sys
@@ -69,9 +70,11 @@ def remove(folder):
 
 
 def listed(run):
-    """What `list` printed: each path as bash takes it, with its kind, size and time."""
-    lines = [line.split(None, 3) for line in run.stdout.splitlines() if not line.startswith(b"fault: ")]
+    """What `list` printed: each path as a shell takes it, with its kind, size and time."""
+    lines = [line.split(None, 3) for line in run.stdout.splitlines() if not line.startswith((b"fault: ", b"not finished: "))]
     script = b"printf '%s\\0' " + b" ".join(path for *_, path in lines) + b"\n"
-    paths = subprocess.run(["bash", "-s"], input=script, capture_output=True, check=True).stdout.split(b"\0")[:-1]
+    shells = [["bash", "-s"]] + [["zsh", "-fs"]] * bool(shutil.which("zsh"))
+    paths, *others = [subprocess.run(shell, input=script, capture_output=True, check=True).stdout.split(b"\0")[:-1] for shell in shells]
     expect("each line has one path", len(paths), len(lines))
+    expect("another shell takes the same paths", others, [paths] * len(others))
     return [(path, *(word.decode() for word in words)) for path, (*words, _) in zip(paths, lines)]

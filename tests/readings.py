@@ -9,6 +9,7 @@ import datetime
 import json
 import os
 import pathlib
+import random
 import subprocess
 import tempfile
 import unicodedata
@@ -294,6 +295,25 @@ def check_paths(parent):
     remove(it.folder)
 
 
+def check_random_paths(parent):
+    """Names of the parts that a shell could take for something else, in any order."""
+    parts = [b"\\", b"\\", b"'", b'"', b"\n", b"\r", b"\t", b"\x1b", b"\x7f", b"\xff", b"\xe2\x80", b"\xe2\x80\xae", "\u0301".encode(),
+             "\u00e9".encode(), b"n", b"x41", b"101", b"u0041", b"cA", b"a", b"0", b" ", b"$", b"`", b"!", b"*", b"?", b"~", b"=", b"#", b"%",
+             b"&", b";", b"|", b"(", b"{a,b}", b"[a]", b"<", b"-", b"^"]
+    known = [b"it's\\new", b"it's\new", b"don't\\101", b"don'tA", b"\xff\\n", b"\xff\n"]
+    names = sorted({*known, *(b"".join(random.choices(parts, k=random.randrange(1, 9))) for _ in range(3000))} - {b".", b".."})
+    it = forged(parent)
+    # Restic reads any byte in this form.
+    written = lambda name: "".join(f"\\x{byte:02x}" for byte in name)
+    it.finish(it.tree([node(written(name), "file", content=[it.blob("data", name)]) for name in names]))
+    run = program("list", it.folder, "latest")
+    expect("the list of random names", (run.returncode, [path[1:] for path, *_ in listed(run)]), (0, names))
+    expect("no two of them are printed alike", len(set(run.stdout.splitlines())), len(names))
+    for name in known + random.sample(names, 20):
+        remove(expect_part(it, b"/" + name, {name: name}))
+    remove(it.folder)
+
+
 def expect_part(it, path, wanted, missing=()):
     return expect_restore(f"restoring {path}", it, wanted, missing, more=["--path", os.fsdecode(path)])
 
@@ -405,6 +425,7 @@ def check_two_lengths(parent):
             remove(it.folder)
 
 
+random.seed(1)
 with tempfile.TemporaryDirectory() as folder:
     parent = pathlib.Path(folder)
     check_times(parent)
@@ -416,6 +437,7 @@ with tempfile.TemporaryDirectory() as folder:
     check_days(parent)
     check_quotes(parent)
     check_paths(parent)
+    check_random_paths(parent)
     check_unlisted(parent)
     check_two_lengths(parent)
 print("what the repositories have is restored, and what is wrong with them is told")

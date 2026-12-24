@@ -3,33 +3,34 @@
 /// The bytes as bash and zsh take them for one word: `name`, `'a name'`, or `$'one\ntwo\xff'`. All that can't be seen, or that joins
 /// another character, is given by its bytes, so two names that differ also look different, but for letters that two alphabets share.
 pub fn quoted(text: &[u8]) -> String {
-    let mut inside = String::new();
-    let mut is_escaped = false;
+    let mut escaped = String::new();
+    let mut needs_escapes = false;
     let mut is_plain = !text.is_empty();
     for chunk in text.utf8_chunks() {
         for character in chunk.valid().chars() {
-            let is_shown = character == ' ' || character.escape_debug().next() == Some(character);
-            if is_shown {
-                is_plain &= character.is_alphanumeric() || "/._-+,:@%".contains(character);
-                inside.push(character);
-                continue;
-            }
-            is_escaped = true;
+            is_plain &= character.is_alphanumeric() || "/._-+,:@%".contains(character);
             match character {
-                '\n' => inside.push_str("\\n"),
-                '\'' | '\\' => inside.extend(['\\', character]),
-                // It needs no escape in there.
-                '"' => inside.push('"'),
-                _ => push_bytes(&mut inside, character.encode_utf8(&mut [0; 4]).as_bytes()),
+                // Between plain quotes it stands for itself, so it is no reason for escapes.
+                '\\' => escaped.push_str("\\\\"),
+                ' ' | '"' => escaped.push(character),
+                _ if character.escape_debug().next() == Some(character) => escaped.push(character),
+                _ => {
+                    needs_escapes = true;
+                    match character {
+                        '\n' => escaped.push_str("\\n"),
+                        '\'' => escaped.push_str("\\'"),
+                        _ => push_bytes(&mut escaped, character.encode_utf8(&mut [0; 4]).as_bytes()),
+                    }
+                }
             }
         }
-        is_escaped |= !chunk.invalid().is_empty();
-        push_bytes(&mut inside, chunk.invalid());
+        needs_escapes |= !chunk.invalid().is_empty();
+        push_bytes(&mut escaped, chunk.invalid());
     }
-    match (is_escaped, is_plain) {
-        (true, _) => format!("$'{inside}'"),
-        (false, true) => inside,
-        (false, false) => format!("'{inside}'"),
+    match str::from_utf8(text) {
+        Ok(text) if is_plain && !needs_escapes => text.to_string(),
+        Ok(text) if !needs_escapes => format!("'{text}'"),
+        _ => format!("$'{escaped}'"),
     }
 }
 
