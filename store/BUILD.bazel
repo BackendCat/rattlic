@@ -8,6 +8,7 @@ rattle_library(
         "//encoding",
         "//hashing/sha256",
         "//repository",
+        "//unpacking",
         "@rattle//library/std",
     ],
 )

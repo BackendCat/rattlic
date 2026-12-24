@@ -1,15 +1,9 @@
 //! Bytes that are named by their hash: the blobs in packs, and the files that hold no blobs.
 
-use super::sealed::{Keys, unseal};
 use sha256::sha256;
-use zstd_decoder::decompress;
 
 /// A name: the SHA-256 of what it names.
 pub type Id = [u8; 32];
-
-/// The most that an index, snapshot or config may hold. They don't say how large they are before they are unpacked, and
-/// restic keeps an index below 8 MiB.
-const LARGEST_FILE: usize = 1 << 28;
 
 /// Why bytes are not what they should be.
 #[derive(Clone, Copy, PartialEq)]
@@ -22,37 +16,6 @@ pub enum Damage {
     Packed,
     /// What they say is not in restic's format.
     Malformed,
-}
-
-/// The content of the blob `id`, from the bytes that a pack holds for it. `plain_length` is its length if it is compressed.
-#[partial]
-pub fn open_blob(id: &Id, sealed: &[u8], plain_length: Option<u32>, keys: &Keys) -> Result<Vec<u8>, Damage>
-    ensures { (plain : _) → result ≡ Ok plain → specs.sha256 plain ≡ id.now }
-{
-    let Some(text) = unseal(keys, sealed) else { return Err(Damage::Unsealed) };
-    let plain = match plain_length {
-        Some(length) => match decompress(&text, length as usize) {
-            Ok(plain) => plain,
-            Err(_) => return Err(Damage::Packed),
-        },
-        None => text,
-    };
-    if is_named(id, &plain) { Ok(plain) } else { Err(Damage::Misnamed) }
-}
-
-/// The JSON text of an index, a snapshot or the config, from the file's bytes.
-#[partial]
-pub fn open_file(sealed: &[u8], keys: &Keys) -> Result<Vec<u8>, Damage> {
-    let Some(text) = unseal(keys, sealed) else { return Err(Damage::Unsealed) };
-    match text.split_first() {
-        // The byte 2 says that zstd follows. Without it the whole is JSON.
-        Some((2, packed)) => match decompress(packed, LARGEST_FILE) {
-            Ok(plain) => Ok(plain),
-            Err(_) => Err(Damage::Packed),
-        },
-        Some((b'{' | b'[', _)) => Ok(text),
-        _ => Err(Damage::Malformed),
-    }
 }
 
 /// Whether the bytes have that name.

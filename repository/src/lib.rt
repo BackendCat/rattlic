@@ -18,7 +18,7 @@ mod time;
 mod tree;
 mod walk;
 
-pub use blob::{Damage, Id, is_named, open_blob, open_file};
+pub use blob::{Damage, Id, is_named};
 pub use index::{Index, Pack, Place, read_index};
 pub use key_file::{KeyError, open_key_file};
 pub use pack::{Blob, Kind, open_header};

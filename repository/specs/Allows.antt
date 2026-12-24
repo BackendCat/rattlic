@@ -16,8 +16,6 @@ allowances = [
   ("key_file::key", allocations),
   ("fields::read", allocations),
   ("fields::id", allocations),
-  ("blob::open_blob", allocations),
-  ("blob::open_file", allocations),
   ("name::unquoted", allocations),
   ("name::push_character", allocations),
   ("pack::open_header", allocations),

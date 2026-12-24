@@ -22,6 +22,6 @@ that it unpacks is accepted only if its SHA-256 is the name asked for, and for i
 The crate `store`, which makes the system calls, has no contracts: tests compare it with restic.
 
     tools/unproved.sh programs/snapshot_store third_party/zstd_decoder hashing/sha256 hashing/kdf encoding json \
-      sealing/poly1305 sealing/aes repository store
+      sealing/poly1305 sealing/aes repository unpacking store
     python3 tests/restores.py .scratch/unproved/snapshot_store
     python3 tests/damage.py .scratch/unproved/snapshot_store

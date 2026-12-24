@@ -6,9 +6,10 @@ use encoding::{from_base64, from_hex, to_hex};
 use json::Value;
 use kdf::{ScryptParams, hmac_sha256, pbkdf2_hmac_sha256, scrypt};
 use poly1305::{poly1305, verify};
-use repository::{Blob, KeyError, Keys, Kind, open_blob, open_file, open_header, open_key_file, read_index, unseal};
+use repository::{Blob, KeyError, Keys, Kind, open_header, open_key_file, read_index, unseal};
 use sha256::{sha256, sha256_after};
 use std::io;
+use unpacking::{open_blob, open_file};
 use zstd_decoder::decompress;
 
 #[unconfined]

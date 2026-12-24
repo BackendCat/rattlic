@@ -12,6 +12,7 @@ rattle_binary(
         "//sealing/aes",
         "//sealing/poly1305",
         "//third_party/zstd_decoder",
+        "//unpacking",
         "@rattle//library/std",
     ],
 )

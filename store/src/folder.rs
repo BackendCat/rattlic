@@ -3,13 +3,14 @@
 use crate::error::{Error, hex};
 use encoding::from_hex;
 use repository::{
-    Blob, Damage, Id, Index, KeyError, Keys, Kind, Node, Pack, Piece, Snapshot, is_known_version, is_named, open_blob, open_file,
-    open_header, open_key_file, read_index, read_snapshot, read_tree,
+    Blob, Damage, Id, Index, KeyError, Keys, Kind, Node, Pack, Piece, Snapshot, is_known_version, is_named, open_header,
+    open_key_file, read_index, read_snapshot, read_tree,
 };
 use std::fs::{self, File};
 use std::io;
 use std::os::unix::fs::FileExt;
 use std::path::{Path, PathBuf};
+use unpacking::{open_blob, open_file};
 
 /// The size of the number at a pack's end, which says how long its header is.
 const TAIL: u64 = 4;

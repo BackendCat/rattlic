@@ -1,0 +1,43 @@
+//! Opens blobs and files: decrypts them, unpacks them and compares their hash. It is a crate of its own because the decoder
+//! has open goals, which would keep `repository` from a verdict.
+
+#![targets("x86_64-linux")]
+#![total]
+
+use repository::{Damage, Id, Keys, is_named, unseal};
+use zstd_decoder::decompress;
+
+/// The most that an index, snapshot or config may hold. They don't say how large they are before they are unpacked, and
+/// restic keeps an index below 8 MiB.
+const LARGEST_FILE: usize = 1 << 28;
+
+/// The content of the blob `id`, from the bytes that a pack holds for it. `plain_length` is its length if it is compressed.
+#[partial]
+pub fn open_blob(id: &Id, sealed: &[u8], plain_length: Option<u32>, keys: &Keys) -> Result<Vec<u8>, Damage>
+    ensures { (plain : _) → result ≡ Ok plain → specs.sha256 plain ≡ id.now }
+{
+    let Some(text) = unseal(keys, sealed) else { return Err(Damage::Unsealed) };
+    let plain = match plain_length {
+        Some(length) => match decompress(&text, length as usize) {
+            Ok(plain) => plain,
+            Err(_) => return Err(Damage::Packed),
+        },
+        None => text,
+    };
+    if is_named(id, &plain) { Ok(plain) } else { Err(Damage::Misnamed) }
+}
+
+/// The JSON text of an index, a snapshot or the config, from the file's bytes.
+#[partial]
+pub fn open_file(sealed: &[u8], keys: &Keys) -> Result<Vec<u8>, Damage> {
+    let Some(text) = unseal(keys, sealed) else { return Err(Damage::Unsealed) };
+    match text.split_first() {
+        // The byte 2 says that zstd follows. Without it the whole is JSON.
+        Some((2, packed)) => match decompress(packed, LARGEST_FILE) {
+            Ok(plain) => Ok(plain),
+            Err(_) => Err(Damage::Packed),
+        },
+        Some((b'{' | b'[', _)) => Ok(text),
+        _ => Err(Damage::Malformed),
+    }
+}

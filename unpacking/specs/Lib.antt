@@ -1,0 +1,3 @@
+-- What a name stands for.
+pub from Rattle.sha256.specs use sha256
+pub mod Allows
