@@ -1,5 +1,12 @@
 from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
+pub mod Columns
+from Rattle.aes.crate.proofs.Columns use combine, straight, unshifted
+from Rattle.aes.crate.proofs.Moves use rotate-bit
+from Rattle.aes.crate.needs use columns-combined-returns-goal, columns-mix_columns-returns-goal,
+    columns-mix_unshifted_columns-returns-goal
+from native.List use get_elem?-eq-get_or
+from native.Bits use bit_xor_assoc
 pub mod Moves
 from Rattle.aes.crate.proofs.Moves use twice, undo, diagonal
 from native.List use get_or-set-ne
@@ -599,3 +606,91 @@ columns-mix_unshifted_columns-loop-p-preserved known q lt =
                  get_or-set_same known.loop-p.below p below 0 grind) known.next_row-below.ensures.value,
               known.second_next_row-opposite.ensures.value)
     ]
+
+pub columns-mix_columns-returns {𝓁} : columns-mix_columns-returns-goal {𝓁}
+columns-mix_columns-returns known =
+    let a = known.args.state.now in
+    let b = known.loop-p.below in
+    let c = known.loop-p.opposite in
+    straight a b c known.combined.result
+      (λ p lt.
+        let bound = known.ranges.state-items p (at a p)
+              (get_elem?-eq-get_or a 0 {n = p} (omega known.ranges.state-length)) in
+        let below = known.ranges-loop-p.below-items p (at b p)
+              (get_elem?-eq-get_or b 0 {n = p} (omega known.ranges-loop-p.below-length)) in
+        let done : p < known.loop-p.p = omega known.loop-p-test.is in
+        let first = known.loop-p.invariant.0 p done in
+        let next = known.loop-p.invariant.1 p done in
+        (λ j valid. ap (λ w. test_bit w j) first ∙ rotate-bit _ 16 j bound valid,
+          λ j valid.
+            ap (λ w. test_bit w j) next ∙ rw (← first)
+              (rotate-bit _ 32 j (bit_xor-lt-two-pow 64 _ _ bound below) valid)))
+      known.combined.ensures.value
+
+pub columns-mix_unshifted_columns-returns {𝓁} : columns-mix_unshifted_columns-returns-goal {𝓁}
+columns-mix_unshifted_columns-returns known =
+    unshifted known.args.state.now known.loop-p.below known.loop-p.opposite known.combined.result
+      (λ p lt. known.loop-p.invariant p (omega known.loop-p-test.is)) known.combined.ensures.value
+
+pub columns-combined-returns {𝓁} : columns-combined-returns-goal {𝓁}
+columns-combined-returns known =
+    let a = known.args.state.now in
+    let b = known.args.below.now in
+    let c = known.args.opposite.now in
+    let s = known.loop-p.sum in
+    let b0 = known.element-below.value in
+    let s7 = known.element-sum.value in
+    let c0 = known.element-opposite.value in
+    let b1 = known.element-below-2.value in
+    let s0 = known.element-sum-2.value in
+    let c1 = known.element-opposite-2.value in
+    let b2 = known.element-below-3.value in
+    let s1 = known.element-sum-3.value in
+    let c2 = known.element-opposite-3.value in
+    let b3 = known.element-below-4.value in
+    let s2 = known.element-sum-4.value in
+    let c3 = known.element-opposite-4.value in
+    let b4 = known.element-below-5.value in
+    let s3 = known.element-sum-5.value in
+    let c4 = known.element-opposite-5.value in
+    let b5 = known.element-below-6.value in
+    let s4 = known.element-sum-6.value in
+    let c5 = known.element-opposite-6.value in
+    let b6 = known.element-below-7.value in
+    let s5 = known.element-sum-7.value in
+    let c6 = known.element-opposite-7.value in
+    let b7 = known.element-below-8.value in
+    let s6 = known.element-sum-8.value in
+    let c7 = known.element-opposite-8.value in
+    let out = [
+      bit_xor (bit_xor b0 s7) c0,
+      bit_xor (bit_xor (bit_xor b1 s0) s7) c1,
+      bit_xor (bit_xor b2 s1) c2,
+      bit_xor (bit_xor (bit_xor b3 s2) s7) c3,
+      bit_xor (bit_xor (bit_xor b4 s3) s7) c4,
+      bit_xor (bit_xor b5 s4) c5,
+      bit_xor (bit_xor b6 s5) c6,
+      bit_xor (bit_xor b7 s6) c7
+    ] in
+    combine a b s c out
+      (λ p lt. known.loop-p.invariant p (omega known.loop-p-test.is))
+      (rw (at_place b 7 _ 0 known.element-below-8.is, at_place c 7 _ 0 known.element-opposite-8.is,
+           at_place s 6 _ 0 known.element-sum-8.is) refl,
+      (rw (at_place b 6 _ 0 known.element-below-7.is, at_place c 6 _ 0 known.element-opposite-7.is,
+           at_place s 5 _ 0 known.element-sum-7.is) refl,
+      (rw (at_place b 5 _ 0 known.element-below-6.is, at_place c 5 _ 0 known.element-opposite-6.is,
+           at_place s 4 _ 0 known.element-sum-6.is) refl,
+      (rw (at_place b 4 _ 0 known.element-below-5.is, at_place c 4 _ 0 known.element-opposite-5.is,
+           at_place s 3 _ 0 known.element-sum-5.is, at_place s 7 _ 0 known.element-sum.is)
+          (ap (λ w. bit_xor w known.element-opposite-5.value) (bit_xor_assoc _ _ _)),
+      (rw (at_place b 3 _ 0 known.element-below-4.is, at_place c 3 _ 0 known.element-opposite-4.is,
+           at_place s 2 _ 0 known.element-sum-4.is, at_place s 7 _ 0 known.element-sum.is)
+          (ap (λ w. bit_xor w known.element-opposite-4.value) (bit_xor_assoc _ _ _)),
+      (rw (at_place b 2 _ 0 known.element-below-3.is, at_place c 2 _ 0 known.element-opposite-3.is,
+           at_place s 1 _ 0 known.element-sum-3.is) refl,
+      (rw (at_place b 1 _ 0 known.element-below-2.is, at_place c 1 _ 0 known.element-opposite-2.is,
+           at_place s 0 _ 0 known.element-sum-2.is, at_place s 7 _ 0 known.element-sum.is)
+          (ap (λ w. bit_xor w known.element-opposite-2.value) (bit_xor_assoc _ _ _)),
+      (rw (at_place b 0 _ 0 known.element-below.is, at_place c 0 _ 0 known.element-opposite.is,
+           at_place s 7 _ 0 known.element-sum.is) refl,
+      tt))))))))

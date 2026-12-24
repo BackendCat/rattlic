@@ -1,0 +1,138 @@
+-- Multiplication by x, and the two layouts of MixColumns.
+from Prim.Native.Nat use bit_xor, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.aes.crate.proofs.Bytes use
+    Table, lookup, byte-bit, byte-small, read-byte, xor-byte, lane-eq, vector, place
+from Rattle.aes.crate.proofs.Moves use lanes, move-byte
+from Rattle.aes.specs.State use IsCombined, block_of, byte_at
+from Rattle.fips197.specs.Aes use byte, mix_byte, mix_columns, shift_rows, xtimes
+from native.Bits use
+    bit_xor-lt-two-pow, bit_xor-zero, bit_xor_assoc, bit_xor_comm, digit_laws, eq_of_test_bit-eq,
+    test_bit, test_bit_def, test_bit-bit_xor, test_bit-mod-two-pow, test_bit-mul-two
+from native.Bool use eqb, leb
+from std.Bool use Bool, beq, cond, false, not, true, ◌&&◌
+from std.List use List, [], ◌∷◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- The carry goes to positions 0, 1, 3 and 4.
+abbrev doubled : ℕ → ℕ
+doubled b = bit_xor (b * 2 % 256) (cond (test_bit b 7) 27 0)
+
+double-is : (b : ℕ) → b < 256 → xtimes b ≡ doubled b
+double-is b small = grind_qf (test_bit_def b 7, bit_xor-zero (b * 2 % 256))
+
+double-small : (b : ℕ) → doubled b < 256
+double-small b = bit_xor-lt-two-pow 8 _ _ omega grind_qf
+
+double-linear : (a b : ℕ) → doubled (bit_xor a b) ≡ bit_xor (doubled a) (doubled b)
+double-linear a b = eq_of_test_bit-eq _ _ λ p.
+    simp (test_bit-mod-two-pow 8, digit_laws) grind_qf
+
+abbrev pub doubles : List ℕ → List ℕ
+doubles s =
+    let high = byte s 7 in
+    let both : ℕ → ℕ = λ p. bit_xor (byte s p) high in
+    [ high, both 0, byte s 1, both 2, both 3, byte s 4, byte s 5, byte s 6 ]
+
+double-words : (s : List ℕ) (j : ℕ) → byte_at (doubles s) j ≡ doubled (byte_at s j)
+unfolding test_bit
+double-words s j =
+    let b = byte_at s j in
+    let P : ℕ → Type 0 = λ p. test_bit (byte (doubles s) p) j ≡ test_bit (doubled b) p in
+    let low : (p : ℕ) → p < 8 → test_bit (doubled b) p
+          ≡ not (beq (leb 1 p && test_bit (byte s (p - 1)) j)
+            (test_bit (byte s 7) j && test_bit 27 p)) =
+      λ p lt. rw (test_bit-bit_xor, test_bit-mod-two-pow 8, test_bit-mul-two,
+        byte-bit s j (p - 1) omega, byte-bit s j 7 omega)
+        (simp digit_laws grind_qf) in
+    let plain : (p : ℕ) → p < 8 → 1 ≤ p → test_bit 27 p ≡ false
+          → test_bit (byte s (p - 1)) j ≡ test_bit (doubled b) p =
+      λ p lt pos clear. grind_qf (low p lt) in
+    let extra : (p : ℕ) → p < 8 → 1 ≤ p → test_bit 27 p ≡ true
+          → test_bit (bit_xor (byte s (p - 1)) (byte s 7)) j ≡ test_bit (doubled b) p =
+      λ p lt pos set. rw test_bit-bit_xor (grind_qf (low p lt)) in
+    let first : P 0 = grind_qf (low 0 omega) in
+    let all : Table 8 P =
+      (plain 7 omega omega refl, (plain 6 omega omega refl, (plain 5 omega omega refl,
+      (extra 4 omega omega refl, (extra 3 omega omega refl, (plain 2 omega omega refl,
+      (extra 1 omega omega refl, (first, tt)))))))) in
+    read-byte (doubles s) j _ (double-small b) (lookup 8 P all)
+
+abbrev pub blend : (b s c : List ℕ) (p : ℕ) → ℕ
+blend b s c p = bit_xor (bit_xor (byte b p) (byte (doubles s) p)) (byte c p)
+
+blend-byte : (b s c out : List ℕ) (j : ℕ)
+    → ((p : ℕ) → p < 8 → byte out p ≡ blend b s c p)
+    → byte_at out j ≡ bit_xor (byte_at (doubles s) j) (bit_xor (byte_at b j) (byte_at c j))
+blend-byte b s c out j words =
+    read-byte out j _
+      (bit_xor-lt-two-pow 8 _ _ (byte-small (doubles s) j)
+        (bit_xor-lt-two-pow 8 _ _ (byte-small b j) (byte-small c j))) λ p lt.
+      ap (λ w. test_bit w j) (words p lt)
+      ∙ rw (bit_xor_comm (byte b p) (byte (doubles s) p), bit_xor_assoc)
+          (simp (test_bit-bit_xor, byte-bit (doubles s) j p lt, byte-bit b j p lt, byte-bit c j p lt) refl)
+
+pub combine : (a b s c out : List ℕ)
+    → ((p : ℕ) → p < 8 → byte s p ≡ bit_xor (byte a p) (byte b p))
+    → Table 8 (λ p. byte out p ≡ blend b s c p)
+    → IsCombined a b c out
+combine a b s c out sum words j lt =
+    let same = xor-byte a b s j j λ p small. ap (λ w. test_bit w j) (sum p small) in
+    blend-byte b s c out j (lookup 8 (λ p. byte out p ≡ blend b s c p) words)
+    ∙ rw (double-words s j, same, double-is _ (bit_xor-lt-two-pow 8 _ _ (byte-small a j) (byte-small b j))) refl
+
+mix : (a b c d : ℕ) → a < 256 → b < 256
+    → bit_xor (xtimes (bit_xor a b)) (bit_xor b (bit_xor c d)) ≡ mix_byte a b c d
+mix a b c d sa sb =
+    rw (double-is _ (bit_xor-lt-two-pow 8 a b sa sb), double-is a sa, double-is b sb,
+        double-linear, bit_xor_assoc, bit_xor_assoc (doubled b) b (bit_xor c d)) refl
+
+-- The next row is either directly below, or one column on as well.
+abbrev pub step : (diagonal n i : ℕ) → ℕ
+step diagonal n i = cond (eqb diagonal 0) ((i + 16 * n) % 64)
+    (16 * ((i / 16 + n) % 4) + 4 * ((i / 4 + n) % 4) + i % 4)
+
+abbrev pub neighbors : (a b c : List ℕ) (d p : ℕ) → Type 0
+neighbors a b c d p =
+    ((i : ℕ) → i < 64 → test_bit (byte b p) i ≡ test_bit (byte a p) (step d 1 i))
+    × ((i : ℕ) → i < 64 → test_bit (byte c p) i
+        ≡ test_bit (bit_xor (byte a p) (byte b p)) (step d 2 i))
+
+abbrev mixed : (a : List ℕ) (d i : ℕ) → ℕ
+mixed a d i =
+    let next = step d 1 in
+    let far = step d 2 i in
+    mix_byte (byte_at a i) (byte_at a (next i)) (byte_at a far) (byte_at a (next far))
+
+mix-lane : (a b c out : List ℕ) (d : ℕ)
+    → ((p : ℕ) → p < 8 → neighbors a b c d p)
+    → IsCombined a b c out
+    → (l : ℕ) → l < 4 → block_of out l ≡ vector (λ i. mixed a d (place l i))
+mix-lane a b c out d words combined l inside =
+    let below : (i : ℕ) → i < 64 → byte_at b i ≡ byte_at a (step d 1 i) =
+      λ i lt. move-byte a b i (step d 1 i) λ p small. (words p small).0 i lt in
+    lane-eq out l (mixed a d) inside λ i lt.
+      let far = step d 2 i in
+      let valid : far < 64 = grind_qf in
+      let opposite = xor-byte a b c far i λ p small. (words p small).1 i lt in
+      combined i lt ∙ rw (opposite, below far valid, below i lt)
+        (mix _ _ _ _ (byte-small a i) (byte-small a (step d 1 i)))
+
+pub straight : (a b c out : List ℕ)
+    → ((p : ℕ) → p < 8 → neighbors a b c 0 p)
+    → IsCombined a b c out
+    → (l : ℕ) → l < 4 → block_of out l ≡ mix_columns (block_of a l)
+unfolding block_of
+straight a b c out words combined l lt =
+    mix-lane a b c out 0 words combined l lt
+    ∙ lanes (λ k. vector (λ i. mixed a 0 (place k i)) ≡ mix_columns (block_of a k))
+        refl refl refl refl l lt
+
+pub unshifted : (a b c out : List ℕ)
+    → ((p : ℕ) → p < 8 → neighbors a b c 1 p)
+    → IsCombined a b c out
+    → (l : ℕ) → l < 4 → shift_rows (block_of out l) ≡ mix_columns (shift_rows (block_of a l))
+unfolding block_of
+unshifted a b c out words combined l lt =
+    ap shift_rows (mix-lane a b c out 1 words combined l lt)
+    ∙ lanes (λ k. shift_rows (vector (λ i. mixed a 1 (place k i))) ≡ mix_columns (shift_rows (block_of a k)))
+        refl refl refl refl l lt
