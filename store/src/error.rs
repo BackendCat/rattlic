@@ -16,7 +16,7 @@ pub enum Error {
     DamagedBlob(PathBuf, String, &'static str),
     /// This file of the repository has a name that restic gives to none, such as a hash in capitals.
     OddName(PathBuf),
-    /// Nothing says which pack holds this blob, or all that do say something wrong.
+    /// Nothing says which pack holds this blob, or all that do say something wrong. The text is what the user knows it as.
     Unlisted(&'static str, String),
     /// A file needs this blob, and no pack that was read has it undamaged.
     Unseen(String),
@@ -73,7 +73,7 @@ impl Error {
     }
 
     pub(crate) fn unlisted(kind: Kind, blob: &Id) -> Error {
-        let kind = if kind == Kind::Data { "data" } else { "tree" };
+        let kind = if kind == Kind::Data { "piece of a file" } else { "folder listing" };
         Error::Unlisted(kind, hex(blob))
     }
 }
@@ -127,28 +127,28 @@ impl fmt::Display for Error {
             Error::File(path, error) => write!(f, "{}: {error}", shown(path)),
             Error::Damaged(path, reason) => write!(f, "{} is damaged: {reason}", shown(path)),
             Error::DamagedBlob(pack, blob, reason) => {
-                write!(f, "blob {blob} in {} is damaged: {reason}", shown(pack))
+                write!(f, "piece {blob} in {} is damaged: {reason}", shown(pack))
             }
             Error::OddName(path) => {
                 write!(f, "{} was not read: its name is not one that restic gives, which has 64 digits and small letters", shown(path))
             }
-            Error::Unlisted(kind, blob) => write!(f, "{kind} blob {blob} is missing: no pack is known to hold it"),
-            Error::Unseen(blob) => write!(f, "data blob {blob} is missing: a file needs it, and no copy that an index file names is undamaged"),
-            Error::BadTree(tree) => write!(f, "tree {tree} is not in restic's format"),
+            Error::Unlisted(kind, blob) => write!(f, "{kind} {blob} is missing: no pack is known to hold it"),
+            Error::Unseen(blob) => write!(f, "piece {blob} is missing: a file needs it, and no copy that an index file names is undamaged"),
+            Error::BadTree(tree) => write!(f, "folder listing {tree} is not in restic's format"),
             Error::OddEntries(tree, entries) => {
-                write!(f, "tree {tree} has something in it that is {ODD_ENTRY}: {}", entries.join("; "))
+                write!(f, "folder listing {tree} has something in it that is {ODD_ENTRY}: {}", entries.join("; "))
             }
             Error::Unordered(tree, name) => {
-                write!(f, "tree {tree} has the name {} out of order: a restore here is right, but restic may refuse it", quoted(name))
+                write!(f, "folder listing {tree} has the name {} out of order: a restore here is right, but restic may refuse it", quoted(name))
             }
             Error::RepeatedName(tree, name) => {
-                write!(f, "tree {tree} has the name {} twice", quoted(name))
+                write!(f, "folder listing {tree} has the name {} twice", quoted(name))
             }
             Error::WrongSize(tree, name) => {
-                write!(f, "tree {tree} has another size for the file {} than its pieces have", quoted(name))
+                write!(f, "folder listing {tree} has another size for the file {} than its pieces have", quoted(name))
             }
             Error::TwoLengths(blob) => {
-                write!(f, "data blob {blob} has two lengths in the index files or packs: only one that the blob confirms is used")
+                write!(f, "piece {blob} has two lengths in the index files or packs: only one that its bytes confirm is used")
             }
             Error::Changed => {
                 write!(f, "the repository was changed while it was read, which may be the cause: try again when nothing else uses it")

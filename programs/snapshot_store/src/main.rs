@@ -267,11 +267,14 @@ fn shown(path: &Path) -> String {
 fn print_report(report: &Report) -> Result<bool, Failure> {
     let mut lines: Vec<String> = as_unfinished(&report.unfinished).chain(as_faults(&report.faults)).collect();
     let snapshots = counted(report.snapshots, "snapshot");
-    let trees = counted(report.trees, "tree");
-    lines.push(format!("{snapshots}, {trees} and {} checked", counted(report.packs, "pack")));
+    let listings = counted(report.trees, "folder listing");
+    lines.push(format!("{snapshots}, {listings} and {} checked", counted(report.packs, "pack")));
     if report.unlisted_packs > 0 {
         lines.push(format!("{} in no index file, and so not counted", counted(report.unlisted_packs, "pack")));
     }
+    let is_sound = report.faults.is_empty();
+    lines.push(if is_sound { "no faults".to_string() } else { counted(report.faults.len(), "fault") });
+    // This comes last, since it can be better news than the number of faults.
     if let Some(still_missing) = &report.still_missing {
         lines.push("`restore` uses those packs too. With them, this is missing:".to_string());
         lines.extend(if still_missing.is_empty() {
@@ -280,8 +283,6 @@ fn print_report(report: &Report) -> Result<bool, Failure> {
             still_missing.iter().map(|fault| format!("  {fault}")).collect()
         });
     }
-    let is_sound = report.faults.is_empty();
-    lines.push(if is_sound { "no faults".to_string() } else { counted(report.faults.len(), "fault") });
     print(&lines)?;
     Ok(!is_sound)
 }

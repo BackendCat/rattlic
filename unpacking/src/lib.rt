@@ -1,5 +1,5 @@
-//! Opens blobs and files: decrypts them, unpacks them and compares their hash. It is a crate of its own because the decoder
-//! has open goals, which would keep `repository` from a verdict.
+//! Opens blobs and files: decrypts them, unpacks them and compares their hash. It is a crate of its own so that
+//! `repository` can be proved, read and used without the decoder.
 
 #![targets("x86_64-linux")]
 #![total]
