@@ -178,12 +178,18 @@ check-check-loop-walk-preserved generics known no_faults =
     elim known.match-open_tree.branch [
       | inr way ↦ absurd (
           pushed-not-empty known.loop-walk.faults _
-            (sym (way.faults-is ∙ way.push.ensures.value) ∙ no_faults))
+            (sym (way.faults-is ∙ way.push-in-Err.ensures.value) ∙ no_faults))
       | inl way ↦
           let nodes = way.in-Ok.field-0 in
           let (were_none, listed, seen) =
             way.add_faults.ensures.value (sym way.faults-is ∙ no_faults) in
-          let (snapshots, complete) = known.loop-walk.invariant were_none in
+          let had_none : known.loop-walk.faults ≡ [] = elim way.after-match-repeated_name.branch [
+            | inl repeated ↦ absurd (
+                pushed-not-empty known.loop-walk.faults _
+                  (sym (repeated.faults-is ∙ repeated.push.ensures.value) ∙ were_none))
+            | inr distinct ↦ sym distinct.faults-is ∙ were_none
+          ] in
+          let (snapshots, complete) = known.loop-walk.invariant had_none in
           let stays : (it : List ℕ)
               → IsMet it known.loop-walk.walk
               → IsMet it known.match-open_tree.walk =
@@ -193,16 +199,16 @@ check-check-loop-walk-preserved generics known no_faults =
           let (text, named, writes) = known.open_tree.ensures.read nodes way.in-Ok.is in
           let among : (blob : List ℕ)
               → HasBlob blob nodes
-              → IsAmong blob way.deref-in-Ok.result.now =
-            λ blob has. subst (IsAmong blob) (sym way.deref-in-Ok.ensures.value) (
+              → IsAmong blob way.deref-in-Ok-2.result.now =
+            λ blob has. subst (IsAmong blob) (sym way.deref-in-Ok-2.ensures.value) (
               way.blobs_of.ensures.value blob
-                (subst (HasBlob blob) (sym way.deref.ensures.value) has)) in
+                (subst (HasBlob blob) (sym way.deref-in-Ok.ensures.value) has)) in
           let this_too : IsComplete index (is_given known.args.seen)
               (λ it. IsMet it known.match-open_tree.walk) tree =
             (text, nodes, named, writes,
               λ below has. subst (IsMet below) (sym way.walk-is) (
                 way.follow.ensures.all below
-                  (subst (HasFolder below) (sym way.deref-in-Ok-2.ensures.value) has)),
+                  (subst (HasFolder below) (sym way.deref-in-Ok-3.ensures.value) has)),
               λ blob has. listed blob (among blob has),
               λ blob has was_read. elim known.match-seen.branch [
                 | inl is_read ↦ is_read.names_of.ensures.value blob (

@@ -41,6 +41,8 @@ pub struct Extras {
     pub attributes: bool,
     /// It is a file with more than one name.
     pub hard_linked: bool,
+    /// The numbers of its user and its group.
+    pub owner: Option<(u32, u32)>,
 }
 
 /// Go's bits for setuid, setgid and sticky.
@@ -89,8 +91,15 @@ fn node(entry: &Value) -> Option<Node>
             special_bits: mode & SPECIAL_BITS != 0,
             attributes: entry.member(b"extended_attributes").is_some(),
             hard_linked: is_file && links > 1,
+            owner: owner(entry),
         },
     })
+}
+
+fn owner(entry: &Value) -> Option<(u32, u32)> {
+    let user = u32::try_from(entry.member(b"uid")?.as_u64()?).ok()?;
+    let group = u32::try_from(entry.member(b"gid")?.as_u64()?).ok()?;
+    Some((user, group))
 }
 
 fn content(entry: &Value) -> Option<Content>

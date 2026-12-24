@@ -13,6 +13,7 @@ allowances = [
   ("check::Fault::impl-Drop", fallible_allocations),
   ("check::Checked::impl-Drop", fallible_allocations),
   ("check::names_of", allocations),
+  ("check::repeated_name", allocations),
   ("check::blobs_of", allocations),
   ("check::add_faults", allocations),
   ("check::open_blob", allocations),

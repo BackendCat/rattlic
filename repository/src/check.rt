@@ -25,6 +25,8 @@ pub enum Fault<E> {
     BadTree(Id),
     /// It belongs to a file, and was in no pack that could be read.
     Unseen(Id),
+    /// Two entries of this tree have one name, so only one of them can be restored.
+    Repeated(Id, Vec<u8>),
 }
 
 #[derive(Drop)]
@@ -65,6 +67,9 @@ pub fn check<S: Store>(
     while let Some(tree) = walk.next() {
         match open_tree(store, index, &tree) {
             Ok(nodes) => {
+                if let Some(name) = repeated_name(&nodes) {
+                    faults.push(Fault::Repeated(tree, name));
+                }
                 add_faults(&blobs_of(&nodes), index, names.as_ref(), &mut faults);
                 walk.follow(&nodes);
             }
@@ -106,6 +111,16 @@ pub fn open_blob<S: Store>(store: &mut S, index: &Index, kind: Kind, id: &Id) ->
         }
     }
     Err(fault)
+}
+
+fn repeated_name(nodes: &[Node]) -> Option<Vec<u8>> {
+    let mut names = BTreeSet::new();
+    for node in nodes {
+        if !names.insert(node.name.as_slice()) {
+            return Some(node.name.to_vec());
+        }
+    }
+    None
 }
 
 /// Adds what is wrong with each of these blobs of files.

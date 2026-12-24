@@ -59,7 +59,7 @@ fn answer(words: &[&str]) -> Option<String> {
         ("open_file", [encryption, nonce, r, sealed]) => open_file(&bytes(sealed), &keys(encryption, nonce, r)).ok()?,
         ("open_blob", [encryption, nonce, r, id, plain_length, sealed]) => {
             let plain_length = if *plain_length == "-" { None } else { Some(number(plain_length) as u32) };
-            open_blob(&array(id), &bytes(sealed), plain_length, &keys(encryption, nonce, r)).ok()?
+            open_blob(&array(id), &bytes(sealed), plain_length, &keys(encryption, nonce, r)).ok()?.bytes().to_vec()
         }
         ("open_header", [encryption, nonce, r, sealed]) => {
             return Some(listed(&open_header(&bytes(sealed), &keys(encryption, nonce, r)).ok()?));

@@ -4,17 +4,17 @@
 #![targets("x86_64-linux")]
 #![total]
 
-use repository::{Damage, Id, Keys, is_named, unseal};
+use repository::{Damage, Id, Keys, Named, unseal};
 use zstd_decoder::decompress;
 
 /// The most that an index, snapshot or config may hold. They don't say how large they are before they are unpacked, and
 /// restic keeps an index below 8 MiB.
 const LARGEST_FILE: usize = 1 << 28;
 
-/// The content of the blob `id`, from the bytes that a pack holds for it. `plain_length` is its length if it is compressed.
+/// The blob `id`, from the bytes that a pack holds for it. `plain_length` is its length if it is compressed.
 #[partial]
-pub fn open_blob(id: &Id, sealed: &[u8], plain_length: Option<u32>, keys: &Keys) -> Result<Vec<u8>, Damage>
-    ensures { (plain : _) → result ≡ Ok plain → specs.sha256 plain ≡ id.now }
+pub fn open_blob(id: &Id, sealed: &[u8], plain_length: Option<u32>, keys: &Keys) -> Result<Named, Damage>
+    ensures { (blob : _) → result ≡ Ok blob → (blob.id ≡ id.now) × (specs.sha256 blob.bytes ≡ id.now) }
 {
     let Some(text) = unseal(keys, sealed) else { return Err(Damage::Unsealed) };
     let plain = match plain_length {
@@ -24,7 +24,10 @@ pub fn open_blob(id: &Id, sealed: &[u8], plain_length: Option<u32>, keys: &Keys)
         },
         None => text,
     };
-    if is_named(id, &plain) { Ok(plain) } else { Err(Damage::Misnamed) }
+    match Named::new(id, plain) {
+        Some(blob) => Ok(blob),
+        None => Err(Damage::Misnamed),
+    }
 }
 
 /// The JSON text of an index, a snapshot or the config, from the file's bytes.
