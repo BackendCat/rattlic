@@ -1,0 +1,16 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Find ⦃this_target : ThisTarget⦄ where
+from Rattle.repository.crate.needs use find-first-loop-node-preserved-goal
+from Rattle.repository.specs use IsAmong
+from Rattle.repository.specs.Lemmas.Among use among-behind
+from Rattle.repository.types use tree-Node
+from std.List use ◌∷◌
+from std.Path use subst, sym, ◌≡◌
+
+pub find-first-loop-node-preserved {𝓁} : find-first-loop-node-preserved-goal {𝓁}
+find-first-loop-node-preserved known node behind =
+    let this = known.in-Some.field-0 in
+    let head : known.loop-node.node-iterator ≡ this ∷ known.borrow-next.new =
+      grind (known.next.ensures.value, known.in-Some.is) in
+    known.loop-node.invariant node
+      (subst (IsAmong node) (sym head) (among-behind node this known.borrow-next.new behind))

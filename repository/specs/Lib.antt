@@ -305,6 +305,24 @@ IsComplete index HasData IsRead tree =
     × ((blob : List ℕ) → HasBlob blob nodes → IsListed index Data blob)
     × ((blob : List ℕ) → HasBlob blob nodes → HasData blob)
 
+-- ---- Paths. Each name but the last is that of a folder, and the next name is in its tree.
+
+-- A text with the tree's hash has an entry of this name.
+abbrev pub IsNamedIn : (tree name : List ℕ) (node : tree-Node) → Type 0
+IsNamedIn tree name node =
+    (text : List ℕ) × (nodes : List tree-Node) × (sha256 text ≡ tree)
+    × WritesTree nodes text
+    × IsAmong node nodes
+    × (node.name ≡ name)
+
+abbrev pub IsAtPath : (tree : List ℕ) (names : List (List ℕ)) (node : tree-Node) → Type 0
+IsAtPath tree [] node = ⊥
+IsAtPath tree [ name ] node = IsNamedIn tree name node
+IsAtPath tree (name ∷ next ∷ more) node =
+    (folder : tree-Node) × (below : List ℕ) × IsNamedIn tree name folder
+    × (folder.content ≡ Folder below)
+    × IsAtPath below (next ∷ more) node
+
 -- ---- Restoring a file
 
 -- The pieces are the content's blobs in their order, and lie one behind the other from `offset` on.

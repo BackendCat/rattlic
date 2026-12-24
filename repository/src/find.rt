@@ -1,0 +1,48 @@
+//! What a path of a snapshot leads to.
+
+use super::blob::Id;
+use super::check::{Fault, Store, open_tree};
+use super::index::Index;
+use super::tree::{Content, Node};
+
+/// The entry that these names lead to from the tree, one in the other. `None` if there is none, or if there are no names. Fails if
+/// a tree on the way can't be read, or has the next name twice, since then nobody knows which one is meant.
+#[partial]
+pub fn find<S: Store>(store: &mut S, index: &Index, tree: &Id, names: &[Vec<u8>]) -> Result<Option<Node>, Fault<S::Error>>
+    ensures { (node : _) → result ≡ Ok (Some node) → specs.IsAtPath tree.now names.now node }
+{
+    let Some((name, more)) = names.split_first() else { return Ok(None) };
+    let nodes = open_tree(store, index, tree)?;
+    if count(&nodes, name) > 1 {
+        return Err(Fault::Repeated(*tree, name.to_vec()));
+    }
+    let Some(node) = first(nodes, name) else { return Ok(None) };
+    if more.is_empty() {
+        return Ok(Some(node));
+    }
+    match &node.content {
+        Content::Folder(below) => find(store, index, below, more),
+        _ => Ok(None),
+    }
+}
+
+fn count(nodes: &[Node], name: &[u8]) -> usize {
+    let mut count: usize = 0;
+    for node in nodes {
+        if node.name.as_slice() == name {
+            count = count.saturating_add(1);
+        }
+    }
+    count
+}
+
+fn first(nodes: Vec<Node>, name: &[u8]) -> Option<Node>
+    ensures { (node : _) → result ≡ Some node → specs.IsAmong node nodes × (node.name ≡ name.now) }
+{
+    for node in nodes {
+        if node.name.as_slice() == name {
+            return Some(node);
+        }
+    }
+    None
+}

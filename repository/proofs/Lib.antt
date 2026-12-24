@@ -56,6 +56,7 @@ from std.Logic use inl, inr, ◌↔◌, ◌≢◌
 from std.Option use some, some_inj
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 pub mod Check
+pub mod Find
 
 pub ruleset default_tactic = (with_elements, append-nil, append_assoc)
 
