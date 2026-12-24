@@ -1,6 +1,49 @@
 from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
-from Rattle.core.specs.Lemmas.Auto use with_elements
-from std.List use append-nil, append_assoc
+from Rattle.core.specs.Lemmas.Auto use with_elements, with_lists
+from Rattle.json.crate.needs use
+    value-after_word-returns-clause-read-goal, value-read-returns-clause-refused-goal,
+    value-read-returns-in_err-value-clause-refused-goal
+from Rattle.json.specs use Follows, WritesAll, depth
+from native.List use drop, length, take, take-append-drop
+from std.List use List, [], append-nil, append_assoc, ◌++◌
+from std.Logic use inl, inr
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
 
 pub ruleset default_tactic = (with_elements, append-nil, append_assoc)
+
+pub value-after_word-returns-clause-read {𝓁} : value-after_word-returns-clause-read-goal {𝓁}
+value-after_word-returns-clause-read known rest is_rest = elim known.if-starts_with.branch [
+  | inl way ↦
+      let same_rest : way.index.result ≡ rest = grind (way.value-is, is_rest) in
+      let front : known.args.word.now ≡ take (length known.args.word.now) known.args.text.now =
+        grind (with_lists, known.starts_with.ensures.value, way.if-starts_with.is) in
+      let behind : rest.now ≡ drop (length known.args.word.now) known.args.text.now =
+        ap (λ part. part.now) (sym same_rest)
+        ∙ way.index.ensures.value
+        ∙ ap (λ n. drop n known.args.text.now) way.len.ensures.value in
+      sym (take-append-drop (length known.args.word.now) known.args.text.now)
+      ∙ rw (sym front, sym behind) refl
+  | inr way ↦ grind
+]
+
+-- The whole text is a value with nothing behind it.
+pub value-read-returns-in_err-value-clause-refused {𝓁} :
+    value-read-returns-in_err-value-clause-refused-goal {𝓁}
+value-read-returns-in_err-value-clause-refused known none value shallow written =
+    let whole : known.as_bytes.result.now ≡ known.args.text.now ++ [] = grind append-nil in
+    let found =
+      known.padded_value-value.ensures.all known.args.text.now [] value whole written tt shallow in
+    grind (found.1, known.in_err-value.is)
+
+pub value-read-returns-clause-refused {𝓁} : value-read-returns-clause-refused-goal {𝓁}
+value-read-returns-clause-refused known none value shallow written =
+    let whole : known.as_bytes.result.now ≡ known.args.text.now ++ [] = grind append-nil in
+    let found =
+      known.padded_value-value.ensures.all known.args.text.now [] value whole written tt shallow in
+    let same : found.0 ≡ known.in_ok-value.field-0 = grind (found.1, known.in_ok-value.is) in
+    let empty : known.in_ok-value.field-0.1.now ≡ [] = ap (λ it. it.1.now) (sym same) ∙ found.3 in
+    elim known.if-is_empty.branch [
+      | inl way ↦ grind
+      | inr way ↦ grind (empty, known.is_empty.ensures.value)
+    ]

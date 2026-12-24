@@ -1,0 +1,148 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌≤◌
+from Rattle.json.crate.given use
+    number-after_digits-given, string-string-given, value-impl-Value-as_u64-given,
+    value-impl-Value-member-given, value-items-given, value-members-given,
+    value-without_spaces-given
+from Rattle.json.specs use
+    AllDigits, HasNone, Padded, Writes, WritesItems, WritesMember, WritesMembers, WritesText,
+    decimal, deepest, deepest_member, without_spaces
+from Rattle.json.types use
+    Array, Object, make, value-Member, value-Member-list, value-Member-list-back,
+    value-Member-list-cons, value-Member-list-nil, value-Value, value-Value-list,
+    value-Value-list-back, value-Value-list-cons, value-Value-list-nil
+from RattleOwnership.References use RefValue
+from native.List use drop, length, take
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use ◌≢◌
+from std.Path use ◌≡◌
+
+-- ---- Sizes. A value is larger than what it holds, and each level of nesting takes two calls.
+
+abbrev mutual
+  pub size : value-Value → ℕ
+  size (Array items) = suc (size_of_items items)
+  size (Object members) = suc (size_of_members members)
+  size _ = 0
+
+  pub size_of_items : value-Value-list → ℕ
+  size_of_items value-Value-list-nil = 0
+  size_of_items (value-Value-list-cons item more) = suc (size item + size_of_items more)
+
+  pub size_of_members : value-Member-list → ℕ
+  size_of_members value-Member-list-nil = 0
+  size_of_members (value-Member-list-cons member more) =
+      suc (size_of_member member + size_of_members more)
+
+  pub size_of_member : value-Member → ℕ
+  size_of_member (make name value) = suc (size value)
+
+abbrev pub value-Value-impl-Drop-drop-size : value-Value → ℕ
+value-Value-impl-Drop-drop-size = size
+
+abbrev pub value-Member-impl-Drop-drop-size : value-Member → ℕ
+value-Member-impl-Drop-drop-size = size_of_member
+
+abbrev pub value-padded_value-size : RefValue (List ℕ) → ℕ → ℕ
+value-padded_value-size text depth = 2 * depth
+
+abbrev pub value-items-size : RefValue (List ℕ) → ℕ → ℕ
+value-items-size text depth = 2 * depth + 1
+
+abbrev pub value-members-size : RefValue (List ℕ) → ℕ → ℕ
+value-members-size text depth = 2 * depth + 1
+
+-- ---- Loops over bytes
+
+abbrev pub value-without_spaces {𝓁} : value-without_spaces-given {𝓁, _}
+value-without_spaces = record {
+  loop-rest = λ now. without_spaces now.rest.now ≡ without_spaces now.text.now;
+  loop-rest-measure = λ now. length now.rest;
+}
+
+abbrev pub number-after_digits {𝓁} : number-after_digits-given {𝓁, _}
+number-after_digits = record {
+  loop-count = λ now. (now.count ≤ length now.text.now) × AllDigits (take now.count now.text.now);
+  loop-count-measure = λ now. length now.text - now.count;
+}
+
+-- What is read of the body, and that whatever the whole of it stands for goes on with what is left.
+abbrev pub string-string {𝓁} : string-string-given {𝓁, _}
+string-string = record {
+  loop-rest = λ now.
+      ((body : List ℕ) × (now.text.now ≡ body ++ now.rest.now) × WritesText now.content body)
+      × ((body back whole : List ℕ)
+          → now.text.now ≡ body ++ 0x22 ∷ back
+          → WritesText whole body
+          → (left more : List ℕ) × (now.rest.now ≡ left ++ 0x22 ∷ back)
+            × (whole ≡ now.content ++ more)
+            × WritesText more left);
+  loop-rest-measure = λ now. length now.rest;
+}
+
+abbrev pub value-impl-Value-as_u64 {𝓁} : value-impl-Value-as_u64-given {𝓁, _}
+value-impl-Value-as_u64 = record {
+  loop-digit = λ now.
+      (AllDigits now.digit-iterator → AllDigits now.digits.now)
+      × (decimal now.digits.now 0 ≡ decimal now.digit-iterator now.number);
+}
+
+abbrev pub value-impl-Value-member {𝓁} : value-impl-Value-member-given {𝓁, _}
+value-impl-Value-member = record {
+  loop-i =
+      λ now. (now.i ≤ length now.members.now) × HasNone now.name.now (drop now.i now.members.now);
+  loop-i-measure = λ now. now.i;
+}
+
+-- ---- Loops over values
+
+-- The items that are read, each with the comma behind it.
+abbrev pub WritesFirstItems : (items : List value-Value) (text : List ℕ) → Type 0
+WritesFirstItems [] text = text ≡ []
+WritesFirstItems (item ∷ more) text =
+    (first rest : List ℕ) × (text ≡ first ++ 0x2c ∷ rest)
+    × Padded (Writes item) first
+    × WritesFirstItems more rest
+
+abbrev pub WritesFirstMembers : (members : List value-Member) (text : List ℕ) → Type 0
+WritesFirstMembers [] text = text ≡ []
+WritesFirstMembers (member ∷ more) text =
+    (first rest : List ℕ) × (text ≡ first ++ 0x2c ∷ rest)
+    × WritesMember member first
+    × WritesFirstMembers more rest
+
+abbrev pub value-items {𝓁} : value-items-given {𝓁, _}
+value-items = record {
+  loop-after = λ now.
+      ((front : List ℕ) × (now.text.now ≡ front ++ now.rest.now) × WritesFirstItems now.items front)
+      × (deepest (value-Value-list-back now.items) ≤ now.depth)
+      × ((front back : List ℕ) (whole : List value-Value)
+          → now.text.now ≡ front ++ 0x5d ∷ back
+          → WritesItems (value-Value-list-back whole) front
+          → deepest (value-Value-list-back whole) ≤ now.depth
+          → (left : List ℕ) × (more : List value-Value) × (now.rest.now ≡ left ++ 0x5d ∷ back)
+            × (whole ≡ now.items ++ more)
+            × (more ≢ [])
+            × WritesItems (value-Value-list-back more) left
+            × deepest (value-Value-list-back more) ≤ now.depth);
+  loop-after-measure = λ now. length now.rest;
+}
+
+abbrev pub value-members {𝓁} : value-members-given {𝓁, _}
+value-members = record {
+  loop-after = λ now.
+      ((front : List ℕ) × (now.text.now ≡ front ++ now.rest.now)
+        × WritesFirstMembers now.members front)
+      × (deepest_member (value-Member-list-back now.members) ≤ now.depth)
+      × ((front back : List ℕ) (whole : List value-Member)
+          → now.text.now ≡ front ++ 0x7d ∷ back
+          → WritesMembers (value-Member-list-back whole) front
+          → deepest_member (value-Member-list-back whole) ≤ now.depth
+          → (left : List ℕ) × (more : List value-Member) × (now.rest.now ≡ left ++ 0x7d ∷ back)
+            × (whole ≡ now.members ++ more)
+            × (more ≢ [])
+            × WritesMembers (value-Member-list-back more) left
+            × deepest_member (value-Member-list-back more) ≤ now.depth);
+  loop-after-measure = λ now. length now.rest;
+}

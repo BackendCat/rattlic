@@ -14,7 +14,11 @@ pub fn number(text: &[u8]) -> Option<(Vec<u8>, &[u8])>
 }
 
 fn after_sign(text: &[u8]) -> &[u8]
-    ensures { (sign : List ℕ) × (text.now ≡ sign ++ result.now) × specs.IsMinus sign }
+    ensures read { (sign : List ℕ) × (text.now ≡ sign ++ result.now) × specs.IsMinus sign }
+    ensures all {
+        (front back : List ℕ) → text.now ≡ front ++ back → specs.IsMinus front → specs.StartsWithout 0x2d back
+            → result.now ≡ back
+    }
 {
     match text.split_first() {
         Some((b'-', after)) => after,
@@ -23,7 +27,13 @@ fn after_sign(text: &[u8]) -> &[u8]
 }
 
 fn after_whole(text: &[u8]) -> Option<&[u8]>
-    ensures { (rest : _) → result ≡ Some rest → (whole : List ℕ) × (text.now ≡ whole ++ rest.now) × specs.IsWholePart whole }
+    ensures read {
+        (rest : _) → result ≡ Some rest → (whole : List ℕ) × (text.now ≡ whole ++ rest.now) × specs.IsWholePart whole
+    }
+    ensures all {
+        (front back : List ℕ) → text.now ≡ front ++ back → specs.IsWholePart front → specs.StartsNoDigit back
+            → (rest : _) × (result ≡ Some rest) × (rest.now ≡ back)
+    }
 {
     match text.split_first()? {
         (b'0', after) => Some(after),
@@ -32,8 +42,12 @@ fn after_whole(text: &[u8]) -> Option<&[u8]>
 }
 
 fn after_fraction(text: &[u8]) -> Option<&[u8]>
-    ensures {
+    ensures read {
         (rest : _) → result ≡ Some rest → (fraction : List ℕ) × (text.now ≡ fraction ++ rest.now) × specs.IsFraction fraction
+    }
+    ensures all {
+        (front back : List ℕ) → text.now ≡ front ++ back → specs.IsFraction front → specs.StartsNoDigit back
+            → specs.StartsWithout 0x2e back → (rest : _) × (result ≡ Some rest) × (rest.now ≡ back)
     }
 {
     match text.split_first() {
@@ -43,8 +57,12 @@ fn after_fraction(text: &[u8]) -> Option<&[u8]>
 }
 
 fn after_exponent(text: &[u8]) -> Option<&[u8]>
-    ensures {
+    ensures read {
         (rest : _) → result ≡ Some rest → (exponent : List ℕ) × (text.now ≡ exponent ++ rest.now) × specs.IsExponent exponent
+    }
+    ensures all {
+        (front back : List ℕ) → text.now ≡ front ++ back → specs.IsExponent front → specs.Ends back
+            → (rest : _) × (result ≡ Some rest) × (rest.now ≡ back)
     }
 {
     let Some((b'e' | b'E', after)) = text.split_first() else { return Some(text) };

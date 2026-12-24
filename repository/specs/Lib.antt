@@ -13,7 +13,7 @@ from native.List use length
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Path use ◌≡◌
 
-pub from Rattle.json.specs use Writes
+pub from Rattle.json.specs use WritesAll
 
 -- What each function may do besides computing: also to be read and trusted.
 pub mod Allows
@@ -68,14 +68,14 @@ AreSplit bytes keys =
 -- The keys that the password gives for a key file, and what that file seals.
 abbrev pub DerivesKeys : (password file : List ℕ) (keys : sealed-Keys) (sealed : List ℕ) → Type 0
 DerivesKeys password file keys sealed =
-    (object : value-Value) × (settings : key_file-Settings) × Writes object file × AreSettings object settings
+    (object : value-Value) × (settings : key_file-Settings) × WritesAll object file × AreSettings object settings
     × (settings.function ≡ function_name) × IsPowerOfTwo settings.n × (sealed ≡ settings.sealed)
     × AreSplit (scrypt password settings.salt settings.n settings.r settings.p 64) keys
 
 -- The text is `{"mac":{"k":..,"r":..},"encrypt":..}`.
 abbrev pub WritesKeys : (keys : sealed-Keys) (text : List ℕ) → Type 0
 WritesKeys keys text =
-    (object signing : value-Value) × Writes object text × HasMember object [ 109, 97, 99 ] signing
+    (object signing : value-Value) × WritesAll object text × HasMember object [ 109, 97, 99 ] signing
     × HasBytes object [ 101, 110, 99, 114, 121, 112, 116 ] keys.encryption
     × HasBytes signing [ 107 ] keys.nonce
     × HasBytes signing [ 114 ] keys.r

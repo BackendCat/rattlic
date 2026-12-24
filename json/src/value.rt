@@ -69,8 +69,8 @@ impl Value {
 /// `None` if the text is not one JSON value with nothing but spaces around it, or if it is deeper than `DEEPEST`. The escape
 /// of half a surrogate pair is refused, because it is no character.
 pub fn read(text: &str) -> Option<Value>
-    ensures read { (value : _) → result ≡ Some value → specs.Writes value text.now }
-    ensures refused { result ≡ None → (value : _) → specs.depth value ≤ 64 → ¬ specs.Writes value text.now }
+    ensures read { (value : _) → result ≡ Some value → specs.WritesAll value text.now }
+    ensures refused { result ≡ None → (value : _) → specs.depth value ≤ 64 → ¬ specs.WritesAll value text.now }
 {
     let (value, rest) = padded_value(text.as_bytes(), DEEPEST)?;
     if rest.is_empty() { Some(value) } else { None }
@@ -80,7 +80,7 @@ pub fn read(text: &str) -> Option<Value>
 fn padded_value(text: &[u8], depth: usize) -> Option<(Value, &[u8])>
     ensures read { (it : _) → result ≡ Some it → specs.StartsWith depth it.0 text.now it.1.now }
     ensures all {
-        (front back : List ℕ) (value : _) → text.now ≡ front ++ back → specs.Writes value front → specs.Ends back
+        (front back : List ℕ) (value : _) → text.now ≡ front ++ back → specs.WritesAll value front → specs.Follows back
             → specs.depth value ≤ depth → (it : _) × (result ≡ Some it) × (it.0 ≡ value) × (it.1.now ≡ back)
     }
 {

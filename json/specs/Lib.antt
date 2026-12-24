@@ -161,6 +161,10 @@ abbrev mutual
       (first rest : List ℕ) × (text ≡ first ++ 0x3a ∷ rest) × Padded (WritesString name) first
       × Padded (Writes value) rest
 
+-- Section 2: a whole text is a value with spaces around it.
+abbrev pub WritesAll : (value : value-Value) (text : List ℕ) → Type 0
+WritesAll value text = Padded (Writes value) text
+
 -- How many arrays and objects lie in each other.
 abbrev mutual
   pub depth : (value : value-Value) → ℕ
@@ -215,6 +219,14 @@ abbrev pub StartsNoDigit : List ℕ → Type 0
 StartsNoDigit [] = Unit {0}
 StartsNoDigit (byte ∷ _) = ¬ IsDigit byte
 
+-- What may follow a value and the spaces behind it.
+abbrev pub Follows : List ℕ → Type 0
+Follows [] = Unit {0}
+Follows (byte ∷ _) = (byte ≡ 0x2c) ⊎ (byte ≡ 0x5d) ⊎ (byte ≡ 0x7d)
+
+abbrev pub StartsWithout : (byte : ℕ) (text : List ℕ) → Type 0
+StartsWithout byte text = get_elem? text 0 ≢ some byte
+
 abbrev pub without_spaces : (text : List ℕ) → List ℕ
 without_spaces [] = []
 without_spaces (byte ∷ rest) =
@@ -222,7 +234,7 @@ without_spaces (byte ∷ rest) =
 
 abbrev pub StartsWith : (limit : ℕ) (value : value-Value) (text rest : List ℕ) → Type 0
 StartsWith limit value text rest =
-    (front : List ℕ) × (text ≡ front ++ rest) × Padded (Writes value) front × depth value ≤ limit
+    (front : List ℕ) × (text ≡ front ++ rest) × WritesAll value front × depth value ≤ limit
 
 abbrev pub StartsWithItems : (limit : ℕ) (items : List value-Value) (text rest : List ℕ) → Type 0
 StartsWithItems limit items text rest =
