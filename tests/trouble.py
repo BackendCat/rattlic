@@ -1,7 +1,7 @@
 """Makes a restore fail in the ways that a disk or another program can bring about. The program must say so, and a folder with
 the target's name must only appear when all is in it.
 
-Usage: trouble.py SNAPSHOT_STORE. It needs user namespaces and seccomp, but no restic. All that it writes is removed.
+Usage: trouble.py PROGRAM. It needs user namespaces and seccomp, but no restic. All that it writes is removed.
 """
 
 import errno

@@ -1,7 +1,7 @@
 load("@rattle//bazel:rules.bzl", "rattle_binary")
 
 rattle_binary(
-    name = "snapshot_store",
+    name = "rattlic",
     deps = [
         "//store",
         "@rattle//library/std",

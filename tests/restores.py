@@ -1,6 +1,6 @@
 """Restores what the installed restic backed up, and compares each file with the source and with restic's own restore.
 
-Usage: tests/restores.py [SEED] SNAPSHOT_STORE. It needs about 2 GB in TMPDIR.
+Usage: tests/restores.py [SEED] PROGRAM. It needs about 2 GB in TMPDIR.
 """
 
 import datetime

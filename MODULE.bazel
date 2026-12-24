@@ -1,6 +1,6 @@
 """Checks restic repositories and restores from them, in Rattle."""
 
-module(name = "snapshot_store")
+module(name = "rattlic")
 
 bazel_dep(name = "rattle")
 local_path_override(

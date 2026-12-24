@@ -1,7 +1,7 @@
 """Repositories whose every byte is known, since `forge.py` writes them, and what the program must make of them.
 
 What is wanted comes from the bytes that were put in, or from restic, and never from the program itself.
-Usage: readings.py SNAPSHOT_STORE. It needs restic.
+Usage: readings.py PROGRAM. It needs restic.
 """
 
 import calendar

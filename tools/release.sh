@@ -13,20 +13,20 @@ if [[ -n $(git status --porcelain) ]]; then
   exit 1
 fi
 if [[ $# -lt 2 ]]; then
-  bazel build //programs/snapshot_store
+  bazel build //programs/rattlic
 fi
-program=${2:-bazel-bin/programs/snapshot_store/snapshot_store}
+program=${2:-bazel-bin/programs/rattlic/rattlic}
 # Whoever has lost a disk may start it in a rescue system that has no libraries.
 if [[ $(file -bL "$program") != *static* ]]; then
   echo "$program needs libraries of the system" >&2
   exit 1
 fi
 
-name=snapshot_store-$version-linux-x86_64
+name=rattlic-$version-linux-x86_64
 out=.scratch/release
 rm -rf "${out:?}/$name"
 mkdir -p "$out/$name"
-install -m 755 "$program" "$out/$name/snapshot_store"
+install -m 755 "$program" "$out/$name/rattlic"
 tools/licenses.sh > "$out/$name/LICENSES-OF-OTHERS.txt"
 install -m 644 LICENSE "$out/$name/"
 

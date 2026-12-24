@@ -1,19 +1,24 @@
-# NAME
+# rattlic
 
 Gets files back from a [restic](https://restic.net) backup, and checks whether a backup is whole, without restic.
 A proof covers the check: if it finds no fault, then each piece of each file has a place in the index.
 
-<!-- Badges wait for the public repository: release, Rattle commit 3237c14, platform x86-64 Linux, license MIT. -->
+<!-- The badge of the release comes first here, once there is one. -->
+[![Rattle at commit 3237c14](https://img.shields.io/badge/Rattle-3237c14-5cc8b8)](https://github.com/anthropics/rattle/tree/3237c1496bb7566637d2bacf51c67d8c984d4e56)
+[![platform: x86-64 Linux](https://img.shields.io/badge/platform-x86--64%20Linux-e9a93c)](#limits)
+[![license: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
 [If you lost files](#if-you-have-just-lost-your-files) | [Commands](#commands) | [Limits](#limits) |
 [Guarantees](#guarantees) | [Build](#build-it-yourself)
 
-Trying it costs one download. It is written in [Rattle](https://github.com/anthropics/rattle), a language like Rust
-whose compiler checks proofs about the code. restic is the original, and this project owes it the format and its public
+This is an independent project, not made or endorsed by the authors of restic. It owes them the format and its public
 description. Make your backups with restic: this only reads them.
 
+Trying it costs one download. It is written in [Rattle](https://github.com/anthropics/rattle), a language like Rust
+whose compiler checks proofs about the code.
+
 > [!WARNING]
-> This is an early version, and nobody has audited it. Keep the backup until you have opened the files that you need.
+> This is an early version, and nobody has audited it. Keep the backup until you have opened your files.
 
 ## If you have just lost your files
 
@@ -23,10 +28,10 @@ description. Make your backups with restic: this only reads them.
    /proc/cpuinfo` must not print 0. It needs no libraries, so a rescue system is enough.
 
    ```sh
-   curl -LO RELEASE_ADDRESS/snapshot_store-VERSION-linux-x86_64.tar.gz
-   echo "RELEASE_SHA256  snapshot_store-VERSION-linux-x86_64.tar.gz" | sha256sum -c
-   tar -xf snapshot_store-VERSION-linux-x86_64.tar.gz
-   cd snapshot_store-VERSION-linux-x86_64
+   curl -LO https://github.com/BackendCat/rattlic/releases/download/vVERSION/rattlic-VERSION-linux-x86_64.tar.gz
+   echo "RELEASE_SHA256  rattlic-VERSION-linux-x86_64.tar.gz" | sha256sum -c
+   tar -xf rattlic-VERSION-linux-x86_64.tar.gz
+   cd rattlic-VERSION-linux-x86_64
    ```
 
 3. **Give the password** without leaving it in the shell's history. This line waits for it and shows nothing:
@@ -38,13 +43,13 @@ description. Make your backups with restic: this only reads them.
 4. **Find the snapshot.** Compare host, folder and time, and note the id:
 
    ```sh
-   ./snapshot_store snapshots /mnt/backup
+   ./rattlic snapshots /mnt/backup
    ```
 
 5. **Restore to another disk** than the one that lost the files, into a folder that does not exist yet:
 
    ```sh
-   ./snapshot_store restore /mnt/backup ID /mnt/new/restored
+   ./rattlic restore /mnt/backup ID /mnt/new/restored
    ```
 
    For a part, add `--path PATH`, with a path that `list` prints. After `restic backup photos`, `snapshots` says
@@ -52,15 +57,15 @@ description. Make your backups with restic: this only reads them.
 6. **Read the lines** that start with `missing:`, `fault:`, `left out:` and `not finished:`, and look whether your files
    are there. If not, keep what you have and try an older snapshot. Lost index files need no repair: a
    restore also reads the packs that no index names.
-7. **Delete no other copy** before you have opened your files. "Complete" means all that this snapshot has. A file that
-   restic could not read on the day of the backup is not in it.
+7. **Delete no other copy** before you have opened your files. "Complete" means all that this snapshot has, without the
+   files that restic could not read that day.
 
 ## Example
 
-    $ ./snapshot_store list /mnt/backup latest
+    $ ./rattlic list /mnt/backup latest
     folder             - 2026-12-24T12:01:10Z /photos
     file         3000000 2026-12-20T08:15:00Z '/photos/our trip.jpg'
-    $ ./snapshot_store restore --path '/photos/our trip.jpg' /mnt/backup latest /mnt/new/restored
+    $ ./rattlic restore --path '/photos/our trip.jpg' /mnt/backup latest /mnt/new/restored
     restoring bf83b62a  2026-12-24T15:20:22.754765524+01:00  laptop  /home/ada/photos
     1 file with 3000000 bytes, 0 folders and 0 links restored
     complete: /mnt/new/restored
@@ -89,16 +94,16 @@ If a byte in the backup has changed, the rest is still restored, and the status 
 
 ## Commands
 
-    snapshot_store snapshots [--full-ids] REPOSITORY
-    snapshot_store list REPOSITORY SNAPSHOT [PATH]
-    snapshot_store check [--read-data] REPOSITORY
-    snapshot_store restore [--skip-space-check] [--path PATH] REPOSITORY SNAPSHOT TARGET
+    rattlic snapshots [--full-ids] REPOSITORY
+    rattlic list REPOSITORY SNAPSHOT [PATH]
+    rattlic check [--read-data] REPOSITORY
+    rattlic restore [--skip-space-check] [--path PATH] REPOSITORY SNAPSHOT TARGET
 
 `SNAPSHOT` is the start of an id, or `latest`, the last one of all hosts and paths. `latest` is refused while a snapshot
 can't be read, since that one might be it, and if two have the same time. The password comes from the file that
 `RESTIC_PASSWORD_FILE` names, else from `RESTIC_PASSWORD`, else from the first line of the standard input.
 
-**`list`** prints paths as bash and zsh read them, so you can paste them. What can't be seen is written as its bytes.
+**`list`** prints paths as bash and zsh read them, so you can paste them.
 
 **`check`** reads all snapshots, index files and folder listings, and looks for every piece of every file in the index
 and in the packs' own headers. `check --read-data` also reads and hashes all the data. Only that finds a byte that has
@@ -150,7 +155,7 @@ You need [Bazelisk](https://bazel.build/install/bazelisk) as `bazel`, and Rattle
 `3237c1496bb7566637d2bacf51c67d8c984d4e56` in `.cache/upstream`. Rattle's README gives four to six hours and 32 GB of
 memory for building its compiler. [rattle-prebuilt](https://github.com/BackendCat/rattle-prebuilt) has it already built.
 
-    bazel build //programs/snapshot_store   # checks all proofs, and builds the program
+    bazel build //programs/rattlic   # checks all proofs, and builds the program
     tests/run.sh                            # all tests, with restic and Python 3.14; TMPDIR needs 2 GB
 
 `tools/unproved.sh` builds without proofs, for tests only. In such a build, even safe Rattle code can corrupt memory.

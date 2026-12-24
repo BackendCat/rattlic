@@ -1,6 +1,6 @@
 """Opens repositories that the installed restic makes, and compares what is read with what restic says.
 
-Usage: tests/repositories.py DRIVER SNAPSHOT_STORE. The repositories are made in a temporary folder.
+Usage: tests/repositories.py DRIVER PROGRAM. The repositories are made in a temporary folder.
 """
 
 import base64

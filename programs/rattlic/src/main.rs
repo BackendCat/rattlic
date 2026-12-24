@@ -13,10 +13,10 @@ use std::process::ExitCode;
 use store::{Depth, EntryKind, Error, Found, LeftOut, Missing, ODD_ENTRY, Report, Repository, Restored, Room, Snapshots, quoted};
 
 const USAGE: &str = "\
-usage: snapshot_store snapshots [--full-ids] REPOSITORY
-       snapshot_store list REPOSITORY SNAPSHOT [PATH]
-       snapshot_store check [--read-data] REPOSITORY
-       snapshot_store restore [--skip-space-check] [--path PATH] REPOSITORY SNAPSHOT TARGET
+usage: rattlic snapshots [--full-ids] REPOSITORY
+       rattlic list REPOSITORY SNAPSHOT [PATH]
+       rattlic check [--read-data] REPOSITORY
+       rattlic restore [--skip-space-check] [--path PATH] REPOSITORY SNAPSHOT TARGET
 
 SNAPSHOT is the start of a snapshot's id, or `latest` for the last of all hosts and paths.
 PATH is a file or a folder of the snapshot, as `list` prints it. Without it, all is meant. What follows `--` is no option.

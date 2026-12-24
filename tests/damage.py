@@ -1,6 +1,6 @@
 """Damages repositories and writes hostile ones. The program must give the right files, or say of each one that it is not.
 
-Usage: tests/damage.py [SEED [COUNT]] SNAPSHOT_STORE, where COUNT is how often each kind of file is damaged.
+Usage: tests/damage.py [SEED [COUNT]] PROGRAM, where COUNT is how often each kind of file is damaged.
 """
 
 import base64

@@ -1,4 +1,4 @@
-//! Runs one block for each line of its input, `NAME ARGUMENT..`, and prints the result, so that a script can compare it
+//! Runs one block for each line of its input, `BLOCK ARGUMENT..`, and prints the result, so that a script can compare it
 //! with another implementation. Bytes are written in hexadecimal, with `-` for none.
 
 use aes::{aes128_block, aes256_ctr};

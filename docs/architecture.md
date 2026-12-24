@@ -4,7 +4,7 @@
            |                    (only opened for reading)                              ^
            v                               |                                           |
     +------------------------------------------------------------------------------------------------+
-    |  programs/snapshot_store     arguments, password, texts, exit status                           |
+    |  programs/rattlic            arguments, password, texts, exit status                           |
     |  store                       all system calls, threads, order of work                 TESTED   |
     +------------------------------------------------------------------------------------------------+
            | encrypted bytes          ^ texts and pieces             | "open the      ^ next tree,
