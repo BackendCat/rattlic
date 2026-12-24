@@ -45,6 +45,7 @@ const EOPNOTSUPP: i32 = 95;
 pub struct Restored {
     /// Where it is: the target, or if something is missing the folder beside it whose name ends in `.incomplete`.
     pub folder: PathBuf,
+    /// Those that are whole.
     pub files: usize,
     pub folders: usize,
     pub links: usize,
@@ -384,8 +385,10 @@ impl Restored {
     }
 
     fn add_file(&mut self, file: &FileToFill, end: PartEnd) {
-        self.files += 1;
-        self.bytes += file.length();
+        if end.first.is_none() && end.unwritten.is_none() {
+            self.files += 1;
+            self.bytes += file.length();
+        }
         if let Some(error) = end.first {
             self.add_missing(&file.path, Missing::Pieces(end.unread, file.pieces.len(), error));
         }

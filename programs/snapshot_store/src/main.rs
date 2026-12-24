@@ -48,7 +48,12 @@ impl From<Error> for Failure {
             Error::WrongPassword => WRONG_PASSWORD,
             _ => NOT_DONE,
         };
-        Failure { message: error.to_string(), status }
+        let message = if let Error::NoRoom(..) = error {
+            format!("{error}\nif it can take more, because it compresses, add `--skip-space-check`")
+        } else {
+            error.to_string()
+        };
+        Failure { message, status }
     }
 }
 
@@ -185,10 +190,14 @@ fn described(found: &Found) -> String {
 fn print_snapshots(snapshots: &Snapshots) -> Result<bool, Failure> {
     let Snapshots { found, faults } = snapshots;
     let mut lines: Vec<String> = found.iter().map(described).collect();
-    lines.push(format!("{} snapshots", found.len()));
+    lines.push(counted(found.len(), "snapshot"));
     lines.extend(as_faults(faults));
     print(&lines)?;
     Ok(!faults.is_empty())
+}
+
+fn counted(count: usize, what: &str) -> String {
+    if count == 1 { format!("1 {what}") } else { format!("{count} {what}s") }
 }
 
 /// Each on a line that starts in one way, whatever command was given.
@@ -211,12 +220,14 @@ fn visible(text: &str) -> String {
 
 fn print_report(report: &Report) -> Result<bool, Failure> {
     let mut lines: Vec<String> = as_faults(&report.faults).collect();
-    lines.push(format!("{} snapshots, {} trees and {} packs checked", report.snapshots, report.trees, report.packs));
+    let snapshots = counted(report.snapshots, "snapshot");
+    let trees = counted(report.trees, "tree");
+    lines.push(format!("{snapshots}, {trees} and {} checked", counted(report.packs, "pack")));
     if report.unlisted_packs > 0 {
-        lines.push(format!("{} packs are in no index file, which does no harm", report.unlisted_packs));
+        lines.push(format!("{} in no index file, which does no harm", counted(report.unlisted_packs, "pack")));
     }
     let is_sound = report.faults.is_empty();
-    lines.push(if is_sound { "no faults".to_string() } else { format!("{} faults", report.faults.len()) });
+    lines.push(if is_sound { "no faults".to_string() } else { counted(report.faults.len(), "fault") });
     print(&lines)?;
     Ok(!is_sound)
 }
@@ -234,7 +245,7 @@ fn print_restored(restored: &Restored) -> Result<bool, Failure> {
         lines.push(format!("left out: {}: {what}", path.display()));
     }
     for ((user, group), count) in &restored.owners {
-        lines.push(format!("left out: {count} entries belonged to user {user} and group {group}, and do not any more"));
+        lines.push(format!("left out: the owner of {count} of the entries, user {user} and group {group}"));
     }
     lines.extend(as_faults(&restored.faults));
     for (path, what) in &restored.missing {
@@ -250,14 +261,16 @@ fn print_restored(restored: &Restored) -> Result<bool, Failure> {
         });
     }
 
-    let Restored { files, folders, links, bytes, .. } = restored;
-    lines.push(format!("{files} files with {bytes} bytes, {folders} folders and {links} links restored"));
+    let files = counted(restored.files, "file");
+    let folders = counted(restored.folders, "folder");
+    let links = counted(restored.links, "link");
+    lines.push(format!("{files} with {} bytes, {folders} and {links} restored", restored.bytes));
     let folder = restored.folder.display();
     let is_complete = restored.missing.is_empty();
     lines.push(if is_complete {
         format!("complete, but for what is said to be left out: {folder}")
     } else {
-        format!("NOT COMPLETE, {} are missing: {folder}", restored.missing.len())
+        format!("NOT COMPLETE, as the lines say that start with `missing:`: {folder}")
     });
     print(&lines)?;
     Ok(!is_complete || !restored.faults.is_empty())
