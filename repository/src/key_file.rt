@@ -1,5 +1,6 @@
 //! A key file holds the repository's keys, sealed under keys that scrypt makes of a password.
 
+use super::fields::read;
 use super::sealed::{Keys, unseal};
 use encoding::from_base64;
 use json::Value;
@@ -91,10 +92,4 @@ fn key<const N: usize>(value: &Value, name: &[u8]) -> Option<[u8; N]>
 {
     let bytes = from_base64(value.member(name)?.as_text()?)?;
     if bytes.len() == N { bytes.first_chunk::<N>().copied() } else { None }
-}
-
-fn read(text: &[u8]) -> Option<Value>
-    ensures { (value : _) → result ≡ Some value → specs.WritesAll value text.now }
-{
-    json::read(str::from_utf8(text).ok()?)
 }

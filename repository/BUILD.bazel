@@ -9,7 +9,9 @@ rattle_library(
         "//encoding",
         "//json",
         "//hashing/kdf",
+        "//hashing/sha256",
         "//sealing/poly1305",
+        "//third_party/zstd_decoder",
         "@rattle//library/std",
     ],
 )

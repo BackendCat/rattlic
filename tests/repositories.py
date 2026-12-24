@@ -49,6 +49,32 @@ def with_setting(name, value):
     return lambda content: json.dumps(json.loads(content) | {name: value}).encode()
 
 
+def listed(blobs):
+    return "".join(
+        f"{blob['type']} {blob['id']} {blob['offset']} {blob['length']} {blob.get('uncompressed_length', 0)};" for blob in blobs
+    )
+
+
+def check_blobs(folder, keys):
+    """Compares each index, pack header and blob with what restic reads."""
+    for file in (folder / "index").iterdir():
+        text = driver(f"open_file {keys} {file.read_bytes().hex()}")
+        packs = json.loads(restic(folder, PASSWORDS[0], "cat", "index", file.name))["packs"]
+        expect("the index", driver(f"read_index {text}"), "".join(f"{pack['id']} {listed(pack['blobs'])}" for pack in packs))
+
+        for pack in packs:
+            content = (folder / "data" / pack["id"][:2] / pack["id"]).read_bytes()
+            header_length = int.from_bytes(content[-4:], "little")
+            expect("a header", driver(f"open_header {keys} {content[-4 - header_length:-4].hex()}"), listed(pack["blobs"]))
+            for blob in pack["blobs"]:
+                sealed = content[blob["offset"] : blob["offset"] + blob["length"]]
+                question = f"open_blob {keys} {blob['id']} {blob.get('uncompressed_length', '-')} {sealed.hex()}"
+                expect("the name of a blob", hashlib.sha256(bytes.fromhex(driver(question))).hexdigest(), blob["id"])
+
+                other = hashlib.sha256(b"other").hexdigest()
+                expect("another name", driver(question.replace(blob["id"], other)), "none")
+
+
 def check_version(parent, version):
     folder = parent / f"version {version}"
     restic(folder, PASSWORDS[0], "init", "--repository-version", str(version))
@@ -71,6 +97,14 @@ def check_version(parent, version):
     }
     expect("the keys", answers, {"".join(parts), "refused"})
 
+    source = parent / "source"
+    source.mkdir(exist_ok=True)
+    (source / "text").write_text("a line that repeats\n" * 1000)
+    (source / "noise").write_bytes(os.urandom(3_000_000))
+    (source / "empty").write_bytes(b"")
+    restic(folder, PASSWORDS[0], "backup", str(source))
+    check_blobs(folder, " ".join(parts))
+
     sealed = (folder / "config").read_bytes()
     config = json.loads(bytes.fromhex(driver(f"unseal {' '.join(parts)} {sealed.hex()}")))
     expect("the config", config, json.loads(restic(folder, PASSWORDS[0], "cat", "config")))
@@ -88,7 +122,7 @@ def check_version(parent, version):
         next((damaged / "keys").iterdir()).write_bytes(b"{}")
         expect_opens(damaged, PASSWORDS[0], 2)
         subprocess.run(["rm", "-r", str(damaged)], check=True)
-    print(f"version {version}: passwords, keys and config agree with restic")
+    print(f"version {version}: passwords, keys, config, index, packs and blobs agree with restic")
 
 
 with tempfile.TemporaryDirectory() as parent:

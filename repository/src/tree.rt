@@ -1,0 +1,132 @@
+//! Trees, "Trees and Data" in restic's document. A tree is one folder: a list of its entries.
+
+use super::blob::Id;
+use super::fields::{id, items, read};
+use super::name::unquoted;
+use super::time::{Time, read_time};
+use encoding::from_base64;
+use json::Value;
+
+/// An entry of a folder.
+#[derive(Drop)]
+pub struct Node {
+    /// One plain part of a path.
+    pub name: Vec<u8>,
+    pub content: Content,
+    /// The nine bits that say who may read, write and run it.
+    pub permissions: u32,
+    pub modified: Time,
+    pub extras: Extras,
+}
+
+#[derive(Drop)]
+pub enum Content {
+    /// The blobs that make up the file, in their order.
+    File(Vec<Id>),
+    /// The folder's tree.
+    Folder(Id),
+    /// Where a symbolic link leads.
+    Link(Vec<u8>),
+    /// A device, socket or pipe.
+    Special,
+}
+
+/// What a backup keeps of an entry and `Node` does not.
+#[derive(Clone, Copy)]
+pub struct Extras {
+    /// It has the setuid, setgid or sticky bit.
+    pub special_bits: bool,
+    pub attributes: bool,
+    /// It is a file with more than one name.
+    pub hard_linked: bool,
+}
+
+/// Go's bits for setuid, setgid and sticky.
+const SPECIAL_BITS: u32 = 1 << 23 | 1 << 22 | 1 << 20;
+
+pub fn read_tree(text: &[u8]) -> Option<Vec<Node>>
+    ensures plain { (nodes : _) → result ≡ Some nodes → specs.HavePlainNames nodes }
+    ensures read { (nodes : _) → result ≡ Some nodes → specs.WritesTree nodes text.now }
+{
+    let file = read(text)?;
+    let mut nodes = Vec::new();
+    for entry in items(file.member(b"nodes")?)? {
+        nodes.push(node(entry)?);
+    }
+    Some(nodes)
+}
+
+fn node(entry: &Value) -> Option<Node>
+    ensures plain { (node : _) → result ≡ Some node → specs.IsPlainPart node.name }
+    ensures read { (node : _) → result ≡ Some node → specs.IsNode entry.now node }
+{
+    let name = unquoted(entry.member(b"name")?.as_text()?)?;
+    if !is_plain_part(&name) {
+        return None;
+    }
+    let content = content(entry)?;
+    let mode = match entry.member(b"mode") {
+        Some(mode) => u32::try_from(mode.as_u64()?).ok()?,
+        None => 0,
+    };
+    let links = match entry.member(b"links") {
+        Some(links) => links.as_u64()?,
+        None => 1,
+    };
+    let is_file = match &content {
+        Content::File(_) => true,
+        _ => false,
+    };
+    Some(Node {
+        name,
+        content,
+        permissions: mode & 0o777,
+        modified: read_time(entry.member(b"mtime")?.as_text()?)?,
+        extras: Extras {
+            special_bits: mode & SPECIAL_BITS != 0,
+            attributes: entry.member(b"extended_attributes").is_some(),
+            hard_linked: is_file && links > 1,
+        },
+    })
+}
+
+fn content(entry: &Value) -> Option<Content>
+    ensures { (content : _) → result ≡ Some content → specs.IsContent entry.now content }
+{
+    match entry.member(b"type")?.as_text()? {
+        b"file" => {
+            let mut blobs = Vec::new();
+            for blob in items(entry.member(b"content")?)? {
+                blobs.push(id(blob)?);
+            }
+            Some(Content::File(blobs))
+        }
+        b"dir" => Some(Content::Folder(id(entry.member(b"subtree")?)?)),
+        b"symlink" => Some(Content::Link(target(entry)?)),
+        b"dev" | b"chardev" | b"fifo" | b"socket" | b"irregular" => Some(Content::Special),
+        _ => None,
+    }
+}
+
+/// A target that is not UTF-8 is also given in Base64, and then only that is right.
+fn target(entry: &Value) -> Option<Vec<u8>> {
+    match entry.member(b"linktarget_raw") {
+        Some(raw) => from_base64(raw.as_text()?),
+        None => Some(entry.member(b"linktarget")?.as_text()?.to_vec()),
+    }
+}
+
+/// Whether a path that ends in this name leads to an entry of the folder before it, and nowhere else.
+fn is_plain_part(name: &[u8]) -> bool
+    ensures { result ≡ true ↔ specs.IsPlainPart name.now }
+{
+    if name.is_empty() || name == b"." || name == b".." {
+        return false;
+    }
+    for &byte in name {
+        if byte == b'/' || byte == 0 {
+            return false;
+        }
+    }
+    true
+}

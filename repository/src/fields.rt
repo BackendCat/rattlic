@@ -1,0 +1,29 @@
+//! Reading the members that restic's JSON has.
+
+use super::blob::Id;
+use encoding::from_hex;
+use json::Value;
+
+pub fn read(text: &[u8]) -> Option<Value>
+    ensures { (value : _) → result ≡ Some value → specs.WritesAll value text.now }
+{
+    json::read(str::from_utf8(text).ok()?)
+}
+
+pub fn id(value: &Value) -> Option<Id>
+    ensures { (id : _) → result ≡ Some id → specs.IsId value.now id }
+{
+    let bytes = from_hex(value.as_text()?)?;
+    if bytes.len() == 32 { bytes.first_chunk::<32>().copied() } else { None }
+}
+
+/// The items of an array. `null` stands for none, since Go writes an empty list so.
+pub fn items(value: &Value) -> Option<&[Value]>
+    ensures { (items : _) → result ≡ Some items → specs.HasItems value.now items.now }
+{
+    match value {
+        Value::Array(items) => Some(items),
+        Value::Null => Some(&[]),
+        _ => None,
+    }
+}

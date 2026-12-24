@@ -1,0 +1,66 @@
+//! Packs and what they hold, "Pack Format" in restic's document.
+
+use super::blob::{Damage, Id};
+use super::sealed::{Keys, unseal};
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Kind {
+    Data,
+    Tree,
+}
+
+/// Where a blob lies in its pack.
+#[derive(Clone, Copy, PartialEq)]
+pub struct Blob {
+    pub kind: Kind,
+    pub id: Id,
+    pub offset: u64,
+    /// With what sealing adds.
+    pub length: u32,
+    /// Given if the blob is compressed.
+    pub plain_length: Option<u32>,
+}
+
+/// The blobs of a pack in their order, from the sealed header, which stands before the pack's last 4 bytes.
+pub fn open_header(sealed: &[u8], keys: &Keys) -> Result<Vec<Blob>, Damage> {
+    let Some(header) = unseal(keys, sealed) else { return Err(Damage::Unsealed) };
+    match read_header(&header) {
+        Some(blobs) => Ok(blobs),
+        None => Err(Damage::Malformed),
+    }
+}
+
+fn read_header(header: &[u8]) -> Option<Vec<Blob>>
+    ensures { (blobs : _) → result ≡ Some blobs → specs.WritesHeader 0 blobs header.now }
+{
+    let mut blobs = Vec::new();
+    let mut offset: u64 = 0;
+    let mut rest = header;
+    while let Some((&code, after)) = rest.split_first() {
+        let (length, after) = number(after)?;
+        let (plain_length, after) = match code {
+            0 | 1 => (None, after),
+            2 | 3 => {
+                let (length, after) = number(after)?;
+                (Some(length), after)
+            }
+            _ => return None,
+        };
+        let (id, after) = after.split_first_chunk::<32>()?;
+        let kind = if code % 2 == 0 { Kind::Data } else { Kind::Tree };
+        blobs.push(Blob { kind, id: *id, offset, length, plain_length });
+        offset = offset.checked_add(length as u64)?;
+        rest = after;
+    }
+    Some(blobs)
+}
+
+/// Four bytes, the lowest first.
+fn number(text: &[u8]) -> Option<(u32, &[u8])>
+    ensures {
+        (it : _) → result ≡ Some it → (digits : List ℕ) × (text.now ≡ digits ++ it.1.now) × specs.IsWord digits it.0
+    }
+{
+    let (digits, rest) = text.split_first_chunk::<4>()?;
+    Some((u32::from_le_bytes(*digits), rest))
+}

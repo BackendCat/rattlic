@@ -14,5 +14,5 @@ allowances = [
   ("key_file::settings", allocations),
   ("key_file::keys_in", allocations),
   ("key_file::key", allocations),
-  ("key_file::read", allocations),
+  ("fields::read", allocations),
 ]

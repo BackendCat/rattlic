@@ -1,0 +1,102 @@
+//! Points in time as Go writes them in JSON, RFC 3339.
+
+/// A point in time, as Linux counts it: from the start of 1970, without leap seconds.
+#[derive(Clone, Copy, PartialEq)]
+pub struct Time {
+    pub seconds: i64,
+    /// Added to the seconds, also before 1970.
+    pub nanoseconds: u32,
+}
+
+/// Reads for example `2014-12-22T14:47:59.912418701+01:00`, or with `Z` in place of the offset.
+pub fn read_time(text: &[u8]) -> Option<Time>
+    ensures { (time : _) → result ≡ Some time → time.nanoseconds < 10 ^ 9 }
+{
+    let (year, text) = digits(text, 4)?;
+    let (month, text) = digits(after(text, b'-')?, 2)?;
+    let (day, text) = digits(after(text, b'-')?, 2)?;
+    let (hour, text) = digits(after(text, b'T')?, 2)?;
+    let (minute, text) = digits(after(text, b':')?, 2)?;
+    let (second, text) = digits(after(text, b':')?, 2)?;
+    if month < 1 || month > 12 || day < 1 || day > 31 || hour > 23 || minute > 59 || second > 59 {
+        return None;
+    }
+    let (nanoseconds, text) = fraction(text)?;
+    let offset = offset(text)?;
+
+    let minutes = (days_before(year, month, day) * 24 + hour as i64) * 60 + minute as i64 - offset;
+    Some(Time { seconds: minutes * 60 + second as i64, nanoseconds })
+}
+
+/// The days from the start of 1970 to a date of the Gregorian calendar.
+fn days_before(year: u32, month: u32, day: u32) -> i64 {
+    // Years are counted from March, so that a leap day comes last.
+    let (year, month) = if month > 2 { (year as i64, month as i64 - 3) } else { (year as i64 - 1, month as i64 + 9) };
+    // 400 years more keep the divisions below away from negative numbers, and don't change the calendar.
+    let year = year + 400;
+    let days_of_years = 365 * year + year / 4 - year / 100 + year / 400;
+    let days_of_months = (153 * month + 2) / 5;
+    days_of_years + days_of_months + day as i64 - 1 - 719468 - 146097
+}
+
+/// What follows the seconds, in nanoseconds. More than nine digits can't be told apart, so they are refused.
+fn fraction(text: &[u8]) -> Option<(u32, &[u8])>
+    ensures { (it : _) → result ≡ Some it → it.0 < 10 ^ 9 }
+{
+    let Some(mut rest) = after(text, b'.') else { return Some((0, text)) };
+    let mut value: u32 = 0;
+    let mut unit: u32 = 100_000_000;
+    let mut count = 0;
+    while let Some((&digit @ b'0'..=b'9', behind)) = rest.split_first() {
+        if count == 9 {
+            return None;
+        }
+        value += (digit - b'0') as u32 * unit;
+        unit /= 10;
+        count += 1;
+        rest = behind;
+    }
+    if count == 0 { None } else { Some((value, rest)) }
+}
+
+/// The minutes that local time is ahead, from `Z`, `+01:00` or `-01:00` at the end.
+fn offset(text: &[u8]) -> Option<i64> {
+    if text == b"Z" {
+        return Some(0);
+    }
+    let (&sign, text) = text.split_first()?;
+    let (hours, text) = digits(text, 2)?;
+    let (minutes, text) = digits(after(text, b':')?, 2)?;
+    if !text.is_empty() || hours > 23 || minutes > 59 {
+        return None;
+    }
+    let ahead = (hours * 60 + minutes) as i64;
+    match sign {
+        b'+' => Some(ahead),
+        b'-' => Some(-ahead),
+        _ => None,
+    }
+}
+
+/// A number of exactly `count` digits, and what follows.
+fn digits(text: &[u8], count: usize) -> Option<(u32, &[u8])>
+    requires { count ≤ 4 }
+    ensures { (it : _) → result ≡ Some it → it.0 < 10 ^ count }
+{
+    let mut value: u32 = 0;
+    let mut rest = text;
+    for _ in 0..count {
+        let (&digit, behind) = rest.split_first()?;
+        if !(b'0'..=b'9').contains(&digit) {
+            return None;
+        }
+        value = 10 * value + (digit - b'0') as u32;
+        rest = behind;
+    }
+    Some((value, rest))
+}
+
+fn after(text: &[u8], byte: u8) -> Option<&[u8]> {
+    let (&first, rest) = text.split_first()?;
+    if first == byte { Some(rest) } else { None }
+}

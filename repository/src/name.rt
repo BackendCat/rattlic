@@ -1,0 +1,78 @@
+//! Names of files as Go's `strconv.Quote` writes them, without the quotes around them.
+
+/// The bytes of the name. `None` if the text is not one that `Quote` could have written.
+pub fn unquoted(text: &[u8]) -> Option<Vec<u8>> {
+    let mut name = Vec::new();
+    let mut rest = text;
+    while let Some((&byte, after)) = rest.split_first() {
+        if byte != b'\\' {
+            name.push(byte);
+            rest = after;
+            continue;
+        }
+
+        let (&symbol, after) = after.split_first()?;
+        rest = match symbol {
+            b'x' => {
+                let (byte, after) = hexadecimal(after, 2)?;
+                name.push(byte as u8);
+                after
+            }
+            b'u' => {
+                let (code, after) = hexadecimal(after, 4)?;
+                push_character(&mut name, code)?;
+                after
+            }
+            b'U' => {
+                let (code, after) = hexadecimal(after, 8)?;
+                push_character(&mut name, code)?;
+                after
+            }
+            _ => {
+                name.push(simple_escape(symbol)?);
+                after
+            }
+        };
+    }
+    Some(name)
+}
+
+fn simple_escape(symbol: u8) -> Option<u8> {
+    match symbol {
+        b'a' => Some(0x07),
+        b'b' => Some(0x08),
+        b't' => Some(0x09),
+        b'n' => Some(0x0a),
+        b'v' => Some(0x0b),
+        b'f' => Some(0x0c),
+        b'r' => Some(0x0d),
+        b'"' | b'\\' => Some(symbol),
+        _ => None,
+    }
+}
+
+fn push_character(name: &mut Vec<u8>, code: u32) -> Option<()> {
+    let character = char::from_u32(code)?;
+    name.extend_from_slice(character.encode_utf8(&mut [0; 4]).as_bytes());
+    Some(())
+}
+
+/// The number that `count` hexadecimal digits write, and what follows.
+fn hexadecimal(text: &[u8], count: usize) -> Option<(u32, &[u8])>
+    requires { count ≤ 8 }
+    ensures { (it : _) → result ≡ Some it → it.0 < 16 ^ count }
+{
+    let mut value: u32 = 0;
+    let mut rest = text;
+    for _ in 0..count {
+        let (&digit, after) = rest.split_first()?;
+        let digit = match digit {
+            b'0'..=b'9' => digit - b'0',
+            b'a'..=b'f' => digit - b'a' + 10,
+            _ => return None,
+        };
+        value = 16 * value + digit as u32;
+        rest = after;
+    }
+    Some((value, rest))
+}
