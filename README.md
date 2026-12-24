@@ -35,7 +35,7 @@ description. Make your backups with restic: this is a second program that can re
    read -rs RESTIC_PASSWORD; export RESTIC_PASSWORD
    ```
 
-4. **Find the snapshot.** Compare host, folder and time, and note the id at the start of the line:
+4. **Find the snapshot.** Compare host, folder and time, and note the id:
 
    ```sh
    ./snapshot_store snapshots /mnt/backup
@@ -52,8 +52,8 @@ description. Make your backups with restic: this is a second program that can re
 6. **Read the lines** that start with `missing:`, `fault:`, `left out:` and `not finished:`, and look whether your files
    are there. If not, keep what you have and try an older snapshot. Lost index files need no repair: a
    restore also reads the packs that no index names.
-7. **Delete no other copy** before you have opened your files. "Complete" means all that this snapshot has. If restic
-   could not read a file on the day of the backup, only restic's output of that day says so.
+7. **Delete no other copy** before you have opened your files. "Complete" means all that this snapshot has. A file that
+   restic could not read on the day of the backup is not in it.
 
 ## Example
 
@@ -65,7 +65,7 @@ description. Make your backups with restic: this is a second program that can re
     1 file with 3000000 bytes, 0 folders and 0 links restored
     complete: /mnt/new/restored
 
-If a byte in the backup has changed, the rest is still restored, and the status is 1 (the hashes are shortened here):
+If a byte in the backup has changed, the rest is still restored, and the status is 1 (hashes shortened):
 
     missing: 1 of the 2 pieces of 'home/ada/photos/our trip.jpg', which has zeros there: piece 925215e6... in
     /mnt/backup/data/e3/e3a864ad... is damaged: its bytes were changed after they were encrypted, or are encrypted
@@ -76,11 +76,11 @@ If a byte in the backup has changed, the rest is still restored, and the status 
 ## Limits
 
 - x86-64 Linux with AVX2, and repositories in a folder, of format versions 1 and 2. For one on a server or in a cloud,
-  copy it to a disk first, or use restic. This program writes no backups and repairs nothing: restic does both, and so
-  does [rustic](https://github.com/rustic-rs/rustic), in Rust.
+  copy it to a disk first, or use restic. It writes no backups and repairs nothing: restic does both, and so does
+  [rustic](https://github.com/rustic-rs/rustic), in Rust.
 - **Not restored**, but listed: owners, extended attributes, access lists, devices, sockets, pipes, the setuid, setgid
   and sticky bits, and which files were hard links of each other.
-- Nobody can see from a repository that somebody deleted a snapshot from it, and neither can `check`.
+- `check` can't know of a snapshot that somebody deleted.
 - No lock is taken. If `restic prune` runs at the same time, a restore can miss data, and says what.
 - Index files are held in memory: 60 MB of them take about **430 MB**. If memory runs out for a file, that is told as a
   fault. Elsewhere it ends the program.
@@ -142,8 +142,7 @@ A proof compares code with a written description. For `check` that is `IsComplet
 and times, or of how index files are read: a wrong time would pass the proofs, and only a test finds it. You also trust
 Rattle's checker and compiler, and that nobody finds two texts with one SHA-256.
 
-The tests compare restores with restic's own, damage repositories, forge hostile ones, let system calls fail, fill
-disks, and kill the program.
+The tests compare with restic, damage and forge repositories, let system calls fail, fill disks, and kill the program.
 
 ## Build it yourself
 
