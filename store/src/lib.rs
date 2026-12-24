@@ -1,21 +1,32 @@
-//! Checks repositories of restic and restores from them. It writes nothing into a repository, and takes no lock.
+//! Checks repositories of restic, restores from them, makes them, and makes backups. Only `create` and `backup` write into a
+//! repository, and only `backup` takes a lock.
 //!
 //! This crate makes the system calls. What the bytes of a repository mean is decided in the crate `repository`, which has
 //! contracts and does no IO.
 
+mod backup;
 mod check;
+mod create;
 mod error;
 mod folder;
 mod list;
 mod listing;
+mod lock;
+mod maker;
 mod open_folder;
+mod packer;
 mod path_text;
 mod quoted;
 mod restore;
 mod room;
+mod save;
+mod seal;
 mod search;
+mod source;
+mod texts;
 mod work;
 
+pub use backup::Backup;
 pub use check::{Depth, Report};
 pub use error::{Error, ODD_ENTRY};
 pub use folder::{Found, Repository, Snapshots};
@@ -24,3 +35,4 @@ pub use quoted::quoted;
 pub use restore::{LeftOut, Missing, Restored};
 pub use room::Room;
 pub use search::{Hit, Others};
+pub use source::{Saved, Skipped, Unsaved};

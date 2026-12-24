@@ -165,7 +165,7 @@ impl Repository {
         extent.fits(Free::around(&target.parent).map_err(|error| in_file(&target.path, error))?, room)?;
 
         let path = &target.incomplete;
-        target.parent.make_folder(name_of(path)).map_err(|error| in_file(path, error))?;
+        target.parent.make_folder(name_of(path), 0o700).map_err(|error| in_file(path, error))?;
         // `sync` tells of all writes that fail from here on.
         let folder = target.parent.folder(name_of(path)).map_err(|error| in_file(path, error))?;
         let root = Root { folder, path, room, unmeasured };
@@ -279,9 +279,9 @@ impl Repository {
                             Ok(pieces) => (pieces, None),
                             Err(Unplaced { blob, before }) => (before, Some(blob)),
                         };
-                        root.folder.make_file(&path).map(|()| work.add_file(&path, pieces, unplaced, node.size, finish))
+                        root.folder.new_file(&path, 0o600).map(|_| work.add_file(&path, pieces, unplaced, node.size, finish))
                     }
-                    Content::Folder(tree) => root.folder.make_folder(&path).map(|()| {
+                    Content::Folder(tree) => root.folder.make_folder(&path, 0o700).map(|()| {
                         restored.folders += 1;
                         work.folders.push((path.clone(), finish));
                         waiting.push((path.clone(), Top::Tree(tree)));

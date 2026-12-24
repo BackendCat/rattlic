@@ -26,6 +26,20 @@ pub fn password() -> Result<Vec<u8>, String> {
     typed_password().map_err(|error| format!("the password can't be read: {error}"))
 }
 
+/// The same for a new repository. What is typed on a terminal is asked for twice, since nobody sees a mistake in it.
+pub fn new_password() -> Result<Vec<u8>, String> {
+    let first = password()?;
+    if first.is_empty() {
+        return Err("the password is empty, and restic opens no such repository without a special option".to_string());
+    }
+    let is_set = |name| env::var_os(name).is_some_and(|value| !value.is_empty());
+    let is_typed = !is_set("RESTIC_PASSWORD_FILE") && !is_set("RESTIC_PASSWORD") && io::stdin().is_terminal();
+    if is_typed && password()? != first {
+        return Err("the two passwords differ, so nothing was made".to_string());
+    }
+    Ok(first)
+}
+
 /// The password in a file, as restic takes it: UTF-16 if it starts with the mark of that, and without spaces around it.
 fn password_in(text: &[u8]) -> Vec<u8> {
     let from_utf16 = |rest: &[u8], unit: fn([u8; 2]) -> u16| {

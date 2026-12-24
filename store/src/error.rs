@@ -65,6 +65,30 @@ pub enum Error {
     Moved(PathBuf),
     /// All was restored into this folder, but the system does not confirm that its name is on the disk.
     Unsure(PathBuf, io::Error),
+    /// A repository is there already, so none is made.
+    IsRepository(PathBuf),
+    /// Something else is there.
+    NotEmpty(PathBuf),
+    /// Another program holds a lock that it does not share. The text says which one.
+    Locked(String),
+    /// The lock was removed while it was needed, so files that the backup relied on may be gone.
+    LockLost,
+    /// A signal asked the program to end.
+    Interrupted,
+    /// The system gave no random bytes.
+    NoRandom(io::Error),
+    /// The system does not say who runs the program, or refuses to wait for signals.
+    NoMachine(io::Error),
+    /// What the program made can't be read back. The text says what.
+    Unreadable(&'static str),
+    /// This path is a symbolic link to the other one.
+    IsLink(PathBuf, PathBuf),
+    /// The path has `..` in it, or is empty.
+    NoPlainPath(PathBuf),
+    /// The backup ended because of the error, and made no snapshot.
+    NoSnapshot(Box<Error>),
+    /// The backup was about to end, so its snapshot may be there. But it may be lost in a power cut, or lack something.
+    UnsureSnapshot(Box<Error>),
 }
 
 impl Error {
@@ -196,6 +220,30 @@ impl fmt::Display for Error {
             }
             Error::Unsure(folder, error) => {
                 write!(f, "all was restored into {}, but the system does not confirm its name: {error}", shown(folder))
+            }
+            Error::IsRepository(path) => write!(f, "{} is a repository already", shown(path)),
+            Error::NotEmpty(path) => {
+                write!(f, "{} is not empty, and a repository gets a folder of its own. If an `init` was cut off there, remove what it left", shown(path))
+            }
+            Error::Locked(owner) => {
+                write!(f, "the repository is locked by {owner}: try again when that has ended. If it was killed, `restic unlock` removes its lock")
+            }
+            Error::LockLost => {
+                write!(f, "another program removed this backup's lock, so it may have removed files too that this backup needs")
+            }
+            Error::Interrupted => write!(f, "a signal asked the program to end"),
+            Error::NoRandom(error) => write!(f, "the system gives no random bytes: {error}"),
+            Error::NoMachine(error) => write!(f, "the system does not answer: {error}"),
+            Error::Unreadable(what) => {
+                write!(f, "{what} can't be read back, so it was not saved: the machine's memory may be broken, or this is a mistake in rattlic")
+            }
+            Error::IsLink(path, leads_to) => {
+                write!(f, "{} is a link, and only the link would be saved: name what it leads to, {}", shown(path), shown(leads_to))
+            }
+            Error::NoPlainPath(path) => write!(f, "{} is no path that names one place: give it without `..`", shown(path)),
+            Error::NoSnapshot(error) => write!(f, "the backup stopped, and there is no new snapshot: {error}"),
+            Error::UnsureSnapshot(error) => {
+                write!(f, "the backup failed at its end. If it left a snapshot, don't rely on that, and make another backup: {error}")
             }
         }
     }

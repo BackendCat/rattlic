@@ -5,9 +5,15 @@ package(default_visibility = ["//visibility:public"])
 rattle_library(
     name = "store",
     deps = [
+        "//chunking",
         "//encoding",
+        "//hashing/kdf",
         "//hashing/sha256",
+        "//json",
         "//repository",
+        "//sealing/aes",
+        "//sealing/poly1305",
+        "//steps",
         "//unpacking",
         "@rattle//library/std",
     ],

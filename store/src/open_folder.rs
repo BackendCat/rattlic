@@ -1,6 +1,7 @@
 //! An open folder, and what is made in it. Paths start in the folder that was opened, whatever name it has by now.
 
 use crate::path_text::path_text;
+use std::fs::logged::Names;
 use std::fs::{File, Metadata, OpenOptions};
 use std::io;
 use std::os::fd::{AsRawFd, FromRawFd};
@@ -13,6 +14,7 @@ use std::path::Path;
 const O_WRONLY: u32 = 0o1;
 const O_CREAT: u32 = 0o100;
 const O_EXCL: u32 = 0o200;
+const O_NONBLOCK: u32 = 0o4000;
 const O_DIRECTORY: u32 = 0o200000;
 const O_NOFOLLOW: u32 = 0o400000;
 const O_PATH: u32 = 0o10000000;
@@ -90,18 +92,26 @@ impl OpenFolder {
         opened(linux::openat(self.descriptor(), &path_text(path.as_os_str().as_bytes())?, O_PATH | O_NOFOLLOW | O_NOCTTY | O_CLOEXEC, 0))
     }
 
-    pub(crate) fn make_folder(&self, path: &Path) -> io::Result<()> {
-        done(linux::mkdirat(self.descriptor(), &path_text(path.as_os_str().as_bytes())?, 0o700))
+    /// Fails if something has this name.
+    pub(crate) fn make_folder(&self, path: &Path, mode: u32) -> io::Result<()> {
+        done(linux::mkdirat(self.descriptor(), &path_text(path.as_os_str().as_bytes())?, mode))
     }
 
-    pub(crate) fn make_file(&self, path: &Path) -> io::Result<()> {
+    /// An empty file to write to. Fails if something has this name.
+    pub(crate) fn new_file(&self, path: &Path, mode: u32) -> io::Result<File> {
         let flags = O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_NOCTTY | O_CLOEXEC;
-        opened(linux::openat(self.descriptor(), &path_text(path.as_os_str().as_bytes())?, flags, 0o600)).map(|_| ())
+        opened(linux::openat(self.descriptor(), &path_text(path.as_os_str().as_bytes())?, flags, mode))
     }
 
     /// A file that was made before, to write to it.
     pub(crate) fn file(&self, path: &Path) -> io::Result<File> {
         opened(linux::openat(self.descriptor(), &path_text(path.as_os_str().as_bytes())?, O_WRONLY | O_NOFOLLOW | O_NOCTTY | O_CLOEXEC, 0))
+    }
+
+    /// A file to read. It does not wait, as opening a pipe would.
+    pub(crate) fn file_to_read(&self, path: &Path) -> io::Result<File> {
+        let flags = O_NONBLOCK | O_NOFOLLOW | O_NOCTTY | O_CLOEXEC;
+        opened(linux::openat(self.descriptor(), &path_text(path.as_os_str().as_bytes())?, flags, 0))
     }
 
     pub(crate) fn make_link(&self, leads_to: &[u8], path: &Path) -> io::Result<()> {
@@ -111,6 +121,31 @@ impl OpenFolder {
     /// Fails if something has the new name.
     pub(crate) fn rename(&self, old: &Path, new: &Path) -> io::Result<()> {
         done(linux::renameat2(self.descriptor(), &path_text(old.as_os_str().as_bytes())?, self.descriptor(), &path_text(new.as_os_str().as_bytes())?, RENAME_NOREPLACE))
+    }
+
+    pub(crate) fn remove_file(&self, name: &Path) -> io::Result<()> {
+        done(linux::unlinkat(self.descriptor(), &path_text(name.as_os_str().as_bytes())?, 0))
+    }
+
+    /// The names of all that lies in this folder, in the order of their bytes.
+    pub(crate) fn names(&self) -> io::Result<Vec<Vec<u8>>> {
+        let mut names = Vec::new();
+        let mut entries = vec![0; 32 << 10];
+        loop {
+            let count = linux::getdents64(self.descriptor(), &mut entries, 32 << 10);
+            done(count)?;
+            if count == 0 {
+                break;
+            }
+            names.extend(Names::new(&entries[..count as usize]).filter(|name| *name != b"." && *name != b"..").map(<[u8]>::to_vec));
+        }
+        names.sort();
+        Ok(names)
+    }
+
+    /// Waits until the names in this folder are on the disk.
+    pub(crate) fn sync_names(&self) -> io::Result<()> {
+        self.file.sync_all()
     }
 
     /// Waits until all that was written to this file system is on the disk. It tells of any write that failed since this folder was

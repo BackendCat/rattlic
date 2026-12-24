@@ -2,6 +2,7 @@
 
 use crate::error::{Error, hex};
 use crate::open_folder::Identity;
+use chunking::Polynomial;
 use encoding::from_hex;
 use repository::{
     Blob, Damage, Id, Index, KeyError, Keys, Kind, Named, Node, Pack, Piece, Place, Snapshot, Store, find, is_known_version,
@@ -22,7 +23,7 @@ const O_NONBLOCK: i32 = 0o4000;
 
 pub struct Repository {
     pub(crate) folder: PathBuf,
-    keys: Keys,
+    pub(crate) keys: Keys,
 }
 
 /// A snapshot and the name of its file.
@@ -77,14 +78,28 @@ impl Repository {
     }
 
     fn check_version(&self) -> Result<(), Error> {
-        // The config is the one file whose name is not its hash.
-        let path = self.folder.join("config");
-        let text = open_file(&read(&path)?, &self.keys).map_err(|damage| Error::damaged(path.clone(), damage))?;
+        let (path, text) = self.config()?;
         match is_known_version(&text) {
             Some(true) => Ok(()),
             Some(false) => Err(Error::UnknownVersion),
             None => Err(Error::damaged(path, Damage::Malformed)),
         }
+    }
+
+    /// It decides where files are cut into pieces.
+    pub(crate) fn polynomial(&self) -> Result<Polynomial, Error> {
+        let (path, text) = self.config()?;
+        let config = str::from_utf8(&text).ok().and_then(json::read);
+        let digits = config.as_ref().and_then(|config| str::from_utf8(config.member(b"chunker_polynomial")?.as_text()?).ok());
+        let polynomial = digits.and_then(|digits| Polynomial::new(u64::from_str_radix(digits, 16).ok()?));
+        polynomial.ok_or(Error::Damaged(path, "its `chunker_polynomial` is none that restic makes"))
+    }
+
+    /// The config is the one file whose name is not its hash.
+    fn config(&self) -> Result<(PathBuf, Vec<u8>), Error> {
+        let path = self.folder.join("config");
+        let text = open_file(&read(&path)?, &self.keys).map_err(|damage| Error::damaged(path.clone(), damage))?;
+        Ok((path, text))
     }
 
     pub fn snapshots(&self) -> Snapshots {
@@ -325,7 +340,7 @@ pub(crate) fn names(folder: &Path) -> Result<Names, Error> {
 }
 
 /// The whole file. How large it is, is read first, so that a file that grows does not fill the memory.
-fn read(path: &Path) -> Result<Vec<u8>, Error> {
+pub(crate) fn read(path: &Path) -> Result<Vec<u8>, Error> {
     let read = || {
         let file = open_file_at(path)?;
         let length = file.metadata()?.len();

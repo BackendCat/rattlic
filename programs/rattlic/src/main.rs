@@ -1,8 +1,8 @@
-//! Lists the snapshots of a repository made by restic, checks it, and restores from it.
+//! Makes restic repositories and backups in them, lists their snapshots, checks them, and restores from them.
 
 mod password;
 
-use password::password;
+use password::{new_password, password};
 use std::collections::BTreeSet;
 use std::env;
 use std::ffi::OsString;
@@ -12,12 +12,14 @@ use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use store::{
-    Depth, Entry, EntryKind, Error, Found, Hit, LeftOut, Missing, ODD_ENTRY, Report, Repository, Restored, Room, Snapshots, in_words,
-    in_words_exactly, quoted,
+    Backup, Depth, Entry, EntryKind, Error, Found, Hit, LeftOut, Missing, ODD_ENTRY, Report, Repository, Restored, Room, Skipped,
+    Snapshots, Unsaved, in_words, in_words_exactly, quoted,
 };
 
 const USAGE: &str = "\
-usage: rattlic snapshots [--full-ids] REPOSITORY
+usage: rattlic init REPOSITORY
+       rattlic backup REPOSITORY PATH...
+       rattlic snapshots [--full-ids] REPOSITORY
        rattlic find REPOSITORY NAME
        rattlic list [--host HOST] REPOSITORY SNAPSHOT [PATH]
        rattlic check [--read-data] REPOSITORY
@@ -26,21 +28,24 @@ usage: rattlic snapshots [--full-ids] REPOSITORY
 NAME is the name of a file or a folder, or a part of it, in capitals or small letters. All snapshots are searched.
 SNAPSHOT is the start of a snapshot's id, or `latest` for the last of all hosts and paths, or of HOST.
 PATH is a file or a folder of the snapshot, as `list` prints it. Without it, all is meant. What follows `--` is no option.
+For `backup` it is one of this machine, and all that lies in it is saved.
 TARGET is a folder that does not exist yet. What is restored is put into it.
 The password comes from the file that RESTIC_PASSWORD_FILE names, from RESTIC_PASSWORD, or from the first line of the input.
 Names and paths are printed as a shell takes them.
-Nothing is written into the repository.
+Only `init` and `backup` write into the repository, and nothing in it is ever changed or removed.
 
 ends with 0  all is well, and all was done, also if `find` finds nothing
           1  it was done as far as possible, and lines that start with `fault:` or `missing:` say what is wrong
           2  it was not done, or not all of it, and the standard error says why and what is there
          10  the same: there is no repository
+         11  the same: another program has locked the repository
          12  the same: the password is wrong";
 
-/// How the program ends, as `USAGE` says. 10 and 12 mean the same for restic.
+/// How the program ends, as `USAGE` says. 10 to 12 mean the same for restic.
 const FAULTS: u8 = 1;
 const NOT_DONE: u8 = 2;
 const NO_REPOSITORY: u8 = 10;
+const LOCKED: u8 = 11;
 const WRONG_PASSWORD: u8 = 12;
 
 /// Why it was not done, and how the program ends.
@@ -59,6 +64,7 @@ impl From<Error> for Failure {
     fn from(error: Error) -> Failure {
         let status = match error {
             Error::NoRepository(_) => NO_REPOSITORY,
+            Error::Locked(_) => LOCKED,
             Error::WrongPassword => WRONG_PASSWORD,
             _ => NOT_DONE,
         };
@@ -129,6 +135,8 @@ fn run(arguments: &[OsString]) -> Result<bool, Failure> {
         return Err(usage());
     }
     match (command.as_bytes(), &given.flags[..], given.path, &given.places[..]) {
+        (b"init", [], None, [folder]) => init(folder),
+        (b"backup", [], None, [folder, paths @ ..]) if !paths.is_empty() => backup(folder, paths),
         (b"snapshots", [], None, [folder]) => print_snapshots(&open(folder)?.snapshots(), LEAST_DIGITS),
         (b"snapshots", [b"--full-ids"], None, [folder]) => print_snapshots(&open(folder)?.snapshots(), ID_DIGITS),
         (b"find", [], None, [folder, name]) => find(folder, name.as_os_str().as_bytes()),
@@ -150,6 +158,48 @@ fn run(arguments: &[OsString]) -> Result<bool, Failure> {
 
 fn is_empty(path: &Path) -> bool {
     path.as_os_str().is_empty()
+}
+
+fn init(folder: &Path) -> Result<bool, Failure> {
+    let id = Repository::create(folder, &new_password()?)?;
+    print(&[format!("made: repository {} in {}", &id[..LEAST_DIGITS], shown(folder)), "without the password, nobody can read it".to_string()])?;
+    Ok(false)
+}
+
+/// Says of each thing that is not in the snapshot what it is, and at the end which snapshot it is.
+fn backup(folder: &Path, paths: &[&Path]) -> Result<bool, Failure> {
+    let paths: Vec<PathBuf> = paths.iter().map(|path| path.to_path_buf()).collect();
+    let Backup { id, saved, added, faults } = open(folder)?.backup(&paths)?;
+    let mut lines = Vec::new();
+    for (path, what) in &saved.left_out {
+        let what = match what {
+            Skipped::Socket => "a socket has nothing to save",
+            Skipped::System => "Linux makes up what is in there",
+            Skipped::Repository => "this is the repository itself",
+        };
+        lines.push(format!("left out: {}: {what}", shown(path)));
+    }
+    lines.extend(as_faults(&faults));
+    for (path, what) in &saved.missing {
+        let path = shown(path);
+        lines.push(match what {
+            Unsaved::Entry(error) => format!("missing: {path}: {error}"),
+            Unsaved::Changed => format!("missing: {path} as it was at one moment: it changed while it was read, and what was read is saved"),
+            Unsaved::Attributes(error) => format!("missing: extended attributes of {path}: {error}"),
+        });
+    }
+    let (files, folders, links) = (counted(saved.files, "file"), counted(saved.folders, "folder"), counted(saved.links, "link"));
+    let specials = if saved.specials == 0 { String::new() } else { format!(" and {}", counted(saved.specials, "device or pipe")) };
+    lines.push(format!("{files} with {} bytes, {folders}, {links}{specials} saved, and the repository grew by {added} bytes", saved.bytes));
+    let end = if saved.missing.is_empty() {
+        format!("complete: snapshot {}", &id[..LEAST_DIGITS])
+    } else {
+        format!("NOT COMPLETE, as the lines say that start with `missing:`: snapshot {}", &id[..LEAST_DIGITS])
+    };
+    lines.push(end.clone());
+    // The snapshot is there by now, so whoever reads only the error must learn how it ended.
+    print(&lines).map_err(|error| format!("{error}\nthis is about the report. The backup ended: {end}"))?;
+    Ok(!saved.missing.is_empty() || !faults.is_empty())
 }
 
 fn restore(folder: &Path, snapshot: &Path, host: Option<&[u8]>, from: &Path, target: &Path, room: Room) -> Result<bool, Failure> {
