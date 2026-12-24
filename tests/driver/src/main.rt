@@ -1,0 +1,60 @@
+//! Runs one block for each line of its input, `NAME ARGUMENT..`, and prints the result, so that a script can compare it
+//! with another implementation. Bytes are written in hexadecimal, with `-` for none.
+
+use aes::{aes256_ctr, encrypt_block};
+use encoding::{from_base64, from_hex, to_hex};
+use kdf::{Params, hmac_sha256, pbkdf2_hmac_sha256, scrypt};
+use poly1305::poly1305;
+use sha256::{sha256, sha256_after};
+use std::io;
+
+#[unconfined]
+fn main() -> u8 {
+    for line in io::stdin().lines() {
+        let Ok(line) = line else { return 1 };
+        let words: Vec<&str> = line.split(' ').collect();
+        match answer(&words) {
+            Some(text) => println!("{text}"),
+            None => println!("none"),
+        }
+    }
+    0
+}
+
+#[unconfined]
+fn answer(words: &[&str]) -> Option<String> {
+    let result = match (words[0], &words[1..]) {
+        ("sha256", [message]) => sha256(&bytes(message)).to_vec(),
+        ("sha256_after", [block, message]) => sha256_after(&array(block), &bytes(message)).to_vec(),
+        ("hmac", [key, message]) => hmac_sha256(&bytes(key), &bytes(message)).to_vec(),
+        ("pbkdf2", [password, salt, iterations, count]) => {
+            pbkdf2_hmac_sha256(&bytes(password), &bytes(salt), number(iterations) as u32, number(count) as usize)
+        }
+        ("scrypt", [password, salt, n, r, p, count]) => {
+            let params = Params::new(number(n), number(r), number(p))?;
+            scrypt(&bytes(password), &bytes(salt), params, number(count) as usize)
+        }
+        ("aes256", [key, block]) => encrypt_block(&array(key), &array(block)).to_vec(),
+        ("aes256_ctr", [key, iv, text]) => aes256_ctr(&array(key), &array(iv), &bytes(text)),
+        ("poly1305", [r, s, message]) => poly1305(&array(r), &array(s), &bytes(message)).to_vec(),
+        ("from_base64", [text]) => from_base64(&bytes(text))?,
+        ("from_hex", [text]) => from_hex(&bytes(text))?,
+        _ => return Some(format!("unknown: {}", words[0])),
+    };
+    Some(String::from_utf8(to_hex(&result)).unwrap())
+}
+
+#[unconfined]
+fn bytes(text: &str) -> Vec<u8> {
+    if text == "-" { Vec::new() } else { from_hex(text.as_bytes()).unwrap() }
+}
+
+#[unconfined]
+fn array<const N: usize>(text: &str) -> [u8; N] {
+    *bytes(text).first_chunk::<N>().unwrap()
+}
+
+#[unconfined]
+fn number(text: &str) -> u64 {
+    text.parse().unwrap()
+}

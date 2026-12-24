@@ -1,6 +1,6 @@
 #!/bin/bash
 # Compiles a program and the packages that it uses without proofs, optimized, into `.scratch/unproved/`.
-# Usage: tools/unproved.sh PROGRAM [CRATE]..., with the crates in the order in which they use each other.
+# Usage: tools/unproved.sh FOLDER [CRATE]..., with the crates in the order in which they use each other.
 # The compiler's checkout is `.cache/upstream`, where `bazel build --output_groups=code` has built the library.
 set -euo pipefail
 
@@ -15,7 +15,8 @@ for crate in "${library[@]}"; do
   interfaces+=("$crate=$upstream/bazel-bin/library/$crate/$crate.rti")
 done
 
-program=$1
+folder=$1
+program=$(basename "$folder")
 shift
 below=core,std
 roots=()
@@ -26,4 +27,4 @@ done
 
 "${RATTLE_COMPILER:-$upstream/build/rattle}" build --unproved -O3 --whole-program --crate-name "$program" \
   --output "$out/$program" --library-crates "$(IFS=,; echo "${library[*]}")" "${interfaces[@]}" \
-  "${roots[@]}" "$program=programs/$program/src/main.rt,$below"
+  "${roots[@]}" "$program=$folder/src/main.rt,$below"
