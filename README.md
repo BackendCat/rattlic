@@ -3,10 +3,10 @@
 Gets files back from a [restic](https://restic.net) backup, and checks whether a backup is whole, without restic.
 A proof covers the check: if it finds no fault, then each piece of each file has a place in the index.
 
+[![proved build](https://github.com/BackendCat/rattlic/actions/workflows/proved.yml/badge.svg)](https://github.com/BackendCat/rattlic/actions/workflows/proved.yml)
 [![release](https://img.shields.io/github/v/release/BackendCat/rattlic)](https://github.com/BackendCat/rattlic/releases/latest)
 [![Rattle at commit 3237c14](https://img.shields.io/badge/Rattle-3237c14-5cc8b8)](https://github.com/anthropics/rattle/tree/3237c1496bb7566637d2bacf51c67d8c984d4e56)
 [![platform: x86-64 Linux](https://img.shields.io/badge/platform-x86--64%20Linux-e9a93c)](#limits)
-[![license: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
 [If you lost files](#if-you-have-just-lost-your-files) | [Commands](#commands) | [Limits](#limits) |
 [Guarantees](#guarantees) | [Build](#build-it-yourself)
