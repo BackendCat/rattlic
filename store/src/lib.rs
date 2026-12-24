@@ -13,12 +13,13 @@ mod path_text;
 mod quoted;
 mod restore;
 mod room;
+mod search;
 mod work;
 
 pub use check::{Depth, Report};
 pub use error::{Error, ODD_ENTRY};
 pub use folder::{Found, Repository, Snapshots};
-pub use list::{Entry, EntryKind};
+pub use list::{Entry, EntryKind, in_words};
 pub use quoted::quoted;
 pub use restore::{LeftOut, Missing, Restored};
 pub use room::Room;

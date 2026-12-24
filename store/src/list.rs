@@ -3,7 +3,7 @@
 use crate::error::Error;
 use crate::folder::{Found, Packs, Repository, Top};
 use crate::listing::WholeIndex;
-use repository::{Content, Fault, Node, Tree, open_tree, plan, repeated_name, size_of};
+use repository::{Content, Fault, Index, Node, Time, plan, readable_nodes, size_of};
 use std::ffi::OsStr;
 use std::ops::ControlFlow;
 use std::os::unix::ffi::OsStrExt;
@@ -51,20 +51,12 @@ impl Repository {
             if let Some((folder, top)) = next.take() {
                 let nodes = match top {
                     Top::One(node) => vec![node],
-                    Top::Tree(tree) => match open_tree(&mut reader, &index, &tree) {
-                        Ok(Tree { nodes, odd }) => {
-                            if !odd.is_empty() {
-                                let odd = Error::from(Fault::Odd(tree, odd));
-                                faults.push(Error::Unlistable(folder.clone(), Box::new(odd)));
-                            }
-                            faults.extend(repeated_name(&nodes).map(|name| Error::from(Fault::Repeated(tree, name))));
-                            nodes
-                        }
-                        Err(fault) => {
-                            faults.push(Error::Unlistable(folder.clone(), Box::new(Error::from(fault))));
-                            Vec::new()
-                        }
-                    },
+                    Top::Tree(tree) => {
+                        let mut in_tree = Vec::new();
+                        let nodes = readable_nodes(&mut reader, &index, &tree, &mut in_tree);
+                        faults.extend(in_tree.into_iter().map(|(_, fault)| in_folder(&folder, fault)));
+                        nodes
+                    }
                 };
                 waiting.extend(nodes.into_iter().rev().map(|node| (folder.join(OsStr::from_bytes(&node.name)), node)));
             }
@@ -74,16 +66,7 @@ impl Repository {
                 }
                 return Ok(faults);
             };
-            let (kind, size) = match &node.content {
-                Content::File(blobs) => {
-                    let pieces = plan(blobs, &index).unwrap_or_else(|unplaced| unplaced.before);
-                    (EntryKind::File, Some(node.size.unwrap_or(size_of(&pieces))))
-                }
-                Content::Folder(_) => (EntryKind::Folder, None),
-                Content::Link(_) => (EntryKind::Link, None),
-                Content::Special => (EntryKind::Special, None),
-            };
-            if tell(Entry { path: &path, kind, size, modified: in_words(&node) }).is_break() {
+            if tell(Entry::new(&path, &node, &index)).is_break() {
                 return Ok(faults);
             }
             if let Content::Folder(tree) = node.content {
@@ -93,9 +76,32 @@ impl Repository {
     }
 }
 
-/// The time of the entry, such as `2026-01-02T03:04:05Z`.
-fn in_words(node: &Node) -> String {
-    let seconds = node.modified.seconds;
+impl<'a> Entry<'a> {
+    pub(crate) fn new(path: &'a Path, node: &Node, index: &Index) -> Entry<'a> {
+        let (kind, size) = match &node.content {
+            Content::File(blobs) => {
+                let pieces = plan(blobs, index).unwrap_or_else(|unplaced| unplaced.before);
+                (EntryKind::File, Some(node.size.unwrap_or(size_of(&pieces))))
+            }
+            Content::Folder(_) => (EntryKind::Folder, None),
+            Content::Link(_) => (EntryKind::Link, None),
+            Content::Special => (EntryKind::Special, None),
+        };
+        Entry { path, kind, size, modified: in_words(&node.modified) }
+    }
+}
+
+/// What is wrong with the listing of this folder. A name that is there twice hides nothing.
+pub(crate) fn in_folder(folder: &Path, fault: Fault<Error>) -> Error {
+    match fault {
+        Fault::Repeated(..) => Error::from(fault),
+        _ => Error::Unlistable(folder.to_path_buf(), Box::new(Error::from(fault))),
+    }
+}
+
+/// In UTC and to the second, such as `2026-01-02T03:04:05Z`.
+pub fn in_words(time: &Time) -> String {
+    let seconds = time.seconds;
     let (days, second) = (seconds.div_euclid(86400), seconds.rem_euclid(86400));
     // Years are counted from March, so that a leap day comes last, and in rounds of 400, after which the calendar repeats.
     let days = days + 719468;

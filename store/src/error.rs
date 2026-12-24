@@ -46,6 +46,8 @@ pub enum Error {
     NoSuchPath(PathBuf),
     /// What is in this folder of the snapshot can't be read.
     Unlistable(PathBuf, Box<Error>),
+    /// This is so in the snapshot with this id, and in so many older ones.
+    InSnapshots(String, usize, Box<Error>),
     /// Nothing is restored to a place where something is.
     TargetExists(PathBuf),
     InsideRepository(PathBuf),
@@ -159,6 +161,8 @@ impl fmt::Display for Error {
             Error::UnknownVersion => write!(f, "the repository has a version of the format other than 1 and 2"),
             Error::NoSuchPath(path) => write!(f, "the snapshot has no {}: `list` prints what it has", shown(path)),
             Error::Unlistable(folder, error) => write!(f, "what is in {} can't be read: {error}", shown(folder)),
+            Error::InSnapshots(id, 0, error) => write!(f, "in snapshot {id}, {error}"),
+            Error::InSnapshots(id, older, error) => write!(f, "in snapshot {id} and {older} older, {error}"),
             Error::TargetExists(path) => {
                 write!(f, "{} is there already: keep it, and name another target", shown(path))
             }
