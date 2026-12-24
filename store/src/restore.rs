@@ -454,7 +454,8 @@ impl Restored {
     fn add_file(&mut self, file: &FileToFill, end: PartEnd) {
         let written = size_of(&file.pieces);
         let size = file.size.unwrap_or(written);
-        if end.first.is_none() && end.unwritten.is_none() && file.unplaced.is_none() && size == written {
+        let is_filled = end.first.is_none() && end.unwritten.is_none() && file.unplaced.is_none() && size == written;
+        if is_filled && end.unmarked.is_none() {
             self.files += 1;
             self.bytes += written;
         }
