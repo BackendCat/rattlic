@@ -10,6 +10,8 @@ from std.List use List, [], ◌++◌, ◌∷◌
 
 -- Theorems about the definitions below. AnTT checks them, so a reader can skip their proofs.
 pub mod Lemmas
+-- What each function may do besides computing: also to be read and trusted.
+pub mod Allows
 
 -- ---- Section 4.1.2: functions
 
