@@ -1,5 +1,11 @@
 from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
+pub mod Expansion
+from Rattle.aes.crate.proofs.Expansion use start-short, start-long, short-step, long-even, long-odd,
+    begin, put, previous, substituted, finish-key
+from Rattle.aes.specs.Rounds use with_round_constant
+from Rattle.aes.crate.needs use keys-expanded_128-loop-r-init-goal, keys-expanded_128-loop-r-preserved-goal,
+    keys-expanded_256-loop-r-init-goal, keys-expanded_256-loop-r-preserved-goal
 pub mod KeyWords
 from Rattle.aes.crate.proofs.KeyWords use repeated, low-bit, change, add-constant, advance-key
 from Rattle.aes.crate.needs use keys-in_all_lanes-returns-goal, keys-next_key-returns-goal,
@@ -870,3 +876,76 @@ keys-with_round_constant-loop-p-preserved known =
                elim order [ inl before ↦ so_far q before | inr same ↦ rw same unchanged ],
              λ q ge. later q omega)
     ])
+
+pub keys-expanded_128-loop-r-init {𝓁} : keys-expanded_128-loop-r-init-goal {𝓁}
+keys-expanded_128-loop-r-init known =
+    let key = known.args.key.now in
+    (omega, begin (aes128.expanded key) (replicate 11 (replicate 8 0)) known.in_all_lanes-keys.result
+      (grind lengths) λ l lt. known.in_all_lanes-keys.ensures.value l lt
+        ∙ sym (start-short key known.ranges.key-length))
+
+pub keys-expanded_256-loop-r-init {𝓁} : keys-expanded_256-loop-r-init-goal {𝓁}
+keys-expanded_256-loop-r-init known =
+    let key = known.args.key.now in
+    let s = expanded key in
+    let keys = replicate 15 (replicate 8 0) in
+    let first = known.in_all_lanes-keys.result in
+    let parts = start-long key known.ranges.key-length in
+    let initial = begin s keys first (grind lengths) λ l lt.
+      known.in_all_lanes-keys.ensures.value l lt ∙ known.split_at-first.ensures.front ∙ sym parts.0 in
+    (omega, put s (set keys 0 first) 1 2 known.in_all_lanes-keys-2.result (grind lengths) refl initial
+      λ l lt. known.in_all_lanes-keys-2.ensures.value l lt ∙ known.split_at-first.ensures.rest ∙ sym parts.1)
+
+pub keys-expanded_128-loop-r-preserved {𝓁} : keys-expanded_128-loop-r-preserved-goal {𝓁}
+keys-expanded_128-loop-r-preserved known =
+    let key = known.args.key.now in
+    let s = aes128.expanded key in
+    let r = known.loop-r.r in
+    let keys = known.loop-r.keys in
+    let early = known.loop-r.invariant.0 in
+    let late = known.loop-r-test.is in
+    let n = (r + 1) % address_space known.target in
+    let next : n ≡ r + 1 = grind in
+    let prior = known.loop-r.invariant.1 in
+    let before = previous s keys r (r - 1) known.element-keys-2.value prior omega
+          (at_place keys _ _ [] known.element-keys-2.is) in
+    (omega, put s keys r n known.next_key-keys.result (omega known.ranges-loop-r.keys-length) next prior
+      λ l lt.
+        let last = before l lt in
+        let mixed = substituted _ _ _ _ last (known.sub_bytes.ensures.value l lt) (known.flip.ensures.value l lt) in
+        finish-key _ _ _ _ _ _ 1 (known.next_key-keys.ensures.value l lt) last
+          (known.with_round_constant-mixed.ensures.value l lt ∙ ap (with_round_constant r) mixed)
+          (short-step key r early late))
+
+pub keys-expanded_256-loop-r-preserved {𝓁} : keys-expanded_256-loop-r-preserved-goal {𝓁}
+keys-expanded_256-loop-r-preserved known =
+    let key = known.args.key.now in
+    let s = expanded key in
+    let r = known.loop-r.r in
+    let keys = known.loop-r.keys in
+    let early = known.loop-r.invariant.0 in
+    let late = known.loop-r-test.is in
+    let n = (r + 1) % address_space known.target in
+    let next : n ≡ r + 1 = grind in
+    let prior = known.loop-r.invariant.1 in
+    let last = previous s keys r (r - 1) known.element-keys-3.value prior omega
+          (at_place keys _ _ [] known.element-keys-3.is) in
+    (omega, put s keys r n known.if-r-eq0.value (omega known.ranges-loop-r.keys-length) next prior
+      λ l lt.
+        let mixed = substituted _ _ _ _ (last l lt) (known.sub_bytes.ensures.value l lt)
+              (known.flip-mixed.ensures.value l lt) in
+        elim known.if-r-eq0.branch [
+          | inl way ↦
+              let before = previous s keys r (r - 2) way.element-keys-4.value prior omega
+                    (at_place keys _ _ [] way.element-keys-4.is) in
+              ap (λ x. block_of x l) way.value-is
+              ∙ finish-key _ _ _ _ _ _ 1 (way.next_key-keys.ensures.value l lt) (before l lt)
+                  (way.with_round_constant.ensures.value l lt ∙ ap (with_round_constant (r / 2)) mixed)
+                  (long-even key r early late way.if-r-eq0.is)
+          | inr way ↦
+              let before = previous s keys r (r - 2) way.element-keys-4.value prior omega
+                    (at_place keys _ _ [] way.element-keys-4.is) in
+              ap (λ x. block_of x l) way.value-is
+              ∙ finish-key _ _ _ _ _ _ 0 (way.next_key-keys-else-r-eq0.ensures.value l lt)
+                  (before l lt) mixed (long-odd key r early late way.if-r-eq0.is)
+        ])
