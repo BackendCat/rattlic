@@ -1,6 +1,372 @@
 from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use bit_and, bit_or, bit_xor, suc, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.aes.crate.invariants use at, exchanged, next_key_word
+from Rattle.aes.crate.needs use
+    cipher-aes128_block-returns-goal, cipher-encrypt_four-loop-pair-init-goal,
+    cipher-encrypt_four-loop-pair-preserved-goal, cipher-encrypt_four-returns-goal,
+    cipher-two_rounds-returns-goal, columns-combined-loop-p-preserved-goal,
+    columns-mix_columns-loop-p-preserved-goal, counter-aes256_ctr-loop-rest-preserved-goal,
+    counter-aes256_ctr-returns-goal, counter-counters-loop-lane-preserved-goal,
+    counter-xor-loop-i-preserved-goal, counter-xor-returns-goal, keys-fitted-returns-goal,
+    keys-in_all_lanes-loop-i-preserved-goal, keys-next_key-loop-p-preserved-goal,
+    keys-round_keys_128-loop-r-preserved-goal, keys-round_keys_256-loop-r-preserved-goal,
+    state-add_round_key-loop-p-preserved-goal, state-shift_rows_twice-loop-p-preserved-goal,
+    state-undo_shift_rows-loop-p-preserved-goal
+use Rattle.aes.specs.Aes128 as aes128
+from Rattle.aes.specs.Aes128 use after_rounds
+from Rattle.aes.specs.Counter use counter_block, ctr, masked, xor
+from Rattle.aes.specs.Lemmas.Filled use Filled, filled-next, filled-zip
+from Rattle.aes.specs.Lemmas.Flipped use
+    after-even, after-last, after-odd, becomes-fitted-even, becomes-fitted-odd, fits-even, fits-odd
+from Rattle.aes.specs.Lemmas.Masked use
+    IsStream, kept-lane, masked-by-stream, masked-split, masked-wraps, written-lane, xor-front
+from Rattle.aes.specs.Lemmas.Schedule use
+    at_place, cipher-is, fitted-next, key-fits, rounds-next, rounds-zero, stream-is
+from Rattle.aes.specs.Rounds use Fits, flipped
+from Rattle.aes.specs.State use block_of, part
 from Rattle.core.specs.Lemmas.Auto use with_elements
-from std.List use append-nil, append_assoc
+from Rattle.core.specs.Numbers.Bits use big_endian, rotate_right
+from Rattle.fips197.specs.Aes use
+    add_round_key, expanded, final_round, round, round_key, rounds, shift_rows
+from RattleLanguage.Target use address_space
+from native.List use
+    drop, elements, get_or, get_or-set_same, length, lengths, replicate, set, take,
+    take-append_of_le, take_of_length-le
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
 pub ruleset default_tactic = (with_elements, append-nil, append_assoc)
+
+pub state-add_round_key-loop-p-preserved {𝓁} : state-add_round_key-loop-p-preserved-goal {𝓁}
+state-add_round_key-loop-p-preserved known =
+    filled-next known.loop-p.p _
+      (λ q. bit_xor (at known.args.state.now q) (at known.args.key.now q)) known.loop-p.mixed _
+      grind grind grind known.loop-p.invariant
+
+pub state-shift_rows_twice-loop-p-preserved {𝓁} : state-shift_rows_twice-loop-p-preserved-goal {𝓁}
+state-shift_rows_twice-loop-p-preserved known =
+    filled-next known.loop-p.p _ (λ q. exchanged 8 0x00ff000000ff0000 (at known.args.state.now q))
+      known.loop-p.shifted _ grind grind grind known.loop-p.invariant
+
+pub state-undo_shift_rows-loop-p-preserved {𝓁} : state-undo_shift_rows-loop-p-preserved-goal {𝓁}
+state-undo_shift_rows-loop-p-preserved known =
+    filled-next known.loop-p.p _
+      (λ q.
+        exchanged 4 0x0f0f00000f0f0000 (exchanged 8 0x000f00ff00f00000 (at known.args.state.now q)))
+      known.loop-p.shifted _ grind grind grind known.loop-p.invariant
+
+pub columns-combined-loop-p-preserved {𝓁} : columns-combined-loop-p-preserved-goal {𝓁}
+columns-combined-loop-p-preserved known =
+    filled-next known.loop-p.p _
+      (λ q. bit_xor (at known.args.state.now q) (at known.args.below.now q)) known.loop-p.sum _
+      grind grind grind known.loop-p.invariant
+
+pub keys-in_all_lanes-loop-i-preserved {𝓁} : keys-in_all_lanes-loop-i-preserved-goal {𝓁}
+keys-in_all_lanes-loop-i-preserved known =
+    filled-next known.loop-i.i _ (λ j. at known.args.block.now (j % 16)) known.loop-i.blocks _ grind
+      grind (sym (at_place known.args.block.now _ _ 0 known.element-block.is))
+      known.loop-i.invariant
+
+pub keys-next_key-loop-p-preserved {𝓁} : keys-next_key-loop-p-preserved-goal {𝓁}
+keys-next_key-loop-p-preserved known =
+    filled-next known.loop-p.p _
+      (λ q. next_key_word (at known.args.before.now q) (at known.args.mixed.now q) known.args.down)
+      known.loop-p.key _ grind grind grind known.loop-p.invariant
+
+block-length : (state : List ℕ) (lane : ℕ) → length (block_of state lane) ≡ 16
+unfolding block_of
+block-length state lane = refl
+
+pub cipher-two_rounds-returns {𝓁} : cipher-two_rounds-returns-goal {𝓁}
+cipher-two_rounds-returns known r lane odd even inside fits_odd fits_even =
+    let of : List ℕ → List ℕ = λ state. block_of state lane in
+    after-even (round (of known.args.state.now) odd) (of known.shift_rows_twice-first.result)
+      (of known.sub_bytes-2.result) (of known.mix_columns.result) (of known.args.even_key.now)
+      (of known.add_round_key-2.result) even (block-length known.args.even_key.now lane)
+      (after-odd (of known.args.state.now) (of known.sub_bytes.result)
+        (of known.mix_unshifted_columns.result) (of known.args.odd_key.now)
+        (of known.add_round_key.result) (of known.shift_rows_twice-first.result) odd
+        (known.sub_bytes.ensures.value lane inside)
+        (known.mix_unshifted_columns.ensures.value lane inside) (fits-odd r _ odd fits_odd)
+        (known.add_round_key.ensures.value lane inside)
+        (known.shift_rows_twice-first.ensures.value lane inside))
+      (known.sub_bytes-2.ensures.value lane inside) (known.mix_columns.ensures.value lane inside)
+      (fits-even r _ even fits_even) (known.add_round_key-2.ensures.value lane inside)
+
+pub cipher-encrypt_four-loop-pair-init {𝓁} : cipher-encrypt_four-loop-pair-init-goal {𝓁}
+cipher-encrypt_four-loop-pair-init known schedule fit lane inside =
+    let key = known.element-keys.value in
+    let is_first : block_of key lane ≡ round_key schedule 0 =
+      key-fits schedule known.args.keys.now 0 lane key fit known.element-keys.is inside in
+    known.add_round_key-state.ensures.value lane inside
+    ∙ ap (λ block. add_round_key block (block_of key lane))
+        (known.bitslice.ensures.value lane inside)
+    ∙ ap (add_round_key (part known.args.blocks.now lane)) is_first
+    ∙ sym (rounds-zero schedule (part known.args.blocks.now lane))
+
+pub cipher-encrypt_four-loop-pair-preserved {𝓁} : cipher-encrypt_four-loop-pair-preserved-goal {𝓁}
+cipher-encrypt_four-loop-pair-preserved known schedule fit lane inside =
+    let pair = known.loop-pair.pair in
+    let input = part known.args.blocks.now lane in
+    let next : 2 * ((pair + 1) % address_space known.target) ≡ 2 * pair + 1 + 1 = grind in
+    let second : 2 * pair + 2 ≡ 2 * pair + 1 + 1 = omega in
+    known.two_rounds-state.ensures.value pair lane (round_key schedule (2 * pair + 1))
+      (round_key schedule (2 * pair + 2)) inside
+      (key-fits schedule known.args.keys.now (2 * pair + 1) lane _ fit known.element-keys-2.is
+        inside)
+      (key-fits schedule known.args.keys.now (2 * pair + 2) lane _ fit known.element-keys-3.is
+        inside)
+    ∙ ap
+        (λ state.
+          round (round state (round_key schedule (2 * pair + 1)))
+            (round_key schedule (2 * pair + 2)))
+        (known.loop-pair.invariant schedule fit lane inside)
+    ∙ ap (λ state. round state (round_key schedule (2 * pair + 2)))
+        (sym (rounds-next schedule input (2 * pair)))
+    ∙ ap (λ r. round (rounds schedule input (2 * pair + 1)) (round_key schedule r)) second
+    ∙ sym (rounds-next schedule input (2 * pair + 1))
+    ∙ ap (rounds schedule input) (sym next)
+
+pub cipher-encrypt_four-returns {𝓁} : cipher-encrypt_four-returns-goal {𝓁}
+cipher-encrypt_four-returns known schedule fit lane inside =
+    let pair = known.loop-pair.pair in
+    let input = part known.args.blocks.now lane in
+    let of : List ℕ → List ℕ = λ state. block_of state lane in
+    let rounds_are : known.rounds.result ≡ length known.args.keys.now - 1 =
+      known.rounds.is ∙ ap (λ n. n - 1) known.len.ensures.value in
+    let last : length known.args.keys.now - 1 ≡ 2 * pair + 2 = omega (rounds_are, known.requires.0,
+      known.requires.1, known.loop-pair.is-between, known.loop-pair-test.is) in
+    let last_odd : known.rounds.result - 1 ≡ 2 * pair + 1 = omega (rounds_are, last) in
+    let odd_fits : Fits (2 * pair + 1) (of known.element-keys-2.value)
+        (round_key schedule (2 * pair + 1)) =
+      subst (λ r. Fits r (of known.element-keys-2.value) (round_key schedule r)) last_odd
+        (key-fits schedule known.args.keys.now (known.rounds.result - 1) lane _ fit
+          known.element-keys-2.is inside) in
+    let even_fits : Fits (2 * pair + 2) (of known.element-keys-3.value)
+        (round_key schedule (2 * pair + 2)) =
+      subst (λ r. Fits r (of known.element-keys-3.value) (round_key schedule r)) (rounds_are ∙ last)
+        (key-fits schedule known.args.keys.now known.rounds.result lane _ fit
+          known.element-keys-3.is inside) in
+    let before = rounds schedule input (2 * pair + 1) in
+    let odd_round : of known.shift_rows_twice-last.result ≡ shift_rows before =
+      after-odd (of known.loop-pair.state) (of known.sub_bytes.result)
+        (of known.mix_unshifted_columns.result) (of known.element-keys-2.value)
+        (of known.add_round_key.result) (of known.shift_rows_twice-last.result)
+        (round_key schedule (2 * pair + 1)) (known.sub_bytes.ensures.value lane inside)
+        (known.mix_unshifted_columns.ensures.value lane inside) (fits-odd pair _ _ odd_fits)
+        (known.add_round_key.ensures.value lane inside)
+        (known.shift_rows_twice-last.ensures.value lane inside)
+      ∙ ap (λ state. shift_rows (round state (round_key schedule (2 * pair + 1))))
+          (known.loop-pair.invariant schedule fit lane inside)
+      ∙ ap shift_rows (sym (rounds-next schedule input (2 * pair))) in
+    let done : of known.add_round_key-2.result
+        ≡ final_round before (round_key schedule (2 * pair + 2)) =
+      after-last before (of known.shift_rows_twice-last.result) (of known.sub_bytes-2.result)
+        (of known.element-keys-3.value) (of known.add_round_key-2.result)
+        (round_key schedule (2 * pair + 2)) (block-length known.element-keys-3.value lane) odd_round
+        (known.sub_bytes-2.ensures.value lane inside) (fits-even pair _ _ even_fits)
+        (known.add_round_key-2.ensures.value lane inside) in
+    let count : length known.args.keys.now - 1 - 1 ≡ 2 * pair + 1 = omega last in
+    sym (known.unbitslice.ensures.value lane inside)
+    ∙ done
+    ∙ ap (λ r. final_round (rounds schedule input r) (round_key schedule (2 * pair + 2)))
+        (sym count)
+    ∙ ap
+        (λ r.
+          final_round (rounds schedule input (length known.args.keys.now - 1 - 1))
+            (round_key schedule r))
+        (sym last)
+
+pub cipher-aes128_block-returns {𝓁} : cipher-aes128_block-returns-goal {𝓁}
+unfolding aes128.cipher
+cipher-aes128_block-returns known =
+    let key = known.args.key.now in
+    let block = known.args.block.now in
+    let front : take 16 known.borrow-index.new ≡ block =
+      ap (take 16) (
+        known.index.ensures.value.1
+        ∙ ap (λ front. front ++ drop 16 (replicate 64 0)) known.copy_from_slice.ensures.value)
+      ∙ take-append_of_le 16 block (drop 16 (replicate 64 0)) grind
+      ∙ take_of_length-le block {i = 16} grind in
+    known.copy_from_slice-2.ensures.value
+    ∙ known.index-2.ensures.value
+    ∙ known.encrypt_four-encrypted.ensures.value (aes128.expanded key)
+        known.round_keys_128.ensures.value 0 omega
+    ∙ ap (λ n. after_rounds (n - 1) (aes128.expanded key) (part known.borrow-index.new 0))
+        known.round_keys_128.range-length
+    ∙ ap (after_rounds 10 (aes128.expanded key)) front
+
+pub counter-xor-loop-i-preserved {𝓁} : counter-xor-loop-i-preserved-goal {𝓁}
+counter-xor-loop-i-preserved known =
+    filled-next known.loop-i.i _
+      (λ i. bit_xor (at known.args.left.now i) (at known.args.right.now i)) known.loop-i.mixed _
+      grind grind
+      (rw (at_place known.args.left.now _ _ 0 known.element-left.is,
+          at_place known.args.right.now _ _ 0 known.element-right.is)
+        refl)
+      known.loop-i.invariant
+
+pub counter-xor-returns {𝓁} : counter-xor-returns-goal {𝓁}
+counter-xor-returns known =
+    let all : known.loop-i.i ≡ 64 = omega (known.loop-i.is-between, known.loop-i-test.is) in
+    filled-zip bit_xor known.args.left.now known.args.right.now known.loop-i.mixed grind grind
+      λ i inside. known.loop-i.invariant i grind
+
+pub counter-counters-loop-lane-preserved {𝓁} : counter-counters-loop-lane-preserved-goal {𝓁}
+counter-counters-loop-lane-preserved known =
+    let lane = known.loop-lane.lane in
+    let next : (lane + 1) % (address_space known.target) ≡ lane + 1 = grind in
+    let old = known.loop-lane.blocks in
+    let block = known.to_be_bytes-block.result in
+    let written : known.borrow-index.new ≡ (take (16 * lane) (take (16 * lane + 16) old) ++ block)
+          ++ drop (16 * lane + 16) old =
+      known.index.ensures.value.1
+      ∙ ap
+          (λ part.
+            (take (16 * lane) (take (16 * lane + 16) old) ++ part) ++ drop (16 * lane + 16) old)
+          known.copy_from_slice.ensures.value in
+    let is_block : block ≡ counter_block (known.args.first + lane) =
+      known.to_be_bytes-block.ensures.value ∙ ap (big_endian 16) known.wrapping_add.ensures.value in
+    let inside : 16 * lane + 16 ≤ length old = grind in
+    rw next λ l below.
+      let order : (l < lane) ⊎ (l ≡ lane) = omega in
+      ap (λ blocks. part blocks l) written ∙ elim order [
+        | inl before ↦ kept-lane lane l old block inside before ∙ known.loop-lane.invariant l before
+        | inr same ↦
+            ap
+              (part (
+                (take (16 * lane) (take (16 * lane + 16) old) ++ block)
+                ++ drop (16 * lane + 16) old))
+              same
+            ∙ written-lane lane old block known.to_be_bytes-block.range-length inside
+            ∙ is_block
+            ∙ ap (λ l. counter_block (known.args.first + l)) (sym same)
+      ]
+
+pub counter-aes256_ctr-loop-rest-preserved {𝓁} : counter-aes256_ctr-loop-rest-preserved-goal {𝓁}
+counter-aes256_ctr-loop-rest-preserved known =
+    let key = known.args.key.now in
+    let n = known.loop-rest.counter in
+    let rest = known.loop-rest.rest.now in
+    let after = known.in-Some.field-0.1.now in
+    let stream = known.encrypt_four.result in
+    let got : (64 ≤ length rest)
+        × (known.in-Some.field-0.0.now ≡ take 64 rest)
+        × (after ≡ drop 64 rest) =
+      grind (known.split_first_chunk.ensures.value, known.in-Some.is) in
+    let more = (length after + 15) / 16 in
+    let count : (length rest + 15) / 16 ≡ 4 + more = grind (got.0, got.2, lengths) in
+    let is_stream : IsStream key n 4 stream =
+      stream-is key n _ known.counters.result stream
+        (ap (λ n. n - 1) known.round_keys_256-keys.range-length) known.counters.ensures.value
+        (known.encrypt_four.ensures.value _ known.round_keys_256-keys.ensures.value) in
+    let written : known.xor.result ≡ xor (take 64 rest) (take 64 stream) =
+      known.xor.ensures.value
+      ∙ ap (λ text. xor text stream) got.1
+      ∙ ap (xor (take 64 rest)) (sym (take_of_length-le stream {i = 64} grind)) in
+    let pushed : known.borrow-extend_from_slice.new ≡ known.loop-rest.output ++ known.xor.result =
+      grind with_elements in
+    let split : masked key n rest ((length rest + 15) / 16)
+        ≡ known.xor.result ++ masked key known.wrapping_add-counter.result after more =
+      ap (masked key n rest) count
+      ∙ masked-split key n 4 rest stream more is_stream
+      ∙ rw (sym written, sym got.2) refl
+      ∙ ap (λ behind. known.xor.result ++ behind)
+          (masked-wraps key (n + 4) _ after more
+            (sym (grind known.wrapping_add-counter.ensures.value))) in
+    ap (λ output. output ++ masked key known.wrapping_add-counter.result after more) pushed
+    ∙ append_assoc known.loop-rest.output known.xor.result _
+    ∙ ap (λ behind. known.loop-rest.output ++ behind) (sym split)
+    ∙ known.loop-rest.invariant
+
+pub counter-aes256_ctr-returns {𝓁} : counter-aes256_ctr-returns-goal {𝓁}
+unfolding ctr
+counter-aes256_ctr-returns known =
+    let key = known.args.key.now in
+    let n = known.loop-rest.counter in
+    let rest = known.loop-rest.rest.now in
+    let stream = known.encrypt_four-2.result in
+    let short : length rest ≤ 64 =
+      grind (known.split_first_chunk.ensures.value, known.in-None.is) in
+    let is_stream : IsStream key n 4 stream =
+      stream-is key n _ known.counters-2.result stream
+        (ap (λ n. n - 1) known.round_keys_256-keys.range-length) known.counters-2.ensures.value
+        (known.encrypt_four-2.ensures.value _ known.round_keys_256-keys.ensures.value) in
+    let behind = drop known.len-2.result (replicate 64 0) in
+    let filled : known.borrow-index.new ≡ rest ++ behind =
+      known.index.ensures.value.1
+      ∙ ap (λ front. front ++ behind) known.copy_from_slice.ensures.value in
+    let front : known.index-2.result.now ≡ xor rest stream =
+      known.index-2.ensures.value
+      ∙ rw (known.len-3.ensures.value, known.xor-last.ensures.value, filled)
+          (xor-front rest behind stream) in
+    let pushed : known.borrow-extend_from_slice-2.new ≡ known.loop-rest.output
+          ++ known.index-2.result.now =
+      grind with_elements in
+    pushed
+    ∙ ap (λ last. known.loop-rest.output ++ last)
+        (front ∙ sym (masked-by-stream key n 4 rest stream is_stream short))
+    ∙ known.loop-rest.invariant
+
+-- ---- Keys
+
+pub keys-fitted-returns {𝓁} : keys-fitted-returns-goal {𝓁}
+keys-fitted-returns known lane inside =
+    let of : List ℕ → List ℕ = λ state. block_of state lane in
+    elim known.if-r-eq1.branch [
+      | inl way ↦
+          becomes-fitted-odd known.args.r (of known.args.key.now) (of known.if-r-eq1.shifted)
+            (of known.flip.result) way.if-r-eq1.is
+            (ap (λ state. shift_rows (of state)) way.shifted-is
+              ∙ sym (way.undo_shift_rows-shifted.ensures.value lane inside))
+            (block-length known.if-r-eq1.shifted lane) (known.flip.ensures.value lane inside)
+      | inr way ↦
+          becomes-fitted-even known.args.r (of known.args.key.now) (of known.flip.result)
+            way.if-r-eq1.is (λ zero. omega (known.requires, zero))
+            (known.flip.ensures.value lane inside ∙ ap (λ state. flipped (of state)) way.shifted-is)
+    ]
+
+pub keys-round_keys_128-loop-r-preserved {𝓁} : keys-round_keys_128-loop-r-preserved-goal {𝓁}
+keys-round_keys_128-loop-r-preserved known =
+    let next : (known.loop-r.r + 1) % (address_space known.target) ≡ known.loop-r.r + 1 = grind in
+    (omega next,
+      fitted-next (aes128.expanded known.args.key.now) known.loop-r.keys known.loop-r.r _
+        known.element-keys.value known.fitted-keys.result next known.element-keys.is
+        known.fitted-keys.ensures.value known.loop-r.invariant.1)
+
+pub keys-round_keys_256-loop-r-preserved {𝓁} : keys-round_keys_256-loop-r-preserved-goal {𝓁}
+keys-round_keys_256-loop-r-preserved known =
+    let next : (known.loop-r.r + 1) % (address_space known.target) ≡ known.loop-r.r + 1 = grind in
+    (omega next,
+      fitted-next (expanded known.args.key.now) known.loop-r.keys known.loop-r.r _
+        known.element-keys.value known.fitted-keys.result next known.element-keys.is
+        known.fitted-keys.ensures.value known.loop-r.invariant.1)
+
+-- ---- Columns
+
+pub columns-mix_columns-loop-p-preserved {𝓁} : columns-mix_columns-loop-p-preserved-goal {𝓁}
+columns-mix_columns-loop-p-preserved known =
+    let below : ℕ → ℕ = λ q. rotate_right 64 (at known.args.state.now q) 16 in
+    let is_state : known.element-state.value ≡ at known.args.state.now known.loop-p.p =
+      sym (at_place known.args.state.now _ _ 0 known.element-state.is) in
+    let is_below : known.rotate_right-below.result ≡ below known.loop-p.p =
+      known.rotate_right-below.ensures.value ∙ ap (λ word. rotate_right 64 word 16) is_state in
+    let written : known.element-below-2.value ≡ below known.loop-p.p =
+      sym (
+        at_place (set known.loop-p.below known.loop-p.p known.rotate_right-below.result)
+          known.loop-p.p _ 0 known.element-below-2.is)
+      ∙ get_or-set_same known.loop-p.below known.loop-p.p known.rotate_right-below.result 0 grind
+      ∙ is_below in
+    let is_opposite : known.rotate_right-opposite.result ≡ rotate_right 64
+          (bit_xor (at known.args.state.now known.loop-p.p) (below known.loop-p.p)) 32 =
+      known.rotate_right-opposite.ensures.value
+      ∙ ap (λ word. rotate_right 64 (bit_xor word known.element-below-2.value) 32) is_state
+      ∙ ap (λ word. rotate_right 64 (bit_xor (at known.args.state.now known.loop-p.p) word) 32)
+          written in
+    (filled-next known.loop-p.p _ below known.loop-p.below _ grind grind is_below
+        known.loop-p.invariant.0,
+      filled-next known.loop-p.p _
+        (λ q. rotate_right 64 (bit_xor (at known.args.state.now q) (below q)) 32)
+        known.loop-p.opposite _ grind grind is_opposite known.loop-p.invariant.1)

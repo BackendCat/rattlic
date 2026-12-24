@@ -1,0 +1,191 @@
+-- Counter mode on several blocks at a time.
+
+from Prim.Native.Nat use bit_xor, min, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.aes.specs.Counter use counter_block, masked, xor
+from Rattle.aes.specs.State use part
+from Rattle.core.specs.Numbers.Bits use big_endian
+from Rattle.fips197.specs.Aes use cipher
+from native.List use
+    drop, drop-append_of_le, drop-drop, drop-take, drop_of_length-le, length, lengths, take,
+    take-append_of_le, take-take, take_of_length-le
+from std.List use List, [], append_assoc, zip_with, ◌++◌, ◌∷◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+pub xor-nil : (stream : List ℕ) → xor [] stream ≡ []
+unfolding zip_with
+xor-nil stream = refl
+
+xor-nil-right : (text : List ℕ) → xor text [] ≡ []
+unfolding zip_with
+xor-nil-right [] = refl
+xor-nil-right (t ∷ text) = refl
+
+pub xor-split : (n : ℕ) (text stream : List ℕ)
+    → xor text stream ≡ xor (take n text) (take n stream) ++ xor (drop n text) (drop n stream)
+unfolding zip_with
+xor-split zero text stream = refl
+xor-split (suc n) [] stream = refl
+xor-split (suc n) (t ∷ text) [] = sym (xor-nil-right (drop n text))
+xor-split (suc n) (t ∷ text) (s ∷ stream) =
+    ap (λ rest. bit_xor t s ∷ rest) (xor-split n text stream)
+
+-- What lies behind the text does not matter.
+pub xor-front : (text behind stream : List ℕ)
+    → take (length text) (xor (text ++ behind) stream) ≡ xor text stream
+unfolding zip_with
+xor-front [] behind stream = refl
+xor-front (t ∷ text) behind [] = refl
+xor-front (t ∷ text) behind (s ∷ stream) =
+    ap (λ rest. bit_xor t s ∷ rest) (xor-front text behind stream)
+
+pub masked-wraps : (key : List ℕ) (n m : ℕ) (text : List ℕ) (count : ℕ)
+    → n % 2 ^ 128 ≡ m % 2 ^ 128
+    → masked key n text count ≡ masked key m text count
+unfolding masked
+masked-wraps key n m text zero same = refl
+masked-wraps key n m text (suc more) same =
+    ap
+      (λ block.
+        xor (take 16 text) (cipher key (big_endian 16 block))
+        ++ masked key (n + 1) (drop 16 text) more)
+      same
+    ∙ ap (λ rest. xor (take 16 text) (cipher key (counter_block m)) ++ rest)
+        (masked-wraps key (n + 1) (m + 1) (drop 16 text) more omega)
+
+-- The stream is the encrypted counters, block after block.
+abbrev pub IsStream : (key : List ℕ) (n count : ℕ) (stream : List ℕ) → Type 0
+IsStream key n count stream =
+    (l : ℕ) → l < count → part stream l ≡ cipher key (counter_block (n + l))
+
+stream-next : (key : List ℕ) (n count : ℕ) (stream : List ℕ)
+    → IsStream key n (suc count) stream
+    → IsStream key (n + 1) count (drop 16 stream)
+stream-next key n count stream is_stream l inside =
+    let place : 16 + 16 * l ≡ 16 * suc l = omega in
+    let number : n + suc l ≡ n + 1 + l = omega in
+    ap (take 16) (drop-drop (16 * l) 16 stream)
+    ∙ ap (λ at. take 16 (drop at stream)) place
+    ∙ is_stream (suc l) omega
+    ∙ ap (λ n. cipher key (counter_block n)) number
+
+stream-first : (key : List ℕ) (n count : ℕ) (stream : List ℕ)
+    → IsStream key n (suc count) stream
+    → take 16 stream ≡ cipher key (counter_block n)
+stream-first key n count stream is_stream =
+    let number : n + 0 ≡ n = omega in
+    is_stream 0 omega ∙ ap (λ n. cipher key (counter_block n)) number
+
+pub masked-by-stream : (key : List ℕ) (n count : ℕ) (text stream : List ℕ)
+    → IsStream key n count stream
+    → length text ≤ 16 * count
+    → masked key n text ((length text + 15) / 16) ≡ xor text stream
+unfolding masked
+masked-by-stream key n count [] stream is_stream short = sym (xor-nil stream)
+masked-by-stream key n zero (t ∷ text) stream is_stream short = absurd omega
+masked-by-stream key n (suc count) (t ∷ text) stream is_stream short =
+    let whole = t ∷ text in
+    let more : (length whole + 15) / 16 ≡ suc ((length (drop 16 whole) + 15) / 16) =
+      grind lengths in
+    ap (masked key n whole) more
+    ∙ ap (λ rest. xor (take 16 whole) (cipher key (counter_block n)) ++ rest)
+        (masked-by-stream key (n + 1) count (drop 16 whole) (drop 16 stream)
+          (stream-next key n count stream is_stream) (grind lengths))
+    ∙ ap (λ block. xor (take 16 whole) block ++ xor (drop 16 whole) (drop 16 stream))
+        (sym (stream-first key n count stream is_stream))
+    ∙ sym (xor-split 16 whole stream)
+
+first-of : (count : ℕ) (items : List ℕ) → take 16 (take (16 * suc count) items) ≡ take 16 items
+first-of count items =
+    let least : min 16 (16 * suc count) ≡ 16 = grind in
+    take-take 16 (16 * suc count) items ∙ ap (λ n. take n items) least
+
+rest-of : (count : ℕ) (items : List ℕ)
+    → drop 16 (take (16 * suc count) items) ≡ take (16 * count) (drop 16 items)
+rest-of count items =
+    let left : 16 * suc count - 16 ≡ 16 * count = omega in
+    drop-take 16 (16 * suc count) items ∙ ap (λ n. take n (drop 16 items)) left
+
+pub masked-split : (key : List ℕ) (n count : ℕ) (text stream : List ℕ) (more : ℕ)
+    → IsStream key n count stream
+    → masked key n text (count + more)
+      ≡ xor (take (16 * count) text) (take (16 * count) stream)
+        ++ masked key (n + count) (drop (16 * count) text) more
+unfolding masked
+masked-split key n zero text stream more is_stream =
+    let start : n ≡ n + 0 = omega in
+    let none : zero + more ≡ more = omega in
+    ap (masked key n text) none
+    ∙ ap (λ n. masked key n text more) start
+    ∙ ap (λ front. front ++ masked key (n + 0) text more) (sym (xor-nil []))
+masked-split key n (suc count) text stream more is_stream =
+    let size = 16 * suc count in
+    let one_more : suc count + more ≡ suc (count + more) = omega in
+    let number : n + 1 + count ≡ n + suc count = omega in
+    let place : 16 + 16 * count ≡ size = omega in
+    let front = xor (take 16 text) (cipher key (counter_block n)) in
+    let joined : xor (take size text) (take size stream)
+        ≡ front ++ xor (take (16 * count) (drop 16 text)) (take (16 * count) (drop 16 stream)) =
+      xor-split 16 (take size text) (take size stream)
+      ∙ rw (first-of count text, first-of count stream, rest-of count text, rest-of count stream,
+            stream-first key n count stream is_stream)
+          refl in
+    ap (masked key n text) one_more
+    ∙ ap (λ rest. front ++ rest)
+        (masked-split key (n + 1) count (drop 16 text) (drop 16 stream) more
+          (stream-next key n count stream is_stream))
+    ∙ sym (append_assoc front _ _)
+    ∙ ap (λ front. front ++ masked key (n + 1 + count) (drop (16 * count) (drop 16 text)) more)
+        (sym joined)
+    ∙ ap
+        (λ m.
+          xor (take size text) (take size stream)
+          ++ masked key m (drop (16 * count) (drop 16 text)) more)
+        number
+    ∙ ap (λ rest. xor (take size text) (take size stream) ++ masked key (n + suc count) rest more)
+        (drop-drop (16 * count) 16 text ∙ ap (λ at. drop at text) place)
+
+-- ---- Writing one lane
+
+pub written-lane : (lane : ℕ) (old block : List ℕ)
+    → length block ≡ 16
+    → 16 * lane + 16 ≤ length old
+    → part
+        ((take (16 * lane) (take (16 * lane + 16) old) ++ block) ++ drop (16 * lane + 16) old)
+        lane
+      ≡ block
+written-lane lane old block whole inside =
+    let front = take (16 * lane) (take (16 * lane + 16) old) in
+    let behind = drop (16 * lane + 16) old in
+    let size : length front ≡ 16 * lane = grind lengths in
+    ap (λ items. take 16 (drop (16 * lane) items)) (append_assoc front block behind)
+    ∙ ap (λ n. take 16 (drop n (front ++ (block ++ behind)))) (sym size)
+    ∙ ap (take 16) (
+        drop-append_of_le (length front) front (block ++ behind) omega
+        ∙ ap (λ none. none ++ (block ++ behind)) (drop_of_length-le front {i = length front} omega))
+    ∙ take-append_of_le 16 block behind omega
+    ∙ take_of_length-le block {i = 16} omega
+
+pub kept-lane : (lane other : ℕ) (old block : List ℕ)
+    → 16 * lane + 16 ≤ length old
+    → other < lane
+    → part
+        ((take (16 * lane) (take (16 * lane + 16) old) ++ block) ++ drop (16 * lane + 16) old)
+        other
+      ≡ part old other
+kept-lane lane other old block inside before =
+    let front = take (16 * lane) (take (16 * lane + 16) old) in
+    let behind = block ++ drop (16 * lane + 16) old in
+    let size : length front ≡ 16 * lane = grind lengths in
+    let is_front : front ≡ take (16 * lane) old =
+      take-take (16 * lane) (16 * lane + 16) old
+      ∙ let least : min (16 * lane) (16 * lane + 16) ≡ 16 * lane = grind in
+        ap (λ n. take n old) least in
+    let first : 16 ≤ length (drop (16 * other) front) = grind lengths in
+    let least : min 16 (16 * lane - 16 * other) ≡ 16 = grind in
+    ap (λ items. take 16 (drop (16 * other) items)) (append_assoc front block _)
+    ∙ ap (take 16) (drop-append_of_le (16 * other) front behind omega)
+    ∙ take-append_of_le 16 (drop (16 * other) front) behind first
+    ∙ ap (λ items. take 16 (drop (16 * other) items)) is_front
+    ∙ ap (take 16) (drop-take (16 * other) (16 * lane) old)
+    ∙ take-take 16 (16 * lane - 16 * other) (drop (16 * other) old)
+    ∙ ap (λ n. take n (drop (16 * other) old)) least

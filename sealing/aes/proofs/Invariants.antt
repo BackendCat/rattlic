@@ -1,0 +1,189 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use bit_and, bit_xor, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.aes.crate.given use
+    cipher-encrypt_four-given, columns-combined-given, columns-mix_columns-given,
+    columns-mix_unshifted_columns-given, counter-aes256_ctr-given, counter-counters-given,
+    counter-xor-given, keys-expanded_128-given, keys-expanded_256-given, keys-in_all_lanes-given,
+    keys-next_key-given, keys-round_keys_128-given, keys-round_keys_256-given,
+    keys-with_round_constant-given, state-add_round_key-given, state-shift_rows_twice-given,
+    state-unbitslice-given, state-undo_shift_rows-given
+from Rattle.aes.specs.Aes128 use expanded
+from Rattle.aes.specs.Counter use counter_block, masked
+from Rattle.aes.specs.Lemmas.Filled use Filled
+from Rattle.aes.specs.Lemmas.Schedule use AreFittedTo
+from Rattle.aes.specs.Rounds use AreRoundKeys, Fits
+from Rattle.aes.specs.State use HoldsEverywhere, IsDiagonal, block_of, part
+from Rattle.core.specs.Numbers.Bits use of_big_endian, rotate_right
+use Rattle.fips197.specs.Aes as fips197
+from Rattle.fips197.specs.Aes use round_key, rounds
+from native.Bool use eqb
+from native.List use get_or, length
+from std.Bool use cond
+from std.List use List, [], ◌++◌
+from std.Path use ◌≡◌
+
+abbrev pub at : List ℕ → ℕ → ℕ
+at words q = get_or words q 0
+
+-- `swap_within`
+abbrev pub exchanged : (shift mask word : ℕ) → ℕ
+exchanged shift mask word =
+    let moved = bit_and (bit_xor word (word / 2 ^ shift)) mask in
+    bit_xor word (bit_xor moved (moved * 2 ^ shift % 2 ^ 64))
+
+-- ---- Words
+
+abbrev pub state-add_round_key {𝓁} : state-add_round_key-given {𝓁, _}
+state-add_round_key = record {
+  loop-p = λ now. Filled now.p (λ q. bit_xor (at now.state.now q) (at now.key.now q)) now.mixed;
+}
+
+abbrev pub state-shift_rows_twice {𝓁} : state-shift_rows_twice-given {𝓁, _}
+state-shift_rows_twice = record {
+  loop-p =
+      λ now. Filled now.p (λ q. exchanged 8 0x00ff000000ff0000 (at now.state.now q)) now.shifted;
+}
+
+abbrev pub state-undo_shift_rows {𝓁} : state-undo_shift_rows-given {𝓁, _}
+state-undo_shift_rows = record {
+  loop-p = λ now.
+      Filled now.p
+        (λ q. exchanged 4 0x0f0f00000f0f0000 (exchanged 8 0x000f00ff00f00000 (at now.state.now q)))
+        now.shifted;
+}
+
+-- The four bytes of `row` in block `lane`.
+abbrev pub IsRow : (words blocks : List ℕ) (lane row : ℕ) → Type 0
+IsRow words blocks lane row =
+    let even = at words lane in
+    let odd = at words (lane + 4) in
+    (at blocks (16 * lane + row) ≡ even / 256 ^ (2 * row) % 256)
+    × (at blocks (16 * lane + row + 8) ≡ even / 256 ^ (2 * row + 1) % 256)
+    × (at blocks (16 * lane + row + 4) ≡ odd / 256 ^ (2 * row) % 256)
+    × (at blocks (16 * lane + row + 12) ≡ odd / 256 ^ (2 * row + 1) % 256)
+
+abbrev pub state-unbitslice {𝓁} : state-unbitslice-given {𝓁, _}
+state-unbitslice = record {
+  loop-lane = λ now. (l r : ℕ) → l < now.lane → r < 4 → IsRow now.words now.blocks l r;
+  loop-row = λ now.
+      ((l r : ℕ) → l < now.lane → r < 4 → IsRow now.words now.blocks l r)
+      × ((r : ℕ) → r < now.row → IsRow now.words now.blocks now.lane r);
+}
+
+abbrev pub columns-mix_columns {𝓁} : columns-mix_columns-given {𝓁, _}
+columns-mix_columns = record {
+  loop-p = λ now.
+      Filled now.p (λ q. rotate_right 64 (at now.state.now q) 16) now.below
+      × Filled now.p
+          (λ q.
+            rotate_right 64 (bit_xor (at now.state.now q) (rotate_right 64 (at now.state.now q) 16))
+              32)
+          now.opposite;
+}
+
+abbrev pub columns-mix_unshifted_columns {𝓁} : columns-mix_unshifted_columns-given {𝓁, _}
+columns-mix_unshifted_columns = record {
+  loop-p = λ now.
+      (q : ℕ)
+      → q < now.p
+      → IsDiagonal 1 (at now.state.now q) (at now.below q)
+        × IsDiagonal 2 (bit_xor (at now.state.now q) (at now.below q)) (at now.opposite q);
+}
+
+abbrev pub columns-combined {𝓁} : columns-combined-given {𝓁, _}
+columns-combined = record {
+  loop-p = λ now. Filled now.p (λ q. bit_xor (at now.state.now q) (at now.below.now q)) now.sum;
+}
+
+-- ---- Keys
+
+abbrev pub keys-round_keys_128 {𝓁} : keys-round_keys_128-given {𝓁, _}
+keys-round_keys_128 = record {
+  loop-r = λ now. (1 ≤ now.r) × AreFittedTo now.r (expanded now.key.now) now.keys;
+}
+
+abbrev pub keys-round_keys_256 {𝓁} : keys-round_keys_256-given {𝓁, _}
+keys-round_keys_256 = record {
+  loop-r = λ now. (1 ≤ now.r) × AreFittedTo now.r (fips197.expanded now.key.now) now.keys;
+}
+
+abbrev pub keys-expanded_128 {𝓁} : keys-expanded_128-given {𝓁, _}
+keys-expanded_128 = record {
+  loop-r = λ now.
+      (1 ≤ now.r)
+      × ((r : ℕ)
+          → r < now.r
+          → HoldsEverywhere (get_or now.keys r []) (round_key (expanded now.key.now) r));
+}
+
+abbrev pub keys-expanded_256 {𝓁} : keys-expanded_256-given {𝓁, _}
+keys-expanded_256 = record {
+  loop-r = λ now.
+      (2 ≤ now.r)
+      × ((r : ℕ)
+          → r < now.r
+          → HoldsEverywhere (get_or now.keys r []) (round_key (fips197.expanded now.key.now) r));
+}
+
+abbrev pub keys-with_round_constant {𝓁} : keys-with_round_constant-given {𝓁, _}
+keys-with_round_constant = record {
+  loop-p = λ now.
+      Filled now.p
+        (λ q.
+          cond (eqb (now.constant / 2 ^ q % 2) 1) (bit_xor (at now.state.now q) 0xf0000000)
+            (at now.state.now q))
+        now.mixed
+      × ((q : ℕ) → now.p ≤ q → at now.mixed q ≡ at now.state.now q);
+}
+
+abbrev pub keys-in_all_lanes {𝓁} : keys-in_all_lanes-given {𝓁, _}
+keys-in_all_lanes = record {
+  loop-i = λ now. Filled now.i (λ j. at now.block.now (j % 16)) now.blocks;
+}
+
+-- One word of `next_key`.
+abbrev pub next_key_word : (before mixed down : ℕ) → ℕ
+next_key_word before mixed down =
+    let first =
+      bit_xor before (bit_and (rotate_right 64 mixed (12 + 16 * down)) 0x000f000f000f000f) in
+    bit_xor
+      (bit_xor (bit_xor first (bit_and (first * 2 ^ 4 % 2 ^ 64) 0xfff0fff0fff0fff0))
+        (bit_and (first * 2 ^ 8 % 2 ^ 64) 0xff00ff00ff00ff00))
+      (bit_and (first * 2 ^ 12 % 2 ^ 64) 0xf000f000f000f000)
+
+abbrev pub keys-next_key {𝓁} : keys-next_key-given {𝓁, _}
+keys-next_key = record {
+  loop-p = λ now.
+      Filled now.p (λ q. next_key_word (at now.before.now q) (at now.mixed.now q) now.down) now.key;
+}
+
+-- ---- Blocks
+
+abbrev pub cipher-encrypt_four {𝓁} : cipher-encrypt_four-given {𝓁, _}
+cipher-encrypt_four = record {
+  loop-pair = λ now.
+      (schedule : List ℕ)
+      → AreRoundKeys schedule now.keys.now
+      → (lane : ℕ) → lane < 4
+      → block_of now.state lane ≡ rounds schedule (part now.blocks.now lane) (2 * now.pair);
+}
+
+abbrev pub counter-xor {𝓁} : counter-xor-given {𝓁, _}
+counter-xor = record {
+  loop-i = λ now. Filled now.i (λ i. bit_xor (at now.left.now i) (at now.right.now i)) now.mixed;
+}
+
+abbrev pub counter-counters {𝓁} : counter-counters-given {𝓁, _}
+counter-counters = record {
+  loop-lane = λ now. (l : ℕ) → l < now.lane → part now.blocks l ≡ counter_block (now.first + l);
+}
+
+abbrev pub counter-aes256_ctr {𝓁} : counter-aes256_ctr-given {𝓁, _}
+counter-aes256_ctr = record {
+  loop-rest = λ now.
+      now.output ++ masked now.key.now now.counter now.rest.now ((length now.rest.now + 15) / 16)
+      ≡ masked now.key.now (of_big_endian now.iv.now) now.text.now
+          ((length now.text.now + 15) / 16);
+  loop-rest-measure = λ now. length now.rest;
+}

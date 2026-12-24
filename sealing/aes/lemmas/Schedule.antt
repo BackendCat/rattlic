@@ -1,0 +1,112 @@
+-- The rounds one at a time, and what four lanes give under the round keys of a key.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.aes.specs.Aes128 use after_rounds
+from Rattle.aes.specs.Counter use counter_block
+from Rattle.aes.specs.Lemmas.Masked use IsStream
+from Rattle.aes.specs.Rounds use AreRoundKeys, Fits, IsFitted
+from Rattle.aes.specs.State use HoldsEverywhere, block_of, part
+from Rattle.fips197.specs.Aes use
+    add_round_key, cipher, cipher_expanded, expanded, round, round_key, rounds
+from native.List use
+    elements, get_elem?, get_elem?-eq-get_or, get_or, get_or-set-ne, get_or-set_same, length,
+    length-set, set
+from std.List use List, []
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub rounds-zero :
+    (schedule input : List ℕ) → rounds schedule input 0 ≡ add_round_key input (round_key schedule 0)
+unfolding rounds
+rounds-zero schedule input = refl
+
+pub rounds-next : (schedule input : List ℕ) (n : ℕ)
+    → rounds schedule input (n + 1) ≡ round (rounds schedule input n) (round_key schedule (n + 1))
+unfolding rounds
+rounds-next schedule input n =
+    let next : n + 1 ≡ suc n = omega in
+    ap (rounds schedule input) next
+    ∙ ap (λ r. round (rounds schedule input n) (round_key schedule r)) (sym next)
+
+pub at_place {ℓ} : {A : Type ℓ} (items : List A) (i : ℕ) (item other : A)
+    → get_elem? items i ≡ some item
+    → get_or items i other ≡ item
+at_place items i item other is_item = grind (get_elem?-eq-get_or, elements)
+
+pub in_place {ℓ} : {A : Type ℓ} (items : List A) (i : ℕ) (item : A)
+    → get_elem? items i ≡ some item
+    → i < length items
+in_place items i item is_item = grind elements
+
+pub key-fits : (schedule : List ℕ) (keys : List (List ℕ)) (r lane : ℕ) (key : List ℕ)
+    → AreRoundKeys schedule keys
+    → get_elem? keys r ≡ some key
+    → lane < 4
+    → Fits r (block_of key lane) (round_key schedule r)
+key-fits schedule keys r lane key fit is_key inside =
+    subst (λ key. Fits r (block_of key lane) (round_key schedule r)) (at_place keys r key [] is_key)
+      (fit r lane (in_place keys r key is_key) inside)
+
+pub cipher-is : (key input : List ℕ) → after_rounds 14 (expanded key) input ≡ cipher key input
+unfolding cipher cipher_expanded
+cipher-is key input = refl
+
+pub stream-is : (key : List ℕ) (first rounds : ℕ) (counters encrypted : List ℕ)
+    → rounds ≡ 14
+    → ((lane : ℕ) → lane < 4 → part counters lane ≡ counter_block (first + lane))
+    → ((lane : ℕ)
+        → lane < 4
+        → part encrypted lane ≡ after_rounds rounds (expanded key) (part counters lane))
+    → IsStream key first 4 encrypted
+stream-is key first rounds counters encrypted all are_counters are_encrypted lane inside =
+    are_encrypted lane inside
+    ∙ ap (λ n. after_rounds n (expanded key) (part counters lane)) all
+    ∙ cipher-is key (part counters lane)
+    ∙ ap (cipher key) (are_counters lane inside)
+
+-- ---- The list of round keys while it is changed in place
+
+-- The first `count` keys are fitted, and the others are still those of the standard.
+abbrev pub AreFittedTo : (count : ℕ) (schedule : List ℕ) (keys : List (List ℕ)) → Type 0
+AreFittedTo count schedule keys =
+    ((r lane : ℕ)
+      → r < count
+      → lane < 4
+      → Fits r (block_of (get_or keys r []) lane) (round_key schedule r))
+    × ((r : ℕ)
+        → count ≤ r
+        → r < length keys
+        → HoldsEverywhere (get_or keys r []) (round_key schedule r))
+
+pub fitted-next : (schedule : List ℕ) (keys : List (List ℕ)) (r next : ℕ) (standard fitted : List ℕ)
+    → next ≡ r + 1
+    → get_elem? keys r ≡ some standard
+    → IsFitted r standard fitted
+    → AreFittedTo r schedule keys
+    → AreFittedTo next schedule (set keys r fitted)
+fitted-next schedule keys r next standard fitted is_next is_standard is_fitted (done, left) =
+    let inside : r < length keys = in_place keys r standard is_standard in
+    let is_key : (lane : ℕ) → lane < 4 → block_of standard lane ≡ round_key schedule r =
+      λ lane below.
+        ap (λ key. block_of key lane) (sym (at_place keys r standard [] is_standard))
+        ∙ left r omega inside lane below in
+    (λ q lane before below.
+        let order : (q < r) ⊎ (q ≡ r) = omega in
+        elim order [
+          | inl earlier ↦
+              subst (λ key. Fits q (block_of key lane) (round_key schedule q))
+                (sym (get_or-set-ne keys r q fitted [] λ same. omega)) (done q lane earlier below)
+          | inr same ↦
+              subst
+                (λ q.
+                  Fits q (block_of (get_or (set keys r fitted) q []) lane) (round_key schedule q))
+                (sym same)
+                (subst (λ key. Fits r (block_of key lane) (round_key schedule r))
+                  (sym (get_or-set_same keys r fitted [] inside))
+                  (subst (Fits r (block_of fitted lane)) (is_key lane below)
+                    (is_fitted lane below)))
+        ],
+      λ q later within lane below.
+        ap (λ key. block_of key lane) (get_or-set-ne keys r q fitted [] λ same. omega)
+        ∙ left q omega (omega (within, length-set keys r fitted)) lane below)

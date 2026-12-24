@@ -1,0 +1,274 @@
+-- What the flipped bits of 0x63 do in a round: MixColumns and ShiftRows leave them, and a flipped round key removes them.
+
+from Prim.Native.Nat use bit_xor, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌
+from Rattle.aes.specs.Rounds use Fits, flipped
+from Rattle.aes.specs.State use block_of
+from Rattle.fips197.specs.Aes use
+    add_round_key, affine, affine_bit, bit, byte, final_round, inv, mix_byte, mix_column,
+    mix_columns, round, round_key, sbox, shift_rows, sub_bytes, times3, xtimes
+from native.Bits use bit_laws, bit_xor-lt-two-pow, digit_laws, eq_of_test_bit-eq
+from native.Bool use eqb, eqb-eq-false_iff, eqb-eq-true_iff
+from native.List use elements, get_or, length, length-map, lengths
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.List use List, [], map, ◌++◌, ◌∷◌
+from std.Logic use ◌≢◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- ---- Bytes
+
+all_below : (test : ℕ → Bool) → ℕ → Bool
+all_below test zero = true
+all_below test (suc n) = test n && all_below test n
+
+holds_below :
+    (test : ℕ → Bool) (count n : ℕ) → all_below test count ≡ true → n < count → test n ≡ true
+unfolding all_below
+holds_below test zero n all below = absurd omega
+holds_below test (suc count) n all below = grind (holds_below test count n)
+
+xtimes-flips : ℕ → Bool
+xtimes-flips b = eqb (xtimes (bit_xor b 0x63)) (bit_xor (xtimes b) 0xc6)
+
+xtimes-flipped : (b : ℕ) → b < 256 → xtimes (bit_xor b 0x63) ≡ bit_xor (xtimes b) 0xc6
+unfolding all_below xtimes-flips
+xtimes-flipped b small = (eqb-eq-true_iff _ _).0 (holds_below xtimes-flips 256 b refl small)
+
+remains : (a a2 b b2 c d : ℕ)
+    → bit_xor (bit_xor a2 0xc6) (
+        bit_xor
+          (bit_xor (bit_xor b2 0xc6) (bit_xor b 0x63))
+          (bit_xor (bit_xor c 0x63) (bit_xor d 0x63)))
+      ≡ bit_xor (bit_xor a2 (bit_xor (bit_xor b2 b) (bit_xor c d))) 0x63
+remains a a2 b b2 c d = eq_of_test_bit-eq _ _ λ i. simp digit_laws grind_qf
+
+mix_byte-flipped : (a b c d : ℕ)
+    → a < 256
+    → b < 256
+    → mix_byte (bit_xor a 0x63) (bit_xor b 0x63) (bit_xor c 0x63) (bit_xor d 0x63)
+      ≡ bit_xor (mix_byte a b c d) 0x63
+mix_byte-flipped a b c d small_a small_b =
+    rw (xtimes-flipped a small_a, xtimes-flipped b small_b) (remains a (xtimes a) b (xtimes b) c d)
+
+xor-bit : (a b : ℕ) → a < 2 → b < 2 → bit_xor a b < 2
+xor-bit a b small_a small_b = bit_xor-lt-two-pow 1 a b small_a small_b
+
+affine_bit-small : (b i : ℕ) → affine_bit b i < 2
+affine_bit-small b i =
+    xor-bit _ _ omega
+      (xor-bit _ _ omega (xor-bit _ _ omega (xor-bit _ _ omega (xor-bit _ _ omega omega))))
+
+pub sbox-byte : (b : ℕ) → sbox b < 256
+unfolding sbox
+sbox-byte b =
+    let small = affine_bit-small (inv b) in
+    omega (small 0, small 1, small 2, small 3, small 4, small 5, small 6, small 7)
+
+-- ---- Blocks
+
+byte-flipped : (block : List ℕ) (i : ℕ)
+    → i < length block
+    → byte (flipped block) i ≡ bit_xor (byte block i) 0x63
+byte-flipped [] i within = absurd omega
+byte-flipped (b ∷ rest) zero within = refl
+byte-flipped (b ∷ rest) (suc i) within = byte-flipped rest i omega
+
+flips-cancel : (s k : ℕ) → bit_xor (bit_xor s 0x63) (bit_xor k 0x63) ≡ bit_xor s k
+flips-cancel s k = eq_of_test_bit-eq _ _ λ i. simp digit_laws grind_qf
+
+same-block : (a b : ℕ → ℕ)
+    → ((i : ℕ) → i < 16 → a i ≡ b i)
+    → [ a 0, a 1, a 2, a 3, a 4, a 5, a 6, a 7, a 8, a 9, a 10, a 11, a 12, a 13, a 14, a 15 ]
+      ≡ [ b 0, b 1, b 2, b 3, b 4, b 5, b 6, b 7, b 8, b 9, b 10, b 11, b 12, b 13, b 14, b 15 ]
+same-block a b same =
+    rw (same 0 omega, same 1 omega, same 2 omega, same 3 omega, same 4 omega, same 5 omega,
+        same 6 omega, same 7 omega, same 8 omega, same 9 omega, same 10 omega, same 11 omega,
+        same 12 omega, same 13 omega, same 14 omega, same 15 omega)
+      refl
+
+pub add-flipped : (block key : List ℕ)
+    → length block ≡ 16
+    → length key ≡ 16
+    → add_round_key (flipped block) (flipped key) ≡ add_round_key block key
+add-flipped block key whole_block whole_key =
+    same-block (λ i. bit_xor (byte (flipped block) i) (byte (flipped key) i))
+      (λ i. bit_xor (byte block i) (byte key i))
+      λ i within.
+        rw (byte-flipped block i (omega whole_block), byte-flipped key i (omega whole_key))
+          (flips-cancel (byte block i) (byte key i))
+
+column-flipped : (a b c d : ℕ)
+    → a < 256
+    → b < 256
+    → c < 256
+    → d < 256
+    → mix_column (bit_xor a 0x63) (bit_xor b 0x63) (bit_xor c 0x63) (bit_xor d 0x63)
+      ≡ flipped (mix_column a b c d)
+unfolding map
+column-flipped a b c d small_a small_b small_c small_d =
+    rw (mix_byte-flipped a b c d small_a small_b, mix_byte-flipped b c d a small_b small_c,
+        mix_byte-flipped c d a b small_c small_d, mix_byte-flipped d a b c small_d small_a)
+      refl
+
+joined : (a a2 b b2 c c2 d d2 : List ℕ)
+    → a ≡ a2
+    → b ≡ b2
+    → c ≡ c2
+    → d ≡ d2
+    → a ++ (b ++ (c ++ d)) ≡ a2 ++ (b2 ++ (c2 ++ d2))
+joined a a2 b b2 c c2 d d2 same_a same_b same_c same_d = rw (same_a, same_b, same_c, same_d) refl
+
+pub mix-flipped : (state : List ℕ)
+    → mix_columns (shift_rows (flipped (sub_bytes state)))
+      ≡ flipped (mix_columns (shift_rows (sub_bytes state)))
+unfolding map
+mix-flipped state =
+    let b : ℕ → ℕ = λ i. sbox (byte state i) in
+    let small : (i : ℕ) → b i < 256 = λ i. sbox-byte (byte state i) in
+    let first =
+      column-flipped (b 0) (b 5) (b 10) (b 15) (small 0) (small 5) (small 10) (small 15) in
+    let second = column-flipped (b 4) (b 9) (b 14) (b 3) (small 4) (small 9) (small 14) (small 3) in
+    let third = column-flipped (b 8) (b 13) (b 2) (b 7) (small 8) (small 13) (small 2) (small 7) in
+    let fourth =
+      column-flipped (b 12) (b 1) (b 6) (b 11) (small 12) (small 1) (small 6) (small 11) in
+    joined _ _ _ _ _ _ _ _ first second third fourth
+
+-- ---- Rounds
+
+-- The first of two rounds, whose rows are shifted afterwards.
+pub odd-round : (state mixed key standard : List ℕ)
+    → shift_rows mixed ≡ mix_columns (shift_rows (flipped (sub_bytes state)))
+    → shift_rows key ≡ flipped standard
+    → length standard ≡ 16
+    → shift_rows (add_round_key mixed key) ≡ round state standard
+odd-round state mixed key standard is_mixed fits whole =
+    ap (λ block. add_round_key block (shift_rows key)) is_mixed
+    ∙ ap (λ block. add_round_key block (shift_rows key)) (mix-flipped state)
+    ∙ ap (λ block. add_round_key (flipped (mix_columns (shift_rows (sub_bytes state)))) block) fits
+    ∙ add-flipped (mix_columns (shift_rows (sub_bytes state))) standard refl whole
+
+-- The second, which finds the rows in their places.
+pub even-round : (state standard : List ℕ)
+    → length standard ≡ 16
+    → add_round_key (mix_columns (flipped (sub_bytes (shift_rows state)))) (flipped standard)
+      ≡ round state standard
+unfolding map
+even-round state standard whole =
+    ap (λ block. add_round_key block (flipped standard)) (mix-flipped state)
+    ∙ add-flipped (mix_columns (shift_rows (sub_bytes state))) standard refl whole
+
+pub last-round : (state standard : List ℕ)
+    → length standard ≡ 16
+    → add_round_key (flipped (sub_bytes (shift_rows state))) (flipped standard)
+      ≡ final_round state standard
+last-round state standard whole = add-flipped (sub_bytes (shift_rows state)) standard refl whole
+
+-- ---- Round keys
+
+pub fits-odd : (r : ℕ) (fitted standard : List ℕ)
+    → Fits (2 * r + 1) fitted standard
+    → shift_rows fitted ≡ flipped standard
+fits-odd r fitted standard fits =
+    let odd : eqb ((2 * r + 1) % 2) 1 ≡ true = (eqb-eq-true_iff _ _).1 omega in
+    let later : eqb (2 * r + 1) 0 ≡ false = (eqb-eq-false_iff _ _).1 λ zero. omega in
+    let of_parity : (odd first : Bool)
+        → odd ≡ true
+        → first ≡ false
+        → cond odd (shift_rows fitted) fitted ≡ cond first standard (flipped standard)
+        → shift_rows fitted ≡ flipped standard =
+      λ odd first is_odd is_later fits. grind_qf in
+    of_parity _ _ odd later fits
+
+pub fits-even : (r : ℕ) (fitted standard : List ℕ)
+    → Fits (2 * r + 2) fitted standard
+    → fitted ≡ flipped standard
+fits-even r fitted standard fits =
+    let even : eqb ((2 * r + 2) % 2) 1 ≡ false = (eqb-eq-false_iff _ _).1 λ odd. omega in
+    let later : eqb (2 * r + 2) 0 ≡ false = (eqb-eq-false_iff _ _).1 λ zero. omega in
+    let of_parity : (odd first : Bool)
+        → odd ≡ false
+        → first ≡ false
+        → cond odd (shift_rows fitted) fitted ≡ cond first standard (flipped standard)
+        → fitted ≡ flipped standard =
+      λ odd first is_even is_later fits. grind_qf in
+    of_parity _ _ even later fits
+
+pub whole-key : (fitted standard : List ℕ)
+    → length fitted ≡ 16
+    → fitted ≡ flipped standard
+    → length standard ≡ 16
+whole-key fitted standard whole fits = sym (length-map standard _) ∙ ap length (sym fits) ∙ whole
+
+-- ---- The steps of the code
+
+pub after-odd : (state substituted mixed key added shifted standard : List ℕ)
+    → substituted ≡ flipped (sub_bytes state)
+    → shift_rows mixed ≡ mix_columns (shift_rows substituted)
+    → shift_rows key ≡ flipped standard
+    → added ≡ add_round_key mixed key
+    → shifted ≡ shift_rows (shift_rows added)
+    → shifted ≡ shift_rows (round state standard)
+after-odd state substituted mixed key added shifted standard is_substituted is_mixed fits is_added
+      is_shifted =
+    is_shifted
+    ∙ ap (λ block. shift_rows (shift_rows block)) is_added
+    ∙ ap shift_rows (
+        odd-round state mixed key standard
+          (is_mixed ∙ ap (λ block. mix_columns (shift_rows block)) is_substituted) fits
+          (whole-key (shift_rows key) standard refl fits))
+
+pub after-even : (state shifted substituted mixed key added standard : List ℕ)
+    → length key ≡ 16
+    → shifted ≡ shift_rows state
+    → substituted ≡ flipped (sub_bytes shifted)
+    → mixed ≡ mix_columns substituted
+    → key ≡ flipped standard
+    → added ≡ add_round_key mixed key
+    → added ≡ round state standard
+after-even state shifted substituted mixed key added standard whole is_shifted is_substituted
+      is_mixed fits is_added =
+    is_added
+    ∙ ap (add_round_key mixed) fits
+    ∙ ap (λ block. add_round_key block (flipped standard))
+        (is_mixed
+          ∙ ap mix_columns (is_substituted ∙ ap (λ block. flipped (sub_bytes block)) is_shifted))
+    ∙ even-round state standard (whole-key key standard whole fits)
+
+pub after-last : (state shifted substituted key added standard : List ℕ)
+    → length key ≡ 16
+    → shifted ≡ shift_rows state
+    → substituted ≡ flipped (sub_bytes shifted)
+    → key ≡ flipped standard
+    → added ≡ add_round_key substituted key
+    → added ≡ final_round state standard
+after-last state shifted substituted key added standard whole is_shifted is_substituted fits
+      is_added =
+    is_added
+    ∙ ap (add_round_key substituted) fits
+    ∙ ap (λ block. add_round_key block (flipped standard))
+        (is_substituted ∙ ap (λ block. flipped (sub_bytes block)) is_shifted)
+    ∙ last-round state standard (whole-key key standard whole fits)
+
+pub becomes-fitted-odd : (r : ℕ) (standard shifted fitted : List ℕ)
+    → r % 2 ≡ 1
+    → shift_rows shifted ≡ standard
+    → length shifted ≡ 16
+    → fitted ≡ flipped shifted
+    → Fits r fitted standard
+becomes-fitted-odd r standard shifted fitted is_odd is_shifted whole is_fitted =
+    let odd : eqb (r % 2) 1 ≡ true = (eqb-eq-true_iff _ _).1 is_odd in
+    let later : eqb r 0 ≡ false = (eqb-eq-false_iff _ _).1 λ zero. omega in
+    let commutes : shift_rows (flipped shifted) ≡ flipped (shift_rows shifted) =
+      same-block (λ i. byte (flipped shifted) (5 * i % 16))
+        (λ i. bit_xor (byte shifted (5 * i % 16)) 0x63)
+        λ i below. byte-flipped shifted (5 * i % 16) (omega whole) in
+    rw (odd, later) (ap shift_rows is_fitted ∙ commutes ∙ ap flipped is_shifted)
+
+pub becomes-fitted-even : (r : ℕ) (standard fitted : List ℕ)
+    → r % 2 ≢ 1
+    → r ≢ 0
+    → fitted ≡ flipped standard
+    → Fits r fitted standard
+becomes-fitted-even r standard fitted not_odd later is_fitted =
+    let even : eqb (r % 2) 1 ≡ false = (eqb-eq-false_iff _ _).1 not_odd in
+    let not_first : eqb r 0 ≡ false = (eqb-eq-false_iff _ _).1 later in
+    rw (even, not_first) is_fitted

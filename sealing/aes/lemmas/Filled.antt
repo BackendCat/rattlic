@@ -1,0 +1,50 @@
+-- Lists that a loop fills from the front, each item computed from its place.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌<◌, ◌≤◌
+from native.List use
+    ext_get_or, get_or, get_or-set-ne, get_or-set_same, length, length-zip_with, set
+from std.List use List, [], zip_with, ◌∷◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- The first `count` items are done.
+abbrev pub Filled : (count : ℕ) (item : ℕ → ℕ) (items : List ℕ) → Type 0
+Filled count item items = (q : ℕ) → q < count → get_or items q 0 ≡ item q
+
+pub filled-next : (count next : ℕ) (item : ℕ → ℕ) (items : List ℕ) (value : ℕ)
+    → next ≡ count + 1
+    → count < length items
+    → value ≡ item count
+    → Filled count item items
+    → Filled next item (set items count value)
+filled-next count next item items value is_next inside is_item so_far q below =
+    let order : (q < count) ⊎ (q ≡ count) = omega in
+    elim order [
+      | inl before ↦ get_or-set-ne items count q value 0 (λ same. omega) ∙ so_far q before
+      | inr same ↦
+          ap (λ place. get_or (set items count value) place 0) same
+          ∙ get_or-set_same items count value 0 inside
+          ∙ is_item
+          ∙ ap item (sym same)
+    ]
+
+get_or-zip : (f : ℕ → ℕ → ℕ) (left right : List ℕ) (i : ℕ)
+    → i < length left
+    → i < length right
+    → get_or (zip_with f left right) i 0 ≡ f (get_or left i 0) (get_or right i 0)
+unfolding zip_with
+get_or-zip f [] right i in_left in_right = absurd omega
+get_or-zip f (x ∷ left) [] i in_left in_right = absurd omega
+get_or-zip f (x ∷ left) (y ∷ right) zero in_left in_right = refl
+get_or-zip f (x ∷ left) (y ∷ right) (suc i) in_left in_right = get_or-zip f left right i omega omega
+
+pub filled-zip : (f : ℕ → ℕ → ℕ) (left right items : List ℕ)
+    → length left ≡ length items
+    → length right ≡ length items
+    → Filled (length items) (λ q. f (get_or left q 0) (get_or right q 0)) items
+    → items ≡ zip_with f left right
+filled-zip f left right items same_left same_right filled =
+    let same : length items ≡ length (zip_with f left right) =
+      sym (length-zip_with f left right ∙ rw (same_left, same_right) grind) in
+    ext_get_or 0 items (zip_with f left right) same λ i inside.
+      filled i inside ∙ sym (get_or-zip f left right i (omega same_left) (omega same_right))
