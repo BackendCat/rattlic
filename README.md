@@ -90,7 +90,8 @@ statements, that checker and compiler, and the assumption that nobody finds two 
 
 ## What is only tested
 
-- **All that touches files**: the crate `store` and the program. The tests restore what restic backed up, compare each
+- **All that touches files**: the crate `store` and the program. They pass the checker, but have no contracts, so that
+  says only that they keep to the conditions of what they call. The tests restore what restic backed up, compare each
   file with the source and with restic's own restore, damage repositories in some hundred ways each run, forge hostile
   ones, let writes fail, fill disks, and stop the program at random moments.
 - **That the decoder gives the right bytes** for index and snapshot files, whose names cover the compressed bytes only.
@@ -115,10 +116,10 @@ statements, that checker and compiler, and the assumption that nobody finds two 
 You need x86-64 Linux, a checkout of Rattle at `.cache/upstream` whose library is built as `tools/unproved.sh` says, and
 for the tests restic and Python 3.14.
 
-    tools/unproved.sh programs/snapshot_store   # the program, without checking proofs, into .scratch/unproved/
+    bazel build //programs/snapshot_store       # checks all proofs, and builds the program
+    tools/unproved.sh programs/snapshot_store   # only builds it, into .scratch/unproved/
     tests/run.sh                                # all tests; TMPDIR needs 2 GB, and all is removed at the end
     tests/run.sh damage                         # only the damaged and the forged repositories
-    bazel build //repository                    # checks the proofs of one crate
 
 [How it is built](docs/architecture.md) shows the parts and which of them to trust for what.
 
