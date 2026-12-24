@@ -12,34 +12,19 @@ import subprocess
 import sys
 import tempfile
 
-DRIVER, SNAPSHOT_STORE = sys.argv[1:]
-PASSWORDS = ["right horse", "пароль с пробелом", "x" * 200]
+from helpers import PASSWORD, expect, program, restic
 
-
-def restic(folder, password, *arguments):
-    environment = os.environ | {"RESTIC_PASSWORD": password, "RESTIC_REPOSITORY": str(folder)}
-    run = subprocess.run(["restic", "--no-cache", *arguments], env=environment, capture_output=True, text=True, check=True)
-    return run.stdout
+DRIVER = sys.argv[1]
+PASSWORDS = [PASSWORD, "пароль с пробелом", "x" * 200]
 
 
 def driver(line):
     return subprocess.run([DRIVER], input=line + "\n", capture_output=True, text=True, check=True).stdout.strip()
 
 
-def expect(what, found, wanted):
-    if found != wanted:
-        sys.exit(f"{what}: wanted {wanted}, found {found}")
-
-
-def program(*arguments, password=PASSWORDS[0]):
-    environment = {name: value for name, value in os.environ.items() if not name.startswith("RESTIC_")}
-    command = [SNAPSHOT_STORE, *map(str, arguments)]
-    return subprocess.run(command, env=environment, input=password + "\n", capture_output=True, text=True)
-
-
 def expect_opens(folder, password, answer):
-    run = program("snapshots", folder, password=password)
-    refused = run.returncode == 2 and "opens none" in run.stderr
+    run = program("snapshots", folder, password=password + "\n")
+    refused = run.returncode == 2 and b"opens none" in run.stderr
     found = "opens" if run.returncode == 0 else "refused" if refused else "damaged" if run.returncode == 2 else run.returncode
     expect(f"{folder.name} with {password[:20]!r}", found, answer)
 
@@ -67,7 +52,7 @@ def check_blobs(folder, keys):
     """Compares each index, pack header and blob with what restic reads."""
     for file in (folder / "index").iterdir():
         text = driver(f"open_file {keys} {file.read_bytes().hex()}")
-        packs = json.loads(restic(folder, PASSWORDS[0], "cat", "index", file.name))["packs"]
+        packs = json.loads(restic(folder, "cat", "index", file.name))["packs"]
         expect("the index", driver(f"read_index {text}"), "".join(f"{pack['id']} {listed(pack['blobs'])}" for pack in packs))
 
         for pack in packs:
@@ -85,18 +70,18 @@ def check_blobs(folder, keys):
 
 def check_version(parent, version):
     folder = parent / f"version {version}"
-    restic(folder, PASSWORDS[0], "init", "--repository-version", str(version))
+    restic(folder, "init", "--repository-version", str(version))
     for password in PASSWORDS[1:]:
         new = parent / "password"
         new.write_text(password + "\n")
-        restic(folder, PASSWORDS[0], "key", "add", "--new-password-file", str(new))
+        restic(folder, "key", "add", "--new-password-file", str(new))
 
     for password in PASSWORDS:
         expect_opens(folder, password, "opens")
     for password in ["wrong horse", "right hors", "right horse ", ""]:
         expect_opens(folder, password, "refused")
 
-    master = json.loads(restic(folder, PASSWORDS[0], "cat", "masterkey"))
+    master = json.loads(restic(folder, "cat", "masterkey"))
     parts = [base64.b64decode(text).hex() for text in (master["encrypt"], master["mac"]["k"], master["mac"]["r"])]
     answers = {
         driver(f"open_key_file {password.encode().hex()} {file.read_bytes().hex()}")
@@ -110,12 +95,12 @@ def check_version(parent, version):
     (source / "text").write_text("a line that repeats\n" * 1000)
     (source / "noise").write_bytes(os.urandom(3_000_000))
     (source / "empty").write_bytes(b"")
-    restic(folder, PASSWORDS[0], "backup", str(source))
+    restic(folder, "backup", str(source))
     check_blobs(folder, " ".join(parts))
 
     sealed = (folder / "config").read_bytes()
     config = json.loads(bytes.fromhex(driver(f"unseal {' '.join(parts)} {sealed.hex()}")))
-    expect("the config", config, json.loads(restic(folder, PASSWORDS[0], "cat", "config")))
+    expect("the config", config, json.loads(restic(folder, "cat", "config")))
     changed = sealed[:-1] + bytes([sealed[-1] ^ 1])
     expect("a changed config", driver(f"unseal {' '.join(parts)} {changed.hex()}"), "none")
     expect("a short config", driver(f"unseal {' '.join(parts)} {sealed[:31].hex()}"), "none")

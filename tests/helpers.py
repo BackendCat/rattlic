@@ -1,0 +1,65 @@
+"""Runs restic and the program, for the scripts beside this file. The program is the last argument of each of them."""
+
+import hashlib
+import os
+import stat
+import subprocess
+import sys
+
+PROGRAM = sys.argv[-1]
+PASSWORD = "right horse"
+
+
+def restic(folder, *arguments, password=PASSWORD, cwd=None):
+    environment = os.environ | {"RESTIC_PASSWORD": password, "RESTIC_REPOSITORY": str(folder)}
+    command = ["restic", "--no-cache", *map(str, arguments)]
+    return subprocess.run(command, env=environment, cwd=cwd, capture_output=True, text=True, check=True).stdout
+
+
+def program(*arguments, password=PASSWORD, before=()):
+    """`before` is a command that starts the program. A minute is far more than any test needs, so more is a hang."""
+    environment = {name: value for name, value in os.environ.items() if not name.startswith("RESTIC_")}
+    command = [*before, PROGRAM, *map(str, arguments)]
+    return subprocess.run(command, env=environment, input=password.encode(), capture_output=True, timeout=60)
+
+
+def expect(what, found, wanted):
+    if found != wanted:
+        sys.exit(f"{what}: wanted {wanted}, found {found}")
+
+
+def described(path):
+    status = os.lstat(path)
+    mode = stat.S_IMODE(status.st_mode) & 0o777
+    if stat.S_ISLNK(status.st_mode):
+        return ("link", os.readlink(path), status.st_mtime_ns)
+    if stat.S_ISDIR(status.st_mode):
+        return ("folder", mode, status.st_mtime_ns)
+    if stat.S_ISREG(status.st_mode):
+        with open(path, "rb") as file:
+            return ("file", mode, status.st_mtime_ns, status.st_size, hashlib.file_digest(file, "sha256").hexdigest())
+    return ("special",)
+
+
+def contents(folder):
+    """All that lies in the folder, by its path."""
+    root = os.fsencode(folder)
+    found = {}
+    waiting = [root]
+    while waiting:
+        for entry in os.scandir(waiting.pop()):
+            found[entry.path[len(root):]] = described(entry.path)
+            if entry.is_dir(follow_symlinks=False):
+                waiting.append(entry.path)
+    return found
+
+
+def expect_same(what, found, wanted):
+    for path in sorted(found.keys() | wanted.keys()):
+        expect(f"{what}, {path!r}", found.get(path), wanted.get(path))
+
+
+def remove(folder):
+    """Also folders that their owner may not change."""
+    subprocess.run(["chmod", "-R", "u+rwx", folder], check=True)
+    subprocess.run(["rm", "-r", folder], check=True)
