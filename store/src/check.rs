@@ -1,7 +1,7 @@
 use crate::error::Error;
-use crate::folder::{Packs, Repository, names};
+use crate::folder::{Packs, Repository, Snapshots, names};
 use crate::work::in_parallel;
-use repository::{Blob, Damage, Id, Index, Kind, Pack, Walk, is_named, missing};
+use repository::{Blob, Damage, Id, Index, Pack, Seen, Snapshot, is_named};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 
@@ -24,35 +24,31 @@ pub struct Report {
 }
 
 impl Repository {
-    /// Lists every fault, and does not stop at the first.
+    /// Lists every fault, and does not stop at the first. What it means that there is none is said and proved at
+    /// `repository::check`, for the part that follows the snapshots.
     pub fn check(&self, depth: Depth) -> Report {
-        let mut faults = Vec::new();
-        // Snapshots are listed first. So the index has all blobs of each one, also if a backup ends at this moment.
-        let snapshots = self.readable_snapshots(&mut faults);
+        let listing = self.listing();
+        // Snapshots are read first. So the index has all blobs of each one, also if a backup ends at this moment.
+        let Snapshots { found, mut faults } = self.snapshots();
+        let snapshots: Vec<Snapshot> = found.into_iter().map(|found| found.snapshot).collect();
+        self.check_keys(&mut faults);
         let packs = merged(self.readable_packs(&mut faults));
         let index = Index::new(&packs);
 
-        let found = in_parallel(&packs, || Packs::new(self), |reader, pack| reader.check(pack, depth));
-        faults.extend(found.into_iter().flatten());
+        let mut seen = Vec::new();
+        for (more_faults, more_seen) in in_parallel(&packs, || Packs::new(self), |reader, pack| reader.check(pack, depth)) {
+            faults.extend(more_faults);
+            seen.extend(more_seen);
+        }
         let unlisted_packs = self.unlisted_packs(&packs, &mut faults);
 
-        let mut walk = Walk::new();
-        for found in &snapshots {
-            walk.add(&found.snapshot.tree);
+        let data = if depth == Depth::Everything { Some(seen.as_slice()) } else { None };
+        let checked = repository::check(&snapshots, &index, data, &mut Packs::new(self));
+        faults.extend(checked.faults.into_iter().map(Error::from));
+        if !faults.is_empty() && self.listing() != listing {
+            faults.push(Error::Changed);
         }
-        let mut reader = Packs::new(self);
-        let mut trees = 0;
-        while let Some(tree) = walk.next() {
-            trees += 1;
-            match reader.tree(&index, &tree) {
-                Ok(nodes) => {
-                    faults.extend(missing(&nodes, &index).iter().map(|blob| Error::unlisted(Kind::Data, blob)));
-                    walk.follow(&nodes);
-                }
-                Err(fault) => faults.push(fault),
-            }
-        }
-        Report { faults, snapshots: snapshots.len(), trees, packs: packs.len(), unlisted_packs }
+        Report { faults, snapshots: snapshots.len(), trees: checked.trees, packs: packs.len(), unlisted_packs }
     }
 
     fn unlisted_packs(&self, packs: &[Pack], faults: &mut Vec<Error>) -> usize {
@@ -90,8 +86,10 @@ fn merged(packs: Vec<Pack>) -> Vec<Pack> {
 }
 
 impl Packs<'_> {
-    fn check(&mut self, pack: &Pack, depth: Depth) -> Vec<Error> {
+    /// What is wrong with the pack, and which blobs in it were read.
+    fn check(&mut self, pack: &Pack, depth: Depth) -> (Vec<Error>, Vec<Seen>) {
         let mut faults = Vec::new();
+        let mut seen = Vec::new();
         if let Err(fault) = self.check_header(pack) {
             faults.push(fault);
         }
@@ -104,12 +102,13 @@ impl Packs<'_> {
                 Err(fault) => faults.push(fault),
             }
             for blob in &pack.blobs {
-                if let Err(fault) = self.blob_in(&pack.id, blob) {
-                    faults.push(fault);
+                match self.blob_in(&pack.id, blob) {
+                    Ok(blob) => seen.push(blob.seen()),
+                    Err(fault) => faults.push(fault),
                 }
             }
         }
-        faults
+        (faults, seen)
     }
 
     /// Compares the pack's own header with what the index files say of it.

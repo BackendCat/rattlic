@@ -3,14 +3,14 @@
 use crate::error::{Error, hex};
 use encoding::from_hex;
 use repository::{
-    Blob, Damage, Id, Index, KeyError, Keys, Kind, Node, Pack, Piece, Snapshot, is_known_version, is_named, open_header,
-    open_key_file, read_index, read_snapshot, read_tree,
+    Blob, Damage, Id, Index, KeyError, Keys, Kind, Named, Pack, Piece, Place, Snapshot, Store, is_known_version, is_named,
+    open_blob, open_header, open_key_file, read_index, read_snapshot,
 };
 use std::fs::{self, File};
 use std::io;
 use std::os::unix::fs::FileExt;
 use std::path::{Path, PathBuf};
-use unpacking::{open_blob, open_file};
+use unpacking::open_file;
 
 /// The size of the number at a pack's end, which says how long its header is.
 const TAIL: u64 = 4;
@@ -26,29 +26,31 @@ pub struct Found {
     pub snapshot: Snapshot,
 }
 
+/// The snapshots that can be read, the oldest first, and what is wrong with the others.
+pub struct Snapshots {
+    pub found: Vec<Found>,
+    pub faults: Vec<Error>,
+}
+
 impl Repository {
     /// Tries the password on each key file. A damaged one only matters if no other can be opened.
     pub fn open(folder: &Path, password: &[u8]) -> Result<Repository, Error> {
+        let config = folder.join("config");
+        if let Err(error) = config.symlink_metadata() {
+            let is_missing = error.kind() == io::ErrorKind::NotFound || error.kind() == io::ErrorKind::NotADirectory;
+            return Err(if is_missing { Error::NoRepository(folder.to_path_buf()) } else { Error::File(config, error) });
+        }
+
         let mut problem = None;
         for name in names(&folder.join("keys"))? {
-            let path = folder.join("keys").join(hex(&name));
-            let file = read(&path)?;
-            if !is_named(&name, &file) {
-                problem = Some(Error::damaged(path, Damage::Misnamed));
-                continue;
-            }
-            match open_key_file(password, &file) {
-                Ok(keys) => {
+            match open_key(&folder.join("keys").join(hex(&name)), password) {
+                Ok(Some(keys)) => {
                     let repository = Repository { folder: folder.to_path_buf(), keys };
                     repository.check_version()?;
                     return Ok(repository);
                 }
-                Err(KeyError::Refused) => {}
-                Err(KeyError::Malformed) => problem = Some(Error::damaged(path, Damage::Malformed)),
-                Err(KeyError::Unsupported) => {
-                    let reason = "it asks for another function than scrypt, or for more than 1 GiB of memory";
-                    problem = Some(Error::Damaged(path, reason));
-                }
+                Ok(None) => {}
+                Err(error) => problem = Some(error),
             }
         }
         Err(problem.unwrap_or(Error::WrongPassword))
@@ -65,35 +67,35 @@ impl Repository {
         }
     }
 
-    /// All snapshots, the oldest first. Fails if one can't be read, and never leaves it out.
-    pub fn snapshots(&self) -> Result<Vec<Found>, Error> {
+    pub fn snapshots(&self) -> Snapshots {
         let mut faults = Vec::new();
-        let found = self.readable_snapshots(&mut faults);
-        match faults.pop() {
-            Some(fault) => Err(fault),
-            None => Ok(found),
-        }
-    }
-
-    pub(crate) fn readable_snapshots(&self, faults: &mut Vec<Error>) -> Vec<Found> {
         let mut found = Vec::new();
-        for name in self.names("snapshots", faults) {
+        for name in self.names("snapshots", &mut faults) {
             match self.named_file("snapshots", &name, read_snapshot) {
                 Ok(snapshot) => found.push(Found { id: hex(&name), snapshot }),
                 Err(fault) => faults.push(fault),
             }
         }
         found.sort_by_key(|found| (found.snapshot.time.seconds, found.snapshot.time.nanoseconds));
-        found
+        Snapshots { found, faults }
     }
 
-    /// What all index files say.
-    pub(crate) fn index(&self) -> Result<Index, Error> {
-        let mut faults = Vec::new();
-        let packs = self.readable_packs(&mut faults);
-        match faults.pop() {
-            Some(fault) => Err(fault),
-            None => Ok(Index::new(&packs)),
+    /// The names of all snapshots and index files. If they differ later, another program added or removed something.
+    pub(crate) fn listing(&self) -> Vec<Id> {
+        let mut listing = self.names("snapshots", &mut Vec::new());
+        listing.extend(self.names("index", &mut Vec::new()));
+        listing
+    }
+
+    /// Key files that don't have the hash that is their name.
+    pub(crate) fn check_keys(&self, faults: &mut Vec<Error>) {
+        for name in self.names("keys", faults) {
+            let path = self.folder.join("keys").join(hex(&name));
+            match read(&path) {
+                Ok(file) if is_named(&name, &file) => {}
+                Ok(_) => faults.push(Error::damaged(path, Damage::Misnamed)),
+                Err(fault) => faults.push(fault),
+            }
         }
     }
 
@@ -131,6 +133,20 @@ impl Repository {
     }
 }
 
+/// The keys that the password gets from this key file. `None` if it is not the file's password. The file may not have the
+/// hash that is its name, since keys that can be opened are the right ones, whatever else in it is damaged.
+fn open_key(path: &Path, password: &[u8]) -> Result<Option<Keys>, Error> {
+    match open_key_file(password, &read(path)?) {
+        Ok(keys) => Ok(Some(keys)),
+        Err(KeyError::Refused) => Ok(None),
+        Err(KeyError::Malformed) => Err(Error::damaged(path.to_path_buf(), Damage::Malformed)),
+        Err(KeyError::Unsupported) => {
+            let reason = "it asks for another function than scrypt, or for more than 1 GiB of memory";
+            Err(Error::Damaged(path.to_path_buf(), reason))
+        }
+    }
+}
+
 /// Reads blobs, and keeps the last pack open, since blobs that belong together often lie side by side.
 pub(crate) struct Packs<'a> {
     pub(crate) repository: &'a Repository,
@@ -148,32 +164,15 @@ impl<'a> Packs<'a> {
         Packs { repository, open: None }
     }
 
-    /// The blob, from the first place that has it undamaged.
-    pub(crate) fn blob(&mut self, index: &Index, kind: Kind, id: &Id) -> Result<Vec<u8>, Error> {
-        let mut error = Error::unlisted(kind, id);
-        for place in index.find(kind, id) {
-            match self.blob_in(&place.pack, &place.blob) {
-                Ok(content) => return Ok(content),
-                Err(another) => error = another,
-            }
-        }
-        Err(error)
+    pub(crate) fn piece(&mut self, index: &Index, piece: &Piece) -> Result<Named, Error> {
+        let blob = open_blob(self, index, Kind::Data, &piece.blob)?;
+        if blob.bytes().len() == piece.length as usize { Ok(blob) } else { Err(Error::WrongLength(hex(&piece.blob))) }
     }
 
-    pub(crate) fn piece(&mut self, index: &Index, piece: &Piece) -> Result<Vec<u8>, Error> {
-        let content = self.blob(index, Kind::Data, &piece.blob)?;
-        if content.len() == piece.length as usize { Ok(content) } else { Err(Error::WrongLength(hex(&piece.blob))) }
-    }
-
-    pub(crate) fn blob_in(&mut self, pack: &Id, blob: &Blob) -> Result<Vec<u8>, Error> {
+    pub(crate) fn blob_in(&mut self, pack: &Id, blob: &Blob) -> Result<Named, Error> {
         let sealed = self.bytes(pack, blob.offset, blob.length)?;
-        open_blob(&blob.id, &sealed, blob.plain_length, &self.repository.keys)
+        unpacking::open_blob(&blob.id, &sealed, blob.plain_length, &self.repository.keys)
             .map_err(|damage| Error::damaged_blob(self.repository.pack_path(pack), &blob.id, damage))
-    }
-
-    pub(crate) fn tree(&mut self, index: &Index, id: &Id) -> Result<Vec<Node>, Error> {
-        let text = self.blob(index, Kind::Tree, id)?;
-        read_tree(&text).ok_or_else(|| Error::BadTree(hex(id)))
     }
 
     pub(crate) fn whole(&mut self, pack: &Id) -> Result<Vec<u8>, Error> {
@@ -183,7 +182,7 @@ impl<'a> Packs<'a> {
     /// The blobs that the pack's own header names, and the pack's length without the header.
     pub(crate) fn header(&mut self, pack: &Id) -> Result<(Vec<Blob>, u64), Error> {
         let malformed = || Error::damaged(self.repository.pack_path(pack), Damage::Malformed);
-        let length = self.open(pack)?.length;
+        let length = self.open_pack(pack)?.length;
         let end = length.checked_sub(TAIL).ok_or_else(malformed)?;
         let tail = self.bytes(pack, end, TAIL as u32)?;
         let header_length = u32::from_le_bytes([tail[0], tail[1], tail[2], tail[3]]);
@@ -197,7 +196,7 @@ impl<'a> Packs<'a> {
 
     fn bytes(&mut self, pack: &Id, offset: u64, length: u32) -> Result<Vec<u8>, Error> {
         let path = self.repository.pack_path(pack);
-        let open = self.open(pack)?;
+        let open = self.open_pack(pack)?;
         // Tested before any memory is taken for it.
         if offset > open.length || length as u64 > open.length - offset {
             return Err(Error::Damaged(path, "it is shorter than its index file says"));
@@ -209,7 +208,7 @@ impl<'a> Packs<'a> {
         }
     }
 
-    fn open(&mut self, pack: &Id) -> Result<&OpenPack, Error> {
+    fn open_pack(&mut self, pack: &Id) -> Result<&OpenPack, Error> {
         let is_open = match &self.open {
             Some(open) => open.id == *pack,
             None => false,
@@ -223,6 +222,14 @@ impl<'a> Packs<'a> {
             self.open = Some(opened.map_err(|error| Error::File(path, error))?);
         }
         Ok(self.open.as_ref().unwrap())
+    }
+}
+
+impl Store for Packs<'_> {
+    type Error = Error;
+
+    fn open(&mut self, place: &Place) -> Result<Named, Error> {
+        self.blob_in(&place.pack, &place.blob)
     }
 }
 

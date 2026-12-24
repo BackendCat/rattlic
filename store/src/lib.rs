@@ -7,9 +7,11 @@ mod check;
 mod error;
 mod folder;
 mod restore;
+mod room;
 mod work;
 
 pub use check::{Depth, Report};
 pub use error::Error;
-pub use folder::{Found, Repository};
-pub use restore::{LeftOut, Restored};
+pub use folder::{Found, Repository, Snapshots};
+pub use restore::{LeftOut, Missing, Restored};
+pub use room::Room;

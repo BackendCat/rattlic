@@ -1,8 +1,9 @@
 use encoding::to_hex;
-use repository::{Damage, Id, Kind};
-use std::path::{Path, PathBuf};
+use repository::{Damage, Fault, Id, Kind};
+use std::path::PathBuf;
 use std::{fmt, io};
 
+/// Why something can't be done, or what is wrong with the repository.
 #[derive(Debug)]
 pub enum Error {
     /// A system call on this path failed.
@@ -13,16 +14,31 @@ pub enum Error {
     DamagedBlob(PathBuf, String, &'static str),
     /// No index file names a pack that holds this blob.
     Unlisted(&'static str, String),
+    /// A file needs this blob, and no pack has it undamaged.
+    Unseen(String),
     /// This tree has its own hash, but is not in restic's format, or names a file by more than one part of a path.
     BadTree(String),
+    /// Two entries of this tree have this name.
+    RepeatedName(String, Vec<u8>),
     /// This blob is longer or shorter than an index file says.
     WrongLength(String),
-    /// What stopped the restoring of this file or folder.
-    Restoring(PathBuf, Box<Error>),
+    /// Files were added or removed while the repository was read.
+    Changed,
+    /// The folder has no `config`.
+    NoRepository(PathBuf),
     /// The password opens none of the key files.
     WrongPassword,
     /// The config names a version of the format other than 1 and 2.
     UnknownVersion,
+    /// Nothing is restored to a place where something is.
+    TargetExists(PathBuf),
+    /// This is there from a restore that did not end well.
+    Leftover(PathBuf),
+    InsideRepository(PathBuf),
+    /// The bytes that are needed, and those that are free for the target.
+    NoRoom(u64, u64),
+    /// The same for files, folders and links.
+    TooManyEntries(u64, u64),
 }
 
 impl Error {
@@ -34,13 +50,21 @@ impl Error {
         Error::DamagedBlob(pack, hex(blob), reason(damage))
     }
 
-    pub(crate) fn at(self, path: &Path) -> Error {
-        Error::Restoring(path.to_path_buf(), Box::new(self))
-    }
-
     pub(crate) fn unlisted(kind: Kind, blob: &Id) -> Error {
         let kind = if kind == Kind::Data { "data" } else { "tree" };
         Error::Unlisted(kind, hex(blob))
+    }
+}
+
+impl From<Fault<Error>> for Error {
+    fn from(fault: Fault<Error>) -> Error {
+        match fault {
+            Fault::Unlisted(kind, blob) => Error::unlisted(kind, &blob),
+            Fault::Unread(error) => error,
+            Fault::BadTree(tree) => Error::BadTree(hex(&tree)),
+            Fault::Unseen(blob) => Error::Unseen(hex(&blob)),
+            Fault::Repeated(tree, name) => Error::RepeatedName(hex(&tree), name),
+        }
     }
 }
 
@@ -66,13 +90,33 @@ impl fmt::Display for Error {
                 write!(f, "blob {blob} in {} is damaged: {reason}", pack.display())
             }
             Error::Unlisted(kind, blob) => write!(f, "{kind} blob {blob} is missing: no index file names it"),
-            Error::BadTree(blob) => {
-                write!(f, "tree {blob} is not in restic's format, or has a name that is no single part of a path")
+            Error::Unseen(blob) => write!(f, "data blob {blob} is lost: a file needs it, and no pack has it undamaged"),
+            Error::BadTree(tree) => {
+                write!(f, "tree {tree} is not in restic's format, or has a name that is no single part of a path")
+            }
+            Error::RepeatedName(tree, name) => {
+                write!(f, "tree {tree} has the name {} twice", String::from_utf8_lossy(name))
             }
             Error::WrongLength(blob) => write!(f, "blob {blob} has another length than an index file says"),
-            Error::Restoring(path, error) => write!(f, "{} can't be restored: {error}", path.display()),
+            Error::Changed => {
+                write!(f, "the repository was changed while it was read, which may be the cause: try again when nothing else uses it")
+            }
+            Error::NoRepository(path) => write!(f, "{} is no repository: it has no file `config`", path.display()),
             Error::WrongPassword => write!(f, "the password opens none of the repository's keys"),
             Error::UnknownVersion => write!(f, "the repository has a version of the format other than 1 and 2"),
+            Error::TargetExists(path) => {
+                write!(f, "{} is there already: name a folder that does not exist yet", path.display())
+            }
+            Error::Leftover(path) => {
+                write!(f, "{} is there from a restore that did not end well: remove it, or name another target", path.display())
+            }
+            Error::InsideRepository(path) => write!(f, "{} lies in the repository itself", path.display()),
+            Error::NoRoom(needed, free) => {
+                write!(f, "the snapshot needs {needed} bytes, and the target's file system has {free} free")
+            }
+            Error::TooManyEntries(needed, free) => {
+                write!(f, "the snapshot has {needed} files, folders and links, and the target's file system has room for {free}")
+            }
         }
     }
 }
