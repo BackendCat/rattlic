@@ -28,7 +28,7 @@
 | `zstd_decoder/src/huf4.rt` | `src/huf4.rt`, unchanged | 24665dabad2d1cee04c508dc162ca93630d421a4168680397a91836b487b4f59 |
 | `zstd_decoder/src/tables.rs` | `src/tables.rs`, unchanged | 0d4858658748635363ac1f1ea81ceaeb453cfa416d77beb6aea08b8fd6a31fc9 |
 
-`zstd_decoder/src/lib.rt` and `zstd_decoder/BUILD.bazel` are ours. The original's root, tests and build script are not
+`zstd_decoder/src/lib.rt`, `zstd_decoder/specs/` and `zstd_decoder/BUILD.bazel` are ours. The original's root, tests and build script are not
 copied, though some comments name them.
 
 `../sealing/third_party/` has its own list.
