@@ -3,9 +3,9 @@
 from Prim.Native.Nat use suc, zero, ℕ
 from Rattle.core.specs.Text.Utf8 use encode
 from Rattle.json.specs use
-    AllDigits, AreSpaces, Ends, Follows, IsDigit, IsExponent, IsFraction, IsMinus, IsNumber,
-    IsSpace, IsWholePart, Padded, Writes, WritesAll, WritesItems, WritesMember, WritesMembers,
-    WritesString, WritesText, WritesTextIn, without_spaces
+    AllDigits, AreSpaces, Ends, Follows, HasNone, IsDigit, IsExponent, IsFraction, IsLastNamed,
+    IsMinus, IsNumber, IsSpace, IsWholePart, Padded, Writes, WritesAll, WritesItems, WritesMember,
+    WritesMembers, WritesString, WritesText, WritesTextIn, without_spaces
 from Rattle.json.specs.Lemmas.Padding use Tag, end-after, lead, leading-byte, strip, strip-to
 from Rattle.json.specs.Lemmas.Strings use Step, inspect, unique
 from Rattle.json.specs.Lemmas.Units use extend-escape
@@ -13,9 +13,11 @@ from Rattle.json.types use
     Array, Bool, Null, Number, Object, Text, make, value-Member, value-Member-list,
     value-Member-list-cons, value-Member-list-nil, value-Value, value-Value-list,
     value-Value-list-cons, value-Value-list-nil
+from native.List use get_elem?
 from std.Bool use false, true
 from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
 from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Option use some
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
 -- ---- Numbers: none of their bytes may follow one
@@ -605,3 +607,35 @@ pub one_reading : (value another : value-Value) (text : List ℕ)
 one_reading value another text writes writes_too =
     (same_item value another text text [] [] (once value) writes writes_too refl (refl, tt)
       (refl, tt)).0
+
+-- ---- Members
+
+is_there : (before : List value-Member) (member : value-Member) (after : List value-Member)
+    → (i : ℕ) × (get_elem? (before ++ member ∷ after) i ≡ some member)
+is_there [] member after = (0, refl)
+is_there (_ ∷ before) member after = let (i, found) = is_there before member after in (suc i, found)
+
+last_named :
+    (name : List ℕ) (value another : value-Value)
+    (before before_too after after_too : List value-Member)
+    → before ++ make name value ∷ after ≡ before_too ++ make name another ∷ after_too
+    → HasNone name after
+    → HasNone name after_too
+    → value ≡ another
+last_named name value another [] [] after after_too same _ _ = cc only same
+last_named name value another [] (_ ∷ before_too) after after_too same none _ =
+    let (i, found) = is_there before_too (make name another) after_too in
+    absurd (none i (make name another) (ap (λ it. get_elem? it i) (cc only same) ∙ found) refl)
+last_named name value another (_ ∷ before) [] after after_too same _ none =
+    let (i, found) = is_there before (make name value) after in
+    absurd (none i (make name value) (ap (λ it. get_elem? it i) (cc only (sym same)) ∙ found) refl)
+last_named name value another (_ ∷ before) (_ ∷ before_too) after after_too same none none_too =
+    last_named name value another before before_too after after_too (cc only same) none none_too
+
+pub one_member : (name : List ℕ) (members : List value-Member) (value another : value-Value)
+    → IsLastNamed name members value
+    → IsLastNamed name members another
+    → value ≡ another
+one_member name members value another (before, after, is, none)
+      (before_too, after_too, is_too, none_too) =
+    last_named name value another before before_too after after_too (sym is ∙ is_too) none none_too

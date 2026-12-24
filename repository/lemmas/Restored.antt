@@ -1,9 +1,10 @@
--- What a restore reads by following the hashes is what the backup stored under the same name, unless two texts with
--- the same SHA-256 are at hand. `Holds` says of both what the contracts of `open_blob` and `read_tree` promise. Names,
--- times, rights and the targets of links are not in those contracts, and so not here.
+-- What a restore reads by following the hashes is what the backup stored under the same name, unless two of the texts that
+-- were hashed on the way have the same SHA-256. `Holds` says of both what the contracts of `open_blob` and `read_tree`
+-- promise. Names, times, rights and the targets of links are not in those contracts, and so not here.
 
-from Prim.Native.Nat use ℕ
-from Rattle.repository.specs use Pairwise, WritesTree
+from Prim.Native.Nat use suc, zero, ℕ
+from Rattle.repository.specs use IsAmong, Pairwise, WritesTree
+from Rattle.repository.specs.Lemmas.Readings use SameContent, SameNode, one_tree
 from Rattle.repository.types use File, Folder, Link, Special, tree-Content, tree-Node
 from Rattle.sha256.specs use sha256
 from native.Decide use ℕ_discrete
@@ -54,46 +55,79 @@ Names tree stored =
     × WritesTree nodes text
     × Holds nodes stored
 
-abbrev pub SameContent : (one other : tree-Content) → Type 0
-SameContent (File blobs) (File others) = blobs ≡ others
-SameContent (Folder tree) (Folder another) = tree ≡ another
-SameContent (Link _) (Link _) = Unit {0}
-SameContent Special Special = Unit {0}
-SameContent _ _ = ⊥
+-- The texts that were hashed: of blobs of files, and of the trees of folders.
+abbrev pub pieces :
+    (blobs : List (List ℕ)) (contents : List ℕ) → HasContents blobs contents → List (List ℕ)
+pieces [] _ _ = []
+pieces (_ ∷ rest) _ (piece, more, _, _, others) = piece ∷ pieces rest more others
 
-abbrev pub SameNode : (one another : tree-Node) → Type 0
-SameNode one another = SameContent one.content another.content
+abbrev pub texts : (nodes : List tree-Node) (stored : Stored) → Holds nodes stored → List (List ℕ)
+texts _ empty _ = []
+texts _ (file contents rest) (_, more, blobs, _, _, has, holds) =
+    pieces blobs contents has ++ texts more rest holds
+texts _ (folder inner rest) (_, more, text, within, _, _, _, holds_inner, holds) =
+    text ∷ (texts within inner holds_inner ++ texts more rest holds)
+texts _ (other rest) (_, more, _, _, holds) = texts more rest holds
 
--- A text of JSON can be read in one way only. The theorem below takes this as a premise, and nothing here proves it.
-abbrev pub HasOneReading : Type 0
-HasOneReading =
-    (text : List ℕ) (one another : List tree-Node)
-    → WritesTree one text
-    → WritesTree another text
-    → Pairwise SameNode one another
+abbrev pub hashed : (tree : List ℕ) (stored : Stored) → Names tree stored → List (List ℕ)
+hashed _ stored (text, nodes, _, _, holds) = text ∷ texts nodes stored holds
 
-abbrev pub Collision : Type 0
-Collision = (one another : List ℕ) × (one ≢ another) × (sha256 one ≡ sha256 another)
+-- A text of the one list and another text of the other have the same SHA-256. That such texts exist somewhere is certain,
+-- since there are more texts than hashes, so what counts is where these are.
+abbrev pub Collision : (texts_of_one texts_of_another : List (List ℕ)) → Type 0
+Collision texts_of_one texts_of_another =
+    (one another : List ℕ) × IsAmong one texts_of_one
+    × IsAmong another texts_of_another
+    × (one ≢ another)
+    × (sha256 one ≡ sha256 another)
 
-same_text : (one another : List ℕ) → sha256 one ≡ sha256 another → (one ≡ another) ⊎ Collision
+in_front :
+    (text : List ℕ) (front back : List (List ℕ)) → IsAmong text front → IsAmong text (front ++ back)
+in_front text [] back (i, found) = absurd (grind only found)
+in_front text (_ ∷ _) back (zero, found) = (0, found)
+in_front text (_ ∷ front) back (suc i, found) =
+    let (at, is) = in_front text front back (i, found) in (suc at, is)
+
+at_back :
+    (text : List ℕ) (front back : List (List ℕ)) → IsAmong text back → IsAmong text (front ++ back)
+at_back text [] back found = found
+at_back text (_ ∷ front) back found = let (at, is) = at_back text front back found in (suc at, is)
+
+in_fronts : (one two back back_too : List (List ℕ))
+    → Collision one two
+    → Collision (one ++ back) (two ++ back_too)
+in_fronts one two back back_too (text, text_too, is, is_too, differ, agree) = (text, text_too,
+    in_front text one back is, in_front text_too two back_too is_too, differ, agree)
+
+in_backs : (one two front front_too : List (List ℕ))
+    → Collision one two
+    → Collision (front ++ one) (front_too ++ two)
+in_backs one two front front_too (text, text_too, is, is_too, differ, agree) = (text, text_too,
+    at_back text front one is, at_back text_too front_too two is_too, differ, agree)
+
+same_text : (one another : List ℕ) → sha256 one ≡ sha256 another → (one ≡ another) ⊎ (one ≢ another)
 same_text one another agree = elim (List-discrete ℕ_discrete one another) [
   | yes same ↦ inl same
-  | no differ ↦ inr (one, another, differ, agree)
+  | no differ ↦ inr differ
 ]
 
-same_contents : (blobs : List (List ℕ)) (one another : List ℕ)
-    → HasContents blobs one
-    → HasContents blobs another
-    → (one ≡ another) ⊎ Collision
-same_contents [] one another none nothing = inl (none ∙ sym nothing)
-same_contents (id ∷ rest) one another (piece, more, is_one, named, others)
+same_contents : (blobs blobs_too : List (List ℕ)) (one another : List ℕ)
+    → blobs ≡ blobs_too
+    → (has : HasContents blobs one) (has_too : HasContents blobs_too another)
+    → (one ≡ another) ⊎ Collision (pieces blobs one has) (pieces blobs_too another has_too)
+same_contents [] [] one another _ none nothing = inl (none ∙ sym nothing)
+same_contents [] (_ ∷ _) one another same _ _ = absurd (grind only same)
+same_contents (_ ∷ _) [] one another same _ _ = absurd (grind only same)
+same_contents (id ∷ rest) (id_too ∷ rest_too) one another same (piece, more, is_one, named, others)
       (piece_too, more_too, is_another, named_too, others_too) =
-    elim (same_text piece piece_too (named ∙ sym named_too)) [
-      | inr clash ↦ inr clash
-      | inl first ↦ elim (same_contents rest more more_too others others_too) [
-        | inr clash ↦ inr clash
-        | inl last ↦ inl (is_one ∙ (λ i. first i ++ last i) ∙ sym is_another)
-      ]
+    let agree : sha256 piece ≡ sha256 piece_too = named ∙ cc only same ∙ sym named_too in
+    elim (same_text piece piece_too agree) [
+      | inr differ ↦ inr (piece, piece_too, (0, refl), (0, refl), differ, agree)
+      | inl first ↦
+          elim (same_contents rest rest_too more more_too (cc only same) others others_too) [
+            | inr clash ↦ inr (in_backs _ _ [ piece ] [ piece_too ] clash)
+            | inl last ↦ inl (is_one ∙ (λ i. first i ++ last i) ∙ sym is_another)
+          ]
     ]
 
 -- The first entries are the same, and so are those behind them.
@@ -177,104 +211,105 @@ apart one another IsOne IsAnother same (node, more, is_one, kind)
     clash node.content node_too.content kind kind_too
       (split one another node node_too more more_too same is_one is_another).0
 
-pub same_stored :
-    HasOneReading
-    → (one another : Stored) (nodes nodes_too : List tree-Node) → Pairwise SameNode nodes nodes_too
-    → Holds nodes one
-    → Holds nodes_too another
-    → (one ≡ another) ⊎ Collision
-same_stored _ empty empty _ _ _ _ _ = inl refl
-same_stored _ empty (file _ _) nodes nodes_too same none (node, more, _, starts, _, _, _) =
+pub same_stored : (one another : Stored) (nodes nodes_too : List tree-Node)
+    → Pairwise SameNode nodes nodes_too
+    → (holds : Holds nodes one) (holds_too : Holds nodes_too another)
+    → (one ≡ another) ⊎ Collision (texts nodes one holds) (texts nodes_too another holds_too)
+same_stored empty empty _ _ _ _ _ = inl refl
+same_stored empty (file _ _) nodes nodes_too same none (node, more, _, starts, _, _, _) =
     absurd (no_end nodes nodes_too node more same none starts)
-same_stored _ empty (folder _ _) nodes nodes_too same none (node, more, _, _, starts, _, _, _, _) =
+same_stored empty (folder _ _) nodes nodes_too same none (node, more, _, _, starts, _, _, _, _) =
     absurd (no_end nodes nodes_too node more same none starts)
-same_stored _ empty (other _) nodes nodes_too same none (node, more, starts, _, _) =
+same_stored empty (other _) nodes nodes_too same none (node, more, starts, _, _) =
     absurd (no_end nodes nodes_too node more same none starts)
-same_stored _ (file _ _) empty nodes nodes_too same (node, more, _, starts, _, _, _) none =
+same_stored (file _ _) empty nodes nodes_too same (node, more, _, starts, _, _, _) none =
     absurd (no_end_too nodes nodes_too node more same starts none)
-same_stored _ (folder _ _) empty nodes nodes_too same (node, more, _, _, starts, _, _, _, _) none =
+same_stored (folder _ _) empty nodes nodes_too same (node, more, _, _, starts, _, _, _, _) none =
     absurd (no_end_too nodes nodes_too node more same starts none)
-same_stored _ (other _) empty nodes nodes_too same (node, more, starts, _, _) none =
+same_stored (other _) empty nodes nodes_too same (node, more, starts, _, _) none =
     absurd (no_end_too nodes nodes_too node more same starts none)
-same_stored reading (file contents rest) (file contents_too rest_too) nodes nodes_too same
+same_stored (file contents rest) (file contents_too rest_too) nodes nodes_too same
       (node, more, blobs, starts, is_file, has, holds)
       (node_too, more_too, blobs_too, starts_too, is_file_too, has_too, holds_too) =
     let (first, behind) =
       split nodes nodes_too node node_too more more_too same starts starts_too in
     let same_blobs = same_kinds node.content node_too.content _ _ first is_file is_file_too in
-    elim (same_contents blobs contents contents_too has
-      (subst (λ it. HasContents it contents_too) (sym same_blobs) has_too)) [
-        | inr clash ↦ inr clash
-        | inl contents_same ↦
-            elim (same_stored reading rest rest_too more more_too behind holds holds_too) [
-              | inr clash ↦ inr clash
-              | inl rest_same ↦ inl λ i. file (contents_same i) (rest_same i)
-            ]
+    elim (same_contents blobs blobs_too contents contents_too same_blobs has has_too) [
+      | inr clash ↦ inr (in_fronts _ _ _ _ clash)
+      | inl contents_same ↦ elim (same_stored rest rest_too more more_too behind holds holds_too) [
+        | inr clash ↦
+            inr (
+              in_backs _ _ (pieces blobs contents has) (pieces blobs_too contents_too has_too)
+                clash)
+        | inl rest_same ↦ inl λ i. file (contents_same i) (rest_same i)
       ]
-same_stored reading (folder inner rest) (folder inner_too rest_too) nodes nodes_too same
+    ]
+same_stored (folder inner rest) (folder inner_too rest_too) nodes nodes_too same
       (node, more, text, within, starts, is_folder, writes, holds_inner, holds) (node_too, more_too,
         text_too, within_too, starts_too, is_folder_too, writes_too, holds_inner_too, holds_too) =
     let (first, behind) =
       split nodes nodes_too node node_too more more_too same starts starts_too in
     let agree = same_kinds node.content node_too.content _ _ first is_folder is_folder_too in
     elim (same_text text text_too agree) [
-      | inr clash ↦ inr clash
+      | inr differ ↦ inr (text, text_too, (0, refl), (0, refl), differ, agree)
       | inl text_same ↦
           let same_within =
-            reading text within within_too writes
+            one_tree text within within_too writes
               (subst (WritesTree within_too) (sym text_same) writes_too) in
-          elim (same_stored reading inner inner_too within within_too same_within holds_inner
+          elim (same_stored inner inner_too within within_too same_within holds_inner
             holds_inner_too) [
-              | inr clash ↦ inr clash
+              | inr clash ↦ inr (in_backs _ _ [ text ] [ text_too ] (in_fronts _ _ _ _ clash))
               | inl inner_same ↦
-                  elim (same_stored reading rest rest_too more more_too behind holds holds_too) [
-                    | inr clash ↦ inr clash
+                  elim (same_stored rest rest_too more more_too behind holds holds_too) [
+                    | inr clash ↦ inr (
+                        in_backs _ _ (text ∷ texts within inner holds_inner)
+                          (text_too ∷ texts within_too inner_too holds_inner_too) clash)
                     | inl rest_same ↦ inl λ i. folder (inner_same i) (rest_same i)
                   ]
             ]
     ]
-same_stored reading (other rest) (other rest_too) nodes nodes_too same
-      (node, more, starts, _, holds) (node_too, more_too, starts_too, _, holds_too) =
+same_stored (other rest) (other rest_too) nodes nodes_too same (node, more, starts, _, holds)
+      (node_too, more_too, starts_too, _, holds_too) =
     let (_, behind) = split nodes nodes_too node node_too more more_too same starts starts_too in
-    elim (same_stored reading rest rest_too more more_too behind holds holds_too) [
+    elim (same_stored rest rest_too more more_too behind holds holds_too) [
       | inr clash ↦ inr clash
       | inl rest_same ↦ inl (ap other rest_same)
     ]
-same_stored _ (file _ _) (folder _ _) nodes nodes_too same (node, more, of_one, starts, kind, _, _)
+same_stored (file _ _) (folder _ _) nodes nodes_too same (node, more, of_one, starts, kind, _, _)
       (node_too, more_too, of_another, _, starts_too, kind_too, _, _, _) =
     absurd (
       apart nodes nodes_too (λ it. it ≡ File of_one) (λ it. it ≡ Folder (sha256 of_another)) same
         (node, more, starts, kind) (node_too, more_too, starts_too, kind_too)
         λ first second is_one is_another alike. same_kinds first second _ _ alike is_one is_another)
-same_stored _ (file _ _) (other _) nodes nodes_too same (node, more, of_one, starts, kind, _, _)
+same_stored (file _ _) (other _) nodes nodes_too same (node, more, of_one, starts, kind, _, _)
       (node_too, more_too, starts_too, kind_too, _) =
     absurd (
       apart nodes nodes_too (λ it. it ≡ File of_one) IsOther same (node, more, starts, kind)
         (node_too, more_too, starts_too, kind_too)
         λ first second is_one is_another alike.
           subst IsOther is_one (not_other_too second first is_another alike))
-same_stored _ (folder _ _) (file _ _) nodes nodes_too same
+same_stored (folder _ _) (file _ _) nodes nodes_too same
       (node, more, of_one, _, starts, kind, _, _, _)
       (node_too, more_too, of_another, starts_too, kind_too, _, _) =
     absurd (
       apart nodes nodes_too (λ it. it ≡ Folder (sha256 of_one)) (λ it. it ≡ File of_another) same
         (node, more, starts, kind) (node_too, more_too, starts_too, kind_too)
         λ first second is_one is_another alike. same_kinds first second _ _ alike is_one is_another)
-same_stored _ (folder _ _) (other _) nodes nodes_too same
+same_stored (folder _ _) (other _) nodes nodes_too same
       (node, more, of_one, _, starts, kind, _, _, _) (node_too, more_too, starts_too, kind_too, _) =
     absurd (
       apart nodes nodes_too (λ it. it ≡ Folder (sha256 of_one)) IsOther same
         (node, more, starts, kind) (node_too, more_too, starts_too, kind_too)
         λ first second is_one is_another alike.
           subst IsOther is_one (not_other_too second first is_another alike))
-same_stored _ (other _) (file _ _) nodes nodes_too same (node, more, starts, kind, _)
+same_stored (other _) (file _ _) nodes nodes_too same (node, more, starts, kind, _)
       (node_too, more_too, of_another, starts_too, kind_too, _, _) =
     absurd (
       apart nodes nodes_too IsOther (λ it. it ≡ File of_another) same (node, more, starts, kind)
         (node_too, more_too, starts_too, kind_too)
         λ first second is_one is_another alike.
           subst IsOther is_another (not_other first second is_one alike))
-same_stored _ (other _) (folder _ _) nodes nodes_too same (node, more, starts, kind, _)
+same_stored (other _) (folder _ _) nodes nodes_too same (node, more, starts, kind, _)
       (node_too, more_too, of_another, _, starts_too, kind_too, _, _, _) =
     absurd (
       apart nodes nodes_too IsOther (λ it. it ≡ Folder (sha256 of_another)) same
@@ -284,17 +319,20 @@ same_stored _ (other _) (folder _ _) nodes nodes_too same (node, more, starts, k
 
 -- The first is what the backup stored, the second what a restore reads.
 pub restored-is-stored :
-    HasOneReading
-    → (tree : List ℕ) (stored restored : Stored) → Names tree stored
-    → Names tree restored
-    → (stored ≡ restored) ⊎ Collision
-restored-is-stored reading tree stored restored (text, nodes, named, writes, holds)
+    (tree : List ℕ) (stored restored : Stored) (backup : Names tree stored)
+    (restore : Names tree restored)
+    → (stored ≡ restored) ⊎ Collision (hashed tree stored backup) (hashed tree restored restore)
+restored-is-stored tree stored restored (text, nodes, named, writes, holds)
       (text_too, nodes_too, named_too, writes_too, holds_too) =
-    elim (same_text text text_too (named ∙ sym named_too)) [
-      | inr clash ↦ inr clash
+    let agree : sha256 text ≡ sha256 text_too = named ∙ sym named_too in
+    elim (same_text text text_too agree) [
+      | inr differ ↦ inr (text, text_too, (0, refl), (0, refl), differ, agree)
       | inl same ↦
-          same_stored reading stored restored nodes nodes_too
-            (reading text nodes nodes_too writes
-              (subst (WritesTree nodes_too) (sym same) writes_too))
-            holds holds_too
+          let same_nodes =
+            one_tree text nodes nodes_too writes
+              (subst (WritesTree nodes_too) (sym same) writes_too) in
+          elim (same_stored stored restored nodes nodes_too same_nodes holds holds_too) [
+            | inr clash ↦ inr (in_backs _ _ [ text ] [ text_too ] clash)
+            | inl stored_same ↦ inl stored_same
+          ]
     ]

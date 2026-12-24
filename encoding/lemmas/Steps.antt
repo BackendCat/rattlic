@@ -79,3 +79,29 @@ no_odd_hex front bytes rest text all same split one =
     go : (tail : List ℕ) × AreBytes tail × (to_hex tail ≡ rest) → ⊥
     go ([], _, tail_same) = grind
     go (byte ∷ tail, _, tail_same) = grind elements
+
+same_digit :
+    (one another : ℕ) → one < 16 → another < 16 → hex_digit one ≡ hex_digit another → one ≡ another
+same_digit one another small small_too same = grind only (small, small_too, same)
+
+same_byte : (one another : ℕ) → one / 16 ≡ another / 16 → one % 16 ≡ another % 16 → one ≡ another
+same_byte one another high low = omega
+
+pub same_hex : (one another : List ℕ)
+    → AreBytes one
+    → AreBytes another
+    → to_hex one ≡ to_hex another
+    → one ≡ another
+unfolding to_hex
+same_hex [] [] _ _ _ = refl
+same_hex [] (_ ∷ _) _ _ same = grind only same
+same_hex (_ ∷ _) [] _ _ same = grind only same
+same_hex (byte ∷ rest) (byte_too ∷ rest_too) small small_too same =
+    let is_small : byte < 256 = small 0 byte refl in
+    let is_small_too : byte_too < 256 = small_too 0 byte_too refl in
+    let high = same_digit (byte / 16) (byte_too / 16) omega omega (cc only same) in
+    let low = same_digit (byte % 16) (byte_too % 16) omega omega (cc only same) in
+    let more =
+      same_hex rest rest_too (tail_bytes byte rest small) (tail_bytes byte_too rest_too small_too)
+        (cc only same) in
+    λ i. same_byte byte byte_too high low i ∷ more i

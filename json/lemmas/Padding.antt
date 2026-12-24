@@ -1,8 +1,8 @@
 from Prim.Native.Nat use suc, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
-from Rattle.json.specs.Lemmas.Digits use whole-start
 from Rattle.json.specs use
     AreSpaces, Ends, Follows, IsDigit, IsNumber, IsSpace, StartsWith, Writes, WritesAll,
     WritesItems, WritesMembers, WritesText, deepest, deepest_member, depth, without_spaces
+from Rattle.json.specs.Lemmas.Digits use whole-start
 from Rattle.json.types use
     Array, Bool, Null, Number, Object, Text, value-Member, value-Member-list,
     value-Member-list-back, value-Member-list-cons, value-Member-list-nil, value-Member-list-view,

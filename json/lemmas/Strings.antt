@@ -1,7 +1,7 @@
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 from Rattle.core.specs.Text.Utf8 use encode
-from Rattle.json.specs.Lemmas.Units use escape-prefix, extend-escape, same-escape
 from Rattle.json.specs use StartsWithEscape, WritesText, WritesTextIn
+from Rattle.json.specs.Lemmas.Units use escape-prefix, extend-escape, same-escape
 from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
 from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
 from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌

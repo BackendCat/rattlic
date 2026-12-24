@@ -1,0 +1,134 @@
+-- The text of a tree can be read in one way only, as far as the contents of its entries go.
+
+from Prim.Native.Nat use ℕ
+from Rattle.encoding.specs use to_hex
+from Rattle.encoding.specs.Lemmas.Steps use same_hex
+from Rattle.json.specs use members_of
+from Rattle.json.specs.Lemmas.OneReading use one_member, one_reading
+from Rattle.json.types use
+    Array, Bool, Null, Number, Object, Text, value-Value, value-Value-list-view
+from Rattle.repository.specs use
+    HasItems, HasList, HasMember, HasName, IsId, IsNode, LeadsTo, Pairwise, WritesTree, content_name
+from Rattle.repository.types use File, Folder, Link, Special, tree-Content, tree-Node
+from std.List use List, [], ◌∷◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+abbrev pub SameContent : (one other : tree-Content) → Type 0
+SameContent (File blobs) (File others) = blobs ≡ others
+SameContent (Folder tree) (Folder another) = tree ≡ another
+SameContent (Link _) (Link _) = Unit {0}
+SameContent Special Special = Unit {0}
+SameContent _ _ = ⊥
+
+abbrev pub SameNode : (one another : tree-Node) → Type 0
+SameNode one another = SameContent one.content another.content
+
+same_member : (object : value-Value) (name : List ℕ) (value another : value-Value)
+    → HasMember object name value
+    → HasMember object name another
+    → value ≡ another
+same_member object name = one_member name (members_of object)
+
+same_id : (value another : value-Value) (id id_too : List ℕ)
+    → value ≡ another
+    → IsId value id
+    → IsId another id_too
+    → id ≡ id_too
+same_id value another id id_too same (is, _, bytes) (is_too, _, bytes_too) =
+    same_hex id id_too bytes bytes_too (cc only (sym is ∙ same ∙ is_too))
+
+same_ids : (items : List value-Value) (ids ids_too : List (List ℕ))
+    → Pairwise IsId items ids
+    → Pairwise IsId items ids_too
+    → ids ≡ ids_too
+same_ids [] [] [] _ _ = refl
+same_ids [] [] (_ ∷ _) _ none = absurd none
+same_ids [] (_ ∷ _) _ none _ = absurd none
+same_ids (_ ∷ _) [] _ none _ = absurd none
+same_ids (_ ∷ _) (_ ∷ _) [] _ none = absurd none
+same_ids (item ∷ items) (id ∷ ids) (id_too ∷ ids_too) (is, more) (is_too, more_too) =
+    λ i. same_id item item id id_too refl is is_too i ∷ same_ids items ids ids_too more more_too i
+
+same_items : (value : value-Value) (items items_too : List value-Value)
+    → HasItems value items
+    → HasItems value items_too
+    → items ≡ items_too
+same_items (Array _) _ _ is is_too = sym is ∙ is_too
+same_items Null _ _ is is_too = is ∙ sym is_too
+same_items (Bool _) _ _ none _ = absurd none
+same_items (Number _) _ _ none _ = absurd none
+same_items (Text _) _ _ none _ = absurd none
+same_items (Object _) _ _ none _ = absurd none
+
+same_list : (object : value-Value) (name : List ℕ) (items items_too : List value-Value)
+    → HasList object name items
+    → HasList object name items_too
+    → items ≡ items_too
+same_list object name items items_too (value, has, is) (value_too, has_too, is_too) =
+    same_items value items items_too is (
+      subst (λ it. HasItems it items_too) (same_member object name value_too value has_too has)
+        is_too)
+
+same_content : (entry : value-Value) (kind : List ℕ) (one another : tree-Content)
+    → HasName (content_name one) kind
+    → HasName (content_name another) kind
+    → LeadsTo entry one
+    → LeadsTo entry another
+    → SameContent one another
+same_content entry _ (File blobs) (File others) _ _ (items, has, are)
+      (items_too, has_too, are_too) =
+    same_ids items blobs others are (
+      subst (λ it. Pairwise IsId it others) (same_list entry _ items_too items has_too has) are_too)
+same_content entry _ (Folder tree) (Folder another) _ _ (value, has, is)
+      (value_too, has_too, is_too) =
+    same_id value value_too tree another (same_member entry _ value value_too has has_too) is is_too
+same_content _ _ (Link _) (Link _) _ _ _ _ = tt
+same_content _ _ Special Special _ _ _ _ = tt
+same_content _ _ (File _) (Folder _) is is_too _ _ = absurd (grind only (is, is_too))
+same_content _ _ (File _) (Link _) is is_too _ _ = absurd (grind only (is, is_too))
+same_content _ _ (Folder _) (File _) is is_too _ _ = absurd (grind only (is, is_too))
+same_content _ _ (Folder _) (Link _) is is_too _ _ = absurd (grind only (is, is_too))
+same_content _ _ (Link _) (File _) is is_too _ _ = absurd (grind only (is, is_too))
+same_content _ _ (Link _) (Folder _) is is_too _ _ = absurd (grind only (is, is_too))
+same_content _ _ (File _) Special is (no_file, _, _) _ _ = absurd (no_file is)
+same_content _ _ (Folder _) Special is (_, no_folder, _) _ _ = absurd (no_folder is)
+same_content _ _ (Link _) Special is (_, _, no_link) _ _ = absurd (no_link is)
+same_content _ _ Special (File _) (no_file, _, _) is _ _ = absurd (no_file is)
+same_content _ _ Special (Folder _) (_, no_folder, _) is _ _ = absurd (no_folder is)
+same_content _ _ Special (Link _) (_, _, no_link) is _ _ = absurd (no_link is)
+
+same_node : (entry : value-Value) (one another : tree-Node)
+    → IsNode entry one
+    → IsNode entry another
+    → SameNode one another
+same_node entry one another (kind, has, named, leads) (kind_too, has_too, named_too, leads_too) =
+    let same_kind : kind_too ≡ kind =
+      cc only (same_member entry _ (Text kind_too) (Text kind) has_too has) in
+    same_content entry kind one.content another.content named
+      (subst (HasName (content_name another.content)) same_kind named_too) leads leads_too
+
+same_nodes : (entries : List value-Value) (one another : List tree-Node)
+    → Pairwise IsNode entries one
+    → Pairwise IsNode entries another
+    → Pairwise SameNode one another
+same_nodes [] [] [] _ _ = tt
+same_nodes [] [] (_ ∷ _) _ none = absurd none
+same_nodes [] (_ ∷ _) _ none _ = absurd none
+same_nodes (_ ∷ _) [] _ none _ = absurd none
+same_nodes (_ ∷ _) (_ ∷ _) [] _ none = absurd none
+same_nodes (entry ∷ entries) (one ∷ more) (another ∷ more_too) (is, are) (is_too, are_too) =
+    (same_node entry one another is is_too, same_nodes entries more more_too are are_too)
+
+pub one_tree : (text : List ℕ) (one another : List tree-Node)
+    → WritesTree one text
+    → WritesTree another text
+    → Pairwise SameNode one another
+one_tree text one another (object, entries, writes, has, are)
+      (object_too, entries_too, writes_too, has_too, are_too) =
+    let same_object : object_too ≡ object = one_reading object_too object text writes_too writes in
+    let same_entries =
+      same_list object _ entries_too entries
+        (subst (λ it. HasList it [ 110, 111, 100, 101, 115 ] entries_too) same_object has_too)
+        has in
+    same_nodes entries one another are
+      (subst (λ it. Pairwise IsNode it another) same_entries are_too)
