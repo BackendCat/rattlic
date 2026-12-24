@@ -1,0 +1,47 @@
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from native.List use get_elem?, length
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌, ◌≢◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+from Rattle.json.specs use hex_value, StartsWithUnit, StartsWithUnits, StartsWithEscape, IsHigh, IsLow
+from native.List use drop
+
+nibble : (d x : ℕ) → hex_value d ≡ some x → x < 16
+nibble d x hex = grind
+
+pub unit-bound : (x : ℕ) (text rest : List ℕ) → StartsWithUnit x text rest → x < 65536
+unit-bound x text rest p = omega only (p.13, nibble p.0 p.4 p.9, nibble p.1 p.5 p.10,
+    nibble p.2 p.6 p.11, nibble p.3 p.7 p.12)
+
+pub same-unit : (x y : ℕ) (text a b : List ℕ) → StartsWithUnit x text a → StartsWithUnit y text b
+    → (x ≡ y) × (a ≡ b)
+same-unit x y text a b p q =
+    (grind_qf only (p.8, p.9, p.10, p.11, p.12, p.13, q.8, q.9, q.10, q.11, q.12, q.13),
+     grind only (p.8, q.8))
+
+pub low-follows : (x c : ℕ) (text tail rest : List ℕ) → StartsWithUnit x text tail → IsHigh x
+    → StartsWithUnits c text rest → (low : ℕ) × StartsWithUnit low (drop 2 tail) rest
+low-follows x c text tail rest p high valid = elim valid [
+  | inl one ↦
+      let same = same-unit x c text tail rest p one.1 in
+      absurd (grind only (same.0, one.0, high.0, high.1))
+  | inr pair ↦
+      let same = same-unit x pair.0 text tail (92 ∷ 117 ∷ pair.2) p pair.6 in
+      (pair.1, rw same.1 pair.7)
+]
+
+extend-unit : (x : ℕ) (text rest b : List ℕ) → StartsWithUnit x text rest → StartsWithUnit x (text ++ b) (rest ++ b)
+extend-unit x text rest b p =
+    (p.0, p.1, p.2, p.3, p.4, p.5, p.6, p.7, rw p.8 refl, p.9, p.10, p.11, p.12, p.13)
+
+pub extend-escape : (c : ℕ) (text rest b : List ℕ) → StartsWithEscape c text rest
+    → StartsWithEscape c (text ++ b) (rest ++ b)
+extend-escape c text rest b valid = elim valid [
+  | inl one ↦ inl (one.0, rw one.1 refl, one.2)
+  | inr u ↦ inr (u.0 ++ b, rw u.1 refl, elim u.2 [
+      | inl single ↦ inl (single.0, extend-unit c u.0 rest b single.1)
+      | inr pair ↦ inr (pair.0, pair.1, pair.2 ++ b, pair.3, pair.4, pair.5,
+          extend-unit pair.0 u.0 (92 ∷ 117 ∷ pair.2) b pair.6, extend-unit pair.1 pair.2 rest b pair.7)
+    ])
+]

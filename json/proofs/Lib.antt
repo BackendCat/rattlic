@@ -1,5 +1,8 @@
 from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
+pub mod Units
+from Rattle.json.crate.proofs.Units use unit-bound, same-unit, low-follows
+from Rattle.core.specs.Text.Utf8 use IsScalar, encode
 from Rattle.core.specs.Lemmas.Traits.Clone use equal_clones
 use Rattle.json.crate.needs as needs
 pub mod Digits
@@ -218,3 +221,60 @@ number-number-returns-clause-all known front back eq num stop =
     let e = known.after_exponent-rest.ensures.all num.3 back (grind only (f.1, f.2, known.in_ok-after_fraction.is)) num.8 stop in
     let tail : known.in_ok-rest-2.field-0.now ≡ back = grind only (e.1, e.2, known.in_ok-rest-2.is) in
     ((known.to_vec.result, known.in_ok-rest-2.field-0), refl, (grind only (equal_clones known.index.result.now known.to_vec.result known.to_vec.ensures.value, known.index.ensures.value, known.len.ensures.value, known.len-2.ensures.value, tail)) ∙ cut known.args.text.now front back eq, tail)
+
+pub string-unicode-returns-in_err-high-clause-refused {𝓁} : needs.string-unicode-returns-in_err-high-clause-refused-goal {𝓁}
+string-unicode-returns-in_err-high-clause-refused known missing c rest valid =
+    let refused = known.unit-high.ensures.refused known.in_err-high.is in
+    elim valid [
+      | inl single ↦ refused c rest single.1
+      | inr pair ↦ refused pair.0 (92 ∷ 117 ∷ pair.2) pair.6
+    ]
+
+pub string-unicode-returns-in_err-from_u32-clause-refused {𝓁} : needs.string-unicode-returns-in_err-from_u32-clause-refused-goal {𝓁}
+string-unicode-returns-in_err-from_u32-clause-refused known missing c rest valid =
+    let it = known.in_ok-high.field-0 in
+    let high = known.unit-high.ensures.read it known.in_ok-high.is in
+    elim valid [
+      | inl single ↦
+          let same = same-unit it.0 c known.args.text.now it.1.now rest high single.1 in
+          let bound = unit-bound it.0 known.args.text.now it.1.now high in
+          let ok = (known.from_u32.ensures.value it.0).1 (refl, grind only (bound, same.0, single.0)) in
+          grind only (known.in_err-from_u32.is, ok)
+      | inr pair ↦
+          let same = same-unit it.0 pair.0 known.args.text.now it.1.now (92 ∷ 117 ∷ pair.2) high pair.6 in
+          grind (same.0, pair.3.0, pair.3.1)
+    ]
+
+pub string-unicode-returns-then-not-contains-clause-read {𝓁} : needs.string-unicode-returns-then-not-contains-clause-read-goal {𝓁}
+string-unicode-returns-then-not-contains-clause-read known it got =
+    let high = known.in_ok-high.field-0 in
+    let code = (known.from_u32.ensures.value known.in_ok-from_u32.field-0).0 known.in_ok-from_u32.is in
+    let a : it.0 ≡ high.0 = grind only (code.0, got) in
+    let b : it.1.now ≡ high.1.now = grind only got in
+    inl (grind only (a, code.1), rw (a, b) (known.unit-high.ensures.read high known.in_ok-high.is))
+
+pub string-unicode-returns-in_err-low-clause-refused {𝓁} : needs.string-unicode-returns-in_err-low-clause-refused-goal {𝓁}
+string-unicode-returns-in_err-low-clause-refused known missing c rest valid =
+    let it = known.in_ok-high.field-0 in
+    let high = known.unit-high.ensures.read it known.in_ok-high.is in
+    let low = low-follows it.0 c known.args.text.now it.1.now rest high (grind, grind) valid in
+    let bytes : known.in_ok-backslash.field-0.1.now ≡ drop 2 it.1.now = grind in
+    known.unit-low.ensures.refused known.in_err-low.is low.0 rest (rw bytes low.1)
+
+pub string-unicode-returns-in_err-from_u32-2-clause-refused {𝓁} : needs.string-unicode-returns-in_err-from_u32-2-clause-refused-goal {𝓁}
+string-unicode-returns-in_err-from_u32-2-clause-refused known missing c rest valid =
+    let scalar : IsScalar known.code.result = inr (grind, grind) in
+    let ok = (known.from_u32-2.ensures.value known.code.result).1 (refl, scalar) in
+    grind only (ok, known.in_err-from_u32-2.is)
+
+pub string-unicode-returns-clause-read {𝓁} : needs.string-unicode-returns-clause-read-goal {𝓁}
+string-unicode-returns-clause-read known it got =
+    let hi = known.in_ok-high.field-0 in
+    let lo = known.in_ok-low.field-0 in
+    let pair = known.in_ok-backslash.field-0 in
+    let code = (known.from_u32-2.ensures.value known.in_ok-from_u32-2.field-0).0 known.in_ok-from_u32-2.is in
+    let tail : hi.1.now ≡ 92 ∷ 117 ∷ pair.1.now = grind (with_lists, take-append-drop 2 hi.1.now) in
+    let same : it.1.now ≡ lo.1.now = grind only got in
+    inr (hi.0, lo.0, pair.1.now, (grind, grind), (grind, grind), grind only (code.0, known.code.is, got),
+        rw (sym tail) (known.unit-high.ensures.read hi known.in_ok-high.is),
+        rw same (known.unit-low.ensures.read lo known.in_ok-low.is))
