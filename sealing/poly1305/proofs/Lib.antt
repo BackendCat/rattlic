@@ -1,6 +1,228 @@
 from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use bit_and, bit_or, bit_xor, suc, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
 from Rattle.core.specs.Lemmas.Auto use with_elements
-from std.List use append-nil, append_assoc
+from Rattle.core.specs.Numbers.Bits use little_endian, of_little_endian
+from Rattle.poly1305.crate.needs use
+    absorb-returns-goal, clamped-returns-clause-small-goal, poly1305-loop-rest-preserved-goal,
+    poly1305-returns-goal, tag-returns-goal, verify-returns-goal
+from Rattle.poly1305.specs use absorbed, clamped, number2, number3, poly1305, prime
+from Rattle.poly1305.specs.Lemmas.Blocks use
+    absorbed-last, absorbed-next, absorbed-none, padded, reduced_before, with_one
+from Rattle.poly1305.specs.Lemmas.Limbs use
+    clamped_limbs, folded, low_two, mask_is_ones, mask_is_zero, product, reduced, side_by_side,
+    without_low_two
+from native.Bits use bit_xor-eq-zero_iff
+from native.List use drop, length, lengths, replicate, set, take
+from native.Nat use mul-add-mod_self_left
+from std.Bool use Bool, cond
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
 
 pub ruleset default_tactic = (with_elements, append-nil, append_assoc)
+
+abbrev bit : Bool → ℕ
+bit holds = cond holds 1 0
+
+pub clamped-returns-clause-small {𝓁} : clamped-returns-clause-small-goal {𝓁}
+clamped-returns-clause-small known =
+    let limbs = clamped_limbs known.little_endian.result in
+    rw (known.low_half.ensures.value, known.r.is) limbs
+
+pub verify-returns {𝓁} : verify-returns-goal {𝓁}
+verify-returns known =
+    let expected = known.from_le_bytes.ensures.value in
+    let given = known.from_le_bytes-2.ensures.value in
+    let same = bit_xor-eq-zero_iff known.from_le_bytes.result known.from_le_bytes-2.result in
+    (λ holds.
+        let equal : known.from_le_bytes.result ≡ known.from_le_bytes-2.result = same.0 grind in
+        sym given.1
+        ∙ ap (little_endian 16) (sym equal)
+        ∙ expected.1
+        ∙ known.poly1305-expected.ensures.value,
+      λ matches.
+        let equal : known.from_le_bytes.result ≡ known.from_le_bytes-2.result =
+          expected.0
+          ∙ ap of_little_endian (known.poly1305-expected.ensures.value ∙ sym matches)
+          ∙ sym given.0 in
+        let none : bit_xor known.from_le_bytes.result known.from_le_bytes-2.result ≡ 0 =
+          same.1 equal in
+        grind)
+
+pub absorb-returns {𝓁} : absorb-returns-goal {𝓁}
+absorb-returns known =
+    let m = known.from_le_bytes-message.result in
+    let h0 = known.element-h.value in
+    let h1 = known.element-h-2.value in
+    let h2 = known.element-h-3.value in
+    let r0 = known.element-r.value in
+    let r1 = known.element-r-2.value in
+    let sum = known.add-h0.result in
+    let upper = known.low_half-d2.result in
+    let c = known.c.result in
+    let first = known.add-low.result in
+    let second = known.add-low-2.result in
+    let last = bit_and upper 3 + first.2 + second.2 in
+    let of_h : number3 known.args.h ≡ h0 + h1 * 2 ^ 64 + h2 * 2 ^ 128 = grind in
+    let of_r : number2 known.args.r ≡ r0 + r1 * 2 ^ 64 = grind in
+    let accumulated : number3 known.args.h
+          + of_little_endian known.args.block.now
+          + known.args.high * 2 ^ 128
+        ≡ sum.0 + sum.1 * 2 ^ 64 + known.h2.result * 2 ^ 128 =
+      omega (of_h, known.from_le_bytes-message.ensures.value.0, known.low_half.ensures.value,
+        known.add-h0.ensures.value, known.h2.is) in
+    let multiplied =
+      product sum.0 sum.1 known.h2.result r0 r1 known.d0.result known.d1.result known.d2.result
+        known.d3.result known.d0.is known.d1.is known.d2.is known.d3.is in
+    let is_c : c ≡ upper / 4 + known.d3.result * 2 ^ 62 =
+      let above : known.d3.result * 2 ^ 64 % 2 ^ 128 ≡ known.d3.result * 2 ^ 64 =
+        omega known.d3.range in
+      let joined : bit_or upper (known.d3.result * 2 ^ 64 % 2 ^ 128)
+          ≡ upper + known.d3.result * 2 ^ 64 =
+        ap (bit_or upper) above ∙ side_by_side upper known.d3.result known.low_half-d2.range in
+      omega (known.c.is, joined) in
+    let folds =
+      folded known.low_half-2.result known.low_half-3.result upper known.d3.result c first.0 first.1
+        first.2 second.0 second.1 second.2 is_c
+        (known.add-low.ensures.value
+          ∙ ap
+              (λ low.
+                known.low_half-2.result
+                + known.low_half-3.result * 2 ^ 64
+                + (low + known.d3.result * 2 ^ 64))
+              (without_low_two upper known.low_half-d2.range))
+        (known.add-low-2.ensures.value
+          ∙ ap (λ low. first.0 + first.1 * 2 ^ 64 + (low + c / 2 ^ 64 * 2 ^ 64))
+              known.low_half-4.ensures.value) in
+    let whole : (number3 known.args.h
+            + of_little_endian known.args.block.now
+            + known.args.high * 2 ^ 128)
+          * number2 known.args.r
+        ≡ prime * c + (second.0 + second.1 * 2 ^ 64 + last * 2 ^ 128) =
+      ap (λ a. a * number2 known.args.r) accumulated
+      ∙ ap (λ r. (sum.0 + sum.1 * 2 ^ 64 + known.h2.result * 2 ^ 128) * r) of_r
+      ∙ multiplied
+      ∙ omega (folds, low_two upper, known.low_half-2.ensures.value, known.low_half-3.ensures.value,
+          known.low_half-d2.ensures.value) in
+    sym (
+      ap (λ n. n % prime) whole
+      ∙ mul-add-mod_self_left prime c (second.0 + second.1 * 2 ^ 64 + last * 2 ^ 128))
+
+pub tag-returns {𝓁} : tag-returns-goal {𝓁}
+tag-returns known =
+    let h0 = known.element-h.value in
+    let h1 = known.element-h-2.value in
+    let h2 = known.element-h-3.value in
+    let g0 = known.overflowing_add-g0.result in
+    let g1 = known.overflowing_add-g1.result in
+    let of_h : number3 known.args.h ≡ h0 + h1 * 2 ^ 64 + h2 * 2 ^ 128 = grind in
+    let cases =
+      reduced h0 h1 h2 g0.0 g1.0 known.g2.result (bit g0.1) (bit g1.1) grind grind grind grind grind
+        grind grind grind in
+    let chosen : known.h.result ≡ number3 known.args.h % prime % 2 ^ 128 =
+      let mask = known.wrapping_neg-mask.result in
+      let halves : known.h.result ≡ known.h0.result + known.h1.result * 2 ^ 64 =
+        let above : known.h1.result * 2 ^ 64 % 2 ^ 128 ≡ known.h1.result * 2 ^ 64 =
+          omega known.h1.range in
+        known.h.is
+        ∙ ap (bit_or known.h0.result) above
+        ∙ side_by_side known.h0.result known.h1.result known.h0.range in
+      elim cases [
+        | inl (none, value) ↦
+            let is_mask : mask ≡ 0 = grind in
+            let low : known.h0.result ≡ h0 =
+              known.h0.is ∙ rw is_mask (mask_is_zero h0 g0.0 grind) in
+            let high : known.h1.result ≡ h1 =
+              known.h1.is ∙ rw is_mask (mask_is_zero h1 g1.0 grind) in
+            halves ∙ rw (low, high, of_h, value) refl
+        | inr (one, value) ↦
+            let is_mask : mask ≡ 2 ^ 64 - 1 = grind in
+            let low : known.h0.result ≡ g0.0 =
+              known.h0.is ∙ rw is_mask (mask_is_ones h0 g0.0 grind) in
+            let high : known.h1.result ≡ g1.0 =
+              known.h1.is ∙ rw is_mask (mask_is_ones h1 g1.0 grind) in
+            halves ∙ rw (low, high, of_h, value) refl
+      ] in
+    let sum : known.wrapping_add.result ≡ (number3 known.args.h % prime
+            + of_little_endian known.args.s.now)
+          % 2 ^ 128 =
+      let wrapped : known.wrapping_add.result ≡ (known.h.result + known.little_endian.result)
+            % 2 ^ 128 =
+        grind in
+      omega (wrapped, chosen, known.little_endian.ensures.value) in
+    known.to_le_bytes.ensures.value ∙ ap (little_endian 16) sum
+
+pub poly1305-loop-rest-preserved {𝓁} : poly1305-loop-rest-preserved-goal {𝓁}
+poly1305-loop-rest-preserved known =
+    let r = number2 known.clamped-r.result in
+    let rest = known.loop-rest.rest.now in
+    let block = known.in-Some.field-0.0.now in
+    let h = number3 known.loop-rest.h in
+    let full : 16 ≤ length rest = grind in
+    let is_block : block ≡ take 16 rest = grind in
+    let is_after : known.in-Some.field-0.1.now ≡ drop 16 rest = grind in
+    let whole : length block ≡ 16 = ap length is_block ∙ grind lengths in
+    let next : number3 known.absorb-h.result % prime
+        ≡ (h % prime + of_little_endian (take 16 rest ++ [ 1 ])) * r % prime =
+      known.absorb-h.ensures.value
+      ∙ ap (λ n. n * r % prime) (omega (with_one block whole))
+      ∙ sym (reduced_before h (of_little_endian (block ++ [ 1 ])) r)
+      ∙ ap (λ block. (h % prime + of_little_endian (block ++ [ 1 ])) * r % prime) is_block in
+    (known.absorb-h.ensures.reduced,
+      rw (is_after, next) (sym (absorbed-next r (h % prime) rest full))
+        ∙ known.loop-rest.invariant.1)
+
+add-zero_times : (n : ℕ) → n + 0 * 2 ^ 128 ≡ n
+add-zero_times n = omega
+
+-- The accumulator behind the last block is what the message gives.
+accumulated : (h h_after r : ℕ) (rest block : List ℕ)
+    → 0 < length rest
+    → length rest < 16
+    → block ≡ rest ++ drop (length rest) (replicate 16 0)
+    → h_after % prime ≡ (h + of_little_endian (set block (length rest) 1) + 0 * 2 ^ 128) * r % prime
+    → h_after % prime ≡ absorbed r rest ((length rest + 15) / 16) (h % prime)
+accumulated h h_after r rest block some_left short is_block value =
+    value
+    ∙ ap (λ n. n * r % prime) (add-zero_times (h + of_little_endian (set block (length rest) 1)))
+    ∙ ap (λ n. (h + n) * r % prime)
+        (ap (λ block. of_little_endian (set block (length rest) 1)) is_block ∙ padded rest short)
+    ∙ sym (reduced_before h (of_little_endian (rest ++ [ 1 ])) r)
+    ∙ sym (absorbed-last r (h % prime) rest some_left short)
+
+pub poly1305-returns {𝓁} : poly1305-returns-goal {𝓁}
+unfolding poly1305
+poly1305-returns known =
+    let key = known.args.key.now in
+    let message = known.args.message.now in
+    let r = number2 known.clamped-r.result in
+    let rest = known.loop-rest.rest.now in
+    let h = number3 known.loop-rest.h in
+    let short : length rest < 16 = grind in
+    let is_r : r ≡ clamped (take 16 key) =
+      known.clamped-r.ensures.value ∙ ap clamped known.split_at-r.ensures.front in
+    let last : number3 known.if-not-is_empty.h % prime
+        ≡ absorbed r rest ((length rest + 15) / 16) (h % prime) =
+      elim known.if-not-is_empty.branch [
+        | inl way ↦
+            let some_left : 0 < length rest = grind in
+            let size : way.len.result ≡ length rest = way.len.ensures.value in
+            let is_block : way.borrow-index.new ≡ rest ++ drop (length rest) (replicate 16 0) =
+              way.index.ensures.value.1 ∙ rw (way.copy_from_slice.ensures.value, size) refl in
+            ap (λ limbs. number3 limbs % prime) way.h-is
+            ∙ accumulated h (number3 way.absorb-h-then-not-is_empty.result) r rest
+                way.borrow-index.new some_left short is_block
+                (way.absorb-h-then-not-is_empty.ensures.value
+                  ∙ ap
+                      (λ place.
+                        (h + of_little_endian (set way.borrow-index.new place 1) + 0 * 2 ^ 128)
+                        * r
+                        % prime)
+                      way.len-then-not-is_empty.ensures.value)
+        | inr way ↦
+            ap (λ limbs. number3 limbs % prime) way.h-is
+            ∙ sym (absorbed-none r (h % prime) rest grind)
+      ] in
+    known.tag.ensures.value
+    ∙ rw (last, known.loop-rest.invariant.1, is_r, known.split_at-r.ensures.rest) refl

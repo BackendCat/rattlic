@@ -1,0 +1,84 @@
+-- Arithmetic of the limbs, over numbers alone. The base is 2^64.
+
+from Prim.Native.Nat use bit_and, bit_or, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.poly1305.specs use prime
+from native.Bits use
+    bit_and-bit_not-two-pow-sub-one, bit_and-div-two-pow, bit_and-le_right, bit_and-mod-two-pow,
+    bit_and-two-pow-sub-one, bit_and-zero, bit_or-zero, bit_or_comm, mul-two-pow-bit_or, zero-bit_or
+from native.Nat use mul-add-mod_self_left
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- Schoolbook multiplication with the carries that `absorb` takes.
+pub product : (a0 a1 a2 r0 r1 d0 d1 d2 d3 : ℕ)
+    → d0 ≡ a0 * r0
+    → d1 ≡ a1 * r0 + a0 * r1 + d0 / 2 ^ 64
+    → d2 ≡ a2 * r0 + a1 * r1 + d1 / 2 ^ 64
+    → d3 ≡ a2 * r1 + d2 / 2 ^ 64
+    → (a0 + a1 * 2 ^ 64 + a2 * 2 ^ 128) * (r0 + r1 * 2 ^ 64)
+      ≡ d0 % 2 ^ 64 + d1 % 2 ^ 64 * 2 ^ 64 + d2 % 2 ^ 64 * 2 ^ 128 + d3 * 2 ^ 192
+product a0 a1 a2 r0 r1 d0 d1 d2 d3 is0 is1 is2 is3 = omega
+
+-- What is above bit 129 comes back five times: 2^130 is 5 modulo the prime.
+pub folded : (low middle upper d3 c p0 p1 carry q0 q1 second_carry : ℕ)
+    → c ≡ upper / 4 + d3 * 2 ^ 62
+    → p0 + p1 * 2 ^ 64 + carry * 2 ^ 128 ≡ (low + middle * 2 ^ 64) + (upper / 4 * 4 + d3 * 2 ^ 64)
+    → q0 + q1 * 2 ^ 64 + second_carry * 2 ^ 128
+      ≡ (p0 + p1 * 2 ^ 64) + (c % 2 ^ 64 + c / 2 ^ 64 * 2 ^ 64)
+    → prime * c + (q0 + q1 * 2 ^ 64 + (upper % 4 + carry + second_carry) * 2 ^ 128)
+      ≡ low + middle * 2 ^ 64 + upper * 2 ^ 128 + d3 * 2 ^ 192
+folded low middle upper d3 c p0 p1 carry q0 q1 second_carry is_c first second = omega
+
+pub low_two : (number : ℕ) → bit_and number 3 ≡ number % 4
+low_two number = bit_and-two-pow-sub-one 2 number
+
+pub without_low_two :
+    (number : ℕ) → number < 2 ^ 64 → bit_and number (2 ^ 64 - 1 - 3) ≡ number / 4 * 4
+without_low_two number small = bit_and-bit_not-two-pow-sub-one 64 2 number small
+
+pub side_by_side : (low high : ℕ) → low < 2 ^ 64 → bit_or low (high * 2 ^ 64) ≡ low + high * 2 ^ 64
+side_by_side low high small =
+    bit_or_comm low (high * 2 ^ 64) ∙ mul-two-pow-bit_or 64 high low small ∙ omega
+
+pub clamped_limbs : (number : ℕ)
+    → (bit_and number 0x0ffffffc0ffffffc0ffffffc0fffffff % 2 ^ 64 < 2 ^ 60)
+      × (bit_and number 0x0ffffffc0ffffffc0ffffffc0fffffff / 2 ^ 64 < 2 ^ 60)
+clamped_limbs number =
+    let mask : ℕ = 0x0ffffffc0ffffffc0ffffffc0fffffff in
+    (omega (bit_and-mod-two-pow 64 number mask, bit_and-le_right (number % 2 ^ 64) (mask % 2 ^ 64)),
+      omega
+        (bit_and-div-two-pow 64 number mask, bit_and-le_right (number / 2 ^ 64) (mask / 2 ^ 64)))
+
+-- ---- The last subtraction of the prime
+
+-- `h` is below twice the prime, and `g` is `h + 5`, whose limbs are g0, g1 and the rest.
+pub reduced : (h0 h1 h2 g0 g1 g2 carry next_carry : ℕ)
+    → h0 < 2 ^ 64
+    → h1 < 2 ^ 64
+    → h2 ≤ 5
+    → g0 < 2 ^ 64
+    → g1 < 2 ^ 64
+    → h0 + 5 ≡ g0 + carry * 2 ^ 64
+    → h1 + carry ≡ g1 + next_carry * 2 ^ 64
+    → g2 ≡ h2 + next_carry
+    → ((g2 / 4 ≡ 0) × ((h0 + h1 * 2 ^ 64 + h2 * 2 ^ 128) % prime % 2 ^ 128 ≡ h0 + h1 * 2 ^ 64))
+      ⊎ ((g2 / 4 ≡ 1) × ((h0 + h1 * 2 ^ 64 + h2 * 2 ^ 128) % prime % 2 ^ 128 ≡ g0 + g1 * 2 ^ 64))
+reduced h0 h1 h2 g0 g1 g2 carry next_carry small0 small1 small2 small3 small4 first second third =
+    let below : (g2 ≤ 3) ⊎ (4 ≤ g2) = omega in
+    elim below [ inl under ↦ inl (omega, omega) | inr over ↦ inr (omega, omega) ]
+
+pub mask_is_zero : (h g : ℕ) → h < 2 ^ 64 → bit_or (bit_and h (2 ^ 64 - 1 - 0)) (bit_and g 0) ≡ h
+mask_is_zero h g small =
+    ap (bit_or (bit_and h (2 ^ 64 - 1))) (bit_and-zero g)
+    ∙ bit_or-zero (bit_and h (2 ^ 64 - 1))
+    ∙ bit_and-two-pow-sub-one 64 h
+    ∙ omega
+
+pub mask_is_ones : (h g : ℕ)
+    → g < 2 ^ 64
+    → bit_or (bit_and h (2 ^ 64 - 1 - (2 ^ 64 - 1))) (bit_and g (2 ^ 64 - 1)) ≡ g
+mask_is_ones h g small =
+    ap (λ front. bit_or front (bit_and g (2 ^ 64 - 1))) (bit_and-zero h)
+    ∙ zero-bit_or (bit_and g (2 ^ 64 - 1))
+    ∙ bit_and-two-pow-sub-one 64 g
+    ∙ omega

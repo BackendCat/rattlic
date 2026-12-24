@@ -1,0 +1,18 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ◌%◌, ◌+◌, ◌/◌
+from Rattle.poly1305.crate.given use poly1305-given
+from Rattle.poly1305.specs use IsReduced, absorbed, number2, number3, prime
+from native.List use length
+from std.Path use ◌≡◌
+
+-- What the rest of the message adds to the accumulator is what the whole message gives.
+abbrev pub poly1305 {𝓁} : poly1305-given {𝓁, _}
+poly1305 = record {
+  loop-rest = λ now.
+      IsReduced now.h
+      × (absorbed (number2 now.r) now.rest.now ((length now.rest.now + 15) / 16)
+            (number3 now.h % prime)
+          ≡ absorbed (number2 now.r) now.message.now ((length now.message.now + 15) / 16) 0);
+  loop-rest-measure = λ now. length now.rest;
+}

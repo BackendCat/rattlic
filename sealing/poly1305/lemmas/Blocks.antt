@@ -1,0 +1,109 @@
+-- The message block by block, and the last block with zeros behind it.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.core.specs.Numbers.Bits use of_little_endian
+from Rattle.poly1305.specs use absorbed, prime
+from native.List use
+    drop, drop-append, drop-replicate, drop_of_length-le, length, length-drop, lengths, replicate,
+    set, set-eq-take-append-cons-drop, take, take-append_of_le, take_of_length-le
+from native.Nat use mul-add-mod_self_left, pow-suc
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+pub of_bytes-append : (front back : List ℕ)
+    → of_little_endian (front ++ back)
+      ≡ of_little_endian front + 256 ^ length front * of_little_endian back
+of_bytes-append [] back = omega
+of_bytes-append (byte ∷ front) back =
+    let power : 256 ^ suc (length front) ≡ 256 * 256 ^ length front =
+      omega (pow-suc 256 (length front)) in
+    omega (of_bytes-append front back, ap (λ n. n * of_little_endian back) power,
+      ap (λ n. 256 * n) (of_bytes-append front back))
+
+pub with_one : (block : List ℕ)
+    → length block ≡ 16
+    → of_little_endian (block ++ [ 1 ]) ≡ of_little_endian block + 1 * 2 ^ 128
+with_one block whole =
+    of_bytes-append block [ 1 ] ∙ ap (λ n. of_little_endian block + 256 ^ n * 1) whole ∙ omega
+
+zeros : (count : ℕ) → of_little_endian (replicate count 0) ≡ 0
+unfolding replicate
+zeros zero = refl
+zeros (suc count) = omega (zeros count)
+
+take_front : (front back : List ℕ) → take (length front) (front ++ back) ≡ front
+take_front front back =
+    take-append_of_le (length front) front back omega ∙ take_of_length-le front omega
+
+-- The zeros behind the byte 1 add nothing.
+pub padded : (rest : List ℕ)
+    → length rest < 16
+    → of_little_endian (set (rest ++ drop (length rest) (replicate 16 0)) (length rest) 1)
+      ≡ of_little_endian (rest ++ [ 1 ])
+padded rest short =
+    let size = length rest in
+    let block = rest ++ drop size (replicate 16 0) in
+    let fill = replicate (15 - size) 0 in
+    let split : block ≡ rest ++ replicate (16 - size) 0 =
+      ap (λ back. rest ++ back) (drop-replicate size 16 0) in
+    let inside : size < length block = grind lengths in
+    let behind : drop (suc size) block ≡ fill =
+      let one : suc size - size ≡ 1 = omega in
+      let left : 16 - size - 1 ≡ 15 - size = omega in
+      ap (drop (suc size)) split
+      ∙ drop-append (suc size) rest (replicate (16 - size) 0)
+      ∙ rw (drop_of_length-le rest {i = suc size} omega, one,
+            drop-replicate {A = ℕ} 1 (16 - size) 0, left)
+          refl in
+    let front : take size block ≡ rest = take_front rest (drop size (replicate 16 0)) in
+    let changed : set block size 1 ≡ rest ++ (1 ∷ fill) =
+      set-eq-take-append-cons-drop block size 1 inside ∙ rw (front, behind) refl in
+    let same : of_little_endian (1 ∷ fill) ≡ of_little_endian [ 1 ] = omega (zeros (15 - size)) in
+    ap of_little_endian changed
+    ∙ of_bytes-append rest (1 ∷ fill)
+    ∙ ap (λ n. of_little_endian rest + 256 ^ size * n) same
+    ∙ sym (of_bytes-append rest [ 1 ])
+
+pub absorbed-next : (r a : ℕ) (message : List ℕ)
+    → 16 ≤ length message
+    → absorbed r message ((length message + 15) / 16) a
+      ≡ absorbed r
+          (drop 16 message)
+          ((length (drop 16 message) + 15) / 16)
+          ((a + of_little_endian (take 16 message ++ [ 1 ])) * r % prime)
+unfolding absorbed
+absorbed-next r a message full =
+    let more : (length message + 15) / 16 ≡ suc ((length (drop 16 message) + 15) / 16) =
+      omega (length-drop 16 message) in
+    ap (λ count. absorbed r message count a) more
+
+pub absorbed-last : (r a : ℕ) (message : List ℕ)
+    → 0 < length message
+    → length message < 16
+    → absorbed r message ((length message + 15) / 16) a
+      ≡ (a + of_little_endian (message ++ [ 1 ])) * r % prime
+unfolding absorbed
+absorbed-last r a message some_left short =
+    let one : (length message + 15) / 16 ≡ 1 = omega in
+    ap (λ count. absorbed r message count a) one
+    ∙ ap (λ block. (a + of_little_endian (block ++ [ 1 ])) * r % prime)
+        (take_of_length-le message {i = 16} omega)
+
+pub absorbed-none : (r a : ℕ) (message : List ℕ)
+    → length message ≡ 0
+    → absorbed r message ((length message + 15) / 16) a ≡ a
+unfolding absorbed
+absorbed-none r a message none =
+    let nothing : (length message + 15) / 16 ≡ 0 = omega in
+    ap (λ count. absorbed r message count a) nothing
+
+-- The accumulator may be reduced before the next block or after it.
+pub reduced_before : (h b r : ℕ) → (h % prime + b) * r % prime ≡ (h + b) * r % prime
+reduced_before h b r =
+    let whole : prime * (h / prime * r) + (h % prime + b) * r ≡ (h + b) * r =
+      let split : prime * (h / prime) + h % prime ≡ h = omega in
+      let left : (prime * (h / prime) + h % prime + b) * r ≡ (h + b) * r =
+        ap (λ n. (n + b) * r) split in
+      omega left in
+    sym (mul-add-mod_self_left prime (h / prime * r) ((h % prime + b) * r))
+    ∙ ap (λ n. n % prime) whole
