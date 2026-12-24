@@ -1,12 +1,13 @@
 -- Each gate applied to words acts independently at each place j.
 from Prim.Native.Nat use bit_and, bit_xor, ℕ, ◌-◌, ◌<◌, ◌^◌
-from Rattle.aes.crate.proofs.Bytes use Table, lookup, byte-bit, byte-small, checked, every, read-byte
+from Rattle.aes.crate.proofs.Bytes use Table, byte-bit, checked, every, lookup, read-byte
 from Rattle.aes.specs.State use byte_at
-from Rattle.fips197.specs.Aes use byte, sbox, inv
+from Rattle.fips197.specs.Aes use byte, inv, sbox
 from native.Bits use
-    bit_xor-lt-two-pow, test_bit, test_bit-bit_and, test_bit-bit_xor, test_bit-bit_not, bit_not_of_lt
+    bit_not_of_lt, bit_xor-lt-two-pow, test_bit, test_bit-bit_and, test_bit-bit_not,
+    test_bit-bit_xor
 from native.List use get_or
-from std.Bool use Bool, cond, beq, false, not, true, ◌&&◌
+from std.Bool use Bool, beq, cond, false, not, true, ◌&&◌
 from std.List use List, [], ◌∷◌
 from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
 
@@ -150,9 +151,7 @@ circuit b =
     let tc14 = xor tc4 tc12 in
     let tc18 = xor tc13 tc14 in
     let s6 = xor tc10 tc18 in
-    let s7 = xor z12 tc18 in
-    let s4 = xor tc14 s3 in
-    [ s7, s6, s5, s4, s3, s2, s1, s0 ]
+    let s7 = xor z12 tc18 in let s4 = xor tc14 s3 in [ s7, s6, s5, s4, s3, s2, s1, s0 ]
 
 abbrev result : ℕ → ℕ
 result b = bit_xor (sbox b) 0x63
@@ -160,8 +159,7 @@ result b = bit_xor (sbox b) 0x63
 abbrev agrees : ℕ → Bool
 agrees b =
     let outputs = circuit b in
-    let expected = result b in
-    every 8 (λ p. beq (get_or outputs p false) (test_bit expected p))
+    let expected = result b in every 8 λ p. beq (get_or outputs p false) (test_bit expected p)
 
 correct : every 256 agrees ≡ true
 unfolding sbox inv test_bit
@@ -171,20 +169,25 @@ same-bit : (a b : Bool) → beq a b ≡ true → a ≡ b
 same-bit a b holds = grind_qf
 
 pub substitute : (b j : ℕ) (out : List ℕ)
-    → b < 256 → sbox b < 256
+    → b < 256
+    → sbox b < 256
     → Table 8 (λ p. test_bit (byte out p) j ≡ get_or (circuit b) p false)
     → byte_at out j ≡ bit_xor (sbox b) 0x63
 substitute b j out small bound bits =
-    read-byte out j _ (bit_xor-lt-two-pow 8 _ _ bound omega)
-      λ p lt. lookup 8 (λ q. test_bit (byte out q) j ≡ get_or (circuit b) q false) bits p lt
-        ∙ same-bit _ _ (checked 8 (λ q. beq (get_or (circuit b) q false) (test_bit (result b) q))
+    read-byte out j _ (bit_xor-lt-two-pow 8 _ _ bound omega) λ p lt.
+      lookup 8 (λ q. test_bit (byte out q) j ≡ get_or (circuit b) q false) bits p lt
+      ∙ same-bit _ _ (
+          checked 8 (λ q. beq (get_or (circuit b) q false) (test_bit (result b) q))
             (checked 256 agrees correct b small) p lt)
 
 -- The four complemented words put back the constant of the affine map.
-pub toggle : (s : List ℕ) (j p w : ℕ) → j < 64 → p < 8 → w < 2 ^ 64 → byte s p ≡ w
+pub toggle : (s : List ℕ) (j p w : ℕ)
+    → j < 64
+    → p < 8
+    → w < 2 ^ 64
+    → byte s p ≡ w
     → test_bit (cond (test_bit 0x63 p) (2 ^ 64 - 1 - w) w) j
       ≡ test_bit (bit_xor (byte_at s j) 0x63) p
 toggle s j p w lt small bound is =
     let bit = (input s j p w small is).1 in
-    rw (test_bit-bit_xor, ← bit, ← bit_not_of_lt 64 w bound)
-      (grind_qf (test_bit-bit_not 64 w j))
+    rw (test_bit-bit_xor, ← bit, ← bit_not_of_lt 64 w bound) (grind_qf (test_bit-bit_not 64 w j))

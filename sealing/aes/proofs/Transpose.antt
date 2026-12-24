@@ -1,13 +1,13 @@
 -- A place is a word number and a bit index within that word.
 from Prim.Native.Nat use bit_and, bit_xor, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌
-from Rattle.aes.crate.proofs.Bytes use Table, lookup, checked, every
+from Rattle.aes.crate.proofs.Bytes use Table, checked, every, lookup
 from Rattle.aes.specs.State use IsTransposed
 from Rattle.fips197.specs.Aes use byte
 from native.Bits use digit_laws, test_bit
-from native.Bool use eqb, leb, ltb, eqb-eq-true_iff
+from native.Bool use eqb, leb, ltb
 from std.Bool use Bool, cond, true, ◌&&◌
 from std.List use List
-from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+from std.Path use ap, refl, ◌∙◌, ◌≡◌
 
 abbrev pub Point : Type 0
 Point = ℕ × ℕ
@@ -21,12 +21,11 @@ abbrev pub trace : (d m : ℕ) → Point → Point
 trace d m p =
     let w = p.0 in
     let i = p.1 in
-    cond (eqb (w / d % 2) 1)
-      (cond (test_bit m i) (w - d, d + i) (w, i))
+    cond (eqb (w / d % 2) 1) (cond (test_bit m i) (w - d, d + i) (w, i))
       (cond (leb d i && test_bit m (i - d)) (w + d, i - d) (w, i))
 
 abbrev pub Layer : (d m : ℕ) (s t : List ℕ) → Type 0
-Layer d m s t = Table 8 (λ w. (i : ℕ) → i < 64 → test_bit (byte t w) i ≡ read s (trace d m (w, i)))
+Layer d m s t = Table 8 λ w. (i : ℕ) → i < 64 → test_bit (byte t w) i ≡ read s (trace d m (w, i))
 
 abbrev pub moved : (d m a b : ℕ) → ℕ
 moved d m a b = bit_and (bit_xor a (b / 2 ^ d)) m
@@ -46,11 +45,13 @@ lower s a b d m y is i lt = rw is (simp digit_laws grind_qf)
 abbrev valid : Point → Bool
 valid p = ltb p.0 8 && ltb p.1 64
 
-cross : (d m : ℕ) (s t : List ℕ) → Layer d m s t
-    → (p : Point) → valid p ≡ true → read t p ≡ read s (trace d m p)
+cross : (d m : ℕ) (s t : List ℕ)
+    → Layer d m s t
+    → (p : Point) → valid p ≡ true
+    → read t p ≡ read s (trace d m p)
 cross d m s t layer p inside =
-    lookup 8 (λ w. (i : ℕ) → i < 64 → test_bit (byte t w) i ≡ read s (trace d m (w, i)))
-      layer p.0 grind_qf p.1 grind_qf
+    lookup 8 (λ w. (i : ℕ) → i < 64 → test_bit (byte t w) i ≡ read s (trace d m (w, i))) layer p.0
+      grind_qf p.1 grind_qf
 
 abbrev pub singles : ℕ
 singles = 0x5555555555555555
@@ -65,25 +66,27 @@ abbrev route : ℕ → ℕ → ℕ → Bool
 route k w p =
     let c = trace 4 halves (w, 8 * k + p) in
     let b = trace 2 pairs c in
-    let a = trace 1 singles b in
-    valid c && valid b && eqb a.0 p && eqb a.1 (8 * k + w)
+    let a = trace 1 singles b in valid c && valid b && eqb a.0 p && eqb a.1 (8 * k + w)
 
-all-routes : every 8 (λ k. every 8 (λ w. every 8 (route k w))) ≡ true
+all-routes : every 8 (λ k. every 8 λ w. every 8 (route k w)) ≡ true
 unfolding test_bit
 all-routes = refl
 
 pub transpose : (a b c t : List ℕ)
-    → Layer 1 singles a b → Layer 2 pairs b c → Layer 4 halves c t → IsTransposed a t
+    → Layer 1 singles a b
+    → Layer 2 pairs b c
+    → Layer 4 halves c t
+    → IsTransposed a t
 transpose a b c t first second third k w p kl wl pl =
     let end : Point = (w, 8 * k + p) in
     let at_c = trace 4 halves end in
     let at_b = trace 2 pairs at_c in
     let at_a = trace 1 singles at_b in
-    let row = checked 8 (λ k. every 8 (λ w. every 8 (route k w))) all-routes k kl in
+    let row = checked 8 (λ k. every 8 λ w. every 8 (route k w)) all-routes k kl in
     let col = checked 8 (λ w. every 8 (route k w)) row w wl in
     let ok = checked 8 (route k w) col p pl in
     let good : (valid at_c ≡ true) × (valid at_b ≡ true) × (at_a.0 ≡ p) × (at_a.1 ≡ 8 * k + w) =
-      grind_qf only (ok) in
+      grind_qf only ok in
     cross 4 halves c t third end (grind_qf only (kl, wl, pl))
     ∙ cross 2 pairs b c second at_c good.0
     ∙ cross 1 singles a b first at_b good.1

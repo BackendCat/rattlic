@@ -1,76 +1,91 @@
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
-from native.List use get_elem?, length
-from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
-from std.Logic use inl, inr, ◌⊎◌, ◌≢◌
-from std.Option use Option, none, some
-from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
-from Rattle.json.specs use StartsWithEscape, WritesText, WritesTextIn
 from Rattle.core.specs.Text.Utf8 use encode
-from Rattle.json.crate.proofs.Units use extend-escape, escape-prefix, same-escape
+from Rattle.json.crate.proofs.Units use escape-prefix, extend-escape, same-escape
+from Rattle.json.specs use StartsWithEscape, WritesText, WritesTextIn
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
 
 -- One step, with the following bytes still attached.
 abbrev pub Step : (chunk text rest : List ℕ) → Type 0
 Step chunk text rest =
     ((d : ℕ) × (chunk ≡ [ d ]) × (text ≡ d ∷ rest) × 32 ≤ d × (d ≢ 34) × (d ≢ 92))
-    ⊎ ((c : ℕ) × (after : List ℕ) × (chunk ≡ encode c) × (text ≡ 92 ∷ after) × StartsWithEscape c after rest)
+    ⊎ ((c : ℕ) × (after : List ℕ) × (chunk ≡ encode c)
+        × (text ≡ 92 ∷ after)
+        × StartsWithEscape c after rest)
 
 unique : (x y text a b : List ℕ) → Step x text a → Step y text b → (x ≡ y) × (a ≡ b)
 unique x y text a b l r = elim l [
   | inl byte ↦ elim r [
-      | inl d ↦ (grind only (byte.1, byte.2, d.1, d.2), grind only (byte.2, d.2))
-      | inr esc ↦ absurd (byte.5 (grind only (byte.2, esc.3)))
-    ]
+    | inl d ↦ (grind only (byte.1, byte.2, d.1, d.2), grind only (byte.2, d.2))
+    | inr esc ↦ absurd (byte.5 (grind only (byte.2, esc.3)))
+  ]
   | inr esc ↦ elim r [
-      | inl d ↦ absurd (d.5 (grind only (d.2, esc.3)))
-      | inr other ↦
-          let eq : esc.1 ≡ other.1 = grind only (esc.3, other.3) in
-          let same = same-escape esc.0 other.0 esc.1 a b esc.4 (rw eq other.4) in
-          (esc.2 ∙ ap encode same.0 ∙ sym other.2, same.1)
-    ]
+    | inl d ↦ absurd (d.5 (grind only (d.2, esc.3)))
+    | inr other ↦
+        let eq : esc.1 ≡ other.1 = grind only (esc.3, other.3) in
+        let same = same-escape esc.0 other.0 esc.1 a b esc.4 (rw eq other.4) in
+        (esc.2 ∙ ap encode same.0 ∙ sym other.2, same.1)
+  ]
 ]
 
 -- Appending two bodies adds their step bounds.
-join : (n : ℕ) (xs body ys tail : List ℕ) → WritesTextIn n xs body → WritesText ys tail
+join : (n : ℕ) (xs body ys tail : List ℕ)
+    → WritesTextIn n xs body
+    → WritesText ys tail
     → WritesText (xs ++ ys) (body ++ tail)
 join zero xs body ys tail p q = rw (p.0, p.1) q
 join (suc n) xs body ys tail p q = elim p [
   | inl empty ↦ rw (empty.0, empty.1) q
   | inr step ↦ elim step [
-      | inl d ↦
-          let more = join n d.1 d.2 ys tail d.8 q in
-          (suc more.0, inr (inl (d.0, d.1 ++ ys, d.2 ++ tail, rw d.3 refl, rw d.4 refl, d.5, d.6, d.7, more.1)))
-      | inr e ↦
-          let more = join n e.1 e.3 ys tail e.7 q in
-          (suc more.0, inr (inr (e.0, e.1 ++ ys, e.2 ++ tail, e.3 ++ tail, rw e.4 (append_assoc (encode e.0) e.1 ys),
-              rw e.5 refl, extend-escape e.0 e.2 e.3 tail e.6, more.1)))
-    ]
+    | inl d ↦
+        let more = join n d.1 d.2 ys tail d.8 q in
+        (suc more.0,
+          inr (inl (d.0, d.1 ++ ys, d.2 ++ tail, rw d.3 refl, rw d.4 refl, d.5, d.6, d.7, more.1)))
+    | inr e ↦
+        let more = join n e.1 e.3 ys tail e.7 q in
+        (suc more.0,
+          inr (
+            inr (e.0, e.1 ++ ys, e.2 ++ tail, e.3 ++ tail,
+              rw e.4 (append_assoc (encode e.0) e.1 ys), rw e.5 refl,
+              extend-escape e.0 e.2 e.3 tail e.6, more.1)))
+  ]
 ]
 
-one : (chunk text rest : List ℕ) → Step chunk text rest
+one : (chunk text rest : List ℕ)
+    → Step chunk text rest
     → (part : List ℕ) × (text ≡ part ++ rest) × WritesText chunk part
 one chunk text rest step = elim step [
   | inl d ↦ ([ d.0 ], d.2, (1, inr (inl (d.0, [], [], d.1, refl, d.3, d.4, d.5, (refl, refl)))))
   | inr e ↦
       let part = escape-prefix e.0 e.1 rest e.4 in
-      (92 ∷ part.0, rw (e.3, part.1) refl, (1, inr (inr (e.0, [], part.0, [],
-          e.2 ∙ sym (append-nil (encode e.0)), refl, part.2, (refl, refl)))))
+      (92 ∷ part.0, rw (e.3, part.1) refl, (1,
+        inr (
+          inr (e.0, [], part.0, [], e.2 ∙ sym (append-nil (encode e.0)), refl, part.2, (refl,
+            refl)))))
 ]
 
 abbrev pub Next : (content text back : List ℕ) → Type 0
 Next content text back =
     ((content ≡ []) × (text ≡ 34 ∷ back))
     ⊎ ((chunk more left : List ℕ) × (content ≡ chunk ++ more)
-      × Step chunk text (left ++ 34 ∷ back) × WritesText more left)
+        × Step chunk text (left ++ 34 ∷ back)
+        × WritesText more left)
 
-inspect : (n : ℕ) (xs body text back : List ℕ) → text ≡ body ++ 34 ∷ back → WritesTextIn n xs body → Next xs text back
+inspect : (n : ℕ) (xs body text back : List ℕ)
+    → text ≡ body ++ 34 ∷ back
+    → WritesTextIn n xs body
+    → Next xs text back
 inspect zero xs body text back eq p = inl (p.0, rw (eq, p.1) refl)
 inspect (suc n) xs body text back eq p = elim p [
   | inl empty ↦ inl (empty.0, rw (eq, empty.1) refl)
   | inr step ↦ inr (elim step [
-      | inl d ↦ ([ d.0 ], d.1, d.2, d.3, inl (d.0, refl, rw (eq, d.4) refl, d.5, d.6, d.7), (n, d.8))
-      | inr e ↦ (encode e.0, e.1, e.3, e.4, inr (e.0, e.2 ++ 34 ∷ back, refl,
-          rw (eq, e.5) refl, extend-escape e.0 e.2 e.3 (34 ∷ back) e.6), (n, e.7))
-    ])
+    | inl d ↦ ([ d.0 ], d.1, d.2, d.3, inl (d.0, refl, rw (eq, d.4) refl, d.5, d.6, d.7), (n, d.8))
+    | inr e ↦ (encode e.0, e.1, e.3, e.4,
+        inr (e.0, e.2 ++ 34 ∷ back, refl, rw (eq, e.5) refl,
+          extend-escape e.0 e.2 e.3 (34 ∷ back) e.6),
+        (n, e.7))
+  ])
 ]
 
 -- The two directions of the loop invariant.
@@ -78,30 +93,42 @@ abbrev pub Read : (text content rest : List ℕ) → Type 0
 Read text content rest = (body : List ℕ) × (text ≡ body ++ rest) × WritesText content body
 
 abbrev pub Remaining : (text content rest : List ℕ) → Type 0
-Remaining text content rest = (body back whole : List ℕ) → text ≡ body ++ 34 ∷ back → WritesText whole body
-    → (left more : List ℕ) × (rest ≡ left ++ 34 ∷ back) × (whole ≡ content ++ more) × WritesText more left
+Remaining text content rest =
+    (body back whole : List ℕ)
+    → text ≡ body ++ 34 ∷ back
+    → WritesText whole body
+    → (left more : List ℕ) × (rest ≡ left ++ 34 ∷ back)
+      × (whole ≡ content ++ more)
+      × WritesText more left
 
-pub next : (text content rest body back whole : List ℕ) → Remaining text content rest
-    → text ≡ body ++ 34 ∷ back → WritesText whole body
+pub next : (text content rest body back whole : List ℕ)
+    → Remaining text content rest
+    → text ≡ body ++ 34 ∷ back
+    → WritesText whole body
     → (more : List ℕ) × (whole ≡ content ++ more) × Next more rest back
 next text content rest body back whole invariant eq written =
     let p = invariant body back whole eq written in
     (p.1, p.3, inspect p.4.0 p.1 p.0 rest back p.2 p.4.1)
 
-pub advance : (text content rest chunk new tail : List ℕ) → Read text content rest → Remaining text content rest
-    → Step chunk rest tail → new ≡ content ++ chunk → Read text new tail × Remaining text new tail
+pub advance : (text content rest chunk new tail : List ℕ)
+    → Read text content rest
+    → Remaining text content rest
+    → Step chunk rest tail
+    → new ≡ content ++ chunk
+    → Read text new tail × Remaining text new tail
 advance text content rest chunk new tail read remaining step updated =
     let part = one chunk rest tail step in
     ((read.0 ++ part.0, grind only (read.1, part.1, append_assoc),
         rw updated (join read.2.0 content read.0 chunk part.0 read.2.1 part.2)),
-     λ body back whole eq written.
+      λ body back whole eq written.
         let p = next text content rest body back whole remaining eq written in
         elim p.2 [
           | inl done ↦ elim step [
-              | inl d ↦ absurd (d.4 (grind only (done.1, d.2)))
-              | inr e ↦ absurd (grind only (done.1, e.3))
-            ]
+            | inl d ↦ absurd (d.4 (grind only (done.1, d.2)))
+            | inr e ↦ absurd (grind only (done.1, e.3))
+          ]
           | inr found ↦
               let same = unique chunk found.0 rest tail (found.2 ++ 34 ∷ back) step found.4 in
-              (found.2, found.1, same.1, grind only (updated, p.1, found.3, same.0, append_assoc), found.5)
+              (found.2, found.1, same.1, grind only (updated, p.1, found.3, same.0, append_assoc),
+                found.5)
         ])

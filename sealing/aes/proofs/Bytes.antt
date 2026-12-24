@@ -1,11 +1,12 @@
 -- A byte in a bitsliced state, viewed one digit at a time.
-from std.Bool use Bool, true, ◌&&◌
 from Prim.Native.Nat use bit_xor, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
-from Rattle.aes.specs.State use bit_at, byte_at, block_of
+from Rattle.aes.specs.State use bit_at, block_of, byte_at
 from Rattle.fips197.specs.Aes use byte
-from native.Bits use bit_xor-lt-two-pow, eq_of_test_bit-eq_of_lt, test_bit, test_bit_def, test_bit-bit_xor
-from native.List use get_or, length, ext_get_or
+from native.Bits use
+    bit_xor-lt-two-pow, eq_of_test_bit-eq_of_lt, test_bit, test_bit-bit_xor, test_bit_def
 from native.Bool use eqb
+from native.List use get_or
+from std.Bool use Bool, true, ◌&&◌
 from std.List use List, [], ◌∷◌
 from std.Logic use inl, inr, ◌⊎◌
 from std.Path use ap, fun_ext, refl, subst, sym, ◌∙◌, ◌≡◌
@@ -19,43 +20,37 @@ pub lookup : (n : ℕ) (P : ℕ → Type 0) → Table n P → (i : ℕ) → i < 
 lookup zero P table i lt = absurd omega
 lookup (suc n) P table i lt =
     let order : (i < n) ⊎ (n ≡ i) = omega in
-    elim order [
-      | inl before ↦ lookup n P table.1 i before
-      | inr same ↦ subst P same table.0
-    ]
+    elim order [ inl before ↦ lookup n P table.1 i before | inr same ↦ subst P same table.0 ]
 
 pub byte-small : (s : List ℕ) (j : ℕ) → byte_at s j < 256
 byte-small s j = omega
 
-pub byte-bit : (s : List ℕ) (j p : ℕ) → p < 8
-    → test_bit (byte_at s j) p ≡ test_bit (get_or s p 0) j
+pub byte-bit : (s : List ℕ) (j p : ℕ) → p < 8 → test_bit (byte_at s j) p ≡ test_bit (get_or s p 0) j
 byte-bit s j p lt =
     let P : ℕ → Type 0 = λ q. byte_at s j / 2 ^ q % 2 ≡ bit_at s j q in
     let bits : Table 8 P =
       (omega, (omega, (omega, (omega, (omega, (omega, (omega, (omega, tt)))))))) in
     test_bit_def _ _ ∙ ap (λ d. eqb d 1) (lookup 8 P bits p lt) ∙ sym (test_bit_def _ _)
 
-pub read-byte : (s : List ℕ) (j b : ℕ) → b < 256
+pub read-byte : (s : List ℕ) (j b : ℕ)
+    → b < 256
     → ((p : ℕ) → p < 8 → test_bit (get_or s p 0) j ≡ test_bit b p)
     → byte_at s j ≡ b
 read-byte s j b small bits =
     eq_of_test_bit-eq_of_lt 8 _ _ (byte-small s j) small λ p lt. byte-bit s j p lt ∙ bits p lt
 
 pub xor-byte : (a b c : List ℕ) (i k : ℕ)
-    → ((p : ℕ) → p < 8 → test_bit (byte c p) k
-        ≡ test_bit (bit_xor (byte a p) (byte b p)) i)
+    → ((p : ℕ) → p < 8 → test_bit (byte c p) k ≡ test_bit (bit_xor (byte a p) (byte b p)) i)
     → byte_at c k ≡ bit_xor (byte_at a i) (byte_at b i)
 xor-byte a b c i k bits =
-    read-byte c k _ (bit_xor-lt-two-pow 8 _ _ (byte-small a i) (byte-small b i))
-      λ p lt. bits p lt ∙ test_bit-bit_xor _ _ _
-        ∙ rw (test_bit-bit_xor, byte-bit a i p lt, byte-bit b i p lt) refl
+    read-byte c k _ (bit_xor-lt-two-pow 8 _ _ (byte-small a i) (byte-small b i)) λ p lt.
+      bits p lt
+      ∙ test_bit-bit_xor _ _ _
+      ∙ rw (test_bit-bit_xor, byte-bit a i p lt, byte-bit b i p lt) refl
 
 -- Turn the pointwise result back into the 16 bytes listed by the standard.
 abbrev pub vector : (ℕ → ℕ) → List ℕ
-vector f = [
-  f 0, f 1, f 2, f 3, f 4, f 5, f 6, f 7,
-  f 8, f 9, f 10, f 11, f 12, f 13, f 14, f 15
-]
+vector f = [ f 0, f 1, f 2, f 3, f 4, f 5, f 6, f 7, f 8, f 9, f 10, f 11, f 12, f 13, f 14, f 15 ]
 
 abbrev pub place : ℕ → ℕ → ℕ
 place l i = 16 * (i % 4) + 4 * (i / 4) + l
@@ -66,13 +61,13 @@ vector-eq f g same =
       fun_ext λ i. same (i % 16) omega in
     ap vector narrow
 
-pub lane-eq : (s : List ℕ) (l : ℕ) (f : ℕ → ℕ) → l < 4
+pub lane-eq : (s : List ℕ) (l : ℕ) (f : ℕ → ℕ)
+    → l < 4
     → ((j : ℕ) → j < 64 → byte_at s j ≡ f j)
-    → block_of s l ≡ vector (λ i. f (place l i))
+    → block_of s l ≡ vector λ i. f (place l i)
 unfolding block_of
 lane-eq s l f inside same =
-    vector-eq (λ i. byte_at s (place l i)) (λ i. f (place l i))
-      λ i lt. same (place l i) omega
+    vector-eq (λ i. byte_at s (place l i)) (λ i. f (place l i)) λ i lt. same (place l i) omega
 
 -- For closed, small truth tables, check the entries by evaluation.
 

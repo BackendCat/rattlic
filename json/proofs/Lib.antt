@@ -1,52 +1,47 @@
 from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
-pub mod Member
-from Rattle.json.crate.proofs.Member use assemble, unpack
-from Rattle.json.specs use WritesText
-pub mod Series
-use Rattle.json.crate.proofs.Series as series
-from Rattle.json.crate.proofs.Padding use skipped
-from RattleOwnership.References use RefValue
-from std.Option use Option
-pub mod Padding
-from Rattle.json.crate.proofs.Padding use expose, pad, Token, select, null-case, true-case, false-case,
-    text-case, array-case, object-case, number-case
-from Rattle.json.specs use without_spaces
-from Rattle.json.types use Null, Bool, Text, Number
-from std.Bool use true, false
-from Rattle.json.types use value-Value, value-Member, make, Array, Object,
-    value-Value-list-back, value-Member-list-back, value-Member-list-view-back
-from Rattle.json.crate.invariants use size, size_of_items, size_of_members, size_of_member
-from Rattle.json.specs use HasNone, name_of, members_of
-from Rattle.core.specs.Lemmas.Traits.CmpLists use same_if_list_eq, list_eq_itself, nat_eq_is_eqb
-from native.Bool use eqb
-pub mod Strings
-from Rattle.json.crate.proofs.Strings use next, advance
-from native.List use length-append
-pub mod Units
-from Rattle.json.crate.proofs.Units use unit-bound, same-unit, low-follows
-from Rattle.core.specs.Text.Utf8 use IsScalar, encode
-from Rattle.core.specs.Lemmas.Traits.Clone use equal_clones
-use Rattle.json.crate.needs as needs
 pub mod Digits
-from Rattle.json.crate.proofs.Digits use snoc-digit, suffix, digits-found, cut, optional, digit-first, first, end-byte, end-digit, exponent-stop, fraction-stop, whole-start, signed, marker-at-end
-from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next, take_next
-from Rattle.json.specs use Ends, StartsNoDigit, IsDigit, AllDigits, AreDigits, IsWholePart, IsExponentSign, IsNumber, StartsWithout
+pub mod Member
+pub mod Padding
+pub mod Series
+pub mod Strings
+pub mod Units
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
-from native.List use length-take_of_le, drop_of_length-le, get_elem?
-from std.List use ◌∷◌
-from std.Logic use ◌⊎◌, ◌≢◌
-from std.Option use some
-from std.Path use subst
 from Rattle.core.specs.Lemmas.Auto use with_elements, with_lists
+from Rattle.core.specs.Lemmas.Traits.Clone use equal_clones
+from Rattle.core.specs.Lemmas.Traits.CmpLists use list_eq_itself, nat_eq_is_eqb, same_if_list_eq
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next, take_next
+from Rattle.core.specs.Text.Utf8 use IsScalar, encode
+from Rattle.json.crate.invariants use size, size_of_items, size_of_member, size_of_members
+use Rattle.json.crate.needs as needs
 from Rattle.json.crate.needs use
     value-after_word-returns-clause-read-goal, value-read-returns-clause-refused-goal,
     value-read-returns-in_err-value-clause-refused-goal
-from Rattle.json.specs use Follows, WritesAll, depth
-from native.List use drop, length, take, take-append-drop
-from std.List use List, [], append-nil, append_assoc, ◌++◌
-from std.Logic use inl, inr
-from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+from Rattle.json.crate.proofs.Digits use
+    cut, digits-found, end-digit, exponent-stop, first, fraction-stop, marker-at-end, signed,
+    snoc-digit, suffix, whole-start
+from Rattle.json.crate.proofs.Member use assemble, unpack
+from Rattle.json.crate.proofs.Padding use
+    Token, array-case, expose, false-case, null-case, number-case, object-case, pad, select,
+    skipped, text-case, true-case
+use Rattle.json.crate.proofs.Series as series
+from Rattle.json.crate.proofs.Strings use advance, next
+from Rattle.json.crate.proofs.Units use low-follows, same-unit, unit-bound
+from Rattle.json.specs use
+    Ends, Follows, HasNone, IsDigit, IsExponentSign, StartsNoDigit, WritesAll, WritesText, depth,
+    members_of, name_of, without_spaces
+from Rattle.json.types use
+    make, value-Member, value-Member-list-back, value-Member-list-view-back, value-Value,
+    value-Value-list-back
+from RattleOwnership.References use RefValue
+from native.Bool use eqb
+from native.List use
+    drop, drop_of_length-le, get_elem?, length, length-append, length-take_of_le, take,
+    take-append-drop
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Option use Option, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
 pub ruleset default_tactic = (with_elements, append-nil, append_assoc)
 
@@ -86,27 +81,39 @@ value-read-returns-clause-refused known none value shallow written =
       | inr way ↦ grind (empty, known.is_empty.ensures.value)
     ]
 
-pub number-after_digits-loop-count-preserved {𝓁} : needs.number-after_digits-loop-count-preserved-goal {𝓁}
+-- Numbers
+
+pub number-after_digits-loop-count-preserved {𝓁} :
+    needs.number-after_digits-loop-count-preserved-goal {𝓁}
 number-after_digits-loop-count-preserved known =
     let n = known.loop-count.count in
     let text = known.args.text.now in
     let digit : IsDigit known.element-text.value = (grind, grind) in
-    let extended = snoc-digit (take n text) known.element-text.value known.loop-count.invariant.1 digit in
+    let extended =
+      snoc-digit (take n text) known.element-text.value known.loop-count.invariant.1 digit in
     (grind, rw (known.count.is, take_next text n known.element-text.is) extended)
 
-pub number-after_digits-returns-clause-read {𝓁} : needs.number-after_digits-returns-clause-read-goal {𝓁}
+pub number-after_digits-returns-clause-read {𝓁} :
+    needs.number-after_digits-returns-clause-read-goal {𝓁}
 number-after_digits-returns-clause-read known rest got = elim known.if-count-eq0.branch [
   | inl missing ↦ grind
   | inr way ↦
       let n = known.loop-count.count in
       let text = known.args.text.now in
       let suffix-eq : rest.now ≡ drop n text = grind (way.index.ensures.value, way.value-is, got) in
-      let nonempty : take n text ≢ [] = λ empty. grind (length-take_of_le n text known.loop-count.invariant.0, empty, way.if-count-eq0.is) in
+      let nonempty : take n text ≢ [] = λ empty.
+        grind (length-take_of_le n text known.loop-count.invariant.0, empty, way.if-count-eq0.is) in
       let stop : StartsNoDigit (drop n text) = elim known.not-then-count-len.branch [
-        | inl end ↦ rw (drop_of_length-le text {i = n} (grind only (end.if-count-len.is, known.len.ensures.value))) tt
-        | inr next ↦ rw (drop_next text n next.element-text.is) (λ digit. grind (digit.0, digit.1))
+        | inl end ↦
+            rw
+              (drop_of_length-le text {i = n}
+                (grind only (end.if-count-len.is, known.len.ensures.value)))
+              tt
+        | inr next ↦ rw (drop_next text n next.element-text.is) λ digit. grind (digit.0, digit.1)
       ] in
-      ((take n text, rw suffix-eq (sym (take-append-drop n text)), (nonempty, known.loop-count.invariant.1)), rw suffix-eq stop)
+      ((take n text, rw suffix-eq (sym (take-append-drop n text)), (nonempty,
+          known.loop-count.invariant.1)),
+        rw suffix-eq stop)
 ]
 
 pub number-after_sign-returns-clause-read {𝓁} : needs.number-after_sign-returns-clause-read-goal {𝓁}
@@ -115,7 +122,8 @@ number-after_sign-returns-clause-read known = elim known.after-match-split_first
   | inr way ↦ ([], grind, inl refl)
 ]
 
-pub number-after_whole-returns-clause-read {𝓁} : needs.number-after_whole-returns-clause-read-goal {𝓁}
+pub number-after_whole-returns-clause-read {𝓁} :
+    needs.number-after_whole-returns-clause-read-goal {𝓁}
 number-after_whole-returns-clause-read known rest got =
     let pair = known.in_ok-split_first.field-0 in
     let start : known.args.text.now ≡ pair.0.now ∷ pair.1.now = grind in
@@ -133,43 +141,50 @@ number-after_whole-returns-clause-all known front back eq whole stop =
     let start : known.args.text.now ≡ pair.0.now ∷ pair.1.now = grind in
     elim known.after-if-split_first-eq48.branch [
       | inl way ↦ elim whole [
-          | inl single ↦ (pair.1, way.value-is, grind)
-          | inr many ↦ absurd (many.1 (first front back 48 pair.1.now many.0 (grind)))
-        ]
+        | inl single ↦ (pair.1, way.value-is, grind)
+        | inr many ↦ absurd (many.1 (first front back 48 pair.1.now many.0 grind))
+      ]
       | inr way ↦ elim whole [
-          | inl single ↦ grind
-          | inr many ↦
-              let found = digits-found (λ x. x.now) way.after_digits.result known.args.text.now front back
-                  way.after_digits.ensures.read way.after_digits.ensures.refused eq many.0 stop in
-              (found.0, way.value-is ∙ found.1, found.2)
-        ]
+        | inl single ↦ grind
+        | inr many ↦
+            let found =
+              digits-found (λ x. x.now) way.after_digits.result known.args.text.now front back
+                way.after_digits.ensures.read way.after_digits.ensures.refused eq many.0 stop in
+            (found.0, way.value-is ∙ found.1, found.2)
+      ]
     ]
 
-pub number-after_fraction-returns-clause-read {𝓁} : needs.number-after_fraction-returns-clause-read-goal {𝓁}
-number-after_fraction-returns-clause-read known rest got = elim known.after-match-split_first.branch [
-  | inl way ↦
-      let ds = (way.after_digits.ensures.read rest (sym way.value-is ∙ got)).0 in
-      (46 ∷ ds.0, grind ds.1, inr (ds.0, refl, ds.2))
-  | inr way ↦ ([], grind, inl refl)
-]
+pub number-after_fraction-returns-clause-read {𝓁} :
+    needs.number-after_fraction-returns-clause-read-goal {𝓁}
+number-after_fraction-returns-clause-read known rest got =
+    elim known.after-match-split_first.branch [
+      | inl way ↦
+          let ds = (way.after_digits.ensures.read rest (sym way.value-is ∙ got)).0 in
+          (46 ∷ ds.0, grind ds.1, inr (ds.0, refl, ds.2))
+      | inr way ↦ ([], grind, inl refl)
+    ]
 
-pub number-after_fraction-returns-clause-all {𝓁} : needs.number-after_fraction-returns-clause-all-goal {𝓁}
+pub number-after_fraction-returns-clause-all {𝓁} :
+    needs.number-after_fraction-returns-clause-all-goal {𝓁}
 number-after_fraction-returns-clause-all known front back eq frac stop no-dot =
     elim known.after-match-split_first.branch [
       | inl way ↦ elim frac [
-          | inl empty ↦ absurd (no-dot (grind))
-          | inr p ↦
-              let found = digits-found (λ x. x.now) way.after_digits.result way.in-Some.field-0.1.now p.0 back
-                  way.after_digits.ensures.read way.after_digits.ensures.refused (grind p.1) p.2 stop in
-              (found.0, way.value-is ∙ found.1, found.2)
-        ]
+        | inl empty ↦ absurd (no-dot grind)
+        | inr p ↦
+            let found =
+              digits-found (λ x. x.now) way.after_digits.result way.in-Some.field-0.1.now p.0 back
+                way.after_digits.ensures.read way.after_digits.ensures.refused (grind p.1) p.2
+                stop in
+            (found.0, way.value-is ∙ found.1, found.2)
+      ]
       | inr way ↦ elim frac [
-          | inl empty ↦ (known.args.text, way.value-is, grind)
-          | inr p ↦ elim way.not-in-Some.branch [ inl missing ↦ grind p.1 | inr other ↦ grind p.1 ]
-        ]
+        | inl empty ↦ (known.args.text, way.value-is, grind)
+        | inr p ↦ elim way.not-in-Some.branch [ inl missing ↦ grind p.1 | inr other ↦ grind p.1 ]
+      ]
     ]
 
-pub number-after_exponent-returns-clause-read {𝓁} : needs.number-after_exponent-returns-clause-read-goal {𝓁}
+pub number-after_exponent-returns-clause-read {𝓁} :
+    needs.number-after_exponent-returns-clause-read-goal {𝓁}
 number-after_exponent-returns-clause-read known rest got =
     let e = known.in-Some.field-0.0.now in
     let d = known.in_ok-split_first.field-0.0.now in
@@ -184,7 +199,8 @@ number-after_exponent-returns-clause-read known rest got =
           (e ∷ ds.0, grind ds.1, inr (e, [], ds.0, refl, marker, inl refl, ds.2))
     ]
 
-pub number-after_exponent-returns-clause-all {𝓁} : needs.number-after_exponent-returns-clause-all-goal {𝓁}
+pub number-after_exponent-returns-clause-all {𝓁} :
+    needs.number-after_exponent-returns-clause-all-goal {𝓁}
 number-after_exponent-returns-clause-all known front back eq exp stop =
     let e = known.in-Some.field-0.0.now in
     let marker : (e ≡ 101) ⊎ (e ≡ 69) = grind in
@@ -193,9 +209,11 @@ number-after_exponent-returns-clause-all known front back eq exp stop =
     let start : known.args.text.now ≡ e ∷ tail = grind in
     let next : tail ≡ pair.0.now ∷ pair.1.now = grind in
     elim exp [
-      | inl empty ↦ absurd (marker-at-end e tail marker (subst Ends {x = back} {y = e ∷ tail} (grind) stop))
+      | inl empty ↦
+          absurd (marker-at-end e tail marker (subst Ends {x = back} {y = e ∷ tail} grind stop))
       | inr p ↦
-          let form = signed p.1 p.2 back pair.0.now pair.1.now p.5 p.6 (grind (append_assoc, p.3)) in
+          let form =
+            signed p.1 p.2 back pair.0.now pair.1.now p.5 p.6 (grind (append_assoc, p.3)) in
           let end = end-digit back stop in
           elim known.after-match-split_first-2.branch [
             | inl way ↦
@@ -203,7 +221,8 @@ number-after_exponent-returns-clause-all known front back eq exp stop =
                   | inl plus ↦ plus.1
                   | inr digit ↦ grind (digit.0.0, digit.0.1)
                 ] in
-                let found = digits-found (λ x. x.now) way.after_digits.result pair.1.now p.2 back
+                let found =
+                  digits-found (λ x. x.now) way.after_digits.result pair.1.now p.2 back
                     way.after_digits.ensures.read way.after_digits.ensures.refused ds p.6 end in
                 (found.0, way.value-is ∙ found.1, found.2)
             | inr way ↦
@@ -211,7 +230,8 @@ number-after_exponent-returns-clause-all known front back eq exp stop =
                   | inl plus ↦ grind plus.0
                   | inr digit ↦ next ∙ digit.1
                 ] in
-                let found = digits-found (λ x. x.now) way.after_digits-2.result tail p.2 back
+                let found =
+                  digits-found (λ x. x.now) way.after_digits-2.result tail p.2 back
                     way.after_digits-2.ensures.read way.after_digits-2.ensures.refused ds p.6 end in
                 (found.0, way.value-is ∙ found.1, found.2)
           ]
@@ -221,13 +241,21 @@ pub number-number-returns-clause-read {𝓁} : needs.number-number-returns-claus
 number-number-returns-clause-read known it got =
     let s = known.after_sign.ensures.read in
     let w = known.after_whole-rest.ensures.read known.in_ok-rest.field-0 known.in_ok-rest.is in
-    let f = known.after_fraction.ensures.read known.in_ok-after_fraction.field-0 known.in_ok-after_fraction.is in
-    let e = known.after_exponent-rest.ensures.read known.in_ok-rest-2.field-0 known.in_ok-rest-2.is in
+    let f =
+      known.after_fraction.ensures.read known.in_ok-after_fraction.field-0
+        known.in_ok-after_fraction.is in
+    let e =
+      known.after_exponent-rest.ensures.read known.in_ok-rest-2.field-0 known.in_ok-rest-2.is in
     let front = s.0 ++ w.0 ++ f.0 ++ e.0 in
     let back = known.in_ok-rest-2.field-0.now in
-    let split : known.args.text.now ≡ front ++ back = grind only (s.1, w.1, f.1, e.1, append_assoc) in
+    let split : known.args.text.now ≡ front ++ back =
+      grind only (s.1, w.1, f.1, e.1, append_assoc) in
     let bytes = cut known.args.text.now front back split in
-    let same : it.0 ≡ front = (grind only (equal_clones known.index.result.now known.to_vec.result known.to_vec.ensures.value, known.index.ensures.value, known.len.ensures.value, known.len-2.ensures.value, got)) ∙ bytes in
+    let same : it.0 ≡ front =
+      (grind only
+        (equal_clones known.index.result.now known.to_vec.result known.to_vec.ensures.value,
+          known.index.ensures.value, known.len.ensures.value, known.len-2.ensures.value, got))
+      ∙ bytes in
     (grind (split, same), (s.0, w.0, f.0, e.0, same, s.2, w.2, f.2, e.2))
 
 pub number-number-returns-clause-all {𝓁} : needs.number-number-returns-clause-all-goal {𝓁}
@@ -236,16 +264,32 @@ number-number-returns-clause-all known front back eq num stop =
     let after-w = num.2 ++ after-f in
     let after-s = num.1 ++ after-w in
     let start = whole-start num.1 after-w num.6 in
-    let sign = known.after_sign.ensures.all num.0 after-s (grind only (eq, num.4, append_assoc)) num.5
+    let sign =
+      known.after_sign.ensures.all num.0 after-s (grind only (eq, num.4, append_assoc)) num.5
         (rw start.2 (grind only start.3.0)) in
     let ends = exponent-stop num.3 back num.8 stop in
-    let w = known.after_whole-rest.ensures.all num.1 after-w sign num.6 (fraction-stop num.2 after-f num.7 ends.0) in
-    let f = known.after_fraction.ensures.all num.2 after-f (grind only (w.1, w.2, known.in_ok-rest.is)) num.7 ends.0 ends.1 in
-    let e = known.after_exponent-rest.ensures.all num.3 back (grind only (f.1, f.2, known.in_ok-after_fraction.is)) num.8 stop in
-    let tail : known.in_ok-rest-2.field-0.now ≡ back = grind only (e.1, e.2, known.in_ok-rest-2.is) in
-    ((known.to_vec.result, known.in_ok-rest-2.field-0), refl, (grind only (equal_clones known.index.result.now known.to_vec.result known.to_vec.ensures.value, known.index.ensures.value, known.len.ensures.value, known.len-2.ensures.value, tail)) ∙ cut known.args.text.now front back eq, tail)
+    let w =
+      known.after_whole-rest.ensures.all num.1 after-w sign num.6
+        (fraction-stop num.2 after-f num.7 ends.0) in
+    let f =
+      known.after_fraction.ensures.all num.2 after-f (grind only (w.1, w.2, known.in_ok-rest.is))
+        num.7 ends.0 ends.1 in
+    let e =
+      known.after_exponent-rest.ensures.all num.3 back
+        (grind only (f.1, f.2, known.in_ok-after_fraction.is)) num.8 stop in
+    let tail : known.in_ok-rest-2.field-0.now ≡ back =
+      grind only (e.1, e.2, known.in_ok-rest-2.is) in
+    ((known.to_vec.result, known.in_ok-rest-2.field-0), refl,
+      (grind only
+          (equal_clones known.index.result.now known.to_vec.result known.to_vec.ensures.value,
+            known.index.ensures.value, known.len.ensures.value, known.len-2.ensures.value, tail))
+        ∙ cut known.args.text.now front back eq,
+      tail)
 
-pub string-unicode-returns-in_err-high-clause-refused {𝓁} : needs.string-unicode-returns-in_err-high-clause-refused-goal {𝓁}
+-- Unicode escapes and strings
+
+pub string-unicode-returns-in_err-high-clause-refused {𝓁} :
+    needs.string-unicode-returns-in_err-high-clause-refused-goal {𝓁}
 string-unicode-returns-in_err-high-clause-refused known missing c rest valid =
     let refused = known.unit-high.ensures.refused known.in_err-high.is in
     elim valid [
@@ -253,7 +297,8 @@ string-unicode-returns-in_err-high-clause-refused known missing c rest valid =
       | inr pair ↦ refused pair.0 (92 ∷ 117 ∷ pair.2) pair.6
     ]
 
-pub string-unicode-returns-in_err-from_u32-clause-refused {𝓁} : needs.string-unicode-returns-in_err-from_u32-clause-refused-goal {𝓁}
+pub string-unicode-returns-in_err-from_u32-clause-refused {𝓁} :
+    needs.string-unicode-returns-in_err-from_u32-clause-refused-goal {𝓁}
 string-unicode-returns-in_err-from_u32-clause-refused known missing c rest valid =
     let it = known.in_ok-high.field-0 in
     let high = known.unit-high.ensures.read it known.in_ok-high.is in
@@ -261,22 +306,27 @@ string-unicode-returns-in_err-from_u32-clause-refused known missing c rest valid
       | inl single ↦
           let same = same-unit it.0 c known.args.text.now it.1.now rest high single.1 in
           let bound = unit-bound it.0 known.args.text.now it.1.now high in
-          let ok = (known.from_u32.ensures.value it.0).1 (refl, grind only (bound, same.0, single.0)) in
+          let ok =
+            (known.from_u32.ensures.value it.0).1 (refl, grind only (bound, same.0, single.0)) in
           grind only (known.in_err-from_u32.is, ok)
       | inr pair ↦
-          let same = same-unit it.0 pair.0 known.args.text.now it.1.now (92 ∷ 117 ∷ pair.2) high pair.6 in
+          let same =
+            same-unit it.0 pair.0 known.args.text.now it.1.now (92 ∷ 117 ∷ pair.2) high pair.6 in
           grind (same.0, pair.3.0, pair.3.1)
     ]
 
-pub string-unicode-returns-then-not-contains-clause-read {𝓁} : needs.string-unicode-returns-then-not-contains-clause-read-goal {𝓁}
+pub string-unicode-returns-then-not-contains-clause-read {𝓁} :
+    needs.string-unicode-returns-then-not-contains-clause-read-goal {𝓁}
 string-unicode-returns-then-not-contains-clause-read known it got =
     let high = known.in_ok-high.field-0 in
-    let code = (known.from_u32.ensures.value known.in_ok-from_u32.field-0).0 known.in_ok-from_u32.is in
+    let code =
+      (known.from_u32.ensures.value known.in_ok-from_u32.field-0).0 known.in_ok-from_u32.is in
     let a : it.0 ≡ high.0 = grind only (code.0, got) in
     let b : it.1.now ≡ high.1.now = grind only got in
     inl (grind only (a, code.1), rw (a, b) (known.unit-high.ensures.read high known.in_ok-high.is))
 
-pub string-unicode-returns-in_err-low-clause-refused {𝓁} : needs.string-unicode-returns-in_err-low-clause-refused-goal {𝓁}
+pub string-unicode-returns-in_err-low-clause-refused {𝓁} :
+    needs.string-unicode-returns-in_err-low-clause-refused-goal {𝓁}
 string-unicode-returns-in_err-low-clause-refused known missing c rest valid =
     let it = known.in_ok-high.field-0 in
     let high = known.unit-high.ensures.read it known.in_ok-high.is in
@@ -284,7 +334,8 @@ string-unicode-returns-in_err-low-clause-refused known missing c rest valid =
     let bytes : known.in_ok-backslash.field-0.1.now ≡ drop 2 it.1.now = grind in
     known.unit-low.ensures.refused known.in_err-low.is low.0 rest (rw bytes low.1)
 
-pub string-unicode-returns-in_err-from_u32-2-clause-refused {𝓁} : needs.string-unicode-returns-in_err-from_u32-2-clause-refused-goal {𝓁}
+pub string-unicode-returns-in_err-from_u32-2-clause-refused {𝓁} :
+    needs.string-unicode-returns-in_err-from_u32-2-clause-refused-goal {𝓁}
 string-unicode-returns-in_err-from_u32-2-clause-refused known missing c rest valid =
     let scalar : IsScalar known.code.result = inr (grind, grind) in
     let ok = (known.from_u32-2.ensures.value known.code.result).1 (refl, scalar) in
@@ -295,12 +346,14 @@ string-unicode-returns-clause-read known it got =
     let hi = known.in_ok-high.field-0 in
     let lo = known.in_ok-low.field-0 in
     let pair = known.in_ok-backslash.field-0 in
-    let code = (known.from_u32-2.ensures.value known.in_ok-from_u32-2.field-0).0 known.in_ok-from_u32-2.is in
+    let code =
+      (known.from_u32-2.ensures.value known.in_ok-from_u32-2.field-0).0 known.in_ok-from_u32-2.is in
     let tail : hi.1.now ≡ 92 ∷ 117 ∷ pair.1.now = grind (with_lists, take-append-drop 2 hi.1.now) in
     let same : it.1.now ≡ lo.1.now = grind only got in
-    inr (hi.0, lo.0, pair.1.now, (grind, grind), (grind, grind), grind only (code.0, known.code.is, got),
-        rw (sym tail) (known.unit-high.ensures.read hi known.in_ok-high.is),
-        rw same (known.unit-low.ensures.read lo known.in_ok-low.is))
+    inr (hi.0, lo.0, pair.1.now, (grind, grind), (grind, grind),
+      grind only (code.0, known.code.is, got),
+      rw (sym tail) (known.unit-high.ensures.read hi known.in_ok-high.is),
+      rw same (known.unit-low.ensures.read lo known.in_ok-low.is))
 
 pub string-string-loop-rest-preserved {𝓁} : needs.string-string-loop-rest-preserved-goal {𝓁}
 string-string-loop-rest-preserved known =
@@ -314,56 +367,70 @@ string-string-loop-rest-preserved known =
           let it = way.in_ok-character.field-0 in
           let escape = way.escaped-character.ensures.read it way.in_ok-character.is in
           let appended = way.extend_from_slice.ensures.value in
-          let bytes = equal_clones way.as_bytes.result.now appended.0 appended.1
-              ∙ way.as_bytes.ensures.same ∙ way.encode_utf8.ensures.value in
+          let bytes =
+            equal_clones way.as_bytes.result.now appended.0 appended.1
+            ∙ way.as_bytes.ensures.same
+            ∙ way.encode_utf8.ensures.value in
           step (encode it.0) new.content new.rest.now old.invariant.0 old.invariant.1
-              (inr (it.0, pair.1.now, refl, grind only (start, way.in_92.is), rw way.rest-is escape))
-              (grind only (bytes, appended.2, way.content-is))
+            (inr (it.0, pair.1.now, refl, grind only (start, way.in_92.is), rw way.rest-is escape))
+            (grind only (bytes, appended.2, way.content-is))
       | inr way ↦
           step [ pair.0.now ] new.content new.rest.now old.invariant.0 old.invariant.1
-              (inl (pair.0.now, refl, rw way.rest-is start, grind, grind, grind)) (way.content-is ∙ way.push.ensures.value)
+            (inl (pair.0.now, refl, rw way.rest-is start, grind, grind, grind))
+            (way.content-is ∙ way.push.ensures.value)
     ]
 
-pub string-string-returns-in_34-clause-all {𝓁} : needs.string-string-returns-in_34-clause-all-goal {𝓁}
+pub string-string-returns-in_34-clause-all {𝓁} :
+    needs.string-string-returns-in_34-clause-all-goal {𝓁}
 string-string-returns-in_34-clause-all known body back content eq written =
     let old = known.loop-rest in
-    let p = next known.args.text.now old.content old.rest.now body back content old.invariant.1 eq written in
+    let p =
+      next known.args.text.now old.content old.rest.now body back content old.invariant.1 eq
+        written in
     let start : old.rest.now ≡ 34 ∷ known.in-Some.field-0.1.now = grind in
     elim p.2 [
-      | inl done ↦ ((old.content, known.in-Some.field-0.1), refl, grind only (p.1, done.0, append-nil), grind only (start, done.1))
+      | inl done ↦ ((old.content, known.in-Some.field-0.1), refl,
+          grind only (p.1, done.0, append-nil), grind only (start, done.1))
       | inr found ↦ elim found.4 [
-          | inl d ↦ absurd (d.4 (grind only (start, d.2)))
-          | inr e ↦ absurd (grind only (start, e.3))
-        ]
+        | inl d ↦ absurd (d.4 (grind only (start, d.2)))
+        | inr e ↦ absurd (grind only (start, e.3))
+      ]
     ]
 
-pub string-string-returns-in_err-character-clause-all {𝓁} : needs.string-string-returns-in_err-character-clause-all-goal {𝓁}
+pub string-string-returns-in_err-character-clause-all {𝓁} :
+    needs.string-string-returns-in_err-character-clause-all-goal {𝓁}
 string-string-returns-in_err-character-clause-all known body back content eq written =
     let old = known.loop-rest in
-    let p = next known.args.text.now old.content old.rest.now body back content old.invariant.1 eq written in
+    let p =
+      next known.args.text.now old.content old.rest.now body back content old.invariant.1 eq
+        written in
     let start : old.rest.now ≡ 92 ∷ known.in-Some.field-0.1.now = grind in
     elim p.2 [
       | inl done ↦ absurd (grind only (start, done.1))
       | inr found ↦ elim found.4 [
-          | inl d ↦ absurd (d.5 (grind only (start, d.2)))
-          | inr e ↦
-              let same : known.in-Some.field-0.1.now ≡ e.1 = grind only (start, e.3) in
-              absurd (known.escaped-character.ensures.refused known.in_err-character.is e.0
-                  (found.2 ++ 34 ∷ back) (rw same e.4))
-        ]
+        | inl d ↦ absurd (d.5 (grind only (start, d.2)))
+        | inr e ↦
+            let same : known.in-Some.field-0.1.now ≡ e.1 = grind only (start, e.3) in
+            absurd (
+              known.escaped-character.ensures.refused known.in_err-character.is e.0
+                (found.2 ++ 34 ∷ back) (rw same e.4))
+      ]
     ]
 
-pub string-string-returns-then-byte-le31-clause-all {𝓁} : needs.string-string-returns-then-byte-le31-clause-all-goal {𝓁}
+pub string-string-returns-then-byte-le31-clause-all {𝓁} :
+    needs.string-string-returns-then-byte-le31-clause-all-goal {𝓁}
 string-string-returns-then-byte-le31-clause-all known body back content eq written =
     let old = known.loop-rest in
-    let p = next known.args.text.now old.content old.rest.now body back content old.invariant.1 eq written in
+    let p =
+      next known.args.text.now old.content old.rest.now body back content old.invariant.1 eq
+        written in
     let start : old.rest.now ≡ known.in-Some.field-0.0.now ∷ known.in-Some.field-0.1.now = grind in
     elim p.2 [
       | inl done ↦ absurd (grind only (start, done.1, known.if-byte-le31.is))
       | inr found ↦ elim found.4 [
-          | inl d ↦ absurd (grind only (start, d.2, d.3, known.if-byte-le31.is))
-          | inr e ↦ absurd (grind only (start, e.3, known.if-byte-le31.is))
-        ]
+        | inl d ↦ absurd (grind only (start, d.2, d.3, known.if-byte-le31.is))
+        | inr e ↦ absurd (grind only (start, e.3, known.if-byte-le31.is))
+      ]
     ]
 
 pub string-string-returns-clause-all {𝓁} : needs.string-string-returns-clause-all-goal {𝓁}
@@ -372,50 +439,64 @@ string-string-returns-clause-all known body back content eq written =
     absurd (grind (p.2, length-append p.0 (34 ∷ back)))
 
 -- Dropping a container recurses only on strictly smaller values.
-item-smaller : (xs : List value-Value) (i : ℕ) (x : value-Value) → get_elem? xs i ≡ some x
+item-smaller : (xs : List value-Value) (i : ℕ) (x : value-Value)
+    → get_elem? xs i ≡ some x
     → size x < size_of_items (value-Value-list-back xs)
 item-smaller [] i x found = absurd (grind only found)
 item-smaller (y ∷ ys) zero x found = grind only found
 item-smaller (y ∷ ys) (suc i) x found = omega only (item-smaller ys i x found)
 
-member-smaller : (xs : List value-Member) (i : ℕ) (x : value-Member) → get_elem? xs i ≡ some x
+member-smaller : (xs : List value-Member) (i : ℕ) (x : value-Member)
+    → get_elem? xs i ≡ some x
     → size_of_member x < size_of_members (value-Member-list-back xs)
 member-smaller [] i x found = absurd (grind only found)
 member-smaller (y ∷ ys) zero x found = grind only found
 member-smaller (y ∷ ys) (suc i) x found = omega only (member-smaller ys i x found)
 
-pub value-Value-impl-Drop-drop-drop-value-field-0-ends {𝓁} : needs.value-Value-impl-Drop-drop-drop-value-field-0-ends-goal {𝓁}
+pub value-Value-impl-Drop-drop-drop-value-field-0-ends {𝓁} :
+    needs.value-Value-impl-Drop-drop-drop-value-field-0-ends-goal {𝓁}
 value-Value-impl-Drop-drop-drop-value-field-0-ends known _ limit within =
     let bound = ap size known.in-Array.is in
-    ((λ i x found. (grind, omega only (item-smaller known.in-Array.field-0 i x found, bound, within))), grind, grind)
+    (λ i x found.
+        (grind, omega only (item-smaller known.in-Array.field-0 i x found, bound, within)),
+      grind, grind)
 
-pub value-Value-impl-Drop-drop-drop-value-field-0-ends-2 {𝓁} : needs.value-Value-impl-Drop-drop-drop-value-field-0-ends-2-goal {𝓁}
+pub value-Value-impl-Drop-drop-drop-value-field-0-ends-2 {𝓁} :
+    needs.value-Value-impl-Drop-drop-drop-value-field-0-ends-2-goal {𝓁}
 value-Value-impl-Drop-drop-drop-value-field-0-ends-2 known _ limit within =
     let bound = ap size known.in-Object.is in
-    ((λ i x found. (grind, omega only (member-smaller known.in-Object.field-0 i x found, bound, within))), grind, grind)
+    (λ i x found.
+        (grind, omega only (member-smaller known.in-Object.field-0 i x found, bound, within)),
+      grind, grind)
 
-skip-member : (name : List ℕ) (m : value-Member) (ms : List value-Member) →
-    name_of m ≢ name → HasNone name ms → HasNone name (m ∷ ms)
+skip-member : (name : List ℕ) (m : value-Member) (ms : List value-Member)
+    → name_of m ≢ name
+    → HasNone name ms
+    → HasNone name (m ∷ ms)
 skip-member name m ms different later zero x found =
-    let same : x ≡ m = grind only found in
-    rw same different
+    let same : x ≡ m = grind only found in rw same different
 skip-member name m ms different later (suc i) x found = later i x found
 
-pub value-impl-Value-member-returns-then-eq-clause-found {𝓁} : needs.value-impl-Value-member-returns-then-eq-clause-found-goal {𝓁}
+pub value-impl-Value-member-returns-then-eq-clause-found {𝓁} :
+    needs.value-impl-Value-member-returns-then-eq-clause-found-goal {𝓁}
 value-impl-Value-member-returns-then-eq-clause-found known value got =
     let ms = known.in-Object.field-0 in
     let name = known.args.name.now in
     let i = known.i.result in
-    let same = same_if_list_eq eqb known.as_slice.result.now name
-        (grind only (known.eq.ensures.value, known.if-eq.is, nat_eq_is_eqb)) (λ x y h. grind only h) in
+    let same =
+      same_if_list_eq eqb known.as_slice.result.now name
+        (grind only (known.eq.ensures.value, known.if-eq.is, nat_eq_is_eqb))
+        λ x y h. grind only h in
     let at-i : get_elem? ms i ≡ some (make name value.now) = grind same in
     let suffix-eq : drop i ms ≡ make name value.now ∷ drop known.loop-i.i ms =
-        grind only (drop_next ms i at-i, known.i.is, known.loop-i-test.is) in
+      grind only (drop_next ms i at-i, known.i.is, known.loop-i-test.is) in
     let members = ap members_of known.in-Object.is ∙ value-Member-list-view-back ms in
     (take i ms, drop known.loop-i.i ms,
-        members ∙ sym (take-append-drop i ms) ∙ ap (λ xs. take i ms ++ xs) suffix-eq, known.loop-i.invariant.1)
+      members ∙ sym (take-append-drop i ms) ∙ ap (λ xs. take i ms ++ xs) suffix-eq,
+      known.loop-i.invariant.1)
 
-pub value-impl-Value-member-loop-i-preserved {𝓁} : needs.value-impl-Value-member-loop-i-preserved-goal {𝓁}
+pub value-impl-Value-member-loop-i-preserved {𝓁} :
+    needs.value-impl-Value-member-loop-i-preserved-goal {𝓁}
 value-impl-Value-member-loop-i-preserved known =
     let ms = known.in-Object.field-0 in
     let name = known.args.name.now in
@@ -423,250 +504,310 @@ value-impl-Value-member-loop-i-preserved known =
     let m = make known.fields_of-value.name known.fields_of-value.value in
     let at-i : get_elem? ms i ≡ some m = grind in
     let suffix-eq : drop i ms ≡ m ∷ drop known.loop-i.i ms =
-        grind only (drop_next ms i at-i, known.i.is, known.loop-i-test.is) in
-    let different : name_of m ≢ name = λ eq. grind (list_eq_itself eqb name (λ x. grind), nat_eq_is_eqb) in
+      grind only (drop_next ms i at-i, known.i.is, known.loop-i-test.is) in
+    let different : name_of m ≢ name =
+      λ eq. grind (list_eq_itself eqb name λ x. grind, nat_eq_is_eqb) in
     (omega only (known.loop-i.invariant.0, known.i.is),
-        rw suffix-eq (skip-member name m (drop known.loop-i.i ms) different known.loop-i.invariant.1))
+      rw suffix-eq (skip-member name m (drop known.loop-i.i ms) different known.loop-i.invariant.1))
 
-pub value-impl-Value-member-returns-clause-missing {𝓁} : needs.value-impl-Value-member-returns-clause-missing-goal {𝓁}
+pub value-impl-Value-member-returns-clause-missing {𝓁} :
+    needs.value-impl-Value-member-returns-clause-missing-goal {𝓁}
 value-impl-Value-member-returns-clause-missing known missing =
     let ms = known.in-Object.field-0 in
     let members = ap members_of known.in-Object.is ∙ value-Member-list-view-back ms in
     let end : known.loop-i.i ≡ 0 = omega only known.loop-i-test.is in
     rw members (rw end at known.loop-i.invariant.1)
 
-pub value-padded_value-returns-in_err-first-clause-all {𝓁} : needs.value-padded_value-returns-in_err-first-clause-all-goal {𝓁}
+-- Values with surrounding whitespace
+
+pub value-padded_value-returns-in_err-first-clause-all {𝓁} :
+    needs.value-padded_value-returns-in_err-first-clause-all-goal {𝓁}
 value-padded_value-returns-in_err-first-clause-all known front back v eq written follows shallow =
     let p = expose known.args.text.now front back v eq written in
     absurd (grind (p.2, known.without_spaces-text.ensures.value))
 
-pub value-padded_value-returns-in_err-after_word-clause-all {𝓁} : needs.value-padded_value-returns-in_err-after_word-clause-all-goal {𝓁}
-value-padded_value-returns-in_err-after_word-clause-all known front back v eq written follows shallow =
+pub value-padded_value-returns-in_err-after_word-clause-all {𝓁} :
+    needs.value-padded_value-returns-in_err-after_word-clause-all-goal {𝓁}
+value-padded_value-returns-in_err-after_word-clause-all known front back v eq written follows
+      shallow =
     let pair = known.in_ok-first.field-0 in
     let start : known.without_spaces-text.result.now ≡ pair.0.now ∷ pair.1.now =
-        grind only (known.split_first-first.ensures.value, known.in_ok-first.is) in
-    let choice = select known.args.text.now front back v pair.0.now pair.1.now known.args.depth
-        eq written follows shallow (sym known.without_spaces-text.ensures.value ∙ start) in
+      grind only (known.split_first-first.ensures.value, known.in_ok-first.is) in
+    let choice =
+      select known.args.text.now front back v pair.0.now pair.1.now known.args.depth eq written
+        follows shallow (sym known.without_spaces-text.ensures.value ∙ start) in
     let p = null-case pair.0.now pair.1.now back v known.args.depth known.in_110.is choice in
     absurd (known.after_word.ensures.refused known.in_err-after_word.is p.0 (start ∙ p.2))
 
-pub value-padded_value-returns-in_err-after_word-2-clause-all {𝓁} : needs.value-padded_value-returns-in_err-after_word-2-clause-all-goal {𝓁}
-value-padded_value-returns-in_err-after_word-2-clause-all known front back v eq written follows shallow =
+pub value-padded_value-returns-in_err-after_word-2-clause-all {𝓁} :
+    needs.value-padded_value-returns-in_err-after_word-2-clause-all-goal {𝓁}
+value-padded_value-returns-in_err-after_word-2-clause-all known front back v eq written follows
+      shallow =
     let pair = known.in_ok-first.field-0 in
     let start : known.without_spaces-text.result.now ≡ pair.0.now ∷ pair.1.now =
-        grind only (known.split_first-first.ensures.value, known.in_ok-first.is) in
-    let choice = select known.args.text.now front back v pair.0.now pair.1.now known.args.depth
-        eq written follows shallow (sym known.without_spaces-text.ensures.value ∙ start) in
+      grind only (known.split_first-first.ensures.value, known.in_ok-first.is) in
+    let choice =
+      select known.args.text.now front back v pair.0.now pair.1.now known.args.depth eq written
+        follows shallow (sym known.without_spaces-text.ensures.value ∙ start) in
     let p = true-case pair.0.now pair.1.now back v known.args.depth known.in_116.is choice in
     absurd (known.after_word-in_116.ensures.refused known.in_err-after_word-2.is p.0 (start ∙ p.2))
 
-pub value-padded_value-returns-in_err-after_word-3-clause-all {𝓁} : needs.value-padded_value-returns-in_err-after_word-3-clause-all-goal {𝓁}
-value-padded_value-returns-in_err-after_word-3-clause-all known front back v eq written follows shallow =
+pub value-padded_value-returns-in_err-after_word-3-clause-all {𝓁} :
+    needs.value-padded_value-returns-in_err-after_word-3-clause-all-goal {𝓁}
+value-padded_value-returns-in_err-after_word-3-clause-all known front back v eq written follows
+      shallow =
     let pair = known.in_ok-first.field-0 in
     let start : known.without_spaces-text.result.now ≡ pair.0.now ∷ pair.1.now =
-        grind only (known.split_first-first.ensures.value, known.in_ok-first.is) in
-    let choice = select known.args.text.now front back v pair.0.now pair.1.now known.args.depth
-        eq written follows shallow (sym known.without_spaces-text.ensures.value ∙ start) in
+      grind only (known.split_first-first.ensures.value, known.in_ok-first.is) in
+    let choice =
+      select known.args.text.now front back v pair.0.now pair.1.now known.args.depth eq written
+        follows shallow (sym known.without_spaces-text.ensures.value ∙ start) in
     let p = false-case pair.0.now pair.1.now back v known.args.depth known.in_102.is choice in
     absurd (known.after_word-in_102.ensures.refused known.in_err-after_word-3.is p.0 (start ∙ p.2))
 
-pub value-padded_value-returns-in_err-content-clause-all {𝓁} : needs.value-padded_value-returns-in_err-content-clause-all-goal {𝓁}
+pub value-padded_value-returns-in_err-content-clause-all {𝓁} :
+    needs.value-padded_value-returns-in_err-content-clause-all-goal {𝓁}
 value-padded_value-returns-in_err-content-clause-all known front back v eq written follows shallow =
     let pair = known.in_ok-first.field-0 in
     let start : known.without_spaces-text.result.now ≡ pair.0.now ∷ pair.1.now =
-        grind only (known.split_first-first.ensures.value, known.in_ok-first.is) in
-    let choice = select known.args.text.now front back v pair.0.now pair.1.now known.args.depth
-        eq written follows shallow (sym known.without_spaces-text.ensures.value ∙ start) in
+      grind only (known.split_first-first.ensures.value, known.in_ok-first.is) in
+    let choice =
+      select known.args.text.now front back v pair.0.now pair.1.now known.args.depth eq written
+        follows shallow (sym known.without_spaces-text.ensures.value ∙ start) in
     let p = text-case pair.0.now pair.1.now back v known.args.depth known.in_34.is choice in
     let found = known.string-content.ensures.all p.1 p.2 p.0 p.4 p.5 in
     absurd (grind only (found.1, known.in_err-content.is))
 
-pub value-padded_value-returns-in_err-checked_sub-clause-all {𝓁} : needs.value-padded_value-returns-in_err-checked_sub-clause-all-goal {𝓁}
-value-padded_value-returns-in_err-checked_sub-clause-all known front back v eq written follows shallow =
+pub value-padded_value-returns-in_err-checked_sub-clause-all {𝓁} :
+    needs.value-padded_value-returns-in_err-checked_sub-clause-all-goal {𝓁}
+value-padded_value-returns-in_err-checked_sub-clause-all known front back v eq written follows
+      shallow =
     let pair = known.in_ok-first.field-0 in
     let start : known.without_spaces-text.result.now ≡ pair.0.now ∷ pair.1.now =
-        grind only (known.split_first-first.ensures.value, known.in_ok-first.is) in
-    let choice = select known.args.text.now front back v pair.0.now pair.1.now known.args.depth
-        eq written follows shallow (sym known.without_spaces-text.ensures.value ∙ start) in
+      grind only (known.split_first-first.ensures.value, known.in_ok-first.is) in
+    let choice =
+      select known.args.text.now front back v pair.0.now pair.1.now known.args.depth eq written
+        follows shallow (sym known.without_spaces-text.ensures.value ∙ start) in
     let p = array-case pair.0.now pair.1.now back v known.args.depth known.in_91.is choice in
     absurd (grind only (p.7, known.checked_sub.ensures.value, known.in_err-checked_sub.is))
 
-pub value-padded_value-returns-in_err-items-clause-all {𝓁} : needs.value-padded_value-returns-in_err-items-clause-all-goal {𝓁}
+pub value-padded_value-returns-in_err-items-clause-all {𝓁} :
+    needs.value-padded_value-returns-in_err-items-clause-all-goal {𝓁}
 value-padded_value-returns-in_err-items-clause-all known front back v eq written follows shallow =
     let pair = known.in_ok-first.field-0 in
     let start : known.without_spaces-text.result.now ≡ pair.0.now ∷ pair.1.now =
-        grind only (known.split_first-first.ensures.value, known.in_ok-first.is) in
-    let choice = select known.args.text.now front back v pair.0.now pair.1.now known.args.depth
-        eq written follows shallow (sym known.without_spaces-text.ensures.value ∙ start) in
+      grind only (known.split_first-first.ensures.value, known.in_ok-first.is) in
+    let choice =
+      select known.args.text.now front back v pair.0.now pair.1.now known.args.depth eq written
+        follows shallow (sym known.without_spaces-text.ensures.value ∙ start) in
     let p = array-case pair.0.now pair.1.now back v known.args.depth known.in_91.is choice in
-    let found = known.items-items.ensures.all p.1 p.2 p.0 p.4 p.5
+    let found =
+      known.items-items.ensures.all p.1 p.2 p.0 p.4 p.5
         (grind only (p.7, known.checked_sub.ensures.value, known.in_ok-checked_sub.is)) in
     absurd (grind only (found.1, known.in_err-items.is))
 
-pub value-padded_value-returns-in_err-checked_sub-2-clause-all {𝓁} : needs.value-padded_value-returns-in_err-checked_sub-2-clause-all-goal {𝓁}
-value-padded_value-returns-in_err-checked_sub-2-clause-all known front back v eq written follows shallow =
+pub value-padded_value-returns-in_err-checked_sub-2-clause-all {𝓁} :
+    needs.value-padded_value-returns-in_err-checked_sub-2-clause-all-goal {𝓁}
+value-padded_value-returns-in_err-checked_sub-2-clause-all known front back v eq written follows
+      shallow =
     let pair = known.in_ok-first.field-0 in
     let start : known.without_spaces-text.result.now ≡ pair.0.now ∷ pair.1.now =
-        grind only (known.split_first-first.ensures.value, known.in_ok-first.is) in
-    let choice = select known.args.text.now front back v pair.0.now pair.1.now known.args.depth
-        eq written follows shallow (sym known.without_spaces-text.ensures.value ∙ start) in
+      grind only (known.split_first-first.ensures.value, known.in_ok-first.is) in
+    let choice =
+      select known.args.text.now front back v pair.0.now pair.1.now known.args.depth eq written
+        follows shallow (sym known.without_spaces-text.ensures.value ∙ start) in
     let p = object-case pair.0.now pair.1.now back v known.args.depth known.in_123.is choice in
     absurd (grind only (p.7, known.checked_sub-in_123.ensures.value, known.in_err-checked_sub-2.is))
 
-pub value-padded_value-returns-in_err-members-clause-all {𝓁} : needs.value-padded_value-returns-in_err-members-clause-all-goal {𝓁}
+pub value-padded_value-returns-in_err-members-clause-all {𝓁} :
+    needs.value-padded_value-returns-in_err-members-clause-all-goal {𝓁}
 value-padded_value-returns-in_err-members-clause-all known front back v eq written follows shallow =
     let pair = known.in_ok-first.field-0 in
     let start : known.without_spaces-text.result.now ≡ pair.0.now ∷ pair.1.now =
-        grind only (known.split_first-first.ensures.value, known.in_ok-first.is) in
-    let choice = select known.args.text.now front back v pair.0.now pair.1.now known.args.depth
-        eq written follows shallow (sym known.without_spaces-text.ensures.value ∙ start) in
+      grind only (known.split_first-first.ensures.value, known.in_ok-first.is) in
+    let choice =
+      select known.args.text.now front back v pair.0.now pair.1.now known.args.depth eq written
+        follows shallow (sym known.without_spaces-text.ensures.value ∙ start) in
     let p = object-case pair.0.now pair.1.now back v known.args.depth known.in_123.is choice in
-    let found = known.members-members.ensures.all p.1 p.2 p.0 p.4 p.5
+    let found =
+      known.members-members.ensures.all p.1 p.2 p.0 p.4 p.5
         (grind only (p.7, known.checked_sub-in_123.ensures.value, known.in_ok-checked_sub-2.is)) in
     absurd (grind only (found.1, known.in_err-members.is))
 
-pub value-padded_value-returns-in_err-digits-clause-all {𝓁} : needs.value-padded_value-returns-in_err-digits-clause-all-goal {𝓁}
+pub value-padded_value-returns-in_err-digits-clause-all {𝓁} :
+    needs.value-padded_value-returns-in_err-digits-clause-all-goal {𝓁}
 value-padded_value-returns-in_err-digits-clause-all known front back v eq written follows shallow =
     let pair = known.in_ok-first.field-0 in
     let start : known.without_spaces-text.result.now ≡ pair.0.now ∷ pair.1.now =
-        grind only (known.split_first-first.ensures.value, known.in_ok-first.is) in
-    let choice = select known.args.text.now front back v pair.0.now pair.1.now known.args.depth
-        eq written follows shallow (sym known.without_spaces-text.ensures.value ∙ start) in
-    let p = number-case pair.0.now pair.1.now back v known.args.depth
-        (grind only known.in_default.is) (grind only known.in_default.is) (grind only known.in_default.is)
-        (grind only known.in_default.is) (grind only known.in_default.is) (grind only known.in_default.is) choice in
+      grind only (known.split_first-first.ensures.value, known.in_ok-first.is) in
+    let choice =
+      select known.args.text.now front back v pair.0.now pair.1.now known.args.depth eq written
+        follows shallow (sym known.without_spaces-text.ensures.value ∙ start) in
+    let p =
+      number-case pair.0.now pair.1.now back v known.args.depth (grind only known.in_default.is)
+        (grind only known.in_default.is) (grind only known.in_default.is)
+        (grind only known.in_default.is) (grind only known.in_default.is)
+        (grind only known.in_default.is) choice in
     let found = known.number-digits.ensures.all p.0 p.1 (start ∙ p.3) p.4 p.5 in
     absurd (grind only (found.1, known.in_err-digits.is))
 
-pub value-padded_value-returns-clause-read {𝓁} : needs.value-padded_value-returns-clause-read-goal {𝓁}
+pub value-padded_value-returns-clause-read {𝓁} :
+    needs.value-padded_value-returns-clause-read-goal {𝓁}
 value-padded_value-returns-clause-read known it got =
     let pair = known.in_ok-first.field-0 in
     let start : known.without_spaces-text.result.now ≡ pair.0.now ∷ pair.1.now =
-        grind only (known.split_first-first.ensures.value, known.in_ok-first.is) in
+      grind only (known.split_first-first.ensures.value, known.in_ok-first.is) in
     let m = known.match-first in
-    let token : Token known.args.depth m.value-field-0 known.without_spaces-text.result.now m.value-field-1.now =
+    let token : Token known.args.depth m.value-field-0 known.without_spaces-text.result.now
+        m.value-field-1.now =
       elim m.branch [
-      | inl way ↦
-          let result = way.in_ok-after_word.field-0 in
-          let p = way.after_word.ensures.read result way.in_ok-after_word.is in
-          rw (way.value-field-0-is, way.value-field-1-is)
-              ([ 110, 117, 108, 108 ], p, refl, omega)
-      | inr (inl way) ↦
-          let result = way.in_ok-after_word-2.field-0 in
-          let p = way.after_word-in_116.ensures.read result way.in_ok-after_word-2.is in
-          rw (way.value-field-0-is, way.value-field-1-is)
-              ([ 116, 114, 117, 101 ], p, refl, omega)
-      | inr (inr (inl way)) ↦
-          let result = way.in_ok-after_word-3.field-0 in
-          let p = way.after_word-in_102.ensures.read result way.in_ok-after_word-3.is in
-          rw (way.value-field-0-is, way.value-field-1-is)
+        | inl way ↦
+            let result = way.in_ok-after_word.field-0 in
+            let p = way.after_word.ensures.read result way.in_ok-after_word.is in
+            rw (way.value-field-0-is, way.value-field-1-is) ([ 110, 117, 108, 108 ], p, refl, omega)
+        | inr (inl way) ↦
+            let result = way.in_ok-after_word-2.field-0 in
+            let p = way.after_word-in_116.ensures.read result way.in_ok-after_word-2.is in
+            rw (way.value-field-0-is, way.value-field-1-is) ([ 116, 114, 117, 101 ], p, refl, omega)
+        | inr (inr (inl way)) ↦
+            let result = way.in_ok-after_word-3.field-0 in
+            let p = way.after_word-in_102.ensures.read result way.in_ok-after_word-3.is in
+            rw (way.value-field-0-is, way.value-field-1-is)
               ([ 102, 97, 108, 115, 101 ], p, refl, omega)
-      | inr (inr (inr (inl way))) ↦
-          let result = way.in_ok-content.field-0 in
-          let p = way.string-content.ensures.read result way.in_ok-content.is in
-          rw (way.value-field-0-is, way.value-field-1-is)
-              (34 ∷ p.0 ++ [ 34 ], grind only (start, way.in_34.is, p.1, append_assoc),
-                  (p.0, refl, p.2), omega)
-      | inr (inr (inr (inr (inl way)))) ↦
-          let result = way.in_ok-items.field-0 in
-          let p = way.items-items.ensures.read result way.in_ok-items.is in
-          rw (way.value-field-0-is, way.value-field-1-is)
-              (91 ∷ p.0 ++ [ 93 ], grind only (start, way.in_91.is, p.1, append_assoc),
-                  (p.0, refl, p.2), (grind only (p.3, way.checked_sub.ensures.value, way.in_ok-checked_sub.is)))
-      | inr (inr (inr (inr (inr (inl way))))) ↦
-          let result = way.in_ok-members.field-0 in
-          let p = way.members-members.ensures.read result way.in_ok-members.is in
-          rw (way.value-field-0-is, way.value-field-1-is)
-              (123 ∷ p.0 ++ [ 125 ], grind only (start, way.in_123.is, p.1, append_assoc),
-                  (p.0, refl, p.2), (grind only (p.3, way.checked_sub-in_123.ensures.value, way.in_ok-checked_sub-2.is)))
-      | inr (inr (inr (inr (inr (inr way))))) ↦
-          let result = way.in_ok-digits.field-0 in
-          let p = way.number-digits.ensures.read result way.in_ok-digits.is in
-          rw (way.value-field-0-is, way.value-field-1-is)
-              (result.0, p.0, (refl, p.1), omega)
+        | inr (inr (inr (inl way))) ↦
+            let result = way.in_ok-content.field-0 in
+            let p = way.string-content.ensures.read result way.in_ok-content.is in
+            rw (way.value-field-0-is, way.value-field-1-is) (34 ∷ p.0 ++ [ 34 ],
+                grind only (start, way.in_34.is, p.1, append_assoc), (p.0, refl, p.2), omega)
+        | inr (inr (inr (inr (inl way)))) ↦
+            let result = way.in_ok-items.field-0 in
+            let p = way.items-items.ensures.read result way.in_ok-items.is in
+            rw (way.value-field-0-is, way.value-field-1-is) (91 ∷ p.0 ++ [ 93 ],
+                grind only (start, way.in_91.is, p.1, append_assoc), (p.0, refl, p.2),
+                grind only (p.3, way.checked_sub.ensures.value, way.in_ok-checked_sub.is))
+        | inr (inr (inr (inr (inr (inl way))))) ↦
+            let result = way.in_ok-members.field-0 in
+            let p = way.members-members.ensures.read result way.in_ok-members.is in
+            rw (way.value-field-0-is, way.value-field-1-is) (123 ∷ p.0 ++ [ 125 ],
+                grind only (start, way.in_123.is, p.1, append_assoc), (p.0, refl, p.2),
+                grind only (p.3, way.checked_sub-in_123.ensures.value, way.in_ok-checked_sub-2.is))
+        | inr (inr (inr (inr (inr (inr way))))) ↦
+            let result = way.in_ok-digits.field-0 in
+            let p = way.number-digits.ensures.read result way.in_ok-digits.is in
+            rw (way.value-field-0-is, way.value-field-1-is) (result.0, p.0, (refl, p.1), omega)
       ] in
     let a : it.0 ≡ m.value-field-0 = grind only got in
-    let b : it.1.now ≡ without_spaces m.value-field-1.now = grind only (got, known.without_spaces.ensures.value) in
-    rw (a, b) (pad known.args.depth m.value-field-0 known.args.text.now m.value-field-1.now
+    let b : it.1.now ≡ without_spaces m.value-field-1.now =
+      grind only (got, known.without_spaces.ensures.value) in
+    rw (a, b)
+      (pad known.args.depth m.value-field-0 known.args.text.now m.value-field-1.now
         (rw (sym known.without_spaces-text.ensures.value) token))
 
 pub value-padded_value-returns-clause-all {𝓁} : needs.value-padded_value-returns-clause-all-goal {𝓁}
 value-padded_value-returns-clause-all known front back v eq written follows shallow =
     let pair = known.in_ok-first.field-0 in
     let start : known.without_spaces-text.result.now ≡ pair.0.now ∷ pair.1.now =
-        grind only (known.split_first-first.ensures.value, known.in_ok-first.is) in
-    let choice = select known.args.text.now front back v pair.0.now pair.1.now known.args.depth
-        eq written follows shallow (sym known.without_spaces-text.ensures.value ∙ start) in
+      grind only (known.split_first-first.ensures.value, known.in_ok-first.is) in
+    let choice =
+      select known.args.text.now front back v pair.0.now pair.1.now known.args.depth eq written
+        follows shallow (sym known.without_spaces-text.ensures.value ∙ start) in
     let m = known.match-first in
     let same : (m.value-field-0 ≡ v) × (without_spaces m.value-field-1.now ≡ back) = elim m.branch [
       | inl way ↦
           let p = null-case pair.0.now pair.1.now back v known.args.depth way.in_110.is choice in
-          let read = way.after_word.ensures.read way.in_ok-after_word.field-0 way.in_ok-after_word.is in
+          let read =
+            way.after_word.ensures.read way.in_ok-after_word.field-0 way.in_ok-after_word.is in
           (way.value-field-0-is ∙ sym p.1, grind only (read, start, p.2, p.3, way.value-field-1-is))
       | inr (inl way) ↦
           let p = true-case pair.0.now pair.1.now back v known.args.depth way.in_116.is choice in
-          let read = way.after_word-in_116.ensures.read way.in_ok-after_word-2.field-0 way.in_ok-after_word-2.is in
+          let read =
+            way.after_word-in_116.ensures.read way.in_ok-after_word-2.field-0
+              way.in_ok-after_word-2.is in
           (way.value-field-0-is ∙ sym p.1, grind only (read, start, p.2, p.3, way.value-field-1-is))
       | inr (inr (inl way)) ↦
           let p = false-case pair.0.now pair.1.now back v known.args.depth way.in_102.is choice in
-          let read = way.after_word-in_102.ensures.read way.in_ok-after_word-3.field-0 way.in_ok-after_word-3.is in
+          let read =
+            way.after_word-in_102.ensures.read way.in_ok-after_word-3.field-0
+              way.in_ok-after_word-3.is in
           (way.value-field-0-is ∙ sym p.1, grind only (read, start, p.2, p.3, way.value-field-1-is))
       | inr (inr (inr (inl way))) ↦
           let p = text-case pair.0.now pair.1.now back v known.args.depth way.in_34.is choice in
           let found = way.string-content.ensures.all p.1 p.2 p.0 p.4 p.5 in
-          let result : way.in_ok-content.field-0 ≡ found.0 = grind only (way.in_ok-content.is, found.1) in
+          let result : way.in_ok-content.field-0 ≡ found.0 =
+            grind only (way.in_ok-content.is, found.1) in
           (grind only (way.value-field-0-is, p.3, result, found.2),
-           grind only (way.value-field-1-is, p.6, result, found.3))
+            grind only (way.value-field-1-is, p.6, result, found.3))
       | inr (inr (inr (inr (inl way)))) ↦
           let p = array-case pair.0.now pair.1.now back v known.args.depth way.in_91.is choice in
-          let found = way.items-items.ensures.all p.1 p.2 p.0 p.4 p.5
+          let found =
+            way.items-items.ensures.all p.1 p.2 p.0 p.4 p.5
               (grind only (p.7, way.checked_sub.ensures.value, way.in_ok-checked_sub.is)) in
-          let result : way.in_ok-items.field-0 ≡ found.0 = grind only (way.in_ok-items.is, found.1) in
+          let result : way.in_ok-items.field-0 ≡ found.0 =
+            grind only (way.in_ok-items.is, found.1) in
           (grind only (way.value-field-0-is, p.3, result, found.2),
-           grind only (way.value-field-1-is, p.6, result, found.3))
+            grind only (way.value-field-1-is, p.6, result, found.3))
       | inr (inr (inr (inr (inr (inl way))))) ↦
           let p = object-case pair.0.now pair.1.now back v known.args.depth way.in_123.is choice in
-          let found = way.members-members.ensures.all p.1 p.2 p.0 p.4 p.5
-              (grind only (p.7, way.checked_sub-in_123.ensures.value, way.in_ok-checked_sub-2.is)) in
-          let result : way.in_ok-members.field-0 ≡ found.0 = grind only (way.in_ok-members.is, found.1) in
+          let found =
+            way.members-members.ensures.all p.1 p.2 p.0 p.4 p.5 (
+              grind only (p.7, way.checked_sub-in_123.ensures.value, way.in_ok-checked_sub-2.is)) in
+          let result : way.in_ok-members.field-0 ≡ found.0 =
+            grind only (way.in_ok-members.is, found.1) in
           (grind only (way.value-field-0-is, p.3, result, found.2),
-           grind only (way.value-field-1-is, p.6, result, found.3))
+            grind only (way.value-field-1-is, p.6, result, found.3))
       | inr (inr (inr (inr (inr (inr way))))) ↦
-          let p = number-case pair.0.now pair.1.now back v known.args.depth
-              (grind only way.in_default.is) (grind only way.in_default.is) (grind only way.in_default.is)
-              (grind only way.in_default.is) (grind only way.in_default.is) (grind only way.in_default.is) choice in
+          let p =
+            number-case pair.0.now pair.1.now back v known.args.depth (grind only way.in_default.is)
+              (grind only way.in_default.is) (grind only way.in_default.is)
+              (grind only way.in_default.is) (grind only way.in_default.is)
+              (grind only way.in_default.is) choice in
           let found = way.number-digits.ensures.all p.0 p.1 (start ∙ p.3) p.4 p.5 in
-          let result : way.in_ok-digits.field-0 ≡ found.0 = grind only (way.in_ok-digits.is, found.1) in
+          let result : way.in_ok-digits.field-0 ≡ found.0 =
+            grind only (way.in_ok-digits.is, found.1) in
           (grind only (way.value-field-0-is, p.2, result, found.2),
-           grind only (way.value-field-1-is, p.6, result, found.3))
+            grind only (way.value-field-1-is, p.6, result, found.3))
     ] in
-    ((m.value-field-0, known.without_spaces.result), refl, same.0, known.without_spaces.ensures.value ∙ same.1)
+    ((m.value-field-0, known.without_spaces.result), refl, same.0,
+      known.without_spaces.ensures.value ∙ same.1)
+
+-- Arrays and objects
 
 -- The completeness clause of padded_value, shared by both kinds of entries.
 abbrev FindsValue : (text : List ℕ) (limit : ℕ) → Option (value-Value × RefValue (List ℕ)) → Type 0
 FindsValue text limit result =
-    (front back : List ℕ) (v : value-Value) → text ≡ front ++ back → WritesAll v front → Follows back →
-    depth v ≤ limit → (it : value-Value × RefValue (List ℕ)) × (result ≡ some it) × (it.0 ≡ v) × (it.1.now ≡ back)
+    (front back : List ℕ) (v : value-Value)
+    → text ≡ front ++ back
+    → WritesAll v front
+    → Follows back
+    → depth v ≤ limit
+    → (it : value-Value × RefValue (List ℕ)) × (result ≡ some it) × (it.0 ≡ v) × (it.1.now ≡ back)
 
-item-progress : (text : List ℕ) (done : List value-Value) (rest : List ℕ) (limit : ℕ)
-    (it : value-Value × RefValue (List ℕ)) (new : List value-Value) (result : Option (value-Value × RefValue (List ℕ))) →
-    series.Remaining series.items text done rest limit → new ≡ done ++ [ it.0 ] →
-    FindsValue rest limit result → result ≡ some it → series.Progress series.items text new it.1.now limit
+item-progress :
+    (text : List ℕ) (done : List value-Value) (rest : List ℕ) (limit : ℕ)
+    (it : value-Value × RefValue (List ℕ)) (new : List value-Value)
+    (result : Option (value-Value × RefValue (List ℕ)))
+    → series.Remaining series.items text done rest limit
+    → new ≡ done ++ [ it.0 ]
+    → FindsValue rest limit result
+    → result ≡ some it
+    → series.Progress series.items text new it.1.now limit
 item-progress text done rest limit it new result pending pushed find success =
     series.reached series.items text done rest limit it.0 it.1.now new pending pushed
-        (λ v part suffix eq w follows shallow.
-          let found = find part suffix v eq w follows shallow in
-          let same : it ≡ found.0 = grind only (success, found.1) in
-          (rw same found.2, rw same found.3))
+      λ v part suffix eq w follows shallow.
+        let found = find part suffix v eq w follows shallow in
+        let same : it ≡ found.0 = grind only (success, found.1) in
+        (rw same found.2, rw same found.3)
 
-pub value-items-returns-then-split_first-eq93-clause-read {𝓁} : needs.value-items-returns-then-split_first-eq93-clause-read-goal {𝓁}
+pub value-items-returns-then-split_first-eq93-clause-read {𝓁} :
+    needs.value-items-returns-then-split_first-eq93-clause-read-goal {𝓁}
 value-items-returns-then-split_first-eq93-clause-read known it got =
     let start : without_spaces known.args.text.now ≡ 93 ∷ it.1.now = grind in
     let empty : it.0 ≡ [] = grind only (got, known.new-items.ensures.value) in
     let p = skipped known.args.text.now in
     (p.0, grind only (start, p.1), rw empty p.2, rw empty omega)
 
-pub value-items-returns-then-split_first-eq93-clause-all {𝓁} : needs.value-items-returns-then-split_first-eq93-clause-all-goal {𝓁}
+pub value-items-returns-then-split_first-eq93-clause-all {𝓁} :
+    needs.value-items-returns-then-split_first-eq93-clause-all-goal {𝓁}
 value-items-returns-then-split_first-eq93-clause-all known front back whole eq written shallow =
     let pair = known.in-Some.field-0 in
     let start : without_spaces (front ++ 93 ∷ back) ≡ 93 ∷ pair.1.now = grind in
@@ -674,28 +815,32 @@ value-items-returns-then-split_first-eq93-clause-all known front back whole eq w
     ((known.new-items.result, pair.1), refl, known.new-items.ensures.value ∙ sym empty.0, empty.1)
 
 pub value-items-loop-after-init {𝓁} : needs.value-items-loop-after-init-goal {𝓁}
-value-items-loop-after-init known =
-    rw known.new-items.ensures.value
-        (([], refl, refl), omega, λ front back whole eq written shallow.
-          let not-close : without_spaces known.args.text.now ≢ 93 ∷ back =
-              elim known.not-in-Some.branch [ inl missing ↦ grind | inr other ↦ grind ] in
-          (front, whole, eq, refl,
-              series.not-empty series.items whole front back known.args.text.now eq written not-close, written, shallow))
+value-items-loop-after-init known = rw known.new-items.ensures.value (([], refl, refl), omega,
+    λ front back whole eq written shallow.
+      let not-close : without_spaces known.args.text.now ≢ 93 ∷ back =
+        elim known.not-in-Some.branch [ inl missing ↦ grind | inr other ↦ grind ] in
+      (front, whole, eq, refl,
+        series.not-empty series.items whole front back known.args.text.now eq written not-close,
+        written, shallow))
 
-pub value-items-returns-in_err-item-clause-all {𝓁} : needs.value-items-returns-in_err-item-clause-all-goal {𝓁}
+pub value-items-returns-in_err-item-clause-all {𝓁} :
+    needs.value-items-returns-in_err-item-clause-all-goal {𝓁}
 value-items-returns-in_err-item-clause-all known front back whole eq written shallow =
     let old = known.loop-after in
-    let p = series.expect series.items old.items old.rest.now back whole known.args.depth
+    let p =
+      series.expect series.items old.items old.rest.now back whole known.args.depth
         (old.invariant.2 front back whole eq written shallow) in
     let found = known.padded_value-item.ensures.all p.1 p.2 p.0 p.3 p.4 p.5 p.6 in
     absurd (grind only (found.1, known.in_err-item.is))
 
-pub value-items-returns-in_err-split_first-clause-all {𝓁} : needs.value-items-returns-in_err-split_first-clause-all-goal {𝓁}
+pub value-items-returns-in_err-split_first-clause-all {𝓁} :
+    needs.value-items-returns-in_err-split_first-clause-all-goal {𝓁}
 value-items-returns-in_err-split_first-clause-all known front back whole eq written shallow =
     let old = known.loop-after in
     let it = known.in_ok-item.field-0 in
     let new = known.borrow-push.new in
-    let progress = item-progress known.args.text.now old.items old.rest.now known.args.depth it new
+    let progress =
+      item-progress known.args.text.now old.items old.rest.now known.args.depth it new
         known.padded_value-item.result old.invariant.2 known.push.ensures.value
         known.padded_value-item.ensures.all known.in_ok-item.is in
     let after = progress front back whole eq written shallow in
@@ -707,13 +852,15 @@ value-items-returns-in_93-clause-all known front back whole eq written shallow =
     let old = known.loop-after in
     let it = known.in_ok-item.field-0 in
     let new = known.borrow-push.new in
-    let progress = item-progress known.args.text.now old.items old.rest.now known.args.depth it new
+    let progress =
+      item-progress known.args.text.now old.items old.rest.now known.args.depth it new
         known.padded_value-item.result old.invariant.2 known.push.ensures.value
         known.padded_value-item.ensures.all known.in_ok-item.is in
     let after = progress front back whole eq written shallow in
     let pair = known.in_ok-split_first.field-0 in
     let end : it.1.now ≡ 93 ∷ pair.1.now = grind in
-    let same = series.closed series.items new pair.1.now back whole known.args.depth (rw end at after) in
+    let same =
+      series.closed series.items new pair.1.now back whole known.args.depth (rw end at after) in
     ((new, pair.1), refl, same.0, same.1)
 
 pub value-items-returns-clause-all {𝓁} : needs.value-items-returns-clause-all-goal {𝓁}
@@ -721,7 +868,8 @@ value-items-returns-clause-all known front back whole eq written shallow =
     let old = known.loop-after in
     let it = known.in_ok-item.field-0 in
     let new = known.borrow-push.new in
-    let progress = item-progress known.args.text.now old.items old.rest.now known.args.depth it new
+    let progress =
+      item-progress known.args.text.now old.items old.rest.now known.args.depth it new
         known.padded_value-item.result old.invariant.2 known.push.ensures.value
         known.padded_value-item.ensures.all known.in_ok-item.is in
     let after = progress front back whole eq written shallow in
@@ -736,7 +884,8 @@ value-items-returns-in_93-clause-read known result got =
     let parsed = known.padded_value-item.ensures.read it known.in_ok-item.is in
     let end : it.1.now ≡ 93 ∷ result.1.now = grind in
     let pushed : result.0 ≡ old.items ++ [ it.0 ] = grind only (got, known.push.ensures.value) in
-    rw pushed (series.finish series.items old.items (it.0) known.args.text.now old.rest.now result.1.now
+    rw pushed (
+      series.finish series.items old.items it.0 known.args.text.now old.rest.now result.1.now
         known.args.depth old.invariant.0 old.invariant.1 (rw end at parsed))
 
 pub value-items-loop-after-preserved {𝓁} : needs.value-items-loop-after-preserved-goal {𝓁}
@@ -745,144 +894,187 @@ value-items-loop-after-preserved known =
     let it = known.in_ok-item.field-0 in
     let new = known.borrow-push.new in
     let parsed = known.padded_value-item.ensures.read it known.in_ok-item.is in
-    let progress = item-progress known.args.text.now old.items old.rest.now known.args.depth it new
+    let progress =
+      item-progress known.args.text.now old.items old.rest.now known.args.depth it new
         known.padded_value-item.result old.invariant.2 known.push.ensures.value
         known.padded_value-item.ensures.all known.in_ok-item.is in
-    series.preserve series.items known.args.text.now old.items old.rest.now known.args.depth (it.0)
-        it.1.now known.in_ok-split_first.field-0.1.now new old.invariant.0 old.invariant.1 parsed
-        known.push.ensures.value (grind) progress
+    series.preserve series.items known.args.text.now old.items old.rest.now known.args.depth it.0
+      it.1.now known.in_ok-split_first.field-0.1.now new old.invariant.0 old.invariant.1 parsed
+      known.push.ensures.value (grind) progress
 
 abbrev FindsName : (text : List ℕ) → Option (List ℕ × RefValue (List ℕ)) → Type 0
 FindsName text result =
-    (body back name : List ℕ) → text ≡ body ++ 34 ∷ back → WritesText name body →
-    (it : List ℕ × RefValue (List ℕ)) × (result ≡ some it) × (it.0 ≡ name) × (it.1.now ≡ back)
+    (body back name : List ℕ)
+    → text ≡ body ++ 34 ∷ back
+    → WritesText name body
+    → (it : List ℕ × RefValue (List ℕ)) × (result ≡ some it) × (it.0 ≡ name) × (it.1.now ≡ back)
 
-member-progress : (text : List ℕ) (done : List value-Member) (rest : List ℕ) (limit : ℕ)
-    (quoted : List ℕ) (key : List ℕ × RefValue (List ℕ)) (value-text : List ℕ)
-    (it : value-Value × RefValue (List ℕ)) (new : List value-Member)
-    (name-result : Option (List ℕ × RefValue (List ℕ))) (result : Option (value-Value × RefValue (List ℕ))) →
-    series.Remaining series.members text done rest limit → new ≡ done ++ [ make key.0 it.0 ] →
-    without_spaces rest ≡ 34 ∷ quoted → FindsName quoted name-result → name-result ≡ some key →
-    without_spaces key.1.now ≡ 58 ∷ value-text → FindsValue value-text limit result → result ≡ some it →
-    series.Progress series.members text new it.1.now limit
+member-progress :
+    (text : List ℕ) (done : List value-Member) (rest : List ℕ) (limit : ℕ) (quoted : List ℕ)
+    (key : List ℕ × RefValue (List ℕ)) (value-text : List ℕ) (it : value-Value × RefValue (List ℕ))
+    (new : List value-Member) (name-result : Option (List ℕ × RefValue (List ℕ)))
+    (result : Option (value-Value × RefValue (List ℕ)))
+    → series.Remaining series.members text done rest limit
+    → new ≡ done ++ [ make key.0 it.0 ]
+    → without_spaces rest ≡ 34 ∷ quoted
+    → FindsName quoted name-result
+    → name-result ≡ some key
+    → without_spaces key.1.now ≡ 58 ∷ value-text
+    → FindsValue value-text limit result
+    → result ≡ some it
+    → series.Progress series.members text new it.1.now limit
 member-progress text done rest limit quoted key value-text it new name-result result pending pushed
-    quote find-name named colon find-value success =
+      quote find-name named colon find-value success =
     series.reached series.members text done rest limit (make key.0 it.0) it.1.now new pending pushed
-        (λ m part suffix eq w follows shallow.
-          let p = unpack m rest part suffix limit eq w shallow in
-          let name = find-name p.1 p.2 p.0 (grind only (quote, p.6)) p.7 in
-          let same : key ≡ name.0 = grind only (named, name.1) in
-          let start : value-text ≡ p.3 ++ suffix = grind only (same, name.3, p.8, colon) in
-          let value = find-value p.3 suffix p.4 start p.9 follows p.10 in
-          let found : it ≡ value.0 = grind only (success, value.1) in
-          (grind only (same, name.2, found, value.2, p.5), rw found value.3))
+      λ m part suffix eq w follows shallow.
+        let p = unpack m rest part suffix limit eq w shallow in
+        let name = find-name p.1 p.2 p.0 (grind only (quote, p.6)) p.7 in
+        let same : key ≡ name.0 = grind only (named, name.1) in
+        let start : value-text ≡ p.3 ++ suffix = grind only (same, name.3, p.8, colon) in
+        let value = find-value p.3 suffix p.4 start p.9 follows p.10 in
+        let found : it ≡ value.0 = grind only (success, value.1) in
+        (grind only (same, name.2, found, value.2, p.5), rw found value.3)
 
-pub value-members-returns-then-split_first-eq125-clause-read {𝓁} : needs.value-members-returns-then-split_first-eq125-clause-read-goal {𝓁}
+pub value-members-returns-then-split_first-eq125-clause-read {𝓁} :
+    needs.value-members-returns-then-split_first-eq125-clause-read-goal {𝓁}
 value-members-returns-then-split_first-eq125-clause-read known it got =
     let start : without_spaces known.args.text.now ≡ 125 ∷ it.1.now = grind in
     let empty : it.0 ≡ [] = grind only (got, known.new-members.ensures.value) in
     let p = skipped known.args.text.now in
     (p.0, grind only (start, p.1), rw empty p.2, rw empty omega)
 
-pub value-members-returns-then-split_first-eq125-clause-all {𝓁} : needs.value-members-returns-then-split_first-eq125-clause-all-goal {𝓁}
+pub value-members-returns-then-split_first-eq125-clause-all {𝓁} :
+    needs.value-members-returns-then-split_first-eq125-clause-all-goal {𝓁}
 value-members-returns-then-split_first-eq125-clause-all known front back whole eq written shallow =
     let pair = known.in-Some.field-0 in
     let start : without_spaces (front ++ 125 ∷ back) ≡ 125 ∷ pair.1.now = grind in
     let empty = series.empty-only series.members whole front back pair.1.now written start in
-    ((known.new-members.result, pair.1), refl, known.new-members.ensures.value ∙ sym empty.0, empty.1)
+    ((known.new-members.result, pair.1), refl, known.new-members.ensures.value ∙ sym empty.0,
+      empty.1)
 
 pub value-members-loop-after-init {𝓁} : needs.value-members-loop-after-init-goal {𝓁}
-value-members-loop-after-init known =
-    rw known.new-members.ensures.value
-        (([], refl, refl), omega, λ front back whole eq written shallow.
-          let not-close : without_spaces known.args.text.now ≢ 125 ∷ back =
-              elim known.not-in-Some.branch [ inl missing ↦ grind | inr other ↦ grind ] in
-          (front, whole, eq, refl,
-              series.not-empty series.members whole front back known.args.text.now eq written not-close, written, shallow))
+value-members-loop-after-init known = rw known.new-members.ensures.value (([], refl, refl), omega,
+    λ front back whole eq written shallow.
+      let not-close : without_spaces known.args.text.now ≢ 125 ∷ back =
+        elim known.not-in-Some.branch [ inl missing ↦ grind | inr other ↦ grind ] in
+      (front, whole, eq, refl,
+        series.not-empty series.members whole front back known.args.text.now eq written not-close,
+        written, shallow))
 
-pub value-members-returns-in_err-after_byte-clause-all {𝓁} : needs.value-members-returns-in_err-after_byte-clause-all-goal {𝓁}
+pub value-members-returns-in_err-after_byte-clause-all {𝓁} :
+    needs.value-members-returns-in_err-after_byte-clause-all-goal {𝓁}
 value-members-returns-in_err-after_byte-clause-all known front back whole eq written shallow =
     let old = known.loop-after in
-    let entry = series.expect series.members old.members old.rest.now back whole known.args.depth
+    let entry =
+      series.expect series.members old.members old.rest.now back whole known.args.depth
         (old.invariant.2 front back whole eq written shallow) in
     let p = unpack entry.0 old.rest.now entry.1 entry.2 known.args.depth entry.3 entry.4 entry.6 in
-    absurd (known.after_byte.ensures.refused known.in_err-after_byte.is (p.1 ++ 34 ∷ p.2)
+    absurd (
+      known.after_byte.ensures.refused known.in_err-after_byte.is (p.1 ++ 34 ∷ p.2)
         (known.without_spaces-2.ensures.value ∙ p.6))
 
-pub value-members-returns-in_err-name-clause-all {𝓁} : needs.value-members-returns-in_err-name-clause-all-goal {𝓁}
+pub value-members-returns-in_err-name-clause-all {𝓁} :
+    needs.value-members-returns-in_err-name-clause-all-goal {𝓁}
 value-members-returns-in_err-name-clause-all known front back whole eq written shallow =
     let old = known.loop-after in
-    let entry = series.expect series.members old.members old.rest.now back whole known.args.depth
+    let entry =
+      series.expect series.members old.members old.rest.now back whole known.args.depth
         (old.invariant.2 front back whole eq written shallow) in
     let p = unpack entry.0 old.rest.now entry.1 entry.2 known.args.depth entry.3 entry.4 entry.6 in
-    let quote = known.after_byte.ensures.read known.in_ok-after_byte.field-0 known.in_ok-after_byte.is in
-    let name = known.string-name.ensures.all p.1 p.2 p.0
+    let quote =
+      known.after_byte.ensures.read known.in_ok-after_byte.field-0 known.in_ok-after_byte.is in
+    let name =
+      known.string-name.ensures.all p.1 p.2 p.0
         (grind only (quote, known.without_spaces-2.ensures.value, p.6)) p.7 in
     absurd (grind only (known.in_err-name.is, name.1))
 
-pub value-members-returns-in_err-after_byte-2-clause-all {𝓁} : needs.value-members-returns-in_err-after_byte-2-clause-all-goal {𝓁}
+pub value-members-returns-in_err-after_byte-2-clause-all {𝓁} :
+    needs.value-members-returns-in_err-after_byte-2-clause-all-goal {𝓁}
 value-members-returns-in_err-after_byte-2-clause-all known front back whole eq written shallow =
     let old = known.loop-after in
-    let entry = series.expect series.members old.members old.rest.now back whole known.args.depth
+    let entry =
+      series.expect series.members old.members old.rest.now back whole known.args.depth
         (old.invariant.2 front back whole eq written shallow) in
     let p = unpack entry.0 old.rest.now entry.1 entry.2 known.args.depth entry.3 entry.4 entry.6 in
-    let quote = known.after_byte.ensures.read known.in_ok-after_byte.field-0 known.in_ok-after_byte.is in
-    let name = known.string-name.ensures.all p.1 p.2 p.0
+    let quote =
+      known.after_byte.ensures.read known.in_ok-after_byte.field-0 known.in_ok-after_byte.is in
+    let name =
+      known.string-name.ensures.all p.1 p.2 p.0
         (grind only (quote, known.without_spaces-2.ensures.value, p.6)) p.7 in
     let same : known.in_ok-name.field-0 ≡ name.0 = grind only (known.in_ok-name.is, name.1) in
     let colon : known.without_spaces-3.result.now ≡ 58 ∷ (p.3 ++ entry.2) =
-        grind only (same, name.3, known.without_spaces-3.ensures.value, p.8) in
+      grind only (same, name.3, known.without_spaces-3.ensures.value, p.8) in
     absurd (known.after_byte-2.ensures.refused known.in_err-after_byte-2.is (p.3 ++ entry.2) colon)
 
-pub value-members-returns-in_err-value-clause-all {𝓁} : needs.value-members-returns-in_err-value-clause-all-goal {𝓁}
+pub value-members-returns-in_err-value-clause-all {𝓁} :
+    needs.value-members-returns-in_err-value-clause-all-goal {𝓁}
 value-members-returns-in_err-value-clause-all known front back whole eq written shallow =
     let old = known.loop-after in
-    let entry = series.expect series.members old.members old.rest.now back whole known.args.depth
+    let entry =
+      series.expect series.members old.members old.rest.now back whole known.args.depth
         (old.invariant.2 front back whole eq written shallow) in
     let p = unpack entry.0 old.rest.now entry.1 entry.2 known.args.depth entry.3 entry.4 entry.6 in
-    let quote = known.after_byte.ensures.read known.in_ok-after_byte.field-0 known.in_ok-after_byte.is in
-    let name = known.string-name.ensures.all p.1 p.2 p.0
+    let quote =
+      known.after_byte.ensures.read known.in_ok-after_byte.field-0 known.in_ok-after_byte.is in
+    let name =
+      known.string-name.ensures.all p.1 p.2 p.0
         (grind only (quote, known.without_spaces-2.ensures.value, p.6)) p.7 in
     let same : known.in_ok-name.field-0 ≡ name.0 = grind only (known.in_ok-name.is, name.1) in
     let colon : known.without_spaces-3.result.now ≡ 58 ∷ (p.3 ++ entry.2) =
-        grind only (same, name.3, known.without_spaces-3.ensures.value, p.8) in
-    let start = known.after_byte-2.ensures.read known.in_ok-after_byte-2.field-0 known.in_ok-after_byte-2.is in
-    let value = known.padded_value-value.ensures.all p.3 entry.2 p.4
-        (grind only (start, colon)) p.9 entry.5 p.10 in
+      grind only (same, name.3, known.without_spaces-3.ensures.value, p.8) in
+    let start =
+      known.after_byte-2.ensures.read known.in_ok-after_byte-2.field-0
+        known.in_ok-after_byte-2.is in
+    let value =
+      known.padded_value-value.ensures.all p.3 entry.2 p.4 (grind only (start, colon)) p.9 entry.5
+        p.10 in
     absurd (grind only (known.in_err-value.is, value.1))
 
-pub value-members-returns-in_err-split_first-clause-all {𝓁} : needs.value-members-returns-in_err-split_first-clause-all-goal {𝓁}
+pub value-members-returns-in_err-split_first-clause-all {𝓁} :
+    needs.value-members-returns-in_err-split_first-clause-all-goal {𝓁}
 value-members-returns-in_err-split_first-clause-all known front back whole eq written shallow =
     let old = known.loop-after in
     let it = known.in_ok-value.field-0 in
     let new = known.borrow-push.new in
-    let progress = member-progress known.args.text.now old.members old.rest.now known.args.depth
-        known.in_ok-after_byte.field-0.now known.in_ok-name.field-0 known.in_ok-after_byte-2.field-0.now
-        it new known.string-name.result known.padded_value-value.result old.invariant.2 known.push.ensures.value
-        (sym known.without_spaces-2.ensures.value ∙ known.after_byte.ensures.read known.in_ok-after_byte.field-0 known.in_ok-after_byte.is)
+    let progress =
+      member-progress known.args.text.now old.members old.rest.now known.args.depth
+        known.in_ok-after_byte.field-0.now known.in_ok-name.field-0
+        known.in_ok-after_byte-2.field-0.now it new known.string-name.result
+        known.padded_value-value.result old.invariant.2 known.push.ensures.value
+        (sym known.without_spaces-2.ensures.value
+          ∙ known.after_byte.ensures.read known.in_ok-after_byte.field-0 known.in_ok-after_byte.is)
         known.string-name.ensures.all known.in_ok-name.is
-        (sym known.without_spaces-3.ensures.value ∙ known.after_byte-2.ensures.read known.in_ok-after_byte-2.field-0 known.in_ok-after_byte-2.is)
+        (sym known.without_spaces-3.ensures.value
+          ∙ known.after_byte-2.ensures.read known.in_ok-after_byte-2.field-0
+              known.in_ok-after_byte-2.is)
         known.padded_value-value.ensures.all known.in_ok-value.is in
     let after = progress front back whole eq written shallow in
     let sep = series.separator series.members new it.1.now back whole known.args.depth after in
     absurd (grind (sep.2, sep.3))
 
-pub value-members-returns-in_125-clause-all {𝓁} : needs.value-members-returns-in_125-clause-all-goal {𝓁}
+pub value-members-returns-in_125-clause-all {𝓁} :
+    needs.value-members-returns-in_125-clause-all-goal {𝓁}
 value-members-returns-in_125-clause-all known front back whole eq written shallow =
     let old = known.loop-after in
     let it = known.in_ok-value.field-0 in
     let new = known.borrow-push.new in
-    let progress = member-progress known.args.text.now old.members old.rest.now known.args.depth
-        known.in_ok-after_byte.field-0.now known.in_ok-name.field-0 known.in_ok-after_byte-2.field-0.now
-        it new known.string-name.result known.padded_value-value.result old.invariant.2 known.push.ensures.value
-        (sym known.without_spaces-2.ensures.value ∙ known.after_byte.ensures.read known.in_ok-after_byte.field-0 known.in_ok-after_byte.is)
+    let progress =
+      member-progress known.args.text.now old.members old.rest.now known.args.depth
+        known.in_ok-after_byte.field-0.now known.in_ok-name.field-0
+        known.in_ok-after_byte-2.field-0.now it new known.string-name.result
+        known.padded_value-value.result old.invariant.2 known.push.ensures.value
+        (sym known.without_spaces-2.ensures.value
+          ∙ known.after_byte.ensures.read known.in_ok-after_byte.field-0 known.in_ok-after_byte.is)
         known.string-name.ensures.all known.in_ok-name.is
-        (sym known.without_spaces-3.ensures.value ∙ known.after_byte-2.ensures.read known.in_ok-after_byte-2.field-0 known.in_ok-after_byte-2.is)
+        (sym known.without_spaces-3.ensures.value
+          ∙ known.after_byte-2.ensures.read known.in_ok-after_byte-2.field-0
+              known.in_ok-after_byte-2.is)
         known.padded_value-value.ensures.all known.in_ok-value.is in
     let after = progress front back whole eq written shallow in
     let pair = known.in_ok-split_first.field-0 in
     let end : it.1.now ≡ 125 ∷ pair.1.now = grind in
-    let same = series.closed series.members new pair.1.now back whole known.args.depth (rw end at after) in
+    let same =
+      series.closed series.members new pair.1.now back whole known.args.depth (rw end at after) in
     ((new, pair.1), refl, same.0, same.1)
 
 pub value-members-returns-clause-all {𝓁} : needs.value-members-returns-clause-all-goal {𝓁}
@@ -890,71 +1082,95 @@ value-members-returns-clause-all known front back whole eq written shallow =
     let old = known.loop-after in
     let it = known.in_ok-value.field-0 in
     let new = known.borrow-push.new in
-    let progress = member-progress known.args.text.now old.members old.rest.now known.args.depth
-        known.in_ok-after_byte.field-0.now known.in_ok-name.field-0 known.in_ok-after_byte-2.field-0.now
-        it new known.string-name.result known.padded_value-value.result old.invariant.2 known.push.ensures.value
-        (sym known.without_spaces-2.ensures.value ∙ known.after_byte.ensures.read known.in_ok-after_byte.field-0 known.in_ok-after_byte.is)
+    let progress =
+      member-progress known.args.text.now old.members old.rest.now known.args.depth
+        known.in_ok-after_byte.field-0.now known.in_ok-name.field-0
+        known.in_ok-after_byte-2.field-0.now it new known.string-name.result
+        known.padded_value-value.result old.invariant.2 known.push.ensures.value
+        (sym known.without_spaces-2.ensures.value
+          ∙ known.after_byte.ensures.read known.in_ok-after_byte.field-0 known.in_ok-after_byte.is)
         known.string-name.ensures.all known.in_ok-name.is
-        (sym known.without_spaces-3.ensures.value ∙ known.after_byte-2.ensures.read known.in_ok-after_byte-2.field-0 known.in_ok-after_byte-2.is)
+        (sym known.without_spaces-3.ensures.value
+          ∙ known.after_byte-2.ensures.read known.in_ok-after_byte-2.field-0
+              known.in_ok-after_byte-2.is)
         known.padded_value-value.ensures.all known.in_ok-value.is in
     let after = progress front back whole eq written shallow in
     let sep = series.separator series.members new it.1.now back whole known.args.depth after in
     absurd (grind (sep.2, sep.3))
 
-pub value-members-returns-in_125-clause-read {𝓁} : needs.value-members-returns-in_125-clause-read-goal {𝓁}
+pub value-members-returns-in_125-clause-read {𝓁} :
+    needs.value-members-returns-in_125-clause-read-goal {𝓁}
 value-members-returns-in_125-clause-read known result got =
     let old = known.loop-after in
     let it = known.in_ok-value.field-0 in
-    let new = known.borrow-push.new in
     let key = known.in_ok-name.field-0 in
     let name = known.string-name.ensures.read key known.in_ok-name.is in
-    let parsed = assemble old.rest.now known.in_ok-after_byte.field-0.now key.0 name.0 key.1.now
+    let parsed =
+      assemble old.rest.now known.in_ok-after_byte.field-0.now key.0 name.0 key.1.now
         known.in_ok-after_byte-2.field-0.now it.0 it.1.now known.args.depth
-        (sym known.without_spaces-2.ensures.value ∙ known.after_byte.ensures.read known.in_ok-after_byte.field-0 known.in_ok-after_byte.is)
+        (sym known.without_spaces-2.ensures.value
+          ∙ known.after_byte.ensures.read known.in_ok-after_byte.field-0 known.in_ok-after_byte.is)
         name.1 name.2
-        (sym known.without_spaces-3.ensures.value ∙ known.after_byte-2.ensures.read known.in_ok-after_byte-2.field-0 known.in_ok-after_byte-2.is)
+        (sym known.without_spaces-3.ensures.value
+          ∙ known.after_byte-2.ensures.read known.in_ok-after_byte-2.field-0
+              known.in_ok-after_byte-2.is)
         (known.padded_value-value.ensures.read it known.in_ok-value.is) in
     let end : it.1.now ≡ 125 ∷ result.1.now = grind in
-    let pushed : result.0 ≡ old.members ++ [ make known.in_ok-name.field-0.0 it.0 ] = grind only (got, known.push.ensures.value) in
-    rw pushed (series.finish series.members old.members (make known.in_ok-name.field-0.0 it.0) known.args.text.now old.rest.now result.1.now
-        known.args.depth old.invariant.0 old.invariant.1 (rw end at parsed))
+    let pushed : result.0 ≡ old.members ++ [ make known.in_ok-name.field-0.0 it.0 ] =
+      grind only (got, known.push.ensures.value) in
+    rw pushed (
+      series.finish series.members old.members (make known.in_ok-name.field-0.0 it.0)
+        known.args.text.now old.rest.now result.1.now known.args.depth old.invariant.0
+        old.invariant.1 (rw end at parsed))
 
 pub value-members-loop-after-preserved {𝓁} : needs.value-members-loop-after-preserved-goal {𝓁}
 value-members-loop-after-preserved known =
+    let new = known.borrow-push.new in
     let old = known.loop-after in
     let it = known.in_ok-value.field-0 in
-    let new = known.borrow-push.new in
     let key = known.in_ok-name.field-0 in
     let name = known.string-name.ensures.read key known.in_ok-name.is in
-    let parsed = assemble old.rest.now known.in_ok-after_byte.field-0.now key.0 name.0 key.1.now
+    let parsed =
+      assemble old.rest.now known.in_ok-after_byte.field-0.now key.0 name.0 key.1.now
         known.in_ok-after_byte-2.field-0.now it.0 it.1.now known.args.depth
-        (sym known.without_spaces-2.ensures.value ∙ known.after_byte.ensures.read known.in_ok-after_byte.field-0 known.in_ok-after_byte.is)
+        (sym known.without_spaces-2.ensures.value
+          ∙ known.after_byte.ensures.read known.in_ok-after_byte.field-0 known.in_ok-after_byte.is)
         name.1 name.2
-        (sym known.without_spaces-3.ensures.value ∙ known.after_byte-2.ensures.read known.in_ok-after_byte-2.field-0 known.in_ok-after_byte-2.is)
+        (sym known.without_spaces-3.ensures.value
+          ∙ known.after_byte-2.ensures.read known.in_ok-after_byte-2.field-0
+              known.in_ok-after_byte-2.is)
         (known.padded_value-value.ensures.read it known.in_ok-value.is) in
-    let progress = member-progress known.args.text.now old.members old.rest.now known.args.depth
-        known.in_ok-after_byte.field-0.now known.in_ok-name.field-0 known.in_ok-after_byte-2.field-0.now
-        it new known.string-name.result known.padded_value-value.result old.invariant.2 known.push.ensures.value
-        (sym known.without_spaces-2.ensures.value ∙ known.after_byte.ensures.read known.in_ok-after_byte.field-0 known.in_ok-after_byte.is)
+    let progress =
+      member-progress known.args.text.now old.members old.rest.now known.args.depth
+        known.in_ok-after_byte.field-0.now known.in_ok-name.field-0
+        known.in_ok-after_byte-2.field-0.now it new known.string-name.result
+        known.padded_value-value.result old.invariant.2 known.push.ensures.value
+        (sym known.without_spaces-2.ensures.value
+          ∙ known.after_byte.ensures.read known.in_ok-after_byte.field-0 known.in_ok-after_byte.is)
         known.string-name.ensures.all known.in_ok-name.is
-        (sym known.without_spaces-3.ensures.value ∙ known.after_byte-2.ensures.read known.in_ok-after_byte-2.field-0 known.in_ok-after_byte-2.is)
+        (sym known.without_spaces-3.ensures.value
+          ∙ known.after_byte-2.ensures.read known.in_ok-after_byte-2.field-0
+              known.in_ok-after_byte-2.is)
         known.padded_value-value.ensures.all known.in_ok-value.is in
-    series.preserve series.members known.args.text.now old.members old.rest.now known.args.depth (make known.in_ok-name.field-0.0 it.0)
-        it.1.now known.in_ok-split_first.field-0.1.now new old.invariant.0 old.invariant.1 parsed
-        known.push.ensures.value (grind) progress
+    series.preserve series.members known.args.text.now old.members old.rest.now known.args.depth
+      (make known.in_ok-name.field-0.0 it.0) it.1.now known.in_ok-split_first.field-0.1.now new
+      old.invariant.0 old.invariant.1 parsed known.push.ensures.value (grind) progress
 
 pub value-members-loop-after-smaller {𝓁} : needs.value-members-loop-after-smaller-goal {𝓁}
 value-members-loop-after-smaller known =
     let old = known.loop-after in
     let it = known.in_ok-value.field-0 in
-    let new = known.borrow-push.new in
     let key = known.in_ok-name.field-0 in
     let name = known.string-name.ensures.read key known.in_ok-name.is in
-    let parsed = assemble old.rest.now known.in_ok-after_byte.field-0.now key.0 name.0 key.1.now
+    let parsed =
+      assemble old.rest.now known.in_ok-after_byte.field-0.now key.0 name.0 key.1.now
         known.in_ok-after_byte-2.field-0.now it.0 it.1.now known.args.depth
-        (sym known.without_spaces-2.ensures.value ∙ known.after_byte.ensures.read known.in_ok-after_byte.field-0 known.in_ok-after_byte.is)
+        (sym known.without_spaces-2.ensures.value
+          ∙ known.after_byte.ensures.read known.in_ok-after_byte.field-0 known.in_ok-after_byte.is)
         name.1 name.2
-        (sym known.without_spaces-3.ensures.value ∙ known.after_byte-2.ensures.read known.in_ok-after_byte-2.field-0 known.in_ok-after_byte-2.is)
+        (sym known.without_spaces-3.ensures.value
+          ∙ known.after_byte-2.ensures.read known.in_ok-after_byte-2.field-0
+              known.in_ok-after_byte-2.is)
         (known.padded_value-value.ensures.read it known.in_ok-value.is) in
     let split : it.1.now ≡ 44 ∷ known.in_ok-split_first.field-0.1.now = grind in
     grind only (parsed.1, split, length-append parsed.0 it.1.now)

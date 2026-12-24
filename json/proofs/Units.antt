@@ -1,27 +1,32 @@
-from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
-from native.List use get_elem?, length
-from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
-from std.Logic use inl, inr, ◌⊎◌, ◌≢◌
-from std.Option use Option, none, some
-from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
-from Rattle.json.specs use hex_value, StartsWithUnit, StartsWithUnits, StartsWithEscape, IsHigh, IsLow
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.json.specs use IsHigh, StartsWithEscape, StartsWithUnit, StartsWithUnits, hex_value
 from native.List use drop
+from std.List use List, [], append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Option use some
+from std.Path use refl, ◌∙◌, ◌≡◌
 
 nibble : (d x : ℕ) → hex_value d ≡ some x → x < 16
 nibble d x hex = grind
 
 pub unit-bound : (x : ℕ) (text rest : List ℕ) → StartsWithUnit x text rest → x < 65536
-unit-bound x text rest p = omega only (p.13, nibble p.0 p.4 p.9, nibble p.1 p.5 p.10,
-    nibble p.2 p.6 p.11, nibble p.3 p.7 p.12)
+unit-bound x text rest p =
+    omega only
+      (p.13, nibble p.0 p.4 p.9, nibble p.1 p.5 p.10, nibble p.2 p.6 p.11, nibble p.3 p.7 p.12)
 
-pub same-unit : (x y : ℕ) (text a b : List ℕ) → StartsWithUnit x text a → StartsWithUnit y text b
+pub same-unit : (x y : ℕ) (text a b : List ℕ)
+    → StartsWithUnit x text a
+    → StartsWithUnit y text b
     → (x ≡ y) × (a ≡ b)
 same-unit x y text a b p q =
     (grind_qf only (p.8, p.9, p.10, p.11, p.12, p.13, q.8, q.9, q.10, q.11, q.12, q.13),
-     grind only (p.8, q.8))
+      grind only (p.8, q.8))
 
-pub low-follows : (x c : ℕ) (text tail rest : List ℕ) → StartsWithUnit x text tail → IsHigh x
-    → StartsWithUnits c text rest → (low : ℕ) × StartsWithUnit low (drop 2 tail) rest
+pub low-follows : (x c : ℕ) (text tail rest : List ℕ)
+    → StartsWithUnit x text tail
+    → IsHigh x
+    → StartsWithUnits c text rest
+    → (low : ℕ) × StartsWithUnit low (drop 2 tail) rest
 low-follows x c text tail rest p high valid = elim valid [
   | inl one ↦
       let same = same-unit x c text tail rest p one.1 in
@@ -31,77 +36,87 @@ low-follows x c text tail rest p high valid = elim valid [
       (pair.1, rw same.1 pair.7)
 ]
 
-extend-unit : (x : ℕ) (text rest b : List ℕ) → StartsWithUnit x text rest → StartsWithUnit x (text ++ b) (rest ++ b)
+extend-unit : (x : ℕ) (text rest b : List ℕ)
+    → StartsWithUnit x text rest
+    → StartsWithUnit x (text ++ b) (rest ++ b)
 extend-unit x text rest b p =
     (p.0, p.1, p.2, p.3, p.4, p.5, p.6, p.7, rw p.8 refl, p.9, p.10, p.11, p.12, p.13)
 
-pub extend-escape : (c : ℕ) (text rest b : List ℕ) → StartsWithEscape c text rest
+pub extend-escape : (c : ℕ) (text rest b : List ℕ)
+    → StartsWithEscape c text rest
     → StartsWithEscape c (text ++ b) (rest ++ b)
 extend-escape c text rest b valid = elim valid [
   | inl one ↦ inl (one.0, rw one.1 refl, one.2)
-  | inr u ↦ inr (u.0 ++ b, rw u.1 refl, elim u.2 [
-      | inl single ↦ inl (single.0, extend-unit c u.0 rest b single.1)
-      | inr pair ↦ inr (pair.0, pair.1, pair.2 ++ b, pair.3, pair.4, pair.5,
-          extend-unit pair.0 u.0 (92 ∷ 117 ∷ pair.2) b pair.6, extend-unit pair.1 pair.2 rest b pair.7)
-    ])
+  | inr u ↦ inr (u.0 ++ b, rw u.1 refl,
+      elim u.2 [
+        | inl single ↦ inl (single.0, extend-unit c u.0 rest b single.1)
+        | inr pair ↦ inr (pair.0, pair.1, pair.2 ++ b, pair.3, pair.4, pair.5,
+            extend-unit pair.0 u.0 (92 ∷ 117 ∷ pair.2) b pair.6,
+            extend-unit pair.1 pair.2 rest b pair.7)
+      ])
 ]
 
 -- The first unit decides whether there is a second.
-same-units : (x y : ℕ) (text a b : List ℕ) → StartsWithUnits x text a → StartsWithUnits y text b
+same-units : (x y : ℕ) (text a b : List ℕ)
+    → StartsWithUnits x text a
+    → StartsWithUnits y text b
     → (x ≡ y) × (a ≡ b)
 same-units x y text a b u v = elim u [
   | inl l ↦ elim v [
-      | inl r ↦ same-unit x y text a b l.1 r.1
-      | inr r ↦
-          let hi = same-unit x r.0 text a (92 ∷ 117 ∷ r.2) l.1 r.6 in
-          absurd (grind only (hi.0, l.0, r.3.0, r.3.1))
-    ]
+    | inl r ↦ same-unit x y text a b l.1 r.1
+    | inr r ↦
+        let hi = same-unit x r.0 text a (92 ∷ 117 ∷ r.2) l.1 r.6 in
+        absurd (grind only (hi.0, l.0, r.3.0, r.3.1))
+  ]
   | inr l ↦ elim v [
-      | inl r ↦
-          let hi = same-unit l.0 y text (92 ∷ 117 ∷ l.2) b l.6 r.1 in
-          absurd (grind only (hi.0, r.0, l.3.0, l.3.1))
-      | inr r ↦
-          let hi = same-unit l.0 r.0 text (92 ∷ 117 ∷ l.2) (92 ∷ 117 ∷ r.2) l.6 r.6 in
-          let between : l.2 ≡ r.2 = grind only hi.1 in
-          let lo = same-unit l.1 r.1 l.2 a b l.7 (rw between r.7) in
-          (grind only (l.5, r.5, hi.0, lo.0), lo.1)
-    ]
+    | inl r ↦
+        let hi = same-unit l.0 y text (92 ∷ 117 ∷ l.2) b l.6 r.1 in
+        absurd (grind only (hi.0, r.0, l.3.0, l.3.1))
+    | inr r ↦
+        let hi = same-unit l.0 r.0 text (92 ∷ 117 ∷ l.2) (92 ∷ 117 ∷ r.2) l.6 r.6 in
+        let between : l.2 ≡ r.2 = grind only hi.1 in
+        let lo = same-unit l.1 r.1 l.2 a b l.7 (rw between r.7) in
+        (grind only (l.5, r.5, hi.0, lo.0), lo.1)
+  ]
 ]
 
-pub same-escape : (x y : ℕ) (text a b : List ℕ) → StartsWithEscape x text a → StartsWithEscape y text b
+pub same-escape : (x y : ℕ) (text a b : List ℕ)
+    → StartsWithEscape x text a
+    → StartsWithEscape y text b
     → (x ≡ y) × (a ≡ b)
 same-escape x y text a b u v = elim u [
   | inl l ↦ elim v [
-      | inl r ↦ (grind only (l.1, r.1, l.2, r.2), grind only (l.1, r.1))
-      | inr r ↦ absurd (grind only (l.1, r.1, l.2))
-    ]
+    | inl r ↦ (grind only (l.1, r.1, l.2, r.2), grind only (l.1, r.1))
+    | inr r ↦ absurd (grind only (l.1, r.1, l.2))
+  ]
   | inr l ↦ elim v [
-      | inl r ↦ absurd (grind only (l.1, r.1, r.2))
-      | inr r ↦
-          let eq : l.0 ≡ r.0 = grind only (l.1, r.1) in
-          same-units x y l.0 a b l.2 (rw eq r.2)
-    ]
+    | inl r ↦ absurd (grind only (l.1, r.1, r.2))
+    | inr r ↦ let eq : l.0 ≡ r.0 = grind only (l.1, r.1) in same-units x y l.0 a b l.2 (rw eq r.2)
+  ]
 ]
 
-unit-prefix : (c : ℕ) (text rest : List ℕ) → StartsWithUnit c text rest →
-    (front : List ℕ) × (text ≡ front ++ rest) × StartsWithUnit c front []
-unit-prefix c text rest p = ([ p.0, p.1, p.2, p.3 ], p.8,
-    (p.0, p.1, p.2, p.3, p.4, p.5, p.6, p.7, refl, p.9, p.10, p.11, p.12, p.13))
+unit-prefix : (c : ℕ) (text rest : List ℕ)
+    → StartsWithUnit c text rest
+    → (front : List ℕ) × (text ≡ front ++ rest) × StartsWithUnit c front []
+unit-prefix c text rest p = ([ p.0, p.1, p.2, p.3 ], p.8, (p.0, p.1, p.2, p.3, p.4, p.5, p.6, p.7,
+    refl, p.9, p.10, p.11, p.12, p.13))
 
-pub escape-prefix : (c : ℕ) (text rest : List ℕ) → StartsWithEscape c text rest →
-    (front : List ℕ) × (text ≡ front ++ rest) × StartsWithEscape c front []
+pub escape-prefix : (c : ℕ) (text rest : List ℕ)
+    → StartsWithEscape c text rest
+    → (front : List ℕ) × (text ≡ front ++ rest) × StartsWithEscape c front []
 escape-prefix c text rest valid = elim valid [
   | inl one ↦ ([ one.0 ], one.1, inl (one.0, refl, one.2))
   | inr u ↦ elim u.2 [
-      | inl single ↦
-          let part = unit-prefix c u.0 rest single.1 in
-          (117 ∷ part.0, rw (u.1, part.1) refl, inr (part.0, refl, inl (single.0, part.2)))
-      | inr pair ↦
-          let hi = unit-prefix pair.0 u.0 (92 ∷ 117 ∷ pair.2) pair.6 in
-          let lo = unit-prefix pair.1 pair.2 rest pair.7 in
-          let both = hi.0 ++ 92 ∷ 117 ∷ lo.0 in
-          (117 ∷ both, grind only (u.1, hi.1, lo.1, append_assoc),
-              inr (both, refl, inr (pair.0, pair.1, lo.0, pair.3, pair.4, pair.5,
-                  extend-unit pair.0 hi.0 [] (92 ∷ 117 ∷ lo.0) hi.2, lo.2)))
-    ]
+    | inl single ↦
+        let part = unit-prefix c u.0 rest single.1 in
+        (117 ∷ part.0, rw (u.1, part.1) refl, inr (part.0, refl, inl (single.0, part.2)))
+    | inr pair ↦
+        let hi = unit-prefix pair.0 u.0 (92 ∷ 117 ∷ pair.2) pair.6 in
+        let lo = unit-prefix pair.1 pair.2 rest pair.7 in
+        let both = hi.0 ++ 92 ∷ 117 ∷ lo.0 in
+        (117 ∷ both, grind only (u.1, hi.1, lo.1, append_assoc),
+          inr (both, refl,
+            inr (pair.0, pair.1, lo.0, pair.3, pair.4, pair.5,
+              extend-unit pair.0 hi.0 [] (92 ∷ 117 ∷ lo.0) hi.2, lo.2)))
+  ]
 ]

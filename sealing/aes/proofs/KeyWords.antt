@@ -1,29 +1,34 @@
 from Prim.Native.Nat use bit_and, bit_xor, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
-from Rattle.aes.crate.proofs.Bytes use byte-bit, byte-small, read-byte, lane-eq, place, vector
+from Rattle.aes.crate.proofs.Bytes use byte-bit, byte-small, lane-eq, place, read-byte, vector
 from Rattle.aes.crate.proofs.Moves use lanes, rotate-bit
-from Rattle.aes.specs.State use byte_at, block_of, part, next_words
 from Rattle.aes.specs.Rounds use with_round_constant
+from Rattle.aes.specs.State use block_of, byte_at, next_words, part
 from Rattle.core.specs.Numbers.Bits use rotate_right
 from Rattle.fips197.specs.Aes use byte, rcon
 from native.Bits use
-    test_bit, test_bit_def, zero-test_bit, test_bit-bit_xor, test_bit-bit_and, test_bit-cond, test_bit-mod-two-pow,
-    test_bit-mul-two-pow, bit_xor_assoc, bit_xor-lt-two-pow, bit_xor-zero, bit_and-one, test_bit-zero
+    bit_and-one, bit_xor-lt-two-pow, bit_xor-zero, bit_xor_assoc, test_bit, test_bit-bit_and,
+    test_bit-bit_xor, test_bit-cond, test_bit-mod-two-pow, test_bit-mul-two-pow, test_bit-zero,
+    test_bit_def, zero-test_bit
 from native.Bool use eqb, leb
-from native.List use get_or, length, lengths, elements, ext_get_or, get_or-take, get_or-drop, drop
-from std.Bool use Bool, cond, false, true, ◌&&◌
+from native.List use drop, ext_get_or, get_or-drop, get_or-take, length, lengths
+from std.Bool use cond, ◌&&◌
 from std.List use List
 from std.Logic use inl, inr, ◌⊎◌
-from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+from std.Path use ap, refl, ◌∙◌, ◌≡◌
 
-pub repeated : (block blocks : List ℕ) → length block ≡ 16 → length blocks ≡ 64
+pub repeated : (block blocks : List ℕ)
+    → length block ≡ 16
+    → length blocks ≡ 64
     → ((j : ℕ) → j < 64 → byte blocks j ≡ byte block (j % 16))
-    → (l : ℕ) → l < 4 → part blocks l ≡ block
+    → (l : ℕ) → l < 4
+    → part blocks l ≡ block
 repeated block blocks size whole copies l lt =
     ext_get_or 0 (part blocks l) block (grind lengths) λ i inside.
       let small : i < 16 = grind lengths in
       get_or-take 16 (drop (16 * l) blocks) i 0 small
       ∙ get_or-drop (16 * l) blocks i 0
-      ∙ copies (16 * l + i) omega ∙ ap (byte block) omega
+      ∙ copies (16 * l + i) omega
+      ∙ ap (byte block) omega
 
 pub low-bit : (w : ℕ) → bit_and w 1 ≡ w % 2
 low-bit w = rw (bit_and-one, test_bit-zero) grind_qf
@@ -34,42 +39,56 @@ change a c p = cond (eqb (c / 2 ^ p % 2) 1) (bit_xor (byte a p) 0xf0000000) (byt
 abbrev constant : (a : List ℕ) (c i : ℕ) → ℕ
 constant a c i = cond (test_bit 0xf0000000 i) (bit_xor (byte_at a i) c) (byte_at a i)
 
-constant-bit : (a : List ℕ) (c i p : ℕ) → p < 8
-    → test_bit (change a c p) i ≡ test_bit (constant a c i) p
+constant-bit :
+    (a : List ℕ) (c i p : ℕ) → p < 8 → test_bit (change a c p) i ≡ test_bit (constant a c i) p
 constant-bit a c i p lt =
     simp (test_bit-cond, test_bit-bit_xor, byte-bit a i p lt) (grind_qf (test_bit_def c p))
 
 constant-small : (a : List ℕ) (c i : ℕ) → c < 256 → constant a c i < 256
-constant-small a c i small = grind_qf (byte-small a i, bit_xor-lt-two-pow 8 (byte_at a i) c (byte-small a i) small)
+constant-small a c i small =
+    grind_qf (byte-small a i, bit_xor-lt-two-pow 8 (byte_at a i) c (byte-small a i) small)
 
-pub add-constant : (a t : List ℕ) (c n : ℕ) → c < 256 → byte (rcon n) 0 ≡ c
+pub add-constant : (a t : List ℕ) (c n : ℕ)
+    → c < 256
+    → byte (rcon n) 0 ≡ c
     → ((p : ℕ) → p < 8 → byte t p ≡ change a c p)
-    → (l : ℕ) → l < 4 → block_of t l ≡ with_round_constant n (block_of a l)
+    → (l : ℕ) → l < 4
+    → block_of t l ≡ with_round_constant n (block_of a l)
 unfolding block_of test_bit
 add-constant a t c n small is filled l lt =
     lane-eq t l (constant a c) lt (λ i inside.
-      read-byte t i _ (constant-small a c i small) λ p pl.
-        ap (λ w. test_bit w i) (filled p pl) ∙ constant-bit a c i p pl)
-    ∙ rw (← is)
-      (lanes (λ k. vector (λ i. constant a (byte (rcon n) 0) (place k i))
-                    ≡ with_round_constant n (block_of a k)) refl refl refl refl l lt)
+      read-byte t i _ (constant-small a c i small)
+        λ p pl. ap (λ w. test_bit w i) (filled p pl) ∙ constant-bit a c i p pl)
+    ∙ rw (← is) (
+        lanes
+          (λ k.
+            vector (λ i. constant a (byte (rcon n) 0) (place k i))
+            ≡ with_round_constant n (block_of a k))
+          refl refl refl refl l lt)
 
 -- First add the turned last column to the first column.
 abbrev first : ℕ → ℕ → ℕ → ℕ
 first w v n = bit_xor w (bit_and (rotate_right 64 v n) 0x000f000f000f000f)
 
 abbrev initial : List ℕ → List ℕ → ℕ → ℕ → ℕ
-initial a b n i = cond (test_bit 0x000f000f000f000f i)
-    (bit_xor (byte_at a i) (byte_at b ((i + n) % 64))) (byte_at a i)
+initial a b n i =
+    cond (test_bit 0x000f000f000f000f i) (bit_xor (byte_at a i) (byte_at b ((i + n) % 64)))
+      (byte_at a i)
 
 initial-small : (a b : List ℕ) (n i : ℕ) → initial a b n i < 256
-initial-small a b n i = grind_qf (byte-small a i, bit_xor-lt-two-pow 8 _ _ (byte-small a i) (byte-small b ((i + n) % 64)))
+initial-small a b n i =
+    grind_qf
+      (byte-small a i, bit_xor-lt-two-pow 8 _ _ (byte-small a i) (byte-small b ((i + n) % 64)))
 
-first-bit : (a b : List ℕ) (n i p : ℕ) → i < 64 → p < 8 → byte b p < 2 ^ 64
+first-bit : (a b : List ℕ) (n i p : ℕ)
+    → i < 64
+    → p < 8
+    → byte b p < 2 ^ 64
     → test_bit (first (byte a p) (byte b p) n) i ≡ test_bit (initial a b n i) p
 first-bit a b n i p il pl small =
-    simp (test_bit-cond, test_bit-bit_xor, test_bit-bit_and,
-      byte-bit a i p pl, byte-bit b ((i + n) % 64) p pl, rotate-bit (byte b p) n i small il) grind_qf
+    simp (test_bit-cond, test_bit-bit_xor, test_bit-bit_and, byte-bit a i p pl,
+        byte-bit b ((i + n) % 64) p pl, rotate-bit (byte b p) n i small il)
+      grind_qf
 
 -- Align earlier columns with the current one, padding with zeros.
 abbrev align : (d m w : ℕ) → ℕ
@@ -78,20 +97,24 @@ align d m w = bit_and (w * 2 ^ d % 2 ^ 64) m
 abbrev select : (d m i : ℕ) (f : ℕ → ℕ) → ℕ
 select d m i f = cond (leb d i && test_bit m i) (f (i - d)) 0
 
-select-bit : (d m w i p : ℕ) (f : ℕ → ℕ) → i < 64
+select-bit : (d m w i p : ℕ) (f : ℕ → ℕ)
+    → i < 64
     → test_bit w (i - d) ≡ test_bit (f (i - d)) p
     → test_bit (align d m w) i ≡ test_bit (select d m i f) p
 select-bit d m w i p f lt bit =
     rw (test_bit-bit_and, test_bit-mod-two-pow 64, test_bit-mul-two-pow d, test_bit-cond,
-        zero-test_bit) grind_qf
+        zero-test_bit)
+      grind_qf
 
 abbrev four : ℕ → ℕ → ℕ → ℕ → ℕ
 four a b c d = bit_xor a (bit_xor b (bit_xor c d))
 
 abbrev m4 : ℕ
 m4 = 0xfff0fff0fff0fff0
+
 abbrev m8 : ℕ
 m8 = 0xff00ff00ff00ff00
+
 abbrev m12 : ℕ
 m12 = 0xf000f000f000f000
 
@@ -99,46 +122,52 @@ abbrev prefix : (f : ℕ → ℕ) (i : ℕ) → ℕ
 prefix f i = four (f i) (select 4 m4 i f) (select 8 m8 i f) (select 12 m12 i f)
 
 prefix-small : (f : ℕ → ℕ) → ((j : ℕ) → f j < 256) → (i : ℕ) → prefix f i < 256
-prefix-small f small i =
-    bit_xor-lt-two-pow 8 _ _ (small i)
-      (bit_xor-lt-two-pow 8 _ _ (grind_qf (small (i - 4)))
-        (bit_xor-lt-two-pow 8 _ _ (grind_qf (small (i - 8))) (grind_qf (small (i - 12)))))
+prefix-small f small i = bit_xor-lt-two-pow 8 _ _ (small i) (
+    bit_xor-lt-two-pow 8 _ _ (grind_qf (small (i - 4)))
+      (bit_xor-lt-two-pow 8 _ _ (grind_qf (small (i - 8))) (grind_qf (small (i - 12)))))
 
 abbrev pub cascade : ℕ → ℕ
 cascade w = bit_xor (bit_xor (bit_xor w (align 4 m4 w)) (align 8 m8 w)) (align 12 m12 w)
 
-prefix-bit : (w p i : ℕ) (f : ℕ → ℕ) → i < 64
+prefix-bit : (w p i : ℕ) (f : ℕ → ℕ)
+    → i < 64
     → ((j : ℕ) → j < 64 → test_bit w j ≡ test_bit (f j) p)
     → test_bit (cascade w) i ≡ test_bit (prefix f i) p
 prefix-bit w p i f lt bits =
-    simp (bit_xor_assoc, test_bit-bit_xor,
-      select-bit 4 m4 w i p f lt (bits (i - 4) omega),
-      select-bit 8 m8 w i p f lt (bits (i - 8) omega),
-      select-bit 12 m12 w i p f lt (bits (i - 12) omega), bits i lt) refl
+    simp (bit_xor_assoc, test_bit-bit_xor, select-bit 4 m4 w i p f lt (bits (i - 4) omega),
+        select-bit 8 m8 w i p f lt (bits (i - 8) omega),
+        select-bit 12 m12 w i p f lt (bits (i - 12) omega), bits i lt)
+      refl
 
 abbrev pub advance : (w v d : ℕ) → ℕ
 advance w v d = cascade (first w v (12 + 16 * d))
 
-arrange : (a b : List ℕ) (d l : ℕ) → d ≤ 1 → l < 4
+arrange : (a b : List ℕ) (d l : ℕ)
+    → d ≤ 1
+    → l < 4
     → vector (λ i. prefix (initial a b (12 + 16 * d)) (place l i))
       ≡ next_words (block_of a l) (block_of b l) d
 unfolding block_of test_bit
 arrange a b d l dl lt =
     let P : ℕ → ℕ → Type 0 = λ n k.
-          vector (λ i. prefix (initial a b (12 + 16 * n)) (place k i))
-          ≡ next_words (block_of a k) (block_of b k) n in
+      vector (λ i. prefix (initial a b (12 + 16 * n)) (place k i))
+      ≡ next_words (block_of a k) (block_of b k) n in
     let cases : (d ≡ 0) ⊎ (d ≡ 1) = omega in
     elim cases [
-      | inl zero ↦ rw zero (lanes (P 0) (simp bit_xor-zero refl) (simp bit_xor-zero refl)
-          (simp bit_xor-zero refl) (simp bit_xor-zero refl) l lt)
-      | inr one ↦ rw one (lanes (P 1) (simp bit_xor-zero refl) (simp bit_xor-zero refl)
-          (simp bit_xor-zero refl) (simp bit_xor-zero refl) l lt)
+      | inl zero ↦ rw zero (
+          lanes (P 0) (simp bit_xor-zero refl) (simp bit_xor-zero refl) (simp bit_xor-zero refl)
+            (simp bit_xor-zero refl) l lt)
+      | inr one ↦ rw one (
+          lanes (P 1) (simp bit_xor-zero refl) (simp bit_xor-zero refl) (simp bit_xor-zero refl)
+            (simp bit_xor-zero refl) l lt)
     ]
 
-pub advance-key : (a b t : List ℕ) (d : ℕ) → d ≤ 1
+pub advance-key : (a b t : List ℕ) (d : ℕ)
+    → d ≤ 1
     → ((p : ℕ) → p < 8 → byte b p < 2 ^ 64)
     → ((p : ℕ) → p < 8 → byte t p ≡ advance (byte a p) (byte b p) d)
-    → (l : ℕ) → l < 4 → block_of t l ≡ next_words (block_of a l) (block_of b l) d
+    → (l : ℕ) → l < 4
+    → block_of t l ≡ next_words (block_of a l) (block_of b l) d
 advance-key a b t d dl small filled l lt =
     let n = 12 + 16 * d in
     let f = initial a b n in

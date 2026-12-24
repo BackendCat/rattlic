@@ -1,20 +1,20 @@
 -- Connect the word-at-a-time schedule to the four words of each round key.
-from Prim.Native.Nat use bit_xor, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
 from Rattle.aes.crate.proofs.Bytes use Table, lookup
 use Rattle.aes.specs.Aes128 as short
-use Rattle.fips197.specs.Aes as long
 from Rattle.aes.specs.Rounds use flipped, with_round_constant
-from Rattle.aes.specs.State use HoldsEverywhere, block_of, next_words
+from Rattle.aes.specs.State use HoldsEverywhere, next_words
+use Rattle.fips197.specs.Aes as long
 from Rattle.fips197.specs.Aes use
     byte, key_temp, rcon, rot_word, round_key, sub_bytes, sub_word, word, xor_word
-from native.Bits use bit_xor_cancel_right, bit_xor-zero
+from native.Bits use bit_xor-zero, bit_xor_cancel_right
 from native.Bool use eqb, ltb
 from native.List use
-    get_or, get_or-append, get_or-append_right, get_or-take, get_or-drop, get_or-set_same,
-    get_or-set-ne, length, lengths, take_of_length-le, elements, take, drop, set, ext_get_or
-from std.Bool use cond, true, false
+    drop, ext_get_or, get_or, get_or-append, get_or-append_right, get_or-drop, get_or-set-ne,
+    get_or-set_same, get_or-take, length, lengths, set, take, take_of_length-le
+from std.Bool use cond, false, true
 from std.List use List, [], map, ◌++◌, ◌∷◌
-from std.Logic use inl, inr, ◌⊎◌, ◌≢◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
 from std.Path use ap, ap₂, refl, sym, ◌∙◌, ◌≡◌
 
 abbrev Block : Type 0
@@ -24,15 +24,16 @@ abbrev Temp : Type 0
 Temp = ℕ → Block → Block
 
 abbrev next : (key : Block) (nk : ℕ) (temp : Temp) (s : Block) (i : ℕ) → Block
-next key nk temp s i = cond (ltb i nk) (word key i)
-    (xor_word (word s (i - nk)) (temp i (word s (i - 1))))
+next key nk temp s i =
+    cond (ltb i nk) (word key i) (xor_word (word s (i - nk)) (temp i (word s (i - 1))))
 
 abbrev Series : Block → ℕ → Temp → (ℕ → Block) → Type 0
-Series key nk temp f = (0 < nk) × (f 0 ≡ [])
-    × ((i : ℕ) → f (suc i) ≡ f i ++ next key nk temp (f i) i)
+Series key nk temp f =
+    (0 < nk) × (f 0 ≡ []) × ((i : ℕ) → f (suc i) ≡ f i ++ next key nk temp (f i) i)
 
 size : (key : Block) (nk : ℕ) (temp : Temp) (f : ℕ → Block)
-    → Series key nk temp f → (n : ℕ) → length (f n) ≡ 4 * n
+    → Series key nk temp f
+    → (n : ℕ) → length (f n) ≡ 4 * n
 size key nk temp f series zero = rw series.1 refl
 size key nk temp f series (suc n) =
     let width : length (next key nk temp (f n) n) ≡ 4 = grind_qf in
@@ -41,18 +42,21 @@ size key nk temp f series (suc n) =
 -- Words already written stay fixed. Thus the last two arguments used to
 -- compute the next word can be read from the finished schedule.
 kept : (s t : Block) (i : ℕ) → 4 * i + 4 ≤ length s → word (s ++ t) i ≡ word s i
-kept s t i lt = rw (get_or-append s t 0 (4 * i) omega, get_or-append s t 0 (4 * i + 1) omega,
-    get_or-append s t 0 (4 * i + 2) omega, get_or-append s t 0 (4 * i + 3) omega) refl
+kept s t i lt =
+    rw (get_or-append s t 0 (4 * i) omega, get_or-append s t 0 (4 * i + 1) omega,
+        get_or-append s t 0 (4 * i + 2) omega, get_or-append s t 0 (4 * i + 3) omega)
+      refl
 
 last : (s t : Block) (i : ℕ) → length s ≡ 4 * i → length t ≡ 4 → word (s ++ t) i ≡ t
 last s t i before width =
-    let read : (j : ℕ) → j < 4 → byte (word (s ++ t) i) j ≡ byte t j =
-      λ j lt. let cases : (j ≡ 0) ⊎ ((j ≡ 1) ⊎ ((j ≡ 2) ⊎ (j ≡ 3))) = omega in
-        grind (get_or-append_right) in
-    ext_get_or 0 _ _ (grind_qf only (width)) read
+    let read : (j : ℕ) → j < 4 → byte (word (s ++ t) i) j ≡ byte t j = λ j lt.
+      let cases : (j ≡ 0) ⊎ ((j ≡ 1) ⊎ ((j ≡ 2) ⊎ (j ≡ 3))) = omega in grind get_or-append_right in
+    ext_get_or 0 _ _ (grind_qf only width) read
 
 at-word : (key : Block) (nk : ℕ) (temp : Temp) (f : ℕ → Block)
-    → Series key nk temp f → (n i : ℕ) → i < n → word (f n) i ≡ next key nk temp (f n) i
+    → Series key nk temp f
+    → (n i : ℕ) → i < n
+    → word (f n) i ≡ next key nk temp (f n) i
 at-word key nk temp f series zero i lt = absurd omega
 at-word key nk temp f series (suc n) i lt =
     let s = f n in
@@ -68,8 +72,9 @@ at-word key nk temp f series (suc n) i lt =
       let order : (i < nk) ⊎ (nk ≤ i) = omega in
       elim order [
         | inl copied ↦ let early : ltb i nk ≡ true = grind_qf in rw early refl
-        | inr derived ↦ sym (ap₂ (λ u v. cond (ltb i nk) (word key i) (xor_word u (temp i v)))
-            (kept s t (i - nk) (omega series.0)) (kept s t (i - 1) (omega series.0)))
+        | inr derived ↦ sym (
+            ap₂ (λ u v. cond (ltb i nk) (word key i) (xor_word u (temp i v)))
+              (kept s t (i - nk) (omega series.0)) (kept s t (i - 1) (omega series.0)))
       ] in
     rw (series.2 n) (written ∙ stable)
 
@@ -88,39 +93,46 @@ long-series key = (omega, refl, λ i. refl)
 part-word : (s : Block) (r j : ℕ) → j < 4 → word (round_key s r) j ≡ word s (4 * r + j)
 part-word s r j lt =
     let at : (x y : ℕ) → x < 16 → 16 * r + x ≡ y → byte (round_key s r) x ≡ byte s y =
-      λ x y xl same. get_or-take 16 (drop (16 * r) s) x 0 xl
-        ∙ get_or-drop (16 * r) s x 0 ∙ ap (byte s) same in
+      λ x y xl same.
+        get_or-take 16 (drop (16 * r) s) x 0 xl ∙ get_or-drop (16 * r) s x 0 ∙ ap (byte s) same in
     rw (at (4 * j) (4 * (4 * r + j)) omega omega, at (4 * j + 1) (4 * (4 * r + j) + 1) omega omega,
-        at (4 * j + 2) (4 * (4 * r + j) + 2) omega omega, at (4 * j + 3) (4 * (4 * r + j) + 3) omega omega) refl
+        at (4 * j + 2) (4 * (4 * r + j) + 2) omega omega,
+        at (4 * j + 3) (4 * (4 * r + j) + 3) omega omega)
+      refl
 
 word-byte : (s : Block) (j i : ℕ) → i < 4 → byte (word s j) i ≡ byte s (4 * j + i)
 word-byte s j i lt =
     let P : ℕ → Type 0 = λ k. byte (word s j) k ≡ byte s (4 * j + k) in
-    let table : Table 4 P = (refl, (refl, (refl, (ap (byte s) omega, tt)))) in
-    lookup 4 P table i lt
+    let table : Table 4 P = (refl, (refl, (refl, (ap (byte s) omega, tt)))) in lookup 4 P table i lt
 
-by-words : (a b : Block) → length a ≡ 16 → length b ≡ 16
-    → ((j : ℕ) → j < 4 → word a j ≡ word b j) → a ≡ b
-by-words a b la lb same =
-    ext_get_or 0 a b (la ∙ sym lb) λ i lt.
-      let j = i / 4 in
-      let k = i % 4 in
-      let pos : i ≡ 4 * j + k = omega in
-      ap (byte a) pos ∙ sym (word-byte a j k omega)
-      ∙ ap (λ w. byte w k) (same j omega)
-      ∙ word-byte b j k omega ∙ ap (byte b) (sym pos)
+by-words :
+    (a b : Block) → length a ≡ 16 → length b ≡ 16 → ((j : ℕ) → j < 4 → word a j ≡ word b j) → a ≡ b
+by-words a b la lb same = ext_get_or 0 a b (la ∙ sym lb) λ i lt.
+    let j = i / 4 in
+    let k = i % 4 in
+    let pos : i ≡ 4 * j + k = omega in
+    ap (byte a) pos
+    ∙ sym (word-byte a j k omega)
+    ∙ ap (λ w. byte w k) (same j omega)
+    ∙ word-byte b j k omega
+    ∙ ap (byte b) (sym pos)
 
 copied : (key : Block) (nk : ℕ) (temp : Temp) (f : ℕ → Block)
-    → Series key nk temp f → length key ≡ 4 * nk
-    → (n r : ℕ) → nk ≤ n → 4 * r + 4 ≤ nk → round_key (f n) r ≡ round_key key r
+    → Series key nk temp f
+    → length key ≡ 4 * nk
+    → (n r : ℕ) → nk ≤ n
+    → 4 * r + 4 ≤ nk
+    → round_key (f n) r ≡ round_key key r
 copied key nk temp f series len n r wide early =
     let full = size key nk temp f series n in
-    by-words (round_key (f n) r) (round_key key r) (grind only (full, early, wide, lengths)) (grind only (len, early, lengths)) λ j lt.
-      let copy : ltb (4 * r + j) nk ≡ true = grind_qf in
-      part-word (f n) r j lt
-      ∙ at-word key nk temp f series n (4 * r + j) omega
-      ∙ rw copy refl
-      ∙ sym (part-word key r j lt)
+    by-words (round_key (f n) r) (round_key key r) (grind only (full, early, wide, lengths))
+      (grind only (len, early, lengths))
+      λ j lt.
+        let copy : ltb (4 * r + j) nk ≡ true = grind_qf in
+        part-word (f n) r j lt
+        ∙ at-word key nk temp f series n (4 * r + j) omega
+        ∙ rw copy refl
+        ∙ sym (part-word key r j lt)
 
 pub start-short : (key : Block) → length key ≡ 16 → round_key (short.expanded key) 0 ≡ key
 unfolding short.expanded
@@ -128,7 +140,8 @@ start-short key len =
     copied key 4 first-temp (short.schedule key) (short-series key) len 44 0 omega omega
     ∙ take_of_length-le key {i = 16} omega
 
-pub start-long : (key : Block) → length key ≡ 32
+pub start-long : (key : Block)
+    → length key ≡ 32
     → (round_key (long.expanded key) 0 ≡ take 16 key)
       × (round_key (long.expanded key) 1 ≡ drop 16 key)
 unfolding long.expanded
@@ -143,28 +156,32 @@ abbrev rule : (key : Block) (nk : ℕ) (temp : Temp) (s : Block) (r : ℕ) → T
 rule key nk temp s r = (i : ℕ) → i < 4 * r + 4 → word s i ≡ next key nk temp s i
 
 derived : (key : Block) (nk : ℕ) (temp : Temp) (s : Block) (r back j : ℕ)
-    → rule key nk temp s r → 1 ≤ back → back ≤ r → nk ≡ 4 * back → j < 4
+    → rule key nk temp s r
+    → 1 ≤ back
+    → back ≤ r
+    → nk ≡ 4 * back
+    → j < 4
     → word (round_key s r) j
-      ≡ xor_word (word (round_key s (r - back)) j)
-          (temp (4 * r + j) (word s (4 * r + j - 1)))
+      ≡ xor_word (word (round_key s (r - back)) j) (temp (4 * r + j) (word s (4 * r + j - 1)))
 derived key nk temp s r back j law positive prior offset jl =
     let i = 4 * r + j in
     let late : ltb i nk ≡ false = grind_qf in
     let earlier : i - nk ≡ 4 * (r - back) + j = omega in
-    part-word s r j jl ∙ law i omega
+    part-word s r j jl
+    ∙ law i omega
     ∙ rw late refl
     ∙ ap (λ w. xor_word w (temp i (word s (i - 1))))
         (ap (word s) earlier ∙ sym (part-word s (r - back) j jl))
 
 abbrev first : Block → ℕ → Block
-first m d =
-    let b : ℕ → ℕ = λ i. byte m (12 + (i + d) % 4) in
-    [ b 0, b 1, b 2, b 3 ]
+first m d = let b : ℕ → ℕ = λ i. byte m (12 + (i + d) % 4) in [ b 0, b 1, b 2, b 3 ]
 
-following : (a m : Block) (d j : ℕ) → j < 3
+following : (a m : Block) (d j : ℕ)
+    → j < 3
     → word (next_words a m d) (suc j) ≡ xor_word (word a (suc j)) (word (next_words a m d) j)
 following a m d j lt =
-    lookup 3 (λ k. word (next_words a m d) (suc k) ≡ xor_word (word a (suc k)) (word (next_words a m d) k))
+    lookup 3
+      (λ k. word (next_words a m d) (suc k) ≡ xor_word (word a (suc k)) (word (next_words a m d) k))
       (refl, (refl, (refl, tt))) j lt
 
 abbrev Boundary : (temp : Temp) (s : Block) (r : ℕ) (m : Block) (d : ℕ) → Type 0
@@ -176,9 +193,7 @@ Plain temp r = (j : ℕ) → j < 3 → (w : Block) → temp (4 * r + suc j) w �
 mod _ (key : Block) (nk : ℕ) (temp : Temp) (s : Block) (r back : ℕ) (m : Block) (d : ℕ)
     (law : rule key nk temp s r) (positive : 1 ≤ back) (prior : back ≤ r) (offset : nk ≡ 4 * back)
     (boundary : Boundary temp s r m d) (plain : Plain temp r) where
-
-  one : (j : ℕ) → j < 4
-      → word (round_key s r) j ≡ word (next_words (round_key s (r - back)) m d) j
+  one : (j : ℕ) → j < 4 → word (round_key s r) j ≡ word (next_words (round_key s (r - back)) m d) j
   one zero jl =
       let prev : 4 * r + 0 - 1 ≡ 4 * (r - 1) + 3 = omega in
       let at : 4 * r + 0 ≡ 4 * r = omega in
@@ -198,10 +213,13 @@ mod _ (key : Block) (nk : ℕ) (temp : Temp) (s : Block) (r back : ℕ) (m : Blo
 abbrev pub prepared : ℕ → Block → Block
 prepared n last = with_round_constant n (sub_bytes last)
 
-rotated : (b : Block) (n : ℕ) → xor_word (sub_word (rot_word (word b 3))) (rcon n) ≡ first (prepared n b) 1
+rotated : (b : Block) (n : ℕ)
+    → xor_word (sub_word (rot_word (word b 3))) (rcon n) ≡ first (prepared n b) 1
 rotated b n = simp bit_xor-zero refl
 
-pub short-step : (key : Block) (r : ℕ) → 1 ≤ r → r < 11
+pub short-step : (key : Block) (r : ℕ)
+    → 1 ≤ r
+    → r < 11
     → let s = short.expanded key in
       round_key s r ≡ next_words (round_key s (r - 1)) (prepared r (round_key s (r - 1))) 1
 unfolding short.expanded
@@ -212,15 +230,16 @@ short-step key r early late =
     let series = short-series key in
     let boundary : Boundary first-temp s r (prepared r last) 1 =
       let at : eqb (4 * r % 4) 0 ≡ true = grind_qf in
-      let index : 4 * r / 4 ≡ r = omega in
-      rw (at, index) (rotated last r) in
-    let plain : Plain first-temp r = λ j lt w.
-      let later : eqb ((4 * r + suc j) % 4) 0 ≡ false = grind_qf in rw later refl in
+      let index : 4 * r / 4 ≡ r = omega in rw (at, index) (rotated last r) in
+    let plain : Plain first-temp r =
+      λ j lt w. let later : eqb ((4 * r + suc j) % 4) 0 ≡ false = grind_qf in rw later refl in
     assembled key 4 first-temp s r 1 (prepared r last) 1
       (λ i lt. at-word key 4 first-temp f series 44 i omega) omega early refl boundary plain
       (omega (size key 4 first-temp f series 44))
 
-long-step : (key : Block) (r : ℕ) (m : Block) (d : ℕ) → 2 ≤ r → r < 15
+long-step : (key : Block) (r : ℕ) (m : Block) (d : ℕ)
+    → 2 ≤ r
+    → r < 15
     → Boundary key_temp (long.expanded key) r m d
     → round_key (long.expanded key) r ≡ next_words (round_key (long.expanded key) (r - 2)) m d
 unfolding long.expanded
@@ -229,12 +248,15 @@ long-step key r m d early late boundary =
     let series = long-series key in
     let plain : Plain key_temp r = λ j lt w.
       let neither : (eqb ((4 * r + suc j) % 8) 0 ≡ false) × (eqb ((4 * r + suc j) % 8) 4 ≡ false) =
-        grind_qf in rw (neither.0, neither.1) refl in
-    assembled key 8 key_temp (f 60) r 2 m d
-      (λ i lt. at-word key 8 key_temp f series 60 i omega) omega early refl boundary plain
-      (omega (size key 8 key_temp f series 60))
+        grind_qf in
+      rw (neither.0, neither.1) refl in
+    assembled key 8 key_temp (f 60) r 2 m d (λ i lt. at-word key 8 key_temp f series 60 i omega)
+      omega early refl boundary plain (omega (size key 8 key_temp f series 60))
 
-pub long-even : (key : Block) (r : ℕ) → 2 ≤ r → r < 15 → r % 2 ≡ 0
+pub long-even : (key : Block) (r : ℕ)
+    → 2 ≤ r
+    → r < 15
+    → r % 2 ≡ 0
     → let s = long.expanded key in
       round_key s r ≡ next_words (round_key s (r - 2)) (prepared (r / 2) (round_key s (r - 1))) 1
 long-even key r early late even =
@@ -243,7 +265,10 @@ long-even key r early late even =
     let index : 4 * r / 8 ≡ r / 2 = omega in
     long-step key r (prepared (r / 2) last) 1 early late (rw (at, index) (rotated last (r / 2)))
 
-pub long-odd : (key : Block) (r : ℕ) → 2 ≤ r → r < 15 → r % 2 ≢ 0
+pub long-odd : (key : Block) (r : ℕ)
+    → 2 ≤ r
+    → r < 15
+    → r % 2 ≢ 0
     → let s = long.expanded key in
       round_key s r ≡ next_words (round_key s (r - 2)) (sub_bytes (round_key s (r - 1))) 0
 long-odd key r early late odd =
@@ -257,21 +282,29 @@ abbrev pub Done : Block → List Block → ℕ → Type 0
 Done s keys r = (i : ℕ) → i < r → HoldsEverywhere (get_or keys i []) (round_key s i)
 
 pub put : (s : Block) (keys : List Block) (r next : ℕ) (key : Block)
-    → r < length keys → next ≡ r + 1 → Done s keys r → HoldsEverywhere key (round_key s r)
+    → r < length keys
+    → next ≡ r + 1
+    → Done s keys r
+    → HoldsEverywhere key (round_key s r)
     → Done s (set keys r key) next
 put s keys r next key inside is prior done i lt =
     let order : (i < r) ⊎ (i ≡ r) = omega in
     elim order [
-      | inl earlier ↦ rw (get_or-set-ne keys r i key [] (λ same. omega)) (prior i earlier)
+      | inl earlier ↦ rw (get_or-set-ne keys r i key [] λ same. omega) (prior i earlier)
       | inr same ↦ rw (same, get_or-set_same keys r key [] inside) done
     ]
 
 pub begin : (s : Block) (keys : List Block) (key : Block)
-    → 0 < length keys → HoldsEverywhere key (round_key s 0) → Done s (set keys 0 key) 1
-begin s keys key inside = put s keys 0 1 key inside refl (λ i lt. absurd omega)
+    → 0 < length keys
+    → HoldsEverywhere key (round_key s 0)
+    → Done s (set keys 0 key) 1
+begin s keys key inside = put s keys 0 1 key inside refl λ i lt. absurd omega
 
 pub previous : (s : Block) (keys : List Block) (r i : ℕ) (key : Block)
-    → Done s keys r → i < r → get_or keys i [] ≡ key → HoldsEverywhere key (round_key s i)
+    → Done s keys r
+    → i < r
+    → get_or keys i [] ≡ key
+    → HoldsEverywhere key (round_key s i)
 previous s keys r i key prior lt at = rw (← at) (prior i lt)
 
 cancel : (b : Block) → flipped (flipped b) ≡ b
@@ -280,13 +313,18 @@ cancel [] = refl
 cancel (x ∷ xs) = rw (bit_xor_cancel_right, cancel xs) refl
 
 pub substituted : (key value mixed standard : Block)
-    → key ≡ standard → value ≡ flipped (sub_bytes key) → mixed ≡ flipped value
+    → key ≡ standard
+    → value ≡ flipped (sub_bytes key)
+    → mixed ≡ flipped value
     → mixed ≡ sub_bytes standard
 substituted key value mixed standard is sub flip =
     flip ∙ ap flipped sub ∙ cancel (sub_bytes key) ∙ ap sub_bytes is
 
 pub finish-key : (a b out base mixed target : Block) (down : ℕ)
-    → out ≡ next_words a b down → a ≡ base → b ≡ mixed
-    → target ≡ next_words base mixed down → out ≡ target
+    → out ≡ next_words a b down
+    → a ≡ base
+    → b ≡ mixed
+    → target ≡ next_words base mixed down
+    → out ≡ target
 finish-key a b out base mixed target down made earlier input recurrence =
     made ∙ ap₂ (λ x y. next_words x y down) earlier input ∙ sym recurrence

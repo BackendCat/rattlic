@@ -1,25 +1,32 @@
-from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
-from native.List use get_elem?, length
-from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
-from std.Logic use inl, inr, ◌⊎◌, ◌≢◌
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.json.specs use
+    AllDigits, AreDigits, Ends, IsDigit, IsExponent, IsFraction, IsWholePart, StartsNoDigit,
+    StartsWithout
+from native.List use get_elem?, length, length-append, take, take_left
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
 from std.Option use Option, none, some
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
-from Rattle.json.specs use AllDigits, AreDigits, IsDigit, StartsNoDigit, Ends, IsWholePart, IsFraction, IsExponent, StartsWithout
-from native.List use length-append, take, take_left
 
 pub snoc-digit : (xs : List ℕ) (d : ℕ) → AllDigits xs → IsDigit d → AllDigits (xs ++ [ d ])
 snoc-digit [] d ok digit = (digit, tt)
 snoc-digit (x ∷ xs) d ok digit = (ok.0, snoc-digit xs d ok.1 digit)
 
 -- A run of digits can stop only at the first non-digit.
-pub suffix : (xs ys a b : List ℕ) → xs ++ a ≡ ys ++ b → AllDigits xs → AllDigits ys
-    → StartsNoDigit a → StartsNoDigit b → a ≡ b
+pub suffix : (xs ys a b : List ℕ)
+    → xs ++ a ≡ ys ++ b
+    → AllDigits xs
+    → AllDigits ys
+    → StartsNoDigit a
+    → StartsNoDigit b
+    → a ≡ b
 suffix [] [] a b eq hx hy ha hb = eq
 suffix [] (y ∷ ys) a b eq hx hy ha hb = absurd ((rw eq at ha) hy.0)
 suffix (x ∷ xs) [] a b eq hx hy ha hb = absurd ((rw (sym eq) at hb) hx.0)
 suffix (x ∷ xs) (y ∷ ys) a b eq hx hy ha hb = suffix xs ys a b (grind only eq) hx.1 hy.1 ha hb
 
-pub digit-first : (xs back : List ℕ) → AreDigits xs
+pub digit-first : (xs back : List ℕ)
+    → AreDigits xs
     → (d : ℕ) × (rest : List ℕ) × (xs ++ back ≡ d ∷ rest) × IsDigit d
 digit-first [] back ok = absurd (ok.0 refl)
 digit-first (x ∷ xs) back ok = (x, xs ++ back, refl, ok.1.0)
@@ -29,9 +36,13 @@ optional none = inl refl
 optional (some x) = inr (x, refl)
 
 pub digits-found : {A : Type 0} (bytes : A → List ℕ) (o : Option A) (text xs back : List ℕ)
-    → ((r : A) → o ≡ some r → ((ys : List ℕ) × (text ≡ ys ++ bytes r) × AreDigits ys) × StartsNoDigit (bytes r))
+    → ((r : A)
+        → o ≡ some r
+        → ((ys : List ℕ) × (text ≡ ys ++ bytes r) × AreDigits ys) × StartsNoDigit (bytes r))
     → (o ≡ none → StartsNoDigit text)
-    → text ≡ xs ++ back → AreDigits xs → StartsNoDigit back
+    → text ≡ xs ++ back
+    → AreDigits xs
+    → StartsNoDigit back
     → (r : A) × (o ≡ some r) × (bytes r ≡ back)
 digits-found bytes o text xs back read refused eq valid stop = elim (optional o) [
   | inl missing ↦
@@ -39,53 +50,61 @@ digits-found bytes o text xs back read refused eq valid stop = elim (optional o)
       absurd ((subst StartsNoDigit (eq ∙ head.2) (refused missing)) head.3)
   | inr found ↦
       let got = read found.0 found.1 in
-      (found.0, found.1, suffix got.0.0 xs (bytes found.0) back (sym got.0.1 ∙ eq) got.0.2.1 valid.1 got.1 stop)
+      (found.0, found.1,
+        suffix got.0.0 xs (bytes found.0) back (sym got.0.1 ∙ eq) got.0.2.1 valid.1 got.1 stop)
 ]
 
 pub cut : (text xs back : List ℕ) → text ≡ xs ++ back → take (length text - length back) text ≡ xs
 cut text xs back eq =
-    let n : length text - length back ≡ length xs = omega only (ap length eq ∙ length-append xs back) in
+    let n : length text - length back ≡ length xs =
+      omega only (ap length eq ∙ length-append xs back) in
     rw (n, eq) (take_left xs back)
 
-pub first : (xs back : List ℕ) (d : ℕ) (rest : List ℕ) → AreDigits xs
-    → d ∷ rest ≡ xs ++ back → get_elem? xs 0 ≡ some d
+pub first : (xs back : List ℕ) (d : ℕ) (rest : List ℕ)
+    → AreDigits xs
+    → d ∷ rest ≡ xs ++ back
+    → get_elem? xs 0 ≡ some d
 first [] back d rest ok eq = absurd (ok.0 refl)
 first (x ∷ xs) back d rest ok eq = grind only eq
 
-pub end-byte : (d : ℕ) (rest : List ℕ) → Ends (d ∷ rest)
-    → (¬ IsDigit d) × (d ≢ 46) × (d ≢ 101) × (d ≢ 69)
+pub end-byte :
+    (d : ℕ) (rest : List ℕ) → Ends (d ∷ rest) → (¬ IsDigit d) × (d ≢ 46) × (d ≢ 101) × (d ≢ 69)
 end-byte d rest stop = (λ digit. grind (digit.0, digit.1), grind, grind, grind)
 
 pub end-digit : (back : List ℕ) → Ends back → StartsNoDigit back
 end-digit [] stop = tt
 end-digit (x ∷ xs) stop = (end-byte x xs stop).0
 
-pub exponent-stop : (e back : List ℕ) → IsExponent e → Ends back →
-    StartsNoDigit (e ++ back) × StartsWithout 46 (e ++ back)
+pub exponent-stop : (e back : List ℕ)
+    → IsExponent e
+    → Ends back
+    → StartsNoDigit (e ++ back) × StartsWithout 46 (e ++ back)
 exponent-stop e back exp stop = elim exp [
   | inl empty ↦ rw empty (end-digit back stop, grind)
-  | inr p ↦ rw p.3 ((λ digit. grind (p.4, digit.0, digit.1)), grind only p.4)
+  | inr p ↦ rw p.3 (λ digit. grind (p.4, digit.0, digit.1), grind only p.4)
 ]
 
-pub fraction-stop : (f back : List ℕ) → IsFraction f → StartsNoDigit back → StartsNoDigit (f ++ back)
+pub fraction-stop :
+    (f back : List ℕ) → IsFraction f → StartsNoDigit back → StartsNoDigit (f ++ back)
 fraction-stop f back frac stop = elim frac [
   | inl empty ↦ rw empty stop
-  | inr p ↦ rw p.1 (λ digit. omega only digit.0)
+  | inr p ↦ rw p.1 λ digit. omega only digit.0
 ]
 
-pub whole-start : (w back : List ℕ) → IsWholePart w →
-    (d : ℕ) × (rest : List ℕ) × (w ++ back ≡ d ∷ rest) × IsDigit d
+pub whole-start : (w back : List ℕ)
+    → IsWholePart w
+    → (d : ℕ) × (rest : List ℕ) × (w ++ back ≡ d ∷ rest) × IsDigit d
 whole-start w back ok = elim ok [
   | inl eq ↦ (48, back, rw eq refl, (omega, omega))
   | inr valid ↦ digit-first w back valid.0
 ]
 
 -- Only a sign can stand between the exponent marker and its first digit.
-pub signed : (sign ds back : List ℕ) (d : ℕ) (rest : List ℕ) →
-    (sign ≡ []) ⊎ (sign ≡ [ 43 ]) ⊎ (sign ≡ [ 45 ]) → AreDigits ds →
-    d ∷ rest ≡ sign ++ ds ++ back →
-    (((d ≡ 43) ⊎ (d ≡ 45)) × (rest ≡ ds ++ back))
-      ⊎ (IsDigit d × (d ∷ rest ≡ ds ++ back))
+pub signed : (sign ds back : List ℕ) (d : ℕ) (rest : List ℕ)
+    → (sign ≡ []) ⊎ (sign ≡ [ 43 ]) ⊎ (sign ≡ [ 45 ])
+    → AreDigits ds
+    → d ∷ rest ≡ sign ++ ds ++ back
+    → (((d ≡ 43) ⊎ (d ≡ 45)) × (rest ≡ ds ++ back)) ⊎ (IsDigit d × (d ∷ rest ≡ ds ++ back))
 signed sign ds back d rest valid digits eq = elim valid [
   | inl empty ↦
       let head = digit-first ds back digits in
