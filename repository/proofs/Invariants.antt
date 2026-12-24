@@ -9,9 +9,10 @@ from Rattle.repository.crate.given use
     tree-is_plain_part-given, tree-read_tree-given, walk-impl-Walk-follow-given
 from Rattle.repository.specs use
     HasBlob, HasFolder, HavePlainNames, IsAmong, IsComplete, IsGiven, IsId, IsListed, IsMet,
-    IsNameOfBytes, IsNamedBy, IsNode, IsPlan, Pairwise, WritesHeader, is_given
+    IsNamedBy, IsNode, IsPlan, IsSeen, Pairwise, WritesHeader
 from Rattle.repository.types use
-    Data, index-Pack, index-Place, pack-Blob, plan-Piece, snapshot-Snapshot, tree-Node, walk-Walk
+    Data, blob-Seen, index-Pack, index-Place, pack-Blob, plan-Piece, snapshot-Snapshot, tree-Node,
+    walk-Walk
 from Rattle.std.contracts use
     collections-btree_set-BTreeSet-kept_invariants-Hidden,
     collections-btree_set-BTreeSet-read-Hidden
@@ -122,7 +123,9 @@ check-blobs_of = record {
 
 abbrev pub check-names_of {𝓁} : check-names_of-given {𝓁, _}
 check-names_of = record {
-  loop-blob = λ now. (id : List ℕ) → IsAmong (id, tt) now.names → IsNameOfBytes id;
+  loop-blob = λ now.
+      ((id : List ℕ) → IsAmong (id, tt) now.names → IsSeen now.seen.now id)
+      × ((one : blob-Seen) → IsAmong one now.blob-iterator → IsAmong one now.seen.now);
 }
 
 abbrev pub check-add_faults {𝓁} :
@@ -156,5 +159,7 @@ check-check generics = record {
           → IsMet snapshot.tree now.walk)
         × ((tree : List ℕ)
             → IsGiven tree now.walk
-            → IsComplete now.index.now (is_given now.seen) (λ it. IsMet it now.walk) tree);
+            → IsComplete now.index.now
+                (λ blob. (list : _) → now.seen ≡ some list → IsSeen list.now blob)
+                (λ it. IsMet it now.walk) tree);
 }

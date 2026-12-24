@@ -35,10 +35,11 @@ pub struct Checked<E> {
     pub trees: usize,
 }
 
-/// Reads all trees of these snapshots. `seen` names the blobs that were read, if all packs were.
+/// Reads all trees of these snapshots. `seen` has the blobs that were read, if all packs were.
 ///
 /// If there is no fault, some list of trees has the tree of each snapshot, and each tree in it is complete: a text with that hash
-/// was read, the trees of the folders in there are in the list too, and each blob of its files is in the index, and was seen.
+/// was read, the trees of the folders in there are in the list too, and each blob of its files is in the index, and in `seen` if
+/// that was given. A `Seen` is only made from bytes that have the hash. That those bytes lie in the repository is up to `store`.
 #[partial]
 pub fn check<S: Store>(
     snapshots: &[Snapshot],
@@ -52,7 +53,10 @@ pub fn check<S: Store>(
           × ((snapshot : _) → specs.IsAmong snapshot snapshots.now → specs.IsAmong snapshot.tree trees)
           × ((tree : _)
               → specs.IsAmong tree trees
-              → specs.IsComplete index.now (specs.is_given seen) (λ it. specs.IsAmong it trees) tree)
+              → specs.IsComplete index.now
+                  (λ blob. (list : _) → seen ≡ Some list → specs.IsSeen list.now blob)
+                  (λ it. specs.IsAmong it trees)
+                  tree)
     }
 {
     let names = match seen {
@@ -151,7 +155,7 @@ fn is_unseen(blob: &Id, names: Option<&BTreeSet<Id>>) -> bool
 }
 
 fn names_of(seen: &[Seen]) -> BTreeSet<Id>
-    ensures { (id : _) → specs.IsAmong (id, tt) result → specs.IsNameOfBytes id }
+    ensures { (id : _) → specs.IsAmong (id, tt) result → specs.IsSeen seen.now id }
 {
     let mut names = BTreeSet::new();
     for blob in seen {

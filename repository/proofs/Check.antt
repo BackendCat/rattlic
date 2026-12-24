@@ -9,8 +9,7 @@ from Rattle.repository.crate.needs use
     check-check-loop-snapshot-preserved-goal, check-check-loop-walk-preserved-goal,
     check-check-returns-goal, check-is_unseen-returns-goal, check-names_of-loop-blob-preserved-goal
 from Rattle.repository.specs use
-    HasBlob, HasFolder, IsAmong, IsComplete, IsGiven, IsListed, IsMet, IsNameOfBytes, IsPlaceOf,
-    is_given
+    HasBlob, HasFolder, IsAmong, IsComplete, IsGiven, IsListed, IsMet, IsPlaceOf, IsSeen
 from Rattle.repository.specs.Lemmas.Among use
     added, among-back, among-behind, among-cons, among-front, among-none, blob-cons, first-among,
     known-in-set, names-same, only-key-added
@@ -27,14 +26,23 @@ from std.Option use Option, none, some, some_inj
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
 pub check-names_of-loop-blob-preserved {𝓁} : check-names_of-loop-blob-preserved-goal {𝓁}
-check-names_of-loop-blob-preserved known id there =
+check-names_of-loop-blob-preserved known =
     let key = known.id.result.now in
     let old = known.loop-blob.names in
-    elim (only-key-added (list_cmp nat_cmp key) key (names-same key) old id
-      (subst (IsAmong (id, tt)) known.insert.ensures.value.1.1 there)) [
-        | inl was ↦ known.loop-blob.invariant id was
-        | inr is_key ↦ subst IsNameOfBytes (sym is_key) known.id.ensures.is_name
-      ]
+    let this = known.in-Some.field-0.now in
+    let head : known.loop-blob.blob-iterator ≡ this ∷ known.borrow-next.new =
+      grind (known.next.ensures.value, known.in-Some.is) in
+    let (were_seen, are_seen) = known.loop-blob.invariant in
+    (λ id there.
+        elim (only-key-added (list_cmp nat_cmp key) key (names-same key) old id
+          (subst (IsAmong (id, tt)) known.insert.ensures.value.1.1 there)) [
+            | inl was ↦ were_seen id was
+            | inr is_key ↦ (this, are_seen this (subst (IsAmong this) (sym head) (0, refl)),
+                sym (is_key ∙ known.id.ensures.named))
+          ],
+      λ one behind.
+        are_seen one
+          (subst (IsAmong one) (sym head) (among-behind one this known.borrow-next.new behind)))
 
 pub check-is_unseen-returns {𝓁} : check-is_unseen-returns-goal {𝓁}
 check-is_unseen-returns known is_false set is_set =
@@ -163,18 +171,21 @@ as_reference none value never = absurd (cc only never)
 as_reference (some it) value same = ap (λ now. some (record { now = now })) (some_inj.0 same)
 
 -- More trees may be met, and what was complete stays so.
-stays-complete : (index : index-Index) (was_read : Bool) (walk more : walk-Walk) (tree : List ℕ)
+stays-complete :
+    (index : index-Index) (HasData : List ℕ → Type 0) (walk more : walk-Walk) (tree : List ℕ)
     → ((it : List ℕ) → IsMet it walk → IsMet it more)
-    → IsComplete index was_read (λ it. IsMet it walk) tree
-    → IsComplete index was_read (λ it. IsMet it more) tree
-stays-complete index was_read walk more tree stays
-      (text, nodes, named, writes, below, listed, read) =
-    (text, nodes, named, writes, λ it has. stays it (below it has), listed, read)
+    → IsComplete index HasData (λ it. IsMet it walk) tree
+    → IsComplete index HasData (λ it. IsMet it more) tree
+stays-complete index HasData walk more tree stays
+      (text, nodes, named, writes, below, listed, has_data) =
+    (text, nodes, named, writes, λ it has. stays it (below it has), listed, has_data)
 
 pub check-check-loop-walk-preserved {𝓁} : check-check-loop-walk-preserved-goal {𝓁}
 check-check-loop-walk-preserved generics known no_faults =
     let index = known.args.index.now in
     let tree = known.in-Some-next-2.field-0 in
+    let HasData : List ℕ → Type 0 =
+      λ blob. (list : _) → known.args.seen ≡ some list → IsSeen list.now blob in
     elim known.match-open_tree.branch [
       | inr way ↦ absurd (
           pushed-not-empty known.loop-walk.faults _
@@ -203,31 +214,30 @@ check-check-loop-walk-preserved generics known no_faults =
             λ blob has. subst (IsAmong blob) (sym way.deref-in-Ok-2.ensures.value) (
               way.blobs_of.ensures.value blob
                 (subst (HasBlob blob) (sym way.deref-in-Ok.ensures.value) has)) in
-          let this_too : IsComplete index (is_given known.args.seen)
-              (λ it. IsMet it known.match-open_tree.walk) tree =
+          let this_too : IsComplete index HasData (λ it. IsMet it known.match-open_tree.walk) tree =
             (text, nodes, named, writes,
               λ below has. subst (IsMet below) (sym way.walk-is) (
                 way.follow.ensures.all below
                   (subst (HasFolder below) (sym way.deref-in-Ok-3.ensures.value) has)),
               λ blob has. listed blob (among blob has),
-              λ blob has was_read. elim known.match-seen.branch [
-                | inl is_read ↦ is_read.names_of.ensures.value blob (
-                    seen blob (record { now = is_read.names_of.result }) (among blob has)
-                      (as_reference way.as_ref.result is_read.names_of.result
-                        (sym way.as_ref.ensures.value ∙ is_read.names-is)))
-                | inr not_read ↦ absurd (grind (not_read.in-None.is, was_read))
+              λ blob has list is_list. elim known.match-seen.branch [
+                | inl is_read ↦
+                    subst (λ it. IsSeen it.now blob) (some_inj.0 (sym is_read.in-Some.is ∙ is_list))
+                      (is_read.names_of.ensures.value blob (
+                        seen blob (record { now = is_read.names_of.result }) (among blob has)
+                          (as_reference way.as_ref.result is_read.names_of.result
+                            (sym way.as_ref.ensures.value ∙ is_read.names-is))))
+                | inr not_read ↦ absurd (grind (not_read.in-None.is, is_list))
               ]) in
           (λ snapshot is_one. stays snapshot.tree (snapshots snapshot is_one),
             λ it given.
               elim (known.next-2.ensures.some tree known.in-Some-next-2.is it
                 (way.follow.ensures.given it (subst (IsGiven it) way.walk-is given))) [
                   | inl before ↦
-                      stays-complete index (is_given known.args.seen) known.loop-walk.walk
-                        known.match-open_tree.walk it stays (complete it before)
+                      stays-complete index HasData known.loop-walk.walk known.match-open_tree.walk
+                        it stays (complete it before)
                   | inr is_this ↦
-                      subst
-                        (IsComplete index (is_given known.args.seen)
-                          λ it. IsMet it known.match-open_tree.walk)
+                      subst (IsComplete index HasData λ it. IsMet it known.match-open_tree.walk)
                         (sym is_this) this_too
                 ])
     ]

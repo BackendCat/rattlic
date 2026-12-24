@@ -12,7 +12,7 @@ from Rattle.json.types use Array, Null, Text, value-Value, value-Value-list-view
 from Rattle.kdf.specs.Scrypt use IsPowerOfTwo, scrypt
 from Rattle.poly1305.specs use poly1305
 from Rattle.repository.types use
-    Data, File, Folder, Link, Special, Tree, index-Index, index-Pack, index-Place,
+    Data, File, Folder, Link, Special, Tree, blob-Seen, index-Index, index-Pack, index-Place,
     key_file-Settings, pack-Blob, pack-Kind, plan-Piece, sealed-Keys, tree-Content, tree-Node,
     walk-Walk
 pub from Rattle.sha256.specs use sha256
@@ -290,20 +290,20 @@ HasBlob blob nodes =
 abbrev pub IsListed : (index : index-Index) (kind : pack-Kind) (id : List ℕ) → Type 0
 IsListed index kind id = (place : index-Place) × IsPlaceOf index kind id place
 
-abbrev pub is_given : {A : Type 0} (maybe : Option A) → Bool
-is_given none = false
-is_given (some _) = true
+-- `seen` names bytes that were read and hashed, and one of its names is this blob's.
+abbrev pub IsSeen : (seen : List blob-Seen) (blob : List ℕ) → Type 0
+IsSeen seen blob = (one : blob-Seen) × IsAmong one seen × (one.id ≡ blob)
 
--- A text with the tree's hash is at hand, `IsRead` holds for the tree of each folder in it, and each blob of its files is
--- in the index. If the data was read, bytes with that blob's hash were at hand too.
+-- A text with the tree's hash was read, `IsRead` holds for the tree of each folder in it, and each blob of its files is in
+-- the index, and is one for which `HasData` holds.
 abbrev pub IsComplete :
-    (index : index-Index) (data_was_read : Bool) (IsRead : List ℕ → Type 0) (tree : List ℕ) → Type 0
-IsComplete index data_was_read IsRead tree =
+    (index : index-Index) (HasData IsRead : List ℕ → Type 0) (tree : List ℕ) → Type 0
+IsComplete index HasData IsRead tree =
     (text : List ℕ) × (nodes : List tree-Node) × (sha256 text ≡ tree)
     × WritesTree nodes text
     × ((below : List ℕ) → HasFolder below nodes → IsRead below)
     × ((blob : List ℕ) → HasBlob blob nodes → IsListed index Data blob)
-    × ((blob : List ℕ) → HasBlob blob nodes → data_was_read ≡ true → IsNameOfBytes blob)
+    × ((blob : List ℕ) → HasBlob blob nodes → HasData blob)
 
 -- ---- Restoring a file
 
