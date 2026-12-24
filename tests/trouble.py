@@ -9,6 +9,7 @@ import os
 import pathlib
 import random
 import signal
+import subprocess
 import tempfile
 
 from forge import Forged, node
@@ -159,6 +160,19 @@ def check_targets(repository, parent):
     expect("no rights in the target's folder", (run.returncode, b"Permission denied" in run.stderr, names(parent)), (2, True, []))
 
 
+def check_closed_output(repository, parent):
+    """Nobody reads the report after its first line."""
+    command = [PROGRAM, "restore", repository, "latest", parent / "target"]
+    with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as run:
+        run.stdin.write(PASSWORD.encode())
+        run.stdin.close()
+        run.stdout.read(1)
+        run.stdout.close()
+        said = run.stderr.read()
+    expect("a report that nobody reads", (run.wait(), b"The restore ended: complete" in said, names(parent)), (2, True, ["target"]))
+    remove(parent / "target")
+
+
 def check_prune(parent):
     """Another program changes the repository when the restore has read the index and opens a pack."""
     repository = make_repository(parent)
@@ -210,6 +224,7 @@ with tempfile.TemporaryDirectory() as folder:
     check_moves(repository, parent)
     check_small_disks(repository, parent)
     check_targets(repository, parent)
+    check_closed_output(repository, parent)
     check_prune(parent)
     check_stops(repository, parent)
 print("failing calls, renamed folders, small disks, taken targets, missing rights, a prune and a kill: none gives a wrong target")

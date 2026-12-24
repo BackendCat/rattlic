@@ -19,7 +19,7 @@ Nothing is written into the repository.
 
 ends with 0  all is well, and all was done
           1  it was done as far as possible, and lines that start with `fault:` or `missing:` say what is wrong
-          2  it was not done, and the standard error says why
+          2  it was not done, or not all of it, and the standard error says why and what is there
          10  the same: there is no repository
          12  the same: the password is wrong";
 
@@ -270,11 +270,13 @@ fn print_restored(restored: &Restored) -> Result<bool, Failure> {
     lines.push(format!("{files} with {} bytes, {folders} and {links} restored", restored.bytes));
     let folder = restored.folder.display();
     let is_complete = restored.missing.is_empty();
-    lines.push(if is_complete {
+    let end = if is_complete {
         format!("complete, but for what is said to be left out: {folder}")
     } else {
         format!("NOT COMPLETE, as the lines say that start with `missing:`: {folder}")
-    });
-    print(&lines)?;
+    };
+    lines.push(end.clone());
+    // The restore is done by now, so whoever reads only the error must learn how it ended.
+    print(&lines).map_err(|error| format!("{error}\nthis is about the report. The restore ended: {end}"))?;
     Ok(!is_complete || !restored.faults.is_empty())
 }
