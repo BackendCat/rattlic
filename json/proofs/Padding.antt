@@ -1,0 +1,176 @@
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from native.List use get_elem?, length
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌, ◌≢◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+from Rattle.json.types use
+    value-Value, value-Member, Null, Bool, Number, Text, Array, Object,
+    value-Value-list, value-Value-list-nil, value-Value-list-cons, value-Value-list-view, value-Value-list-back,
+    value-Member-list, value-Member-list-nil, value-Member-list-cons, value-Member-list-view, value-Member-list-back
+from Rattle.json.specs use
+    Ends, Follows, IsSpace, AreSpaces, without_spaces, Padded, Writes, WritesAll, StartsWith,
+    IsNumber, IsDigit, depth, WritesText, WritesItems, WritesMembers, deepest, deepest_member
+from Rattle.json.crate.proofs.Digits use whole-start
+from std.Bool use true, false
+
+pub skipped : (text : List ℕ) → (before : List ℕ) × (text ≡ before ++ without_spaces text) × AreSpaces before
+skipped [] = ([], refl, tt)
+skipped (d ∷ text) =
+    let split : IsSpace d ⊎ (¬ IsSpace d) = grind in
+    elim split [
+      | inl space ↦
+          let p = skipped text in
+          (d ∷ p.0, grind only (p.1, space), (space, p.2))
+      | inr other ↦ ([], grind only other, tt)
+    ]
+
+pub strip : (before text : List ℕ) → AreSpaces before → without_spaces (before ++ text) ≡ without_spaces text
+strip [] text spaces = refl
+strip (x ∷ xs) text spaces = grind only (spaces.0, strip xs text spaces.1)
+
+pub strip-to : (before : List ℕ) (x : ℕ) (xs : List ℕ) → AreSpaces before → ¬ IsSpace x
+    → without_spaces (before ++ x ∷ xs) ≡ x ∷ xs
+strip-to before x xs spaces other = strip before (x ∷ xs) spaces ∙ grind only other
+
+end-after : (after back : List ℕ) → AreSpaces after → Follows back → Ends (after ++ back)
+end-after [] [] spaces follows = tt
+end-after [] (x ∷ xs) spaces follows = inr follows
+end-after (x ∷ xs) back spaces follows = inl spaces.0
+
+leave : (back : List ℕ) → Follows back → without_spaces back ≡ back
+leave [] follows = refl
+leave (x ∷ xs) follows = grind only follows
+
+-- The alternatives are disjoint even before looking past the first byte.
+abbrev pub Tag : (d : ℕ) (v : value-Value) → Type 0
+Tag d v =
+    ((d ≡ 110) × (v ≡ Null)) ⊎ ((d ≡ 116) × (v ≡ Bool true)) ⊎ ((d ≡ 102) × (v ≡ Bool false))
+    ⊎ ((d ≡ 34) × ((s : List ℕ) × (v ≡ Text s)))
+    ⊎ ((d ≡ 91) × ((a : value-Value-list) × (v ≡ Array a)))
+    ⊎ ((d ≡ 123) × ((m : value-Member-list) × (v ≡ Object m)))
+    ⊎ (((d ≡ 45) ⊎ IsDigit d) × ((ds : List ℕ) × (v ≡ Number ds)))
+
+pub lead : (v : value-Value) (text : List ℕ) → Writes v text →
+    (d : ℕ) × (xs : List ℕ) × (text ≡ d ∷ xs) × Tag d v
+lead Null text w = (110, [ 117, 108, 108 ], w, inl (refl, refl))
+lead (Bool true) text w = (116, [ 114, 117, 101 ], w, inr (inl (refl, refl)))
+lead (Bool false) text w = (102, [ 97, 108, 115, 101 ], w, inr (inr (inl (refl, refl))))
+lead (Text s) text w = (34, w.0 ++ [ 34 ], w.1, inr (inr (inr (inl (refl, (s, refl))))))
+lead (Array a) text w = (91, w.0 ++ [ 93 ], w.1, inr (inr (inr (inr (inl (refl, (a, refl)))))))
+lead (Object m) text w = (123, w.0 ++ [ 125 ], w.1, inr (inr (inr (inr (inr (inl (refl, (m, refl))))))))
+lead (Number ds) text w =
+    let p = w.1 in
+    let start = whole-start p.1 (p.2 ++ p.3) p.6 in
+    elim p.5 [
+      | inl empty ↦ (start.0, start.1, grind only (w.0, p.4, empty, start.2, append_assoc),
+          inr (inr (inr (inr (inr (inr (inr start.3, (ds, refl))))))))
+      | inr sign ↦ (45, p.1 ++ p.2 ++ p.3, grind only (w.0, p.4, sign, append_assoc),
+          inr (inr (inr (inr (inr (inr (inl refl, (ds, refl))))))))
+    ]
+
+pub leading-byte : (d : ℕ) (v : value-Value) → Tag d v → (¬ IsSpace d) × (d ≢ 93) × (d ≢ 125)
+leading-byte d v tag = (grind, grind, grind)
+
+pub expose : (text front back : List ℕ) (v : value-Value) → text ≡ front ++ back → WritesAll v front →
+    (d : ℕ) × (xs : List ℕ) × (without_spaces text ≡ d ∷ xs) × Tag d v
+expose text front back v eq w =
+    let p = lead v w.1 w.5 in
+    let tail = p.1 ++ (w.2 ++ back) in
+    let split : text ≡ w.0 ++ p.0 ∷ tail = grind only (eq, w.3, p.2, append_assoc) in
+    (p.0, tail, rw split (strip-to w.0 p.0 tail w.4 (leading-byte p.0 v p.3).0), p.3)
+
+-- A successful call reads the token itself. Put both runs of spaces back around it.
+abbrev pub Token : (limit : ℕ) (v : value-Value) (text rest : List ℕ) → Type 0
+Token limit v text rest =
+    (inside : List ℕ) × (text ≡ inside ++ rest) × Writes v inside × (depth v ≤ limit)
+
+pub pad : (limit : ℕ) (v : value-Value) (text rest : List ℕ) → Token limit v (without_spaces text) rest
+    → StartsWith limit v text (without_spaces rest)
+pad limit v text rest p =
+    let l = skipped text in
+    let r = skipped rest in
+    (l.0 ++ p.0 ++ r.0, grind only (l.1, p.1, r.1, append_assoc), (l.0, p.0, r.0, refl, l.2, p.2, r.2), p.3)
+
+-- The successful split fixes the case, the unpadded suffix and the depth budget.
+abbrev pub Case : (d : ℕ) (xs back : List ℕ) (v : value-Value) (limit : ℕ) → Type 0
+Case d xs back v limit =
+    (inside tail : List ℕ) × Tag d v × (d ∷ xs ≡ inside ++ tail) × Writes v inside × Ends tail
+    × (without_spaces tail ≡ back) × (depth v ≤ limit)
+
+pub select : (text front back : List ℕ) (v : value-Value) (d : ℕ) (xs : List ℕ) (limit : ℕ)
+    → text ≡ front ++ back → WritesAll v front → Follows back → depth v ≤ limit
+    → without_spaces text ≡ d ∷ xs → Case d xs back v limit
+select text front back v d xs limit eq w follows shallow start =
+    let p = lead v w.1 w.5 in
+    let tail = w.2 ++ back in
+    let split : text ≡ w.0 ++ p.0 ∷ (p.1 ++ tail) = grind only (eq, w.3, p.2, append_assoc) in
+    let trim = strip-to w.0 p.0 (p.1 ++ tail) w.4 (leading-byte p.0 v p.3).0 in
+    let same : d ≡ p.0 = grind only (start, trim, split) in
+    (w.1, tail, rw same p.3, grind only (p.2, start, trim, split), w.5, end-after w.2 back w.6 follows,
+        strip w.2 back w.6 ∙ leave back follows, shallow)
+
+pub text-case : (d : ℕ) (xs back : List ℕ) (v : value-Value) (limit : ℕ) → d ≡ 34 → Case d xs back v limit
+    → (content body tail : List ℕ) × (v ≡ Text content) × (xs ≡ body ++ 34 ∷ tail) × WritesText content body
+      × (without_spaces tail ≡ back)
+text-case d xs back v limit is p =
+    let s : (content : List ℕ) × (v ≡ Text content) = grind only (is, p.2) in
+    let w = rw s.1 at p.4 in
+    (s.0, w.0, p.1, s.1, grind only (p.3, w.1, append_assoc), w.2, p.6)
+
+pub number-case : (d : ℕ) (xs back : List ℕ) (v : value-Value) (limit : ℕ) →
+    d ≢ 110 → d ≢ 116 → d ≢ 102 → d ≢ 34 → d ≢ 91 → d ≢ 123 → Case d xs back v limit
+    → (ds tail : List ℕ) × (v ≡ Number ds) × (d ∷ xs ≡ ds ++ tail) × IsNumber ds × Ends tail
+      × (without_spaces tail ≡ back)
+number-case d xs back v limit n t f s a o p =
+    let digits : (ds : List ℕ) × (v ≡ Number ds) = grind only (p.2, n, t, f, s, a, o) in
+    let w = rw digits.1 at p.4 in
+    (digits.0, p.1, digits.1, grind only (p.3, w.0), w.1, p.5, p.6)
+
+pub null-case : (d : ℕ) (xs back : List ℕ) (v : value-Value) (limit : ℕ) → d ≡ 110 → Case d xs back v limit
+    → (tail : List ℕ) × (v ≡ Null) × (d ∷ xs ≡ [ 110, 117, 108, 108 ] ++ tail) × (without_spaces tail ≡ back)
+null-case d xs back v limit is p =
+    let same : v ≡ Null = grind only (is, p.2) in
+    (p.1, same, grind only (p.3, rw same at p.4), p.6)
+
+pub true-case : (d : ℕ) (xs back : List ℕ) (v : value-Value) (limit : ℕ) → d ≡ 116 → Case d xs back v limit
+    → (tail : List ℕ) × (v ≡ Bool true) × (d ∷ xs ≡ [ 116, 114, 117, 101 ] ++ tail) × (without_spaces tail ≡ back)
+true-case d xs back v limit is p =
+    let same : v ≡ Bool true = grind only (is, p.2) in
+    (p.1, same, grind only (p.3, rw same at p.4), p.6)
+
+pub false-case : (d : ℕ) (xs back : List ℕ) (v : value-Value) (limit : ℕ) → d ≡ 102 → Case d xs back v limit
+    → (tail : List ℕ) × (v ≡ Bool false) × (d ∷ xs ≡ [ 102, 97, 108, 115, 101 ] ++ tail) × (without_spaces tail ≡ back)
+false-case d xs back v limit is p =
+    let same : v ≡ Bool false = grind only (is, p.2) in
+    (p.1, same, grind only (p.3, rw same at p.4), p.6)
+
+unview-array : (a : value-Value-list) → value-Value-list-back (value-Value-list-view a) ≡ a
+unview-array value-Value-list-nil = refl
+unview-array (value-Value-list-cons x xs) = ap (value-Value-list-cons x) (unview-array xs)
+
+pub array-case : (d : ℕ) (xs back : List ℕ) (v : value-Value) (limit : ℕ) → d ≡ 91 → Case d xs back v limit
+    → (ys : List value-Value) × (body tail : List ℕ) × (v ≡ Array (value-Value-list-back ys)) × (xs ≡ body ++ 93 ∷ tail)
+      × WritesItems (value-Value-list-back ys) body × (without_spaces tail ≡ back)
+      × (suc (deepest (value-Value-list-back ys)) ≤ limit)
+array-case d xs back v limit is p =
+    let s : (a : value-Value-list) × (v ≡ Array a) = grind only (is, p.2) in
+    let ys = value-Value-list-view s.0 in
+    let same : v ≡ Array (value-Value-list-back ys) = s.1 ∙ ap Array (sym (unview-array s.0)) in
+    let w = rw same at p.4 in
+    (ys, w.0, p.1, same, grind only (p.3, w.1, append_assoc), w.2, p.6, rw same at p.7)
+
+unview-object : (a : value-Member-list) → value-Member-list-back (value-Member-list-view a) ≡ a
+unview-object value-Member-list-nil = refl
+unview-object (value-Member-list-cons x xs) = ap (value-Member-list-cons x) (unview-object xs)
+
+pub object-case : (d : ℕ) (xs back : List ℕ) (v : value-Value) (limit : ℕ) → d ≡ 123 → Case d xs back v limit
+    → (ys : List value-Member) × (body tail : List ℕ) × (v ≡ Object (value-Member-list-back ys)) × (xs ≡ body ++ 125 ∷ tail)
+      × WritesMembers (value-Member-list-back ys) body × (without_spaces tail ≡ back)
+      × (suc (deepest_member (value-Member-list-back ys)) ≤ limit)
+object-case d xs back v limit is p =
+    let s : (a : value-Member-list) × (v ≡ Object a) = grind only (is, p.2) in
+    let ys = value-Member-list-view s.0 in
+    let same : v ≡ Object (value-Member-list-back ys) = s.1 ∙ ap Object (sym (unview-object s.0)) in
+    let w = rw same at p.4 in
+    (ys, w.0, p.1, same, grind only (p.3, w.1, append_assoc), w.2, p.6, rw same at p.7)
