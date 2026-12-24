@@ -50,7 +50,8 @@ impl ScryptParams {
 /// The first `count` bytes of the key. Aborts if the heap cannot hold the table of `128 * r * n` bytes.
 pub fn scrypt(password: &[u8], salt: &[u8], params: ScryptParams, count: usize) -> Vec<u8>
     requires { count ≤ (2 ^ 32 - 1) * 32 }
-    ensures { result ≡ specs.scrypt.scrypt password.now salt.now params.n params.r params.p count }
+    ensures value { result ≡ specs.scrypt.scrypt password.now salt.now params.n params.r params.p count }
+    ensures length { length result ≡ count }
 {
     let ScryptParams { n, r, p } = params;
     let blocks = words_of(&pbkdf2_hmac_sha256(password, salt, 1, 128 * r * p));
