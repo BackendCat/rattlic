@@ -1,0 +1,15 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+from Rattle.core.specs.Lemmas.Auto use with_elements
+from Rattle.sha256.specs.Lemmas.Steps use
+    after_whole-done, after_whole-next, block_words-next, block_words-zero, bytes_of_words-append,
+    bytes_of_words-one, hash_whole-done, hash_whole-next, rounds-next, rounds-zero, schedule-next, schedule-zero
+from std.List use append-nil, append_assoc
+
+pub mod Blocks
+pub mod Message
+
+pub ruleset default_tactic = (
+  with_elements, append-nil, append_assoc, after_whole-done, after_whole-next, block_words-next,
+  block_words-zero, hash_whole-done, hash_whole-next, rounds-zero, schedule-zero
+)

@@ -1,0 +1,94 @@
+-- What a list holds after a few writes, and the last blocks of a message as they are built in place.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use written_next
+from Rattle.core.specs.Numbers.Bits use big_endian
+from Rattle.sha256.specs use padding
+from native.List use
+    drop, length, length-append, length-replicate, length-set, replicate, replicate-append-replicate, set, take,
+    take-take, take_left
+from std.List use List, [], append_assoc, ◌++◌, ◌∷◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+pub four_written : (list : List ℕ) (i a b c d : ℕ)
+    → i + 4 ≤ length list
+    → take (i + 4) (set (set (set (set list i a) (i + 1) b) (i + 2) c) (i + 3) d) ≡ take i list ++ [ a, b, c, d ]
+four_written list i a b c d within =
+    let one = set list i a in
+    let two = set one (i + 1) b in
+    let three = set two (i + 2) c in
+    let length_one : length one ≡ length list = length-set list i a in
+    let length_two : length two ≡ length list = length-set one (i + 1) b ∙ length_one in
+    let length_three : length three ≡ length list = length-set two (i + 2) c ∙ length_two in
+    let first : take (i + 1) one ≡ take i list ++ [ a ] = written_next list i a omega in
+    let second : take (i + 1 + 1) two ≡ take (i + 1) one ++ [ b ] = written_next one (i + 1) b omega in
+    let third : take (i + 2 + 1) three ≡ take (i + 2) two ++ [ c ] = written_next two (i + 2) c omega in
+    let fourth : take (i + 3 + 1) (set three (i + 3) d) ≡ take (i + 3) three ++ [ d ] =
+      written_next three (i + 3) d omega in
+    let at_two : i + 1 + 1 ≡ i + 2 = omega in
+    let at_three : i + 2 + 1 ≡ i + 3 = omega in
+    let at_four : i + 3 + 1 ≡ i + 4 = omega in
+    grind only (first, second, third, fourth, at_two, at_three, at_four, append_assoc)
+
+-- The length in bits fits its eight bytes, also where the multiplication wraps.
+pub length_bytes : (count : ℕ) → big_endian 8 (count * 8 % 2 ^ 64) ≡ big_endian 8 (8 * count)
+length_bytes count =
+    let b7 : count * 8 % 2 ^ 64 / 2 ^ 56 % 256 ≡ 8 * count / 2 ^ 56 % 256 = omega in
+    let b6 : count * 8 % 2 ^ 64 / 2 ^ 48 % 256 ≡ 8 * count / 2 ^ 48 % 256 = omega in
+    let b5 : count * 8 % 2 ^ 64 / 2 ^ 40 % 256 ≡ 8 * count / 2 ^ 40 % 256 = omega in
+    let b4 : count * 8 % 2 ^ 64 / 2 ^ 32 % 256 ≡ 8 * count / 2 ^ 32 % 256 = omega in
+    let b3 : count * 8 % 2 ^ 64 / 2 ^ 24 % 256 ≡ 8 * count / 2 ^ 24 % 256 = omega in
+    let b2 : count * 8 % 2 ^ 64 / 2 ^ 16 % 256 ≡ 8 * count / 2 ^ 16 % 256 = omega in
+    let b1 : count * 8 % 2 ^ 64 / 2 ^ 8 % 256 ≡ 8 * count / 2 ^ 8 % 256 = omega in
+    let b0 : count * 8 % 2 ^ 64 / 2 ^ 0 % 256 ≡ 8 * count / 2 ^ 0 % 256 = omega in
+    λ i. [ b7 i, b6 i, b5 i, b4 i, b3 i, b2 i, b1 i, b0 i ]
+
+-- The bit 1 lands on the first of the zeros.
+marked : (rest : List ℕ) (more : ℕ)
+    → set (rest ++ replicate (suc more) 0) (length rest) 0x80 ≡ rest ++ 0x80 ∷ replicate more 0
+unfolding replicate
+marked [] more = refl
+marked (x ∷ rest) more = ap (λ list. x ∷ list) (marked rest more)
+
+-- Bytes written behind `front` into a longer list: that is what its beginning holds afterwards.
+placed : (front back bytes : List ℕ) (count : ℕ)
+    → length front + length bytes ≡ count
+    → take count ((take (length front) (take count (front ++ back)) ++ bytes) ++ drop count (front ++ back))
+      ≡ front ++ bytes
+placed front back bytes count fits =
+    let kept : take (length front) (take count (front ++ back)) ≡ front =
+      take-take (length front) count (front ++ back)
+      ∙ ap (λ n. take n (front ++ back)) omega
+      ∙ take_left front back in
+    let whole : count ≡ length (front ++ bytes) = omega (length-append front bytes) in
+    ap (λ it. take count ((it ++ bytes) ++ drop count (front ++ back))) kept
+    ∙ ap (λ n. take n ((front ++ bytes) ++ drop count (front ++ back))) whole
+    ∙ take_left (front ++ bytes) (drop count (front ++ back))
+
+-- One or two blocks of zeros, after the rest, the bit 1 and the length were written into them.
+pub padded : (rest : List ℕ) (message_bytes count : ℕ)
+    → length rest ≡ message_bytes % 64
+    → count ≡ length rest + 9 + (119 - message_bytes % 64) % 64
+    → count ≤ 128
+    → let marked_list = set (rest ++ replicate (128 - length rest) 0) (length rest) 0x80 in
+      let bytes = big_endian 8 (8 * message_bytes) in
+      take count ((take (count - 8) (take count marked_list) ++ bytes) ++ drop count marked_list)
+      ≡ rest ++ padding message_bytes
+padded rest message_bytes count left sum within =
+    let zeros = (119 - message_bytes % 64) % 64 in
+    let bytes = big_endian 8 (8 * message_bytes) in
+    let front = rest ++ 0x80 ∷ replicate zeros 0 in
+    let back = replicate (128 - count + 8) 0 in
+    let front_length : length front ≡ count - 8 =
+      omega (length-append rest (0x80 ∷ replicate zeros 0), length-replicate {A = ℕ} zeros 0) in
+    let all_zeros : 128 - length rest ≡ suc (zeros + (128 - count + 8)) = omega in
+    let is_marked : set (rest ++ replicate (128 - length rest) 0) (length rest) 0x80 ≡ front ++ back =
+      ap (λ n. set (rest ++ replicate n 0) (length rest) 0x80) all_zeros
+      ∙ marked rest (zeros + (128 - count + 8))
+      ∙ ap (λ list. rest ++ 0x80 ∷ list) (sym (replicate-append-replicate zeros (128 - count + 8) 0))
+      ∙ sym (append_assoc rest (0x80 ∷ replicate zeros 0) back) in
+    ap (λ list. take count ((take (count - 8) (take count list) ++ bytes) ++ drop count list)) is_marked
+    ∙ ap (λ n. take count ((take n (take count (front ++ back)) ++ bytes) ++ drop count (front ++ back)))
+        (sym front_length)
+    ∙ placed front back bytes count omega
+    ∙ append_assoc rest (0x80 ∷ replicate zeros 0) bytes

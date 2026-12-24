@@ -1,2 +1,137 @@
-unfoldable pub sha256 : ℕ
-sha256 = 0
+-- SHA-256 as FIPS 180-4 states it (August 2015). A reader has to trust this file.
+--
+-- A message, a block and a digest are lists of bytes, and a word is a number below 2^32. The standard defines the hash
+-- for messages below 2^64 bits. `big_endian 8` keeps the low 64 bits of a longer length.
+
+from Prim.Native.Nat use bit_and, bit_xor, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌^◌
+from Rattle.core.specs.Numbers.Bits use big_endian, of_big_endian
+from native.List use drop, get_or, length, replicate, take
+from std.List use List, [], ◌++◌, ◌∷◌
+
+-- Theorems about the definitions below. AnTT checks them, so a reader can skip their proofs.
+pub mod Lemmas
+
+-- ---- Section 4.1.2: functions
+
+abbrev pub rotr : (n x : ℕ) → ℕ
+rotr n x = (x * 2 ^ (32 - n) + x / 2 ^ n) % 2 ^ 32
+
+abbrev pub shr : (n x : ℕ) → ℕ
+shr n x = x / 2 ^ n
+
+abbrev pub ch : (x y z : ℕ) → ℕ
+ch x y z = bit_xor (bit_and x y) (bit_and (2 ^ 32 - 1 - x) z)
+
+abbrev pub maj : (x y z : ℕ) → ℕ
+maj x y z = bit_xor (bit_xor (bit_and x y) (bit_and x z)) (bit_and y z)
+
+-- The standard's capital sigmas, with 0 and 1.
+abbrev pub sum0 : ℕ → ℕ
+sum0 x = bit_xor (bit_xor (rotr 2 x) (rotr 13 x)) (rotr 22 x)
+
+abbrev pub sum1 : ℕ → ℕ
+sum1 x = bit_xor (bit_xor (rotr 6 x) (rotr 11 x)) (rotr 25 x)
+
+-- The standard's small sigmas, with 0 and 1.
+abbrev pub sig0 : ℕ → ℕ
+sig0 x = bit_xor (bit_xor (rotr 7 x) (rotr 18 x)) (shr 3 x)
+
+abbrev pub sig1 : ℕ → ℕ
+sig1 x = bit_xor (bit_xor (rotr 17 x) (rotr 19 x)) (shr 10 x)
+
+-- ---- Section 4.2.2: constants
+
+unfoldable pub round_constants : List ℕ
+round_constants = [
+  0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+  0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+  0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+  0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+  0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+  0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+  0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+  0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2
+]
+
+-- ---- Section 5.1.1: padding
+
+-- What follows a message of `count` bytes: the bit 1, the least number of zeros, and the length in bits.
+abbrev pub padding : (count : ℕ) → List ℕ
+padding count = 0x80 ∷ replicate ((119 - count % 64) % 64) 0 ++ big_endian 8 (8 * count)
+
+-- ---- Section 5.3.3: the initial hash value
+
+unfoldable pub initial : List ℕ
+initial = [
+  0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19
+]
+
+-- ---- Section 6.2.2: hash computation
+
+abbrev pub at : List ℕ → ℕ → ℕ
+at words i = get_or words i 0
+
+-- Word i of a block (section 5.2.1).
+abbrev pub block_word : (block : List ℕ) (i : ℕ) → ℕ
+block_word block i =
+    of_big_endian [ at block (4 * i), at block (4 * i + 1), at block (4 * i + 2), at block (4 * i + 3) ]
+
+unfoldable pub block_words : (block : List ℕ) (count : ℕ) → List ℕ
+block_words block zero = []
+block_words block (suc i) = block_words block i ++ [ block_word block i ]
+
+-- Word t of the schedule out of the words before it, for t from 16 on.
+abbrev pub next_word : (words : List ℕ) (t : ℕ) → ℕ
+next_word words t =
+    (sig1 (at words (t - 2)) + at words (t - 7) + sig0 (at words (t - 15)) + at words (t - 16)) % 2 ^ 32
+
+-- The first 16 + `more` words of the schedule.
+unfoldable pub schedule : (block : List ℕ) (more : ℕ) → List ℕ
+schedule block zero = block_words block 16
+schedule block (suc more) = let words = schedule block more in words ++ [ next_word words (16 + more) ]
+
+-- The working variables a to h.
+abbrev pub Registers : Type 0
+Registers = ℕ × ℕ × ℕ × ℕ × ℕ × ℕ × ℕ × ℕ
+
+abbrev pub registers : List ℕ → Registers
+registers state = (at state 0, at state 1, at state 2, at state 3, at state 4, at state 5, at state 6, at state 7)
+
+abbrev pub round : (now : Registers) (constant word : ℕ) → Registers
+round now constant word =
+    let (a, b, c, d, e, f, g, h) = now in
+    let t1 = h + sum1 e + ch e f g + constant + word in
+    let t2 = sum0 a + maj a b c in
+    ((t1 + t2) % 2 ^ 32, a, b, c, (d + t1) % 2 ^ 32, e, f, g)
+
+unfoldable pub rounds : (state words : List ℕ) (count : ℕ) → Registers
+rounds state words zero = registers state
+rounds state words (suc t) = round (rounds state words t) (at round_constants t) (at words t)
+
+abbrev pub add_registers : List ℕ → Registers → List ℕ
+add_registers state it = [
+  (at state 0 + it.0) % 2 ^ 32, (at state 1 + it.1) % 2 ^ 32, (at state 2 + it.2) % 2 ^ 32,
+  (at state 3 + it.3) % 2 ^ 32, (at state 4 + it.4) % 2 ^ 32, (at state 5 + it.5) % 2 ^ 32,
+  (at state 6 + it.6) % 2 ^ 32, (at state 7 + it.7) % 2 ^ 32
+]
+
+unfoldable pub compress : (state block : List ℕ) → List ℕ
+compress state block = add_registers state (rounds state (schedule block 48) 64)
+
+unfoldable pub hash_blocks : (state bytes : List ℕ) (count : ℕ) → List ℕ
+hash_blocks state bytes zero = state
+hash_blocks state bytes (suc more) = hash_blocks (compress state (take 64 bytes)) (drop 64 bytes) more
+
+-- Over all whole blocks, and what is left after them.
+abbrev pub hash_whole : (state bytes : List ℕ) → List ℕ
+hash_whole state bytes = hash_blocks state bytes (length bytes / 64)
+
+abbrev pub after_whole : List ℕ → List ℕ
+after_whole bytes = drop (64 * (length bytes / 64)) bytes
+
+unfoldable pub bytes_of_words : List ℕ → List ℕ
+bytes_of_words [] = []
+bytes_of_words (word ∷ rest) = big_endian 4 word ++ bytes_of_words rest
+
+unfoldable pub sha256 : (message : List ℕ) → List ℕ
+sha256 message = bytes_of_words (hash_whole initial (message ++ padding (length message)))

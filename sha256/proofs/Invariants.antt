@@ -1,0 +1,34 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ◌*◌, ◌+◌, ◌-◌
+from Rattle.sha256.crate.given use compress-given, digest-given, hash_whole_blocks-given, schedule-given
+from Rattle.sha256.specs use after_whole, block_words, bytes_of_words, hash_whole, rounds
+use Rattle.sha256.specs as specs
+from native.List use length, take
+from std.Path use ◌≡◌
+
+abbrev pub hash_whole_blocks {𝓁} : hash_whole_blocks-given {𝓁, _}
+hash_whole_blocks = record {
+  loop-rest = λ now.
+      (hash_whole now.args.state.old now.args.bytes.now ≡ hash_whole now.state.old now.rest.now)
+      × (after_whole now.args.bytes.now ≡ after_whole now.rest.now);
+  loop-rest-measure = λ now. length now.rest;
+}
+
+abbrev pub compress {𝓁} : compress-given {𝓁, _}
+compress = record {
+  loop-i = λ now.
+      rounds now.state.now now.words now.i
+      ≡ (now.a, now.b, now.c, now.d, now.e, now.f, now.g, now.h);
+}
+
+abbrev pub schedule {𝓁} : schedule-given {𝓁, _}
+schedule = record {
+  loop-i = λ now. take now.i now.words ≡ block_words now.block.now now.i;
+  loop-i-2 = λ now. take now.i now.words ≡ specs.schedule now.block.now (now.i - 16);
+}
+
+abbrev pub digest {𝓁} : digest-given {𝓁, _}
+digest = record {
+  loop-i = λ now. take (4 * now.i) now.bytes ≡ bytes_of_words (take now.i now.state.now);
+}

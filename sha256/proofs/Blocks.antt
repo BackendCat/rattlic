@@ -1,0 +1,88 @@
+-- The schedule, the rounds and the digest, one turn of a loop at a time.
+from RattleGenerated.Prelude use ThisTarget, length, ℕ, Some, ◌≡◌, ◌+◌, ◌*◌, ◌%◌, ◌-◌, ◌<◌, ◌≤◌, ◌^◌, ◌++◌, ◌∷◌, [], List, refl, take
+mod Blocks ⦃this_target : ThisTarget⦄ where
+from Rattle.core.specs.Lemmas.Auto use with_elements
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, take_next, written_next
+from Rattle.core.specs.Numbers.Bits use big_endian
+from Rattle.sha256.crate.needs use
+    compress-loop-i-preserved-goal, compress-returns-goal, digest-loop-i-init-goal, digest-loop-i-preserved-goal,
+    schedule-loop-i-2-preserved-goal, schedule-loop-i-preserved-goal, schedule-returns-goal
+from Rattle.sha256.specs use
+    Registers, at, bytes_of_words, compress, next_word, registers, round, round_constants, rounds
+from Rattle.sha256.specs.Lemmas.Steps use
+    block_words-next, bytes_of_words-append, bytes_of_words-one, rounds-next, schedule-next
+from Rattle.sha256.specs.Lemmas.Writes use four_written
+from native.List use get_elem?, get_elem?-eq-get_or, get_or-take, set, take-length
+from std.Path use ap, sym, ◌∙◌
+
+at_is : (list : List ℕ) (i : ℕ) {x : ℕ} → get_elem? list i ≡ Some x → at list i ≡ x
+at_is list i is = grind (with_elements, at_bound list i is, get_elem?-eq-get_or list 0)
+
+pub schedule-loop-i-preserved {𝓁} : schedule-loop-i-preserved-goal {𝓁}
+schedule-loop-i-preserved known =
+    let block = known.args.block.now in
+    let i = known.loop-i.i in
+    grind (
+      with_elements, written_next, block_words-next block i, at_is block (4 * i) known.element-block.is,
+      at_is block (4 * i + 1) known.element-block-2.is, at_is block (4 * i + 2) known.element-block-3.is,
+      at_is block (4 * i + 3) known.element-block-4.is
+    )
+
+pub schedule-returns {𝓁} : schedule-returns-goal {𝓁}
+schedule-returns known = grind (with_elements, take-length known.loop-i-2.words)
+
+pub compress-loop-i-preserved {𝓁} : compress-loop-i-preserved-goal {𝓁}
+unfolding round_constants
+compress-loop-i-preserved known =
+    let i = known.loop-i.i in
+    grind (
+      rounds-next known.args.state.now known.schedule-words.result i,
+      at_is round_constants i known.element-value.is, at_is known.schedule-words.result i known.element-words.is
+    )
+
+pub compress-returns {𝓁} : compress-returns-goal {𝓁}
+unfolding compress
+compress-returns known =
+    let state = known.args.state.now in
+    grind (
+      at_is state 0 known.element-state.is, at_is state 1 known.element-state-2.is,
+      at_is state 2 known.element-state-3.is, at_is state 3 known.element-state-4.is,
+      at_is state 4 known.element-state-5.is, at_is state 5 known.element-state-6.is,
+      at_is state 6 known.element-state-7.is, at_is state 7 known.element-state-8.is
+    )
+
+pub digest-loop-i-init {𝓁} : digest-loop-i-init-goal {𝓁}
+unfolding bytes_of_words
+digest-loop-i-init known = refl
+
+at_taken : (list : List ℕ) (n i : ℕ) → i < n → at (take n list) i ≡ at list i
+at_taken list n i below = get_or-take n list i 0 below
+
+pub schedule-loop-i-2-preserved {𝓁} : schedule-loop-i-2-preserved-goal {𝓁}
+schedule-loop-i-2-preserved known =
+    let words = known.loop-i-2.words in
+    let i = known.loop-i-2.i in
+    let sum : known.wrapping_add-words.result ≡ next_word (take i words) i =
+      grind (
+        at_taken words i (i - 2), at_taken words i (i - 7), at_taken words i (i - 15),
+        at_taken words i (i - 16), at_is words (i - 16) known.element-words.is,
+        at_is words (i - 15) known.element-words-2.is, at_is words (i - 7) known.element-words-3.is,
+        at_is words (i - 2) known.element-words-4.is
+      ) in
+    grind (with_elements, written_next, schedule-next known.args.block.now (i - 16), sum)
+
+pub digest-loop-i-preserved {𝓁} : digest-loop-i-preserved-goal {𝓁}
+digest-loop-i-preserved known =
+    let state = known.args.state.now in
+    let bytes = known.loop-i.bytes in
+    let i = known.loop-i.i in
+    let four :
+        [ known.element-value.value, known.element-value-2.value, known.element-value-3.value,
+          known.element-value-4.value ]
+        ≡ big_endian 4 known.element-state.value =
+      grind in
+    grind (
+      four_written bytes (4 * i) known.element-value.value known.element-value-2.value known.element-value-3.value
+        known.element-value-4.value,
+      take_next state i known.element-state.is, bytes_of_words-append, bytes_of_words-one, four
+    )

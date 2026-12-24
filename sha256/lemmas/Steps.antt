@@ -1,0 +1,104 @@
+-- The recursive definitions one step at a time, and hashing a message in two parts.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌%◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Numbers.Bits use big_endian
+from Rattle.sha256.specs use
+    after_whole, at, block_word, block_words, bytes_of_words, compress, hash_blocks, hash_whole, next_word,
+    registers, round, round_constants, rounds, schedule
+from native.List use
+    drop, drop-append_of_le, drop-drop, length, length-append, length-drop, take, take-append_of_le
+from native.Nat use zero-add
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+pub block_words-zero : (block : List ℕ) → block_words block 0 ≡ []
+unfolding block_words
+block_words-zero block = refl
+
+pub block_words-next : (block : List ℕ) (i : ℕ)
+    → block_words block (i + 1) ≡ block_words block i ++ [ block_word block i ]
+unfolding block_words
+block_words-next block i = let next : i + 1 ≡ suc i = omega in ap (block_words block) next
+
+pub schedule-zero : (block : List ℕ) → schedule block 0 ≡ block_words block 16
+unfolding schedule
+schedule-zero block = refl
+
+pub schedule-next : (block : List ℕ) (more : ℕ)
+    → schedule block (more + 1) ≡ schedule block more ++ [ next_word (schedule block more) (16 + more) ]
+unfolding schedule
+schedule-next block more = let next : more + 1 ≡ suc more = omega in ap (schedule block) next
+
+pub rounds-zero : (state words : List ℕ) → rounds state words 0 ≡ registers state
+unfolding rounds
+rounds-zero state words = refl
+
+pub rounds-next : (state words : List ℕ) (t : ℕ)
+    → rounds state words (t + 1) ≡ round (rounds state words t) (at round_constants t) (at words t)
+unfolding rounds
+rounds-next state words t = let next : t + 1 ≡ suc t = omega in ap (rounds state words) next
+
+pub bytes_of_words-append : (front back : List ℕ)
+    → bytes_of_words (front ++ back) ≡ bytes_of_words front ++ bytes_of_words back
+unfolding bytes_of_words
+bytes_of_words-append [] back = refl
+bytes_of_words-append (word ∷ front) back =
+    ap (λ rest. big_endian 4 word ++ rest) (bytes_of_words-append front back)
+    ∙ sym (append_assoc (big_endian 4 word) (bytes_of_words front) (bytes_of_words back))
+
+pub bytes_of_words-one : (word : ℕ) → bytes_of_words [ word ] ≡ big_endian 4 word
+unfolding bytes_of_words
+bytes_of_words-one word = refl
+
+pub hash_whole-next : (state bytes : List ℕ)
+    → 64 ≤ length bytes
+    → hash_whole state bytes ≡ hash_whole (compress state (take 64 bytes)) (drop 64 bytes)
+unfolding hash_blocks
+hash_whole-next state bytes full =
+    let more : length bytes / 64 ≡ suc (length (drop 64 bytes) / 64) = omega (length-drop 64 bytes) in
+    ap (hash_blocks state bytes) more
+
+pub hash_whole-done : (state bytes : List ℕ) → length bytes < 64 → hash_whole state bytes ≡ state
+unfolding hash_blocks
+hash_whole-done state bytes short =
+    let none_left : length bytes / 64 ≡ 0 = omega in ap (hash_blocks state bytes) none_left
+
+pub after_whole-next : (bytes : List ℕ) → 64 ≤ length bytes → after_whole bytes ≡ after_whole (drop 64 bytes)
+after_whole-next bytes full =
+    let more : 64 * (length bytes / 64) ≡ 64 + 64 * (length (drop 64 bytes) / 64) =
+      omega (length-drop 64 bytes) in
+    ap (λ n. drop n bytes) more ∙ sym (drop-drop (64 * (length (drop 64 bytes) / 64)) 64 bytes)
+
+pub after_whole-done : (bytes : List ℕ) → length bytes < 64 → after_whole bytes ≡ bytes
+after_whole-done bytes short =
+    let none_left : 64 * (length bytes / 64) ≡ 0 = omega in ap (λ n. drop n bytes) none_left
+
+hash_blocks-append : (count more : ℕ) (state front back : List ℕ)
+    → 64 * count ≤ length front
+    → hash_blocks state (front ++ back) (count + more)
+      ≡ hash_blocks (hash_blocks state front count) (drop (64 * count) front ++ back) more
+unfolding hash_blocks
+hash_blocks-append zero more state front back _ = ap (hash_blocks state (front ++ back)) (zero-add more)
+hash_blocks-append (suc count) more state front back within =
+    let one : 64 ≤ length front = omega in
+    let next : suc count + more ≡ suc (count + more) = omega in
+    let rest : 64 * count ≤ length (drop 64 front) = omega (length-drop 64 front) in
+    let bytes : 64 + 64 * count ≡ 64 * suc count = omega in
+    ap (hash_blocks state (front ++ back)) next
+    ∙ ap (λ block. hash_blocks (compress state block) (drop 64 (front ++ back)) (count + more))
+        (take-append_of_le 64 front back one)
+    ∙ ap (λ after. hash_blocks (compress state (take 64 front)) after (count + more))
+        (drop-append_of_le 64 front back one)
+    ∙ hash_blocks-append count more (compress state (take 64 front)) (drop 64 front) back rest
+    ∙ ap (λ after. hash_blocks (hash_blocks state front (suc count)) (after ++ back) more)
+        (drop-drop (64 * count) 64 front ∙ ap (λ n. drop n front) bytes)
+
+-- A message is hashed as far as its whole blocks go, and then the rest together with what follows.
+pub hash_whole-append : (state front back : List ℕ)
+    → hash_whole state (front ++ back) ≡ hash_whole (hash_whole state front) (after_whole front ++ back)
+hash_whole-append state front back =
+    let count = length front / 64 in
+    let blocks : length (front ++ back) / 64 ≡ count + length (after_whole front ++ back) / 64 =
+      omega (length-append front back, length-append (after_whole front) back, length-drop (64 * count) front) in
+    ap (hash_blocks state (front ++ back)) blocks
+    ∙ hash_blocks-append count (length (after_whole front ++ back) / 64) state front back omega

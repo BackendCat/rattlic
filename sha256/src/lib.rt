@@ -40,6 +40,8 @@ pub fn sha256(message: &[u8]) -> [u8; 32]
 
 /// Gives the bytes after the last whole block.
 fn hash_whole_blocks<'a>(state: &mut [u32; 8], bytes: &'a [u8]) -> &'a [u8]
+    ensures state { state.new ≡ specs.hash_whole state.old bytes.now }
+    ensures rest { result.now ≡ specs.after_whole bytes.now }
 {
     let mut rest = bytes;
     while let Some((block, after)) = rest.split_first_chunk::<BLOCK_BYTES>() {
@@ -51,6 +53,9 @@ fn hash_whole_blocks<'a>(state: &mut [u32; 8], bytes: &'a [u8]) -> &'a [u8]
 
 /// The rest of the message with its padding, in the first one or two blocks of the array.
 fn last_blocks(rest: &[u8], message_bytes: usize) -> ([u8; 128], usize)
+    requires { length rest.now ≡ message_bytes % 64 }
+    ensures count { result.1 ≤ 128 }
+    ensures padded { take result.1 result.0 ≡ rest.now ++ specs.padding message_bytes }
 {
     let count = if rest.len() < 56 { 64 } else { 128 };
     let mut padded = [0; 128];
@@ -61,6 +66,7 @@ fn last_blocks(rest: &[u8], message_bytes: usize) -> ([u8; 128], usize)
 }
 
 fn compress(state: &[u32; 8], block: &[u8; 64]) -> [u32; 8]
+    ensures { result ≡ specs.compress state.now block.now }
 {
     let words = schedule(block);
     let [mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut h] = *state;
@@ -96,6 +102,7 @@ fn compress(state: &[u32; 8], block: &[u8; 64]) -> [u32; 8]
 }
 
 fn schedule(block: &[u8; 64]) -> [u32; 64]
+    ensures { result ≡ specs.schedule block.now 48 }
 {
     let mut words = [0; 64];
     for i in 0..16 {
@@ -111,6 +118,7 @@ fn schedule(block: &[u8; 64]) -> [u32; 64]
 }
 
 fn digest(state: &[u32; 8]) -> [u8; 32]
+    ensures { result ≡ specs.bytes_of_words state.now }
 {
     let mut bytes = [0; 32];
     for i in 0..8 {
@@ -125,36 +133,42 @@ fn digest(state: &[u32; 8]) -> [u8; 32]
 
 #[inline(always)]
 fn sig0(w: u32) -> u32
+    ensures { result ≡ specs.sig0 w }
 {
     w.rotate_right(7) ^ w.rotate_right(18) ^ (w >> 3)
 }
 
 #[inline(always)]
 fn sig1(w: u32) -> u32
+    ensures { result ≡ specs.sig1 w }
 {
     w.rotate_right(17) ^ w.rotate_right(19) ^ (w >> 10)
 }
 
 #[inline(always)]
 fn sum0(w: u32) -> u32
+    ensures { result ≡ specs.sum0 w }
 {
     w.rotate_right(2) ^ w.rotate_right(13) ^ w.rotate_right(22)
 }
 
 #[inline(always)]
 fn sum1(w: u32) -> u32
+    ensures { result ≡ specs.sum1 w }
 {
     w.rotate_right(6) ^ w.rotate_right(11) ^ w.rotate_right(25)
 }
 
 #[inline(always)]
 fn ch(e: u32, f: u32, g: u32) -> u32
+    ensures { result ≡ specs.ch e f g }
 {
     (e & f) ^ (!e & g)
 }
 
 #[inline(always)]
 fn maj(a: u32, b: u32, c: u32) -> u32
+    ensures { result ≡ specs.maj a b c }
 {
     (a & b) ^ (a & c) ^ (b & c)
 }
