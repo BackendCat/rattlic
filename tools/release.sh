@@ -28,10 +28,12 @@ rm -rf "${out:?}/$name"
 mkdir -p "$out/$name"
 install -m 755 "$program" "$out/$name/snapshot_store"
 tools/licenses.sh > "$out/$name/LICENSES-OF-OTHERS.txt"
-install -m 644 LICENSE README.md "$out/$name/"
+install -m 644 LICENSE "$out/$name/"
+
+committed=$(git log -1 --format=%ct)
 
 cd $out
 # Two runs give the same archive.
-tar --sort=name --owner=0 --group=0 --numeric-owner --mtime="@$(git log -1 --format=%ct)" -c "$name" | gzip -n9 > "$name.tar.gz"
+tar --sort=name --owner=0 --group=0 --numeric-owner --mtime="@$committed" -c "$name" | gzip -n9 > "$name.tar.gz"
 rm -rf "${name:?}"
 sha256sum "$name.tar.gz" | tee "$name.tar.gz.sha256"
