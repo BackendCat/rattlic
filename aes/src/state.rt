@@ -5,8 +5,8 @@
 //! Alexandre Adomnicai for "Fixslicing AES-like Ciphers" (https://eprint.iacr.org/2020/1123).
 //!
 //! What differs in this folder, and why:
-//! - Only words of 64 bits, only AES-256 and only encryption, which is all that counter mode needs. Masks that depended
-//!   on the word's width are written out.
+//! - Only words of 64 bits, no AES-192 and only encryption, which is all that counter mode needs. Masks that depended on
+//!   the word's width are written out.
 //! - The order of the rounds is the one that upstream calls "compact". It undoes ShiftRows every second round, so there
 //!   are two forms of MixColumns to prove instead of four.
 //! - Functions return the new state instead of changing it, which makes their contracts shorter.

@@ -1,7 +1,7 @@
 //! Runs one block for each line of its input, `NAME ARGUMENT..`, and prints the result, so that a script can compare it
 //! with another implementation. Bytes are written in hexadecimal, with `-` for none.
 
-use aes::{aes256_ctr, encrypt_block};
+use aes::{aes128_block, aes256_ctr};
 use encoding::{from_base64, from_hex, to_hex};
 use kdf::{Params, hmac_sha256, pbkdf2_hmac_sha256, scrypt};
 use poly1305::poly1305;
@@ -34,7 +34,9 @@ fn answer(words: &[&str]) -> Option<String> {
             let params = Params::new(number(n), number(r), number(p))?;
             scrypt(&bytes(password), &bytes(salt), params, number(count) as usize)
         }
-        ("aes256", [key, block]) => encrypt_block(&array(key), &array(block)).to_vec(),
+        ("aes128", [key, block]) => aes128_block(&array(key), &array(block)).to_vec(),
+        // The counter mode of a block of zeros is the cipher.
+        ("aes256", [key, block]) => aes256_ctr(&array(key), &array(block), &[0; 16]),
         ("aes256_ctr", [key, iv, text]) => aes256_ctr(&array(key), &array(iv), &bytes(text)),
         ("poly1305", [r, s, message]) => poly1305(&array(r), &array(s), &bytes(message)).to_vec(),
         ("from_base64", [text]) => from_base64(&bytes(text))?,

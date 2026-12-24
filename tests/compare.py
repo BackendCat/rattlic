@@ -91,9 +91,10 @@ def openssl(arguments, message):
 
 def aes_cases():
     for _ in range(50):
-        key, block = draw.randbytes(32), draw.randbytes(16)
-        encrypted = openssl(["enc", "-aes-256-ecb", "-nopad", "-K", key.hex()], block)
-        yield f"aes256 {key.hex()} {block.hex()}", encrypted.hex()
+        for bits in (128, 256):
+            key, block = draw.randbytes(bits // 8), draw.randbytes(16)
+            encrypted = openssl(["enc", f"-aes-{bits}-ecb", "-nopad", "-K", key.hex()], block)
+            yield f"aes{bits} {key.hex()} {block.hex()}", encrypted.hex()
 
 
 def ctr_cases():
@@ -152,7 +153,7 @@ check("SHA-256", list(sha256_cases()))
 check("HMAC", list(hmac_cases()))
 check("PBKDF2", list(pbkdf2_cases()))
 check("scrypt", list(scrypt_cases()))
-check("AES-256", list(aes_cases()))
+check("AES", list(aes_cases()))
 check("AES-256-CTR", list(ctr_cases()))
 check("Poly1305", list(poly1305_cases()))
 check("Base64", list(base64_cases()))

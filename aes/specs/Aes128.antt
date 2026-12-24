@@ -1,0 +1,31 @@
+-- AES-128: FIPS 197 with Nk = 4 and Nr = 10. The rounds and the parts of the key schedule are those of AES-256, in
+-- `Rattle.fips197.specs.Aes`.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌-◌, ◌/◌
+from Rattle.fips197.specs.Aes use final_round, rcon, rot_word, round_key, rounds, sub_word, word, xor_word
+from native.Bool use eqb, ltb
+from std.Bool use cond
+from std.List use List, [], ◌++◌
+
+-- Algorithm 2: w[i] from the key and the words before it, which are `before`.
+abbrev pub next_word : (key before : List ℕ) (i : ℕ) → List ℕ
+next_word key before i =
+    let last = word before (i - 1) in
+    cond (ltb i 4) (word key i)
+      (xor_word (word before (i - 4))
+        (cond (eqb (i % 4) 0) (xor_word (sub_word (rot_word last)) (rcon (i / 4))) last))
+
+unfoldable pub schedule : (key : List ℕ) (count : ℕ) → List ℕ
+schedule key zero = []
+schedule key (suc i) = let before = schedule key i in before ++ next_word key before i
+
+-- The 44 words of the expanded key, as 176 bytes.
+unfoldable pub expanded : (key : List ℕ) → List ℕ
+expanded key = schedule key 44
+
+-- Algorithm 1 for any number of rounds.
+abbrev pub after_rounds : (count : ℕ) (schedule input : List ℕ) → List ℕ
+after_rounds count schedule input = final_round (rounds schedule input (count - 1)) (round_key schedule count)
+
+unfoldable pub cipher : (key input : List ℕ) → List ℕ
+cipher key input = after_rounds 10 (expanded key) input
