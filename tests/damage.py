@@ -183,6 +183,11 @@ def hostile_trees():
     yield "a blob that is not compressed", 2, lying(uncompressed_length=(1 << 32) - 1)
     yield "a blob of another type", 2, lying(type="tree")
 
+    def renamed(it):
+        it.blob("data", b"x")
+        return it.tree([node("a", "file", content=["0" * 64])]), lambda blobs: [blobs[0] | {"id": "0" * 64}, *blobs[1:]]
+    yield "a blob under another name", 2, renamed
+
 
 def check_hostile(parent):
     count = 0
@@ -192,7 +197,9 @@ def check_hostile(parent):
         it = Forged(folder / "repository", PASSWORD)
         it.finish(*write(it))
         before = {path: entry for path, entry in contents(folder).items()}
-        expect_ends_well(f"check of {what}", program("check", "--read-data", it.folder), {0, 1})
+        # Whether names clash or are too long only shows when they are made.
+        is_seen = code == 2 and not any(word in what for word in ("with its name", "twice", "too long"))
+        expect_ends_well(f"check of {what}", program("check", "--read-data", it.folder), {int(is_seen)})
         run = program("restore", it.folder, "latest", folder / "target")
         expect_ends_well(f"restore of {what}", run, {code})
         after = {path: entry for path, entry in contents(folder).items() if not path.startswith(b"/target")}
