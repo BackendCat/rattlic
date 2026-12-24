@@ -1,0 +1,9 @@
+"""Checks restic repositories and restores from them, in Rattle."""
+
+module(name = "snapshot_store")
+
+bazel_dep(name = "rattle")
+local_path_override(
+    module_name = "rattle",
+    path = ".cache/upstream/rattle",  # .bazelrc has this path too.
+)

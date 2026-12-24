@@ -1,0 +1,2 @@
+unfoldable pub sha256 : ℕ
+sha256 = 0
