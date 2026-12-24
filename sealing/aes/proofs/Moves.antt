@@ -1,0 +1,106 @@
+-- Permutations of the 64 places. Evaluate the masks independently of the word.
+from Prim.Native.Nat use bit_and, bit_or, bit_xor, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.aes.crate.proofs.Bytes use vector, place, Table, lookup, every, checked, byte-bit, byte-small, read-byte, lane-eq
+from Rattle.aes.specs.State use IsDiagonal, block_of, byte_at
+from Rattle.core.specs.Numbers.Bits use rotate_right
+from Rattle.fips197.specs.Aes use byte, shift_rows
+from native.Bits use
+    digit_laws, test_bit-bit_or, test_bit-bit_and, test_bit, test_bit-div-two-pow, test_bit-mod-two-pow,
+    test_bit-mul-two-pow-add_of_lt, test_bit-mul-two-pow-add_of_le, two-pow-pos
+from native.Nat use div-lt_iff_lt-mul, pow-add
+from native.Bool use eqb, leb, ltb, eqb-eq-true_iff
+from std.Bool use Bool, cond, false, not, true, ◌&&◌
+from std.List use List
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+pub rotate-bit : (w n i : ℕ) → w < 2 ^ 64 → i < 64
+    → test_bit (rotate_right 64 w n) i ≡ test_bit w ((i + n) % 64)
+rotate-bit w n i bound inside =
+    let k = n % 64 in
+    let d = 64 - k in
+    let h = w / 2 ^ k in
+    let low : h < 2 ^ d =
+      (div-lt_iff_lt-mul {x = w} {y = 2 ^ d} (two-pow-pos k)).1
+        (rw (← pow-add, let same : d + k ≡ 64 = omega in same) bound) in
+    let order : (i < d) ⊎ (d ≤ i) = omega in
+    let cut : test_bit (rotate_right 64 w n) i ≡ test_bit (w * 2 ^ d + h) i =
+      grind_qf (test_bit-mod-two-pow 64 (w * 2 ^ d + h) i) in
+    cut ∙ elim order [
+      | inl front ↦ test_bit-mul-two-pow-add_of_lt d w h i front
+          ∙ test_bit-div-two-pow k w i ∙ ap (test_bit w) omega
+      | inr back ↦ test_bit-mul-two-pow-add_of_le d w h i low back ∙ ap (test_bit w) omega
+    ]
+
+abbrev pub matches : (n a b m r i : ℕ) → Bool
+matches n a b m r i =
+    let target = 16 * ((i / 16 + n) % 4) + 4 * ((i / 4 + n) % 4) + i % 4 in
+    cond (test_bit m i)
+      (not (test_bit r i) && eqb ((i + a) % 64) target)
+      (test_bit r i && eqb ((i + b) % 64) target)
+
+pub diagonal : (w n a b m r : ℕ) → w < 2 ^ 64 → every 64 (matches n a b m r) ≡ true
+    → IsDiagonal n w (bit_or (bit_and (rotate_right 64 w a) m) (bit_and (rotate_right 64 w b) r))
+diagonal w n a b m r bound all i lt =
+    let right = checked 64 (matches n a b m r) all i lt in
+    simp (test_bit-bit_or, test_bit-bit_and) (grind_qf only (right, rotate-bit w a i bound lt, rotate-bit w b i bound lt))
+
+-- The two ends of an exchange cannot both start at i.
+abbrev pub separate : (d m i : ℕ) → Bool
+separate d m i = not (test_bit m i && (leb d i && test_bit m (i - d)))
+
+abbrev pub source : (d m i : ℕ) → ℕ
+source d m i = cond (test_bit m i) (d + i) (cond (leb d i && test_bit m (i - d)) (i - d) i)
+
+abbrev pub exchange : ℕ → ℕ → ℕ → ℕ
+exchange d m w =
+    let moved = bit_and (bit_xor w (w / 2 ^ d)) m in
+    bit_xor w (bit_xor moved (moved * 2 ^ d % 2 ^ 64))
+
+pub exchange-bit : (d m w i : ℕ) → i < 64 → every 64 (separate d m) ≡ true
+    → test_bit (exchange d m w) i ≡ test_bit w (source d m i)
+exchange-bit d m w i lt all =
+    let disjoint = checked 64 (separate d m) all i lt in
+    simp digit_laws grind_qf
+
+pub move-byte : (s t : List ℕ) (i k : ℕ)
+    → ((p : ℕ) → p < 8 → test_bit (byte t p) i ≡ test_bit (byte s p) k)
+    → byte_at t i ≡ byte_at s k
+move-byte s t i k bits =
+    read-byte t i _ (byte-small s k) λ p lt. bits p lt ∙ sym (byte-bit s k p lt)
+
+-- The lane number is the only variable left in the mask calculation.
+pub lanes : (P : ℕ → Type 0) → P 0 → P 1 → P 2 → P 3 → (l : ℕ) → l < 4 → P l
+lanes P a b c d = lookup 4 P (d, (c, (b, (a, tt))))
+
+pub twice : (s t : List ℕ)
+    → ((p : ℕ) → p < 8 → byte t p ≡ exchange 8 0x00ff000000ff0000 (byte s p))
+    → (l : ℕ) → l < 4 → block_of t l ≡ shift_rows (shift_rows (block_of s l))
+unfolding test_bit block_of
+twice s t filled l lt =
+    let m : ℕ = 0x00ff000000ff0000 in
+    let f : ℕ → ℕ = λ j. byte_at s (source 8 m j) in
+    let permuted = lane-eq t l f lt λ j inside.
+      move-byte s t j (source 8 m j) λ p small.
+        ap (λ w. test_bit w j) (filled p small) ∙ exchange-bit 8 m _ j inside refl in
+    permuted ∙ lanes (λ k. vector (λ i. f (place k i)) ≡ shift_rows (shift_rows (block_of s k)))
+      refl refl refl refl l lt
+
+pub undo : (s t : List ℕ)
+    → ((p : ℕ) → p < 8 → byte t p
+      ≡ exchange 4 0x0f0f00000f0f0000 (exchange 8 0x000f00ff00f00000 (byte s p)))
+    → (l : ℕ) → l < 4 → block_of s l ≡ shift_rows (block_of t l)
+unfolding test_bit block_of
+undo s t filled l lt =
+    let m : ℕ = 0x0f0f00000f0f0000 in
+    let r : ℕ = 0x000f00ff00f00000 in
+    let f : ℕ → ℕ = λ j. byte_at s (source 8 r (source 4 m j)) in
+    let range : every 64 (λ i. ltb (source 4 m i) 64) ≡ true = refl in
+    let permuted = lane-eq t l f lt λ j inside.
+      let valid : source 4 m j < 64 = grind_qf only (checked 64 (λ i. ltb (source 4 m i) 64) range j inside) in
+      move-byte s t j (source 8 r (source 4 m j)) λ p small.
+        ap (λ w. test_bit w j) (filled p small)
+        ∙ exchange-bit 4 m _ j inside refl
+        ∙ exchange-bit 8 r _ (source 4 m j) valid refl in
+    lanes (λ k. block_of s k ≡ shift_rows (vector (λ i. f (place k i))))
+      refl refl refl refl l lt ∙ ap shift_rows (sym permuted)

@@ -1,5 +1,11 @@
 from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
+pub mod Moves
+from Rattle.aes.crate.proofs.Moves use twice, undo, diagonal
+from native.List use get_or-set-ne
+from Rattle.aes.crate.needs use state-shift_rows_twice-returns-goal, state-undo_shift_rows-returns-goal,
+    columns-next_row-returns-goal, columns-second_next_row-returns-goal,
+    columns-mix_unshifted_columns-loop-p-preserved-goal
 pub mod Circuit
 from Rattle.aes.crate.proofs.Circuit use toggle, input, plus, times, substitute
 from Rattle.aes.crate.proofs.Bytes use Table, lookup, read-byte, byte-small
@@ -550,3 +556,46 @@ sbox-flip-returns known lane inside =
         (toggle s j 1 _ lt omega known.ranges-w1.w1 (at_place s 1 _ 0 known.element-state-2.is),
         (toggle s j 0 _ lt omega known.ranges-w0.w0 (at_place s 0 _ 0 known.element-state.is), tt)))))))) in
       read-byte out j _ (bit_xor-lt-two-pow 8 _ _ (byte-small s j) omega) (lookup 8 P all)
+
+pub state-shift_rows_twice-returns {𝓁} : state-shift_rows_twice-returns-goal {𝓁}
+state-shift_rows_twice-returns known =
+    twice known.args.state.now known.loop-p.shifted
+      λ p lt. known.loop-p.invariant p (omega known.loop-p-test.is)
+
+pub state-undo_shift_rows-returns {𝓁} : state-undo_shift_rows-returns-goal {𝓁}
+state-undo_shift_rows-returns known =
+    undo known.args.state.now known.loop-p.shifted
+      λ p lt. known.loop-p.invariant p (omega known.loop-p-test.is)
+
+pub columns-next_row-returns {𝓁} : columns-next_row-returns-goal {𝓁}
+unfolding test_bit
+columns-next_row-returns known =
+    rw (known.rotate_right.ensures.value, known.rotate_right-2.ensures.value)
+      (diagonal known.args.word 1 20 4 0x0fff0fff0fff0fff 0xf000f000f000f000 known.ranges.word refl)
+
+pub columns-second_next_row-returns {𝓁} : columns-second_next_row-returns-goal {𝓁}
+unfolding test_bit
+columns-second_next_row-returns known =
+    rw (known.rotate_right.ensures.value, known.rotate_right-2.ensures.value)
+      (diagonal known.args.word 2 40 24 0x00ff00ff00ff00ff 0xff00ff00ff00ff00 known.ranges.word refl)
+
+pub columns-mix_unshifted_columns-loop-p-preserved {𝓁} :
+    columns-mix_unshifted_columns-loop-p-preserved-goal {𝓁}
+columns-mix_unshifted_columns-loop-p-preserved known q lt =
+    let p = known.loop-p.p in
+    let below = known.next_row-below.result in
+    let opp = known.second_next_row-opposite.result in
+    let order : (q < p) ⊎ (q ≡ p) = grind in
+    elim order [
+      | inl before ↦
+          rw (get_or-set-ne known.loop-p.below p q below 0 (λ same. omega),
+              get_or-set-ne known.loop-p.opposite p q opp 0 (λ same. omega))
+            (known.loop-p.invariant q before)
+      | inr same ↦
+          rw (same, at_place known.args.state.now p _ 0 known.element-state.is,
+              at_place (set known.loop-p.below p below) p _ 0 known.element-below-2.is,
+              get_or-set_same known.loop-p.opposite p opp 0 grind)
+            (rw (← at_place (set known.loop-p.below p below) p _ 0 known.element-below-2.is,
+                 get_or-set_same known.loop-p.below p below 0 grind) known.next_row-below.ensures.value,
+              known.second_next_row-opposite.ensures.value)
+    ]
