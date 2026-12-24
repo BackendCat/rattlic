@@ -91,6 +91,31 @@ def check_targets(repository, parent):
     expect("no rights in the target's folder", (run.returncode, b"Permission denied" in run.stderr, names(parent)), (2, True, []))
 
 
+def check_prune(parent):
+    """Changes the repository as `restic prune` does, at the moment when the restore has read the index and opens a pack."""
+    repository = make_repository(parent)
+    [pack] = (repository / "data").glob("*/*")
+    pack.unlink()
+    os.mkfifo(pack)
+    command = [PROGRAM, "restore", repository, "latest", parent / "target"]
+    run = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+    run.stdin.write(PASSWORD.encode())
+    run.stdin.close()
+    while pathlib.Path(f"/proc/{run.pid}/wchan").read_text() != "wait_for_partner":
+        expect("the restore, before it opens a pack", run.poll(), None)
+        time.sleep(0.01)
+    [index] = (repository / "index").iterdir()
+    index.rename(index.with_name("0" * 64))
+    with open(pack, "wb"):
+        pack.unlink()
+
+    output = run.stdout.read().decode()
+    said = "missing: what was in the snapshot: " in output, "fault: the repository was changed while it was read" in output
+    expect("a prune meanwhile", (run.wait(timeout=60), *said, names(parent)), (1, True, True, ["repository", "target.incomplete"]))
+    for name in names(parent):
+        remove(parent / name)
+
+
 def check_stops(repository, parent):
     """Stops the program at any moment. The target is there and whole, or is not there."""
     whole = partial = 0
@@ -126,5 +151,6 @@ with tempfile.TemporaryDirectory() as folder:
     check_failing_calls(repository, parent)
     check_small_disks(repository, parent)
     check_targets(repository, parent)
+    check_prune(parent)
     check_stops(repository, parent)
-print("failing writes, small disks, taken targets and missing rights are all told")
+print("failing writes, small disks, taken targets, missing rights and a prune are all told")
