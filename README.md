@@ -64,15 +64,15 @@ whose compiler checks proofs about the code.
 
     $ ./rattlic list /mnt/backup latest
     folder             - 2026-12-24T12:01:10Z /photos
-    file         3000000 2026-12-20T08:15:00Z '/photos/our trip.jpg'
-    $ ./rattlic restore --path '/photos/our trip.jpg' /mnt/backup latest /mnt/new/restored
+    file         3000000 2026-12-20T08:15:00Z '/photos/last trip.jpg'
+    $ ./rattlic restore --path '/photos/last trip.jpg' /mnt/backup latest /mnt/new/restored
     restoring bf83b62a  2026-12-24T15:20:22.754765524+01:00  laptop  /home/ada/photos
     1 file with 3000000 bytes, 0 folders and 0 links restored
     complete: /mnt/new/restored
 
 If a byte in the backup has changed, the rest is still restored, and the status is 1 (hashes shortened):
 
-    missing: 1 of the 2 pieces of 'home/ada/photos/our trip.jpg', which has zeros there: piece 925215e6... in
+    missing: 1 of the 2 pieces of 'home/ada/photos/last trip.jpg', which has zeros there: piece 925215e6... in
     /mnt/backup/data/e3/e3a864ad... is damaged: its bytes were changed after they were encrypted, or are encrypted
     with another key
     1 file with 35 bytes, 3 folders and 0 links restored whole
@@ -155,7 +155,7 @@ You need [Bazelisk](https://bazel.build/install/bazelisk) as `bazel`, and Rattle
 `3237c1496bb7566637d2bacf51c67d8c984d4e56` in `.cache/upstream`. Rattle's README gives four to six hours and 32 GB of
 memory for building its compiler. [rattle-prebuilt](https://github.com/BackendCat/rattle-prebuilt) has it already built.
 
-    bazel build //programs/rattlic   # checks all proofs, and builds the program
+    bazel build //programs/rattlic          # checks all proofs, and builds the program
     tests/run.sh                            # all tests, with restic and Python 3.14; TMPDIR needs 2 GB
 
 `tools/unproved.sh` builds without proofs, for tests only. In such a build, even safe Rattle code can corrupt memory.
