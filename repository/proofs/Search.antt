@@ -9,15 +9,15 @@ from Rattle.core.specs.Traits.Clone use all_equal, same
 from Rattle.core.specs.Traits.Cmp use is_eq, list_cmp, list_eq, nat_cmp
 from Rattle.repository.crate.needs use
     search-add_folder-returns-goal, search-add_folder-returns-then-eq-goal,
-    search-add_tree-returns-goal, search-add_tree-returns-then-eq-goal,
+    search-add_tree-returns-goal, search-add_tree-returns-then-is_twice-is_twice-goal,
     search-add_version-returns-goal, search-add_version-returns-then-are_same-goal,
     search-folders_in-loop-node-preserved-goal,
     search-impl-Listings-entries-loop-node-preserved-goal,
     search-impl-Listings-entries-loop-tree-preserved-goal,
     search-impl-Listings-entries-returns-goal, search-impl-Listings-read-loop-walk-preserved-goal,
-    search-impl-Listings-search-loop-folders-init-goal,
-    search-impl-Listings-search-loop-folders-preserved-goal,
-    search-impl-Listings-search-loop-waiting-preserved-goal, search-kept-loop-node-preserved-goal,
+    search-impl-Search-a-next-loop-folders-init-goal,
+    search-impl-Search-a-next-loop-folders-preserved-goal,
+    search-impl-Search-a-next-returns-clause-paths-goal, search-kept-loop-node-preserved-goal,
     search-versions_in-loop-entry-preserved-goal
 from Rattle.repository.specs use
     HasAtPath, HasTree, HasVersion, IsAmong, IsAtPath, IsNamedIn, LeadsToTree
@@ -26,8 +26,10 @@ from Rattle.repository.specs.Lemmas.Among use
     found-in-map, names-same, only-entry-added
 from Rattle.repository.specs.Lemmas.Paths use IsKept, fewer-reach, kept-at-paths
 from Rattle.repository.types use
-    Folder, search-Folder, search-Listing, search-Matches, search-Reached, search-Version, tree-Node
-from Rattle.std.contracts use collections-btree_map-BTreeMap-read-Hidden
+    Folder, search-Folder, search-Listing, search-Reached, search-Searched, search-Version,
+    tree-Node
+from Rattle.std.contracts use
+    collections-btree_map-BTreeMap-read-Hidden, collections-btree_set-BTreeSet-read-Hidden
 from Rattle.std.specs.Collections.BTree use seen
 from RattleOwnership.References use MutValue
 from native.Bool use eqb
@@ -36,7 +38,7 @@ from std.Bool use true
 from std.List use List, Permᴰ, [], ◌++◌, ◌∷◌
 use std.List.Permᴰ
 from std.Logic use inl, inr
-from std.Option use Option, some
+from std.Option use Option, some, some_inj
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
 pub search-kept-loop-node-preserved {𝓁} : search-kept-loop-node-preserved-goal {𝓁}
@@ -63,16 +65,16 @@ search-kept-loop-node-preserved known node sides =
     ])
 
 -- A tree is only counted once more.
-pub search-add_tree-returns-then-eq {𝓁} : search-add_tree-returns-then-eq-goal {𝓁}
-search-add_tree-returns-then-eq known tree first (one, there, is_tree, is_first) =
-    let was = known.element-value-3.value in
+pub search-add_tree-returns-then-is_twice-is_twice {𝓁} :
+    search-add_tree-returns-then-is_twice-is_twice-goal {𝓁}
+search-add_tree-returns-then-is_twice-is_twice known tree first (one, there, is_tree, is_first) =
+    let was = known.element-value-5.value in
     let list = known.deref_mut.result.old in
     let old_is = known.deref_mut.ensures.before in
-    elim (among-set one (record was { count = known.saturating_add-count.result }) list
-      known.loop-i.i
+    elim (among-set one (record was { count = known.together-count.result }) list known.loop-i.i
       (subst (IsAmong one) (sym known.deref_mut.ensures.after ∙ known.end-value) there)) [
         | inl changed ↦ inl (was,
-            subst (IsAmong was) old_is (known.loop-i.i, known.element-value-3.is),
+            subst (IsAmong was) old_is (known.loop-i.i, known.element-value-5.is),
             sym (ap (λ (it : search-Reached). it.tree) changed) ∙ is_tree,
             sym (ap (λ (it : search-Reached). it.first) changed) ∙ is_first)
         | inr before ↦ inl (one, subst (IsAmong one) old_is before, is_tree, is_first)
@@ -89,14 +91,13 @@ search-add_tree-returns known tree first (one, there, is_tree, is_first) =
 
 pub search-add_version-returns-then-are_same {𝓁} : search-add_version-returns-then-are_same-goal {𝓁}
 search-add_version-returns-then-are_same known node first (one, there, is_node, is_first) =
-    let was = known.element-value-4.value in
+    let was = known.element-value-6.value in
     let list = known.deref_mut.result.old in
     let old_is = known.deref_mut.ensures.before in
-    elim (among-set one (record was { count = known.saturating_add-count.result }) list
-      known.i.result
+    elim (among-set one (record was { count = known.together-count.result }) list known.i.result
       (subst (IsAmong one) (sym known.deref_mut.ensures.after ∙ known.end-value) there)) [
         | inl changed ↦ inl (was,
-            subst (IsAmong was) old_is (known.i.result, known.element-value-4.is),
+            subst (IsAmong was) old_is (known.i.result, known.element-value-6.is),
             sym (ap (λ (it : search-Version). it.node.now) changed) ∙ is_node,
             sym (ap (λ (it : search-Version). it.first) changed) ∙ is_first)
         | inr before ↦ inl (one, subst (IsAmong one) old_is before, is_node, is_first)
@@ -259,11 +260,14 @@ search-versions_in-loop-entry-preserved known =
 
 pub search-impl-Listings-read-loop-walk-preserved {𝓁} :
     ⦃the-collections-btree_map-BTreeMap-read : collections-btree_map-BTreeMap-read-Hidden {𝓁}⦄
+    ⦃the-collections-btree_set-BTreeSet-read : collections-btree_set-BTreeSet-read-Hidden {𝓁}⦄
     → search-impl-Listings-read-loop-walk-preserved-goal {𝓁}
 search-impl-Listings-read-loop-walk-preserved generics known tree listing node there among =
     let key = known.in-Some-next.field-0 in
     let new : search-Listing = record {
       nodes = known.kept.result;
+      files = known.count_files-files.result;
+      twice = known.readable-nodes.result.twice;
       is_whole = eqb known.len.result known.len-before.result;
     } in
     elim (only-entry-added (list_cmp nat_cmp key) key (names-same key) new known.loop-walk.listings
@@ -272,7 +276,7 @@ search-impl-Listings-read-loop-walk-preserved generics known tree listing node t
         | inr is_new ↦
             subst (λ it. IsNamedIn it node.name node)
               (sym (ap (λ (it : List ℕ × search-Listing). it.0) is_new))
-              (known.readable_nodes-nodes.ensures.value node (
+              (known.readable-nodes.ensures.value node (
                 known.kept.ensures.value node (
                   subst (IsAmong node) (ap (λ (it : List ℕ × search-Listing). it.1.nodes) is_new)
                     among)))
@@ -334,104 +338,80 @@ search-impl-Listings-entries-returns known version there =
       subst (IsAmong version) known.deref_mut.ensures.before
         (moves_to (Permᴰ.symm known.sort_by.ensures.moves) i version is_there))
 
-pub search-impl-Listings-search-loop-folders-init {𝓁} :
-    ⦃the-collections-btree_map-BTreeMap-read : collections-btree_map-BTreeMap-read-Hidden {𝓁}⦄
-    → search-impl-Listings-search-loop-folders-init-goal {𝓁}
-search-impl-Listings-search-loop-folders-init known =
-    let roots = known.args.roots.now in
-    let waiting = known.loop-waiting.waiting in
-    let folder = known.in-Some.field-0 in
-    let reach = known.loop-waiting.invariant.0 in
+pub search-impl-Search-a-next-loop-folders-init {𝓁} :
+    search-impl-Search-a-next-loop-folders-init-goal {𝓁}
+search-impl-Search-a-next-loop-folders-init known =
+    let roots = known.args.self.old.roots.now in
+    let waiting = known.args.self.old.waiting in
+    let folder = known.in_ok-names.field-0 in
+    let reach = known.ranges.self-invariant.all_reach in
     (fewer-reach roots known.borrow-pop.new waiting
         (λ it there.
           among-taken it waiting (length waiting - 1)
-            (subst (IsAmong it) known.pop.ensures.rest there))
+            (subst (IsAmong it) known.pop-names.ensures.rest there))
         reach,
       λ names tree first leads.
         let (version, among, are_names, leads_to, is_first) =
           known.folders_in-folders.ensures.value names tree first leads in
         let kept : IsKept folder.trees version =
-          subst (λ it. IsKept it version) known.deref-in-Some-2.ensures.value
+          subst (λ it. IsKept it version) known.deref.ensures.value
             (known.entries-entries.ensures.value version
-              (subst (IsAmong version) known.deref-in-Some-4.ensures.value among)) in
+              (subst (IsAmong version) known.deref-3.ensures.value among)) in
         let (root, is_root, there) =
           kept-at-paths roots waiting folder version reach
-            (length waiting - 1, sym known.pop.ensures.last ∙ known.in-Some.is) kept in
+            (length waiting - 1, sym known.pop-names.ensures.last ∙ known.in_ok-names.is) kept in
         (root, ap (get_elem? roots) (sym is_first) ∙ is_root,
           inr (version.node.now,
             subst (λ it. IsAtPath root it version.node.now)
               (sym (
-                are_names
-                ∙ ap (λ it. it ++ [ version.node.now.name ]) known.deref-in-Some-3.ensures.value))
+                are_names ∙ ap (λ it. it ++ [ version.node.now.name ]) known.deref-2.ensures.value))
               there,
             leads_to)))
 
-pub search-impl-Listings-search-loop-folders-preserved {𝓁} :
-    ⦃the-collections-btree_map-BTreeMap-read : collections-btree_map-BTreeMap-read-Hidden {𝓁}⦄
-    → search-impl-Listings-search-loop-folders-preserved-goal {𝓁}
-search-impl-Listings-search-loop-folders-preserved known =
-    let roots = known.args.roots.now in
+pub search-impl-Search-a-next-loop-folders-preserved {𝓁} :
+    search-impl-Search-a-next-loop-folders-preserved-goal {𝓁}
+search-impl-Search-a-next-loop-folders-preserved known =
+    let roots = known.args.self.old.roots.now in
     let folders = known.loop-folders.folders in
-    let popped = known.in-Some-pop.field-0 in
+    let popped = known.in-Some.field-0 in
     let (waiting_reach, folders_reach) = known.loop-folders.invariant in
     (λ names tree first (folder, there, are_names, has).
-        elim (among-pushed folder popped known.loop-folders.waiting
+        elim (among-pushed folder popped known.loop-folders.self-waiting
           (subst (IsAmong folder) known.push.ensures.value there)) [
             | inl before ↦ waiting_reach names tree first (folder, before, are_names, has)
             | inr is_popped ↦ folders_reach names tree first (folder, (length folders - 1,
-                  sym known.pop-in-Some.ensures.last
-                    ∙ known.in-Some-pop.is
+                  sym known.pop.ensures.last
+                    ∙ known.in-Some.is
                     ∙ ap (λ it. some it) (sym is_popped)),
                 are_names, has)
           ],
-      fewer-reach roots known.borrow-pop-in-Some.new folders
+      fewer-reach roots known.borrow-pop-2.new folders
         (λ it there.
           among-taken it folders (length folders - 1)
-            (subst (IsAmong it) known.pop-in-Some.ensures.rest there))
+            (subst (IsAmong it) known.pop.ensures.rest there))
         folders_reach)
 
-pub search-impl-Listings-search-loop-waiting-preserved {𝓁} :
-    ⦃the-collections-btree_map-BTreeMap-read : collections-btree_map-BTreeMap-read-Hidden {𝓁}⦄
-    → search-impl-Listings-search-loop-waiting-preserved-goal {𝓁}
-search-impl-Listings-search-loop-waiting-preserved known =
-    let roots = known.args.roots.now in
-    let waiting = known.loop-waiting.waiting in
-    let folder = known.in-Some.field-0 in
-    let (reach, at_paths) = known.loop-waiting.invariant in
-    (known.loop-folders.invariant.0,
-      λ matches version there among. elim known.if-not-is_empty.branch [
-        | inr way ↦ at_paths matches version (subst (IsAmong matches) way.matches-is there) among
-        | inl way ↦
-            elim (among-pushed matches _ known.loop-waiting.matches (
-              subst (IsAmong matches) (way.matches-is ∙ way.push-then-not-is_empty.ensures.value)
-                there)) [
-                  | inl before ↦ at_paths matches version before among
-                  | inr is_new ↦
-                      let (entry, is_entry, same_node, same_first) =
-                        known.versions_in-versions.ensures.value version (
-                          subst (IsAmong version) (ap (λ (it : search-Matches). it.versions) is_new)
-                            among) in
-                      let kept : IsKept folder.trees entry =
-                        subst (λ it. IsKept it entry) known.deref-in-Some-2.ensures.value
-                          (known.entries-entries.ensures.value entry
-                            (subst (IsAmong entry) known.deref-in-Some-5.ensures.value is_entry)) in
-                      let there : HasAtPath roots entry.first
-                          (folder.names ++ [ entry.node.now.name ]) entry.node.now =
-                        kept-at-paths roots waiting folder entry reach
-                          (length waiting - 1, sym known.pop.ensures.last ∙ known.in-Some.is)
-                          kept in
-                      subst
-                        (λ it.
-                          HasAtPath roots version.first (it ++ [ version.node.now.name ])
-                            version.node.now)
-                        (sym (ap (λ (it : search-Matches). it.folder) is_new))
-                        (subst
-                          (λ it. HasAtPath roots version.first (folder.names ++ [ it.name ]) it)
-                          same_node
-                          (subst
-                            (λ it.
-                              HasAtPath roots it (folder.names ++ [ entry.node.now.name ])
-                                entry.node.now)
-                            same_first there))
-                ]
-      ])
+pub search-impl-Search-a-next-returns-clause-paths {𝓁} :
+    search-impl-Search-a-next-returns-clause-paths-goal {𝓁}
+search-impl-Search-a-next-returns-clause-paths known searched version is_result among =
+    let roots = known.args.self.old.roots.now in
+    let waiting = known.args.self.old.waiting in
+    let folder = known.in_ok-names.field-0 in
+    let is_searched = some_inj.0 is_result in
+    let (entry, is_entry, same_node, same_first) =
+      known.versions_in-versions.ensures.value version (
+        subst (IsAmong version) (sym (ap (λ (it : search-Searched). it.versions) is_searched))
+          among) in
+    let kept : IsKept folder.trees entry =
+      subst (λ it. IsKept it entry) known.deref.ensures.value
+        (known.entries-entries.ensures.value entry
+          (subst (IsAmong entry) known.deref-4.ensures.value is_entry)) in
+    let there : HasAtPath roots entry.first (folder.names ++ [ entry.node.now.name ])
+        entry.node.now =
+      kept-at-paths roots waiting folder entry known.ranges.self-invariant.all_reach
+        (length waiting - 1, sym known.pop-names.ensures.last ∙ known.in_ok-names.is) kept in
+    subst (λ it. HasAtPath roots version.first (it ++ [ version.node.now.name ]) version.node.now)
+      (ap (λ (it : search-Searched). it.folder) is_searched)
+      (subst (λ it. HasAtPath roots version.first (folder.names ++ [ it.name ]) it) same_node
+        (subst (λ it. HasAtPath roots it (folder.names ++ [ entry.node.now.name ]) entry.node.now)
+          same_first there))

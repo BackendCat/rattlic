@@ -3,6 +3,7 @@
 mod password;
 
 use password::password;
+use std::collections::BTreeSet;
 use std::env;
 use std::ffi::OsString;
 use std::io::{self, BufWriter, Write};
@@ -11,7 +12,8 @@ use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use store::{
-    Depth, Entry, EntryKind, Error, Found, LeftOut, Missing, ODD_ENTRY, Report, Repository, Restored, Room, Snapshots, in_words, quoted,
+    Depth, Entry, EntryKind, Error, Found, Hit, LeftOut, Missing, ODD_ENTRY, Report, Repository, Restored, Room, Snapshots, in_words,
+    in_words_exactly, quoted,
 };
 
 const USAGE: &str = "\
@@ -81,7 +83,8 @@ fn main() -> ExitCode {
     match run(&arguments) {
         Ok(are_faults) => ExitCode::from(if are_faults { FAULTS } else { 0 }),
         Err(Failure { message, status }) => {
-            eprintln!("{message}");
+            // If that fails too, the status still tells.
+            let _ = say(&message);
             ExitCode::from(status)
         }
     }
@@ -166,12 +169,12 @@ fn list(folder: &Path, snapshot: &Path, host: Option<&[u8]>, from: &Path) -> Res
     let snapshots = repository.snapshots();
     let found = chosen(&snapshots, snapshot.as_os_str().as_bytes(), host)?;
     if snapshot == Path::new(LATEST) {
-        eprintln!("listing {}", described(found, digits(&snapshots.ids, LEAST_DIGITS)));
+        say(&format!("listing {}", described(found, digits(&snapshots.ids, LEAST_DIGITS))))?;
     }
     let mut output = BufWriter::new(io::stdout().lock());
     let mut end = Ok(());
     let mut faults = repository.list(found, from, |entry| {
-        end = writeln!(output, "{} {}", details(&entry), shown(entry.path));
+        end = writeln!(output, "{} {}", details(&entry, &size_of(&entry)), shown(entry.path));
         if end.is_ok() { ControlFlow::Continue(()) } else { ControlFlow::Break(()) }
     })?;
     end.and_then(|()| output.flush()).map_err(unprinted)?;
@@ -182,15 +185,18 @@ fn list(folder: &Path, snapshot: &Path, host: Option<&[u8]>, from: &Path) -> Res
 }
 
 /// An entry's kind, size and time.
-fn details(entry: &Entry) -> String {
+fn details(entry: &Entry, size: &str) -> String {
     let kind = match entry.kind {
         EntryKind::File => "file",
         EntryKind::Folder => "folder",
         EntryKind::Link => "link",
         EntryKind::Special => "special",
     };
-    let size = entry.size.map_or("-".to_string(), |size| size.to_string());
     format!("{kind:7} {size:>12} {}", entry.modified)
+}
+
+fn size_of(entry: &Entry) -> String {
+    entry.size.map_or("-".to_string(), |size| size.to_string())
 }
 
 /// Each path has a line, and below it one for each version, that of the newest snapshot first. So the first of them says
@@ -203,26 +209,62 @@ fn find(folder: &Path, name: &[u8]) -> Result<bool, Failure> {
     let repository = open(folder)?;
     let snapshots = repository.snapshots();
     let digits = digits(&snapshots.ids, LEAST_DIGITS);
-    let mut lines = Vec::new();
+    let shared_seconds = shared_seconds(&snapshots.found);
+    let mut output = BufWriter::new(io::stdout().lock());
+    let mut end = Ok(());
     let mut last_path = PathBuf::new();
-    let mut faults = repository.find(&snapshots.found, name, |entry, newest, older| {
-        if entry.path != last_path {
-            lines.push(shown(entry.path));
-            last_path = entry.path.to_path_buf();
+    let mut faults = repository.find(&snapshots.found, name, |hit| {
+        if hit.entry.path != last_path {
+            last_path = hit.entry.path.to_path_buf();
+            end = writeln!(output, "{}", shown(&last_path));
         }
-        let (id, time, host) = (&newest.id[..digits], in_words(&newest.snapshot.time), quoted(&newest.snapshot.hostname));
-        let others = if older == 0 { String::new() } else { format!(", and in {}", counted(older, "older snapshot")) };
-        lines.push(format!("  {} in {id} of {time} on {host}{others}", details(&entry)));
+        if end.is_ok() {
+            end = writeln!(output, "  {}", version(&hit, digits, &shared_seconds));
+        }
+        if end.is_ok() { ControlFlow::Continue(()) } else { ControlFlow::Break(()) }
     });
-    if lines.is_empty() {
-        let searched = counted(snapshots.found.len(), "snapshot");
-        eprintln!("nothing found: no name in {searched} that could be read contains {}", quoted(name));
-        eprintln!("a shorter part of the name may find more");
-    }
+    end.and_then(|()| output.flush()).map_err(unprinted)?;
+    drop(output);
     faults.extend(snapshots.faults);
-    lines.extend(as_unfinished(&snapshots.unfinished).chain(as_faults(&faults)));
-    print(&lines)?;
+    let unread: Vec<String> = as_unfinished(&snapshots.unfinished).chain(as_faults(&faults)).collect();
+    print(&unread)?;
+    if last_path.as_os_str().is_empty() {
+        say(&nothing_found(name, snapshots.found.len(), &unread))?;
+    }
     Ok(!faults.is_empty())
+}
+
+fn version(hit: &Hit, digits: usize, shared_seconds: &BTreeSet<i64>) -> String {
+    let Hit { entry, files, newest, others, is_twice } = hit;
+    let size = files.map_or_else(|| size_of(entry), |files| counted(files, "file"));
+    let snapshot = &newest.snapshot;
+    let in_words = if shared_seconds.contains(&snapshot.time.seconds) { in_words_exactly } else { in_words };
+    let (id, time, host) = (&newest.id[..digits], in_words(&snapshot.time), quoted(&snapshot.hostname));
+    let mut line = format!("{} in {id} of {time} on {host}", details(entry, &size));
+    if others.count > 0 {
+        line.push_str(&format!(", and in {others} other snapshot{}", if others.count == 1 { "" } else { "s" }));
+    }
+    if *is_twice {
+        line.push_str("; the path is there twice, so `restore --path` refuses it");
+    }
+    line
+}
+
+/// The seconds that more than one snapshot was made in. They are in the order of time.
+fn shared_seconds(found: &[Found]) -> BTreeSet<i64> {
+    let second = |found: &Found| found.snapshot.time.seconds;
+    found.windows(2).filter(|both| second(&both[0]) == second(&both[1])).map(|both| second(&both[0])).collect()
+}
+
+/// `unread` has the lines that say what was not searched. Whoever sees only this must not take the name for lost.
+fn nothing_found(name: &[u8], snapshots: usize, unread: &[String]) -> String {
+    let name = quoted(name);
+    let Some((first, more)) = unread.split_first() else {
+        let searched = counted(snapshots, "snapshot");
+        return format!("nothing found: no name in {searched} contains {name}\na shorter part of the name may find more");
+    };
+    let more = if more.is_empty() { String::new() } else { format!("\nand {} on standard output", counted(more.len(), "more line")) };
+    format!("no name that could be read contains {name}, but not all could be read, so it may still be there:\n{first}{more}")
 }
 
 fn open(folder: &Path) -> Result<Repository, Failure> {
@@ -273,6 +315,11 @@ fn print(lines: &[String]) -> Result<(), String> {
     }
     let mut output = io::stdout().lock();
     output.write_all(text.as_bytes()).and_then(|()| output.flush()).map_err(unprinted)
+}
+
+/// On the standard error. `eprintln!` would end the program with a signal if that can't be written, as on a full disk.
+fn say(text: &str) -> Result<(), String> {
+    writeln!(io::stderr(), "{text}").map_err(|error| format!("standard error: {error}"))
 }
 
 fn unprinted(error: io::Error) -> String {

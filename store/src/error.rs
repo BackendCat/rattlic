@@ -1,4 +1,5 @@
 use crate::quoted::quoted;
+use crate::search::Others;
 use encoding::to_hex;
 use repository::{Damage, Fault, Id, Kind, Odd};
 use std::os::unix::ffi::OsStrExt;
@@ -47,8 +48,8 @@ pub enum Error {
     NoSuchPath(PathBuf),
     /// The listing of this folder of the snapshot has this fault. Many folders may have one listing.
     Unlistable(PathBuf, Arc<Error>),
-    /// This is so in the snapshot with this id, and in so many older ones.
-    InSnapshots(String, usize, Box<Error>),
+    /// This is so in the snapshot with this id, and in so many others.
+    InSnapshots(String, Others, Box<Error>),
     /// Nothing is restored to a place where something is.
     TargetExists(PathBuf),
     InsideRepository(PathBuf),
@@ -168,8 +169,10 @@ impl fmt::Display for Error {
             Error::NoSuchPath(path) => write!(f, "the snapshot has no {}: `list` prints what it has", shown(path)),
             Error::Unlistable(folder, error) if hides_nothing(error) => write!(f, "in {}, {error}", shown(folder)),
             Error::Unlistable(folder, error) => write!(f, "what is in {} can't be read: {error}", shown(folder)),
-            Error::InSnapshots(id, 0, error) => write!(f, "in snapshot {id}, {error}"),
-            Error::InSnapshots(id, older, error) => write!(f, "in snapshot {id} and {older} older, {error}"),
+            Error::InSnapshots(id, Others { count: 0, .. }, error) => write!(f, "in snapshot {id}, {error}"),
+            Error::InSnapshots(id, others, error) => {
+                write!(f, "in snapshot {id} and {others} other{}, {error}", if others.count == 1 { "" } else { "s" })
+            }
             Error::TargetExists(path) => {
                 write!(f, "{} is there already: keep it, and name another target", shown(path))
             }

@@ -3,7 +3,7 @@
 use crate::error::Error;
 use crate::folder::{Found, Packs, Repository, Top};
 use crate::listing::WholeIndex;
-use repository::{Content, Index, Node, Time, plan, readable_nodes, size_of};
+use repository::{Content, Index, Node, Readable, Time, plan, readable, size_of};
 use std::ffi::OsStr;
 use std::ops::ControlFlow;
 use std::os::unix::ffi::OsStrExt;
@@ -54,7 +54,7 @@ impl Repository {
                     Top::One(node) => vec![node],
                     Top::Tree(tree) => {
                         let mut in_tree = Vec::new();
-                        let nodes = readable_nodes(&mut reader, &index, &tree, &mut in_tree);
+                        let Readable { nodes, .. } = readable(&mut reader, &index, &tree, &mut in_tree);
                         let is_in_folder = |(_, fault)| Error::Unlistable(folder.clone(), Arc::new(Error::from(fault)));
                         faults.extend(in_tree.into_iter().map(is_in_folder));
                         nodes
@@ -91,6 +91,16 @@ impl<'a> Entry<'a> {
         };
         Entry { path, kind, size, modified: in_words(&node.modified) }
     }
+}
+
+/// As `in_words`, with the fraction of the second if there is one, such as `2026-01-02T03:04:05.067Z`.
+pub fn in_words_exactly(time: &Time) -> String {
+    let words = in_words(time);
+    if time.nanoseconds == 0 {
+        return words;
+    }
+    let fraction = format!("{:09}", time.nanoseconds);
+    format!("{}.{}Z", words.trim_end_matches('Z'), fraction.trim_end_matches('0'))
 }
 
 /// In UTC and to the second, such as `2026-01-02T03:04:05Z`.

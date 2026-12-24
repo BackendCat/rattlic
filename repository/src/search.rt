@@ -3,16 +3,16 @@
 use super::blob::Id;
 use super::check::{Fault, Store, open_tree, repeated_name};
 use super::index::Index;
-use super::tree::{Content, Node, Tree};
+use super::tree::{Content, Node, Odd, Tree};
 use super::walk::Walk;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 ghost { from native.List use get_elem? };
 
 /// The trees of some snapshots, and of each tree the entries that matter to the search for one name.
 #[derive(Drop)]
 pub struct Listings {
-    /// In capitals.
+    /// As `without_case` gives it.
     wanted: Vec<u8>,
     listings: BTreeMap<Id, Listing>,
     ghost from_trees: { specs.AreFromTrees listings },
@@ -22,7 +22,18 @@ pub struct Listings {
 struct Listing {
     /// Its folders, and all that have the name.
     nodes: Vec<Node>,
+    /// How many files it has itself, whatever they are called.
+    files: usize,
+    twice: BTreeSet<Vec<u8>>,
     is_whole: bool,
+}
+
+/// What of a tree could be read.
+#[derive(Drop)]
+pub struct Readable {
+    pub nodes: Vec<Node>,
+    /// The names of those that share it with another entry, also with one that can't be read. `find` takes none of them.
+    pub twice: BTreeSet<Vec<u8>>,
 }
 
 /// What stands at one path in some of the snapshots, the same in each of them.
@@ -31,44 +42,119 @@ pub struct Version<'a> {
     pub node: &'a Node,
     /// The first of the snapshots that has it.
     pub first: usize,
-    /// How many have it.
+    /// How many have it. At least so many, if `is_twice`.
     pub count: usize,
+    /// Its name, or that of a folder above it, is there twice in the listing, so that the path leads `find` to none.
+    pub is_twice: bool,
 }
 
-/// What a folder has in the snapshots, by name.
-#[derive(Drop)]
-pub struct Matches<'a> {
-    pub folder: Vec<Vec<u8>>,
-    pub versions: Vec<Version<'a>>,
-}
-
-/// A tree that could not be read, or not all of it, and where it is.
+/// A tree that could not be read, or not all of it, and which snapshots have it in the folder that was searched.
 #[derive(Drop)]
 pub struct Unsearched {
-    pub folder: Vec<Vec<u8>>,
     pub tree: Id,
     pub first: usize,
+    /// As that of a `Version`.
     pub count: usize,
+    pub is_twice: bool,
 }
 
+/// What a folder has in the snapshots.
 #[derive(Drop)]
-pub struct Found<'a> {
-    pub matches: Vec<Matches<'a>>,
+pub struct Searched<'a> {
+    pub folder: Vec<Vec<u8>>,
+    /// By name. Of those with one name, that of the first snapshot comes first.
+    pub versions: Vec<Version<'a>>,
     pub unsearched: Vec<Unsearched>,
 }
 
-/// A tree that some of the snapshots have at one path.
+/// A search that goes down from the root trees of some snapshots, one folder after the other.
+#[derive(Drop)]
+pub struct Search<'a> {
+    listings: &'a Listings,
+    roots: &'a [Id],
+    /// The next one is the last.
+    waiting: Vec<Folder>,
+    /// How many files are below each tree that somebody asked for, and below those in it.
+    files: BTreeMap<Id, Option<usize>>,
+    ghost all_reach: { specs.AllReach roots.now waiting },
+}
+
+/// A tree that some of the snapshots have at one path. The numbers are as in `Version`.
 #[derive(Clone, Copy)]
 struct Reached {
     tree: Id,
     first: usize,
     count: usize,
+    is_twice: bool,
 }
 
 #[derive(Drop)]
 struct Folder {
     names: Vec<Vec<u8>>,
     trees: Vec<Reached>,
+}
+
+impl<'a> Search<'a> {
+    pub fn new(listings: &'a Listings, roots: &'a [Id]) -> Search<'a>
+        ensures { result.roots ≡ roots }
+    {
+        let waiting = vec![Folder { names: Vec::new(), trees: distinct(roots) }];
+        Search { listings, roots, waiting, files: BTreeMap::new() }
+    }
+
+    /// What the next folder has, each folder before those in it. After the last one, `None`.
+    pub fn next(&mut self) -> Option<Searched<'a>>
+        ensures roots { self.new.roots ≡ self.old.roots }
+        ensures paths {
+            (searched : _) (version : _) → result ≡ Some searched → specs.IsAmong version searched.versions
+            → specs.HasAtPath self.old.roots.now version.first (searched.folder ++ [ version.node.now.name ]) version.node.now
+        }
+    {
+        let Folder { names, trees } = self.waiting.pop()?;
+        let entries = self.listings.entries(&trees);
+        let mut folders = folders_in(&names, &entries);
+        while let Some(folder) = folders.pop() {
+            self.waiting.push(folder);
+        }
+        let versions = versions_in(&entries, &self.listings.wanted);
+        Some(Searched { folder: names, versions, unsearched: self.listings.unsearched(&trees) })
+    }
+
+    /// How many files are in this tree and below it, or `None` if a part of it can't be read. Each tree is counted once,
+    /// however many paths lead to it.
+    #[partial]
+    pub fn files_below(&mut self, root: &Id) -> Option<usize> {
+        let mut waiting = vec![*root];
+        while let Some(&tree) = waiting.last() {
+            if self.files.contains_key(&tree) {
+                waiting.pop();
+                continue;
+            }
+            let mut files = None;
+            let mut is_known = true;
+            if let Some(listing) = self.listings.listings.get(&tree) {
+                files = if listing.is_whole { Some(listing.files) } else { None };
+                for node in &listing.nodes {
+                    if let Content::Folder(below) = node.content {
+                        if let Some(&more) = self.files.get(&below) {
+                            files = sum(files, more);
+                        } else {
+                            is_known = false;
+                            waiting.push(below);
+                        }
+                    }
+                }
+            }
+            if is_known {
+                self.files.insert(tree, files);
+            }
+        }
+        *self.files.get(root)?
+    }
+}
+
+fn sum(one: Option<usize>, other: Option<usize>) -> Option<usize> {
+    Some(one?.saturating_add(other?))
 }
 
 impl Listings {
@@ -81,7 +167,7 @@ impl Listings {
         name: &[u8],
         faults: &mut Vec<(Id, Fault<S::Error>)>,
     ) -> Listings {
-        let wanted = in_capitals(name);
+        let wanted = without_case(name);
         let mut listings = BTreeMap::new();
         let mut walk = Walk::new();
         for root in roots {
@@ -89,46 +175,22 @@ impl Listings {
         }
         while let Some(tree) = walk.next() {
             let before = faults.len();
-            let nodes = readable_nodes(store, index, &tree, faults);
+            let Readable { nodes, twice } = readable(store, index, &tree, faults);
             walk.follow(&nodes);
-            listings.insert(tree, Listing { nodes: kept(nodes, &wanted), is_whole: faults.len() == before });
+            let files = count_files(&nodes);
+            listings.insert(tree, Listing { nodes: kept(nodes, &wanted), files, twice, is_whole: faults.len() == before });
         }
         Listings { wanted, listings }
     }
 
-    /// All entries whose own name has the wanted one in it, in the snapshots with these root trees. A folder comes before those in
-    /// it. Of the versions at one path, that of the first snapshot comes first.
-    #[partial]
-    pub fn search(&self, roots: &[Id]) -> Found<'_>
-        ensures {
-            (matches version : _) → specs.IsAmong matches result.matches → specs.IsAmong version matches.versions
-            → specs.HasAtPath roots.now version.first (matches.folder ++ [ version.node.now.name ]) version.node.now
-        }
-    {
-        let mut waiting = vec![Folder { names: Vec::new(), trees: distinct(roots) }];
-        let mut matches = Vec::new();
+    fn unsearched(&self, trees: &[Reached]) -> Vec<Unsearched> {
         let mut unsearched = Vec::new();
-        while let Some(Folder { names, trees }) = waiting.pop() {
-            self.add_unsearched(&names, &trees, &mut unsearched);
-            let entries = self.entries(&trees);
-            let mut folders = folders_in(&names, &entries);
-            while let Some(folder) = folders.pop() {
-                waiting.push(folder);
-            }
-            let versions = versions_in(&entries, &self.wanted);
-            if !versions.is_empty() {
-                matches.push(Matches { folder: names, versions });
-            }
-        }
-        Found { matches, unsearched }
-    }
-
-    fn add_unsearched(&self, folder: &[Vec<u8>], trees: &[Reached], unsearched: &mut Vec<Unsearched>) {
-        for &Reached { tree, first, count } in trees {
+        for &Reached { tree, first, count, is_twice } in trees {
             if let Some(Listing { is_whole: false, .. }) = self.listings.get(&tree) {
-                unsearched.push(Unsearched { folder: folder.to_vec(), tree, first, count });
+                unsearched.push(Unsearched { tree, first, count, is_twice });
             }
         }
+        unsearched
     }
 
     /// What was kept of these trees, by name. Those with one name are in the order of the trees.
@@ -140,10 +202,11 @@ impl Listings {
         }
     {
         let mut entries = Vec::new();
-        for &Reached { tree, first, count } in trees {
+        for &Reached { tree, first, count, is_twice } in trees {
             if let Some(listing) = self.listings.get(&tree) {
                 for node in &listing.nodes {
-                    entries.push(Version { node, first, count });
+                    let is_twice = is_twice || listing.twice.contains(&node.name);
+                    entries.push(Version { node, first, count, is_twice });
                 }
             }
         }
@@ -158,7 +221,7 @@ fn distinct(roots: &[Id]) -> Vec<Reached>
 {
     let mut trees = Vec::new();
     for first in 0..roots.len() {
-        add_tree(&mut trees, Reached { tree: roots[first], first, count: 1 });
+        add_tree(&mut trees, Reached { tree: roots[first], first, count: 1, is_twice: false });
     }
     trees
 }
@@ -174,11 +237,11 @@ fn folders_in(above: &[Vec<u8>], entries: &[Version]) -> Vec<Folder>
     }
 {
     let mut folders = Vec::new();
-    for &Version { node, first, count } in entries {
+    for &Version { node, first, count, is_twice } in entries {
         if let Content::Folder(tree) = node.content {
             let mut names = above.to_vec();
             names.push(node.name.to_vec());
-            add_folder(&mut folders, names, Reached { tree, first, count });
+            add_folder(&mut folders, names, Reached { tree, first, count, is_twice });
         }
     }
     folders
@@ -201,29 +264,56 @@ fn versions_in<'a>(entries: &[Version<'a>], wanted: &[u8]) -> Vec<Version<'a>>
 
 /// The entries of the tree that can be read. Adds what is wrong with the others, or with their names.
 #[partial]
-pub fn readable_nodes<S: Store>(
+pub fn readable<S: Store>(
     store: &mut S,
     index: &Index,
     tree: &Id,
     faults: &mut Vec<(Id, Fault<S::Error>)>,
-) -> Vec<Node>
-    ensures { (node : _) → specs.IsAmong node result → specs.IsNamedIn tree.now node.name node }
+) -> Readable
+    ensures { (node : _) → specs.IsAmong node result.nodes → specs.IsNamedIn tree.now node.name node }
 {
     match open_tree(store, index, tree) {
         Ok(Tree { nodes, odd }) => {
+            let twice = names_twice(&nodes, &odd);
             if !odd.is_empty() {
                 faults.push((*tree, Fault::Odd(*tree, odd)));
             }
             if let Some(name) = repeated_name(&nodes) {
                 faults.push((*tree, Fault::Repeated(*tree, name)));
             }
-            nodes
+            Readable { nodes, twice }
         }
         Err(fault) => {
             faults.push((*tree, fault));
-            Vec::new()
+            Readable { nodes: Vec::new(), twice: BTreeSet::new() }
         }
     }
+}
+
+fn names_twice(nodes: &[Node], odd: &[Odd]) -> BTreeSet<Vec<u8>> {
+    let mut met = BTreeSet::new();
+    for entry in odd {
+        if let Some(name) = &entry.name {
+            met.insert(name.as_slice());
+        }
+    }
+    let mut twice = BTreeSet::new();
+    for node in nodes {
+        if !met.insert(node.name.as_slice()) {
+            twice.insert(node.name.to_vec());
+        }
+    }
+    twice
+}
+
+fn count_files(nodes: &[Node]) -> usize {
+    let mut files: usize = 0;
+    for node in nodes {
+        if let Content::File(_) = &node.content {
+            files = files.saturating_add(1);
+        }
+    }
+    files
 }
 
 fn kept(nodes: Vec<Node>, wanted: &[u8]) -> Vec<Node>
@@ -242,9 +332,9 @@ fn kept(nodes: Vec<Node>, wanted: &[u8]) -> Vec<Node>
     kept
 }
 
-/// Whether the name has the part in it, which is in capitals.
+/// Whether the name has the part in it, which is as `without_case` gives it.
 fn has_part(name: &[u8], part: &[u8]) -> bool {
-    let name = in_capitals(name);
+    let name = without_case(name);
     let mut rest = name.as_slice();
     loop {
         if rest.starts_with(part) {
@@ -255,14 +345,25 @@ fn has_part(name: &[u8], part: &[u8]) -> bool {
     }
 }
 
-/// Capitals make more letters equal than small ones do, such as both forms of a Greek sigma. What is not UTF-8 stays as it is.
-fn in_capitals(text: &[u8]) -> Vec<u8> {
-    let mut capitals = Vec::new();
+/// Gives the same for two texts that differ in capitals and small letters only. Small letters alone, or capitals alone, would keep
+/// some apart, such as the two sharp s of German. What is not UTF-8 stays as it is.
+pub fn without_case(text: &[u8]) -> Vec<u8> {
+    let mut result = Vec::new();
     for chunk in text.utf8_chunks() {
-        capitals.extend_from_slice(chunk.valid().to_uppercase().as_bytes());
-        capitals.extend_from_slice(chunk.invalid());
+        result.extend_from_slice(chunk.valid().to_lowercase().to_uppercase().as_bytes());
+        result.extend_from_slice(chunk.invalid());
     }
-    capitals
+    result
+}
+
+/// How many snapshots have what `count` and `more` of them have. Entries with one name in one listing have the same snapshots, and
+/// which others they share is not known, so for those it is the least number.
+fn together(count: usize, more: usize, is_twice: bool, is_same_first: bool) -> usize {
+    if !is_twice {
+        return count.saturating_add(more);
+    }
+    let least = if is_same_first { 1 } else { 2 };
+    count.max(more).max(least)
 }
 
 /// A tree that is there already is only counted.
@@ -273,8 +374,8 @@ fn add_tree(trees: &mut Vec<Reached>, new: Reached)
     }
 {
     for i in 0..trees.len() {
-        if trees[i].tree == new.tree {
-            trees[i].count = trees[i].count.saturating_add(new.count);
+        if trees[i].tree == new.tree && trees[i].is_twice == new.is_twice {
+            trees[i].count = together(trees[i].count, new.count, new.is_twice, trees[i].first == new.first);
             return;
         }
     }
@@ -291,8 +392,8 @@ fn add_version<'a>(versions: &mut Vec<Version<'a>>, new: Version<'a>)
     let mut i = versions.len();
     while i > 0 && versions[i - 1].node.name == new.node.name {
         i -= 1;
-        if are_same(versions[i].node, new.node) {
-            versions[i].count = versions[i].count.saturating_add(new.count);
+        if versions[i].is_twice == new.is_twice && are_same(versions[i].node, new.node) {
+            versions[i].count = together(versions[i].count, new.count, new.is_twice, versions[i].first == new.first);
             return;
         }
     }
@@ -316,11 +417,11 @@ fn add_folder(folders: &mut Vec<Folder>, names: Vec<Vec<u8>>, new: Reached)
 }
 
 /// Whether two entries with one name are the same for somebody who looks for them. A folder's tree changes with all that is below,
-/// so only its time counts, which says when something in it was last added, removed or renamed.
+/// and its time does not, so a file that is gone below makes another version only by the tree.
 fn are_same(one: &Node, other: &Node) -> bool {
     let is_same_content = match (&one.content, &other.content) {
         (Content::File(blobs), Content::File(others)) => blobs.as_slice() == others.as_slice(),
-        (Content::Folder(_), Content::Folder(_)) => true,
+        (Content::Folder(tree), Content::Folder(another)) => tree == another,
         (Content::Link(target), Content::Link(another)) => target.as_slice() == another.as_slice(),
         (Content::Special, Content::Special) => true,
         _ => false,

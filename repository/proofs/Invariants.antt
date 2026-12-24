@@ -8,14 +8,14 @@ from Rattle.repository.crate.given use
     name-unquoted-given, pack-read_header-given, plan-plan-given, search-add_version-given,
     search-distinct-given, search-folders_in-given, search-has_part-given,
     search-impl-Listings-entries-given, search-impl-Listings-read-given,
-    search-impl-Listings-search-given, search-kept-given, search-versions_in-given,
-    time-digits-given, time-fraction-given, tree-hashes-given, tree-is_plain_part-given,
-    tree-read_tree-given, walk-impl-Walk-follow-given
+    search-impl-Search-a-next-given, search-kept-given, search-versions_in-given, time-digits-given,
+    time-fraction-given, tree-hashes-given, tree-is_plain_part-given, tree-read_tree-given,
+    walk-impl-Walk-follow-given
 from Rattle.repository.specs use
-    AreFromTrees, HasBlob, HasFolder, HasTree, HasVersion, HavePlainNames, IsAmong, IsComplete,
-    IsGiven, IsId, IsListed, IsMet, IsNamedBy, IsPlan, IsSeen, LeadsToTree, Pairwise, ReadsEach,
-    WritesHeader
-from Rattle.repository.specs.Lemmas.Paths use AllAreAtPaths, AllReach, IsKept
+    AllReach, AreFromTrees, HasBlob, HasFolder, HasTree, HasVersion, HavePlainNames, IsAmong,
+    IsComplete, IsGiven, IsId, IsListed, IsMet, IsNamedBy, IsPlan, IsSeen, LeadsToTree, Pairwise,
+    ReadsEach, WritesHeader
+from Rattle.repository.specs.Lemmas.Paths use IsKept
 from Rattle.repository.types use
     Data, Folder, blob-Seen, index-Pack, index-Place, pack-Blob, plan-Piece, search-Reached,
     search-Version, snapshot-Snapshot, tree-Node, tree-Odd, walk-Walk
@@ -245,6 +245,7 @@ search-impl-Listings-entries = record {
 
 abbrev pub search-impl-Listings-read {𝓁} :
     ⦃the-collections-btree_map-BTreeMap-read : collections-btree_map-BTreeMap-read-Hidden {𝓁}⦄
+    ⦃the-collections-btree_set-BTreeSet-read : collections-btree_set-BTreeSet-read-Hidden {𝓁}⦄
     (generics : _)
     → search-impl-Listings-read-given {𝓁, _} generics
 search-impl-Listings-read generics = record {
@@ -252,9 +253,10 @@ search-impl-Listings-read generics = record {
   loop-walk = λ now. AreFromTrees now.listings;
 }
 
-abbrev pub search-impl-Listings-search {𝓁} : search-impl-Listings-search-given {𝓁, _}
-search-impl-Listings-search = record {
-  loop-waiting =
-      λ now. AllReach now.roots.now now.waiting × AllAreAtPaths now.roots.now now.matches;
-  loop-folders = λ now. AllReach now.roots.now now.waiting × AllReach now.roots.now now.folders;
+abbrev pub search-impl-Search-a-next {𝓁} : search-impl-Search-a-next-given {𝓁, _}
+search-impl-Search-a-next = record {
+  loop-folders = λ now.
+      AllReach now.self.old.roots.now now.self.old.waiting
+      × AllReach now.self.old.roots.now now.folders;
+  loop-folders-measure = λ now. length now.folders;
 }

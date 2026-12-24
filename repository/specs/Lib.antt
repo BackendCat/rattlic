@@ -371,6 +371,24 @@ LeadsToTree folders names tree first =
     × (folder.names ≡ names)
     × HasTree folder.trees tree first
 
+-- The path leads to a folder with this tree. Without names it is the root.
+abbrev pub IsFolderAt : (root : List ℕ) (names : List (List ℕ)) (tree : List ℕ) → Type 0
+IsFolderAt root names tree =
+    ((names ≡ []) × (root ≡ tree))
+    ⊎ ((folder : tree-Node) × IsAtPath root names folder × (folder.content ≡ Folder tree))
+
+abbrev pub Reaches :
+    (roots : List (List ℕ)) (first : ℕ) (names : List (List ℕ)) (tree : List ℕ) → Type 0
+Reaches roots first names tree =
+    (root : List ℕ) × (get_elem? roots first ≡ some root) × IsFolderAt root names tree
+
+-- What a search still has to do, and what it has found.
+abbrev pub AllReach : (roots : List (List ℕ)) (folders : List search-Folder) → Type 0
+AllReach roots folders =
+    (names : List (List ℕ)) (tree : List ℕ) (first : ℕ)
+    → LeadsToTree folders names tree first
+    → Reaches roots first names tree
+
 -- ---- Restoring a file
 
 -- The pieces are the content's blobs in their order, and lie one behind the other from `offset` on.

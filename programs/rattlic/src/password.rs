@@ -1,7 +1,7 @@
 //! Where the password comes from.
 
 use std::env;
-use std::io::{self, BufRead, IsTerminal};
+use std::io::{self, BufRead, IsTerminal, Write};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::PathBuf;
 use store::quoted;
@@ -63,15 +63,16 @@ fn typed_password() -> io::Result<Vec<u8>> {
     if is_terminal {
         // The standard library can read a terminal's settings but not change them.
         if shows_what_is_typed() {
-            let message = "the terminal would show it. Run `read -rs RESTIC_PASSWORD; export RESTIC_PASSWORD` first";
+            let message = "the terminal would show it. Run `IFS= read -rs RESTIC_PASSWORD; export RESTIC_PASSWORD` first";
             return Err(io::Error::other(message));
         }
-        eprint!("password: ");
+        write!(io::stderr(), "password: ")?;
     }
     let mut line = Vec::new();
     io::stdin().lock().read_until(b'\n', &mut line)?;
     if is_terminal {
-        eprintln!();
+        // It only ends the line of the prompt.
+        let _ = writeln!(io::stderr());
     }
     for end in [b'\n', b'\r'] {
         if line.last() == Some(&end) {
