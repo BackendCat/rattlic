@@ -1,5 +1,10 @@
 from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
+pub mod KeyWords
+from Rattle.aes.crate.proofs.KeyWords use repeated, low-bit, change, add-constant, advance-key
+from Rattle.aes.crate.needs use keys-in_all_lanes-returns-goal, keys-next_key-returns-goal,
+    keys-with_round_constant-loop-p-preserved-goal, keys-with_round_constant-returns-goal
+from Rattle.fips197.specs.Aes use rcon_bytes
 pub mod Slices
 from Rattle.aes.crate.proofs.Slices use from-rows, packed, reverse, unpack, next-row
 from Rattle.aes.crate.needs use state-bitslice-returns-goal, state-unbitslice-returns-goal,
@@ -818,3 +823,50 @@ state-unbitslice-loop-row-preserved known =
       (sym (at_place odd _ _ 0 known.element-odd-2.is)
         ∙ rw (last, known.to_le_bytes-2.ensures.value) (unpack _ (2 * r + 1) omega))
       known.loop-row.invariant.0 known.loop-row.invariant.1
+
+pub keys-in_all_lanes-returns {𝓁} : keys-in_all_lanes-returns-goal {𝓁}
+keys-in_all_lanes-returns known l lt =
+    known.bitslice.ensures.value l lt
+    ∙ repeated known.args.block.now known.loop-i.blocks known.requires known.ranges-loop-i.blocks-length
+        (λ j jl. known.loop-i.invariant j (omega known.loop-i-test.is)) l lt
+
+pub keys-next_key-returns {𝓁} : keys-next_key-returns-goal {𝓁}
+keys-next_key-returns known =
+    let b = known.args.mixed.now in
+    advance-key known.args.before.now b known.loop-p.key known.args.down known.requires
+      (λ p lt. known.ranges.mixed-items p (at b p)
+        (get_elem?-eq-get_or b 0 {n = p} (omega known.ranges.mixed-length)))
+      (λ p lt. known.loop-p.invariant p (omega known.loop-p-test.is))
+
+pub keys-with_round_constant-returns {𝓁} : keys-with_round_constant-returns-goal {𝓁}
+keys-with_round_constant-returns known =
+    add-constant known.args.state.now known.loop-p.mixed known.element-value.value known.args.number
+      known.ranges-constant.constant (at_place rcon_bytes _ _ 0 known.element-value.is)
+      (λ p lt. known.loop-p.invariant.0 p (omega known.loop-p-test.is))
+
+pub keys-with_round_constant-loop-p-preserved {𝓁} : keys-with_round_constant-loop-p-preserved-goal {𝓁}
+keys-with_round_constant-loop-p-preserved known =
+    let c = known.element-value.value in
+    let a = known.args.state.now in
+    let b = known.loop-p.mixed in
+    let p = known.loop-p.p in
+    let next : (p + 1) % address_space known.target ≡ p + 1 = grind in
+    let so_far = known.loop-p.invariant.0 in
+    let later = known.loop-p.invariant.1 in
+    let bit = low-bit (c / 2 ^ p) in
+    rw next (elim known.if-constant-eq1.branch [
+      | inl way ↦
+          let read = at_place b p _ 0 way.element-mixed.is in
+          let is : bit_xor way.element-mixed.value 0xf0000000 ≡ change a c p =
+            grind_qf only (way.if-constant-eq1.is, bit, read, later p omega) in
+          rw way.mixed-is
+            (filled-next p (p + 1) (change a c) b _ refl grind is so_far,
+             λ q ge. get_or-set-ne b p q _ 0 (λ same. omega) ∙ later q omega)
+      | inr way ↦
+          let unchanged : at b p ≡ change a c p =
+            grind_qf only (way.if-constant-eq1.is, bit, later p omega) in
+          rw way.mixed-is
+            (λ q lt. let order : (q < p) ⊎ (q ≡ p) = omega in
+               elim order [ inl before ↦ so_far q before | inr same ↦ rw same unchanged ],
+             λ q ge. later q omega)
+    ])
