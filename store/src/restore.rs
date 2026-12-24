@@ -348,6 +348,10 @@ impl PartEnd {
 impl Finish {
     fn apply(&self, file: &File) -> io::Result<()> {
         file.set_permissions(Permissions::from_mode(self.permissions))?;
+        let kept = file.metadata()?.mode() & 0o777;
+        if kept != self.permissions {
+            return Err(io::Error::other(format!("the file system keeps {kept:03o} in place of {:03o}", self.permissions)));
+        }
         set_modified(file, self.modified)
     }
 }
@@ -451,11 +455,17 @@ fn mark_link(path: &Path, modified: Time) -> io::Result<()> {
     set_modified(&link, modified)
 }
 
+/// Fails also if the system says that it was done, but the file system has no such time and took another.
 fn set_modified(file: &File, time: Time) -> io::Result<()> {
     let seconds = Duration::from_secs(time.seconds.unsigned_abs());
     let whole = if time.seconds < 0 { UNIX_EPOCH.checked_sub(seconds) } else { UNIX_EPOCH.checked_add(seconds) };
-    let time = whole.and_then(|whole| whole.checked_add(Duration::from_nanos(time.nanoseconds as u64)));
-    file.set_modified(time.ok_or(io::ErrorKind::InvalidInput)?)
+    let moment = whole.and_then(|whole| whole.checked_add(Duration::from_nanos(time.nanoseconds as u64)));
+    file.set_modified(moment.ok_or(io::ErrorKind::InvalidInput)?)?;
+    let kept = file.metadata()?;
+    if (kept.mtime(), kept.mtime_nsec()) != (time.seconds, time.nanoseconds as i64) {
+        return Err(io::Error::other("the file system can't keep this time, and has another in its place"));
+    }
+    Ok(())
 }
 
 /// Waits until all that was written to the file system of `file` is on the disk.

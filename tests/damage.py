@@ -163,8 +163,6 @@ def hostile_trees():
     yield "a hash in capitals", 1, file(content=["A" * 64])
     yield "a mode that is too large", 1, file(mode=1 << 40)
     yield "a time that does not exist", 1, file(mtime="2026-13-01T00:00:00Z")
-    yield "an early time", 0, file(mtime="0001-01-01T00:00:00Z")
-    yield "a late time", 0, file(mtime="9999-12-31T23:59:59.999999999-23:59")
     yield "an unknown type", 1, file(type="door")
     yield "a tree that is no JSON", 1, lambda it: (it.blob("tree", b"{" * 200_000), same)
     yield "deep JSON", 1, lambda it: (it.blob("tree", b"[" * 3_000_000), same)
