@@ -121,7 +121,8 @@ pub fn open_blob<S: Store>(store: &mut S, index: &Index, kind: Kind, id: &Id) ->
     Err(fault)
 }
 
-fn repeated_name(nodes: &[Node]) -> Option<Vec<u8>> {
+/// A name that two of them have.
+pub fn repeated_name(nodes: &[Node]) -> Option<Vec<u8>> {
     let mut names = BTreeSet::new();
     for node in nodes {
         if !names.insert(node.name.as_slice()) {

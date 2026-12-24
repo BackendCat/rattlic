@@ -1,12 +1,12 @@
 //! How much a restore writes, and whether the target has room for it.
 
 use crate::error::Error;
-use crate::folder::Packs;
+use crate::folder::{Packs, Top};
 use crate::open_folder::{OpenFolder, done};
 use crate::restore::is_hole;
-use repository::{Content, Id, Index, open_tree, plan};
+use repository::{Content, Id, Index, Node, open_tree, plan};
 use std::collections::{BTreeMap, BTreeSet};
-use std::io;
+use std::{io, slice};
 
 /// Whether a restore first compares what it will write with what is free.
 #[derive(Clone, Copy, PartialEq)]
@@ -53,10 +53,21 @@ impl Extent {
         Extent { entries: self.entries.saturating_add(other.entries), bytes: self.bytes.saturating_add(other.bytes) }
     }
 
-    /// What a restore of this tree makes at least, with the folder that it goes into: a file system also needs room to say where
+    /// What a restore of this makes at least, with the folder that it goes into: a file system also needs room to say where
     /// things are. Trees may repeat each other, so that a repository of a few bytes has more paths than any disk could hold.
     /// Each tree is read once here, however many paths lead to it. Those that can't be read are added to `unread`.
-    pub(crate) fn of(root: &Id, index: &Index, reader: &mut Packs, unread: &mut BTreeSet<Id>) -> Extent {
+    pub(crate) fn of(top: &Top, index: &Index, reader: &mut Packs, unread: &mut BTreeSet<Id>) -> Extent {
+        let one = Extent { entries: 1, bytes: 0 };
+        match top {
+            Top::Tree(tree) => one.plus(Extent::below(tree, index, reader, unread)),
+            Top::One(node) => {
+                let Folder { own, below, .. } = Folder::of(slice::from_ref(node), index);
+                below.iter().fold(one.plus(own), |extent, tree| extent.plus(Extent::below(tree, index, reader, unread)))
+            }
+        }
+    }
+
+    fn below(root: &Id, index: &Index, reader: &mut Packs, unread: &mut BTreeSet<Id>) -> Extent {
         let mut folders: BTreeMap<Id, Folder> = BTreeMap::new();
         let mut waiting = vec![*root];
         while let Some(&tree) = waiting.last() {
@@ -74,7 +85,7 @@ impl Extent {
                 folders.get_mut(&tree).unwrap().total = Some(total);
             }
         }
-        folders.get(root).and_then(|folder| folder.total).unwrap_or_default().plus(Extent { entries: 1, bytes: 0 })
+        folders.get(root).and_then(|folder| folder.total).unwrap_or_default()
     }
 
     pub(crate) fn fits(self, free: Free, room: Room) -> Result<(), Error> {
@@ -115,9 +126,13 @@ impl Folder {
             unread.insert(*tree);
             Vec::new()
         });
+        Folder::of(&nodes, index)
+    }
+
+    fn of(nodes: &[Node], index: &Index) -> Folder {
         let mut own = Extent::default();
         let mut below = Vec::new();
-        for node in &nodes {
+        for node in nodes {
             match &node.content {
                 Content::Special => continue,
                 Content::Folder(tree) => below.push(*tree),

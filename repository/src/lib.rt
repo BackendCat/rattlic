@@ -21,7 +21,7 @@ mod tree;
 mod walk;
 
 pub use blob::{Damage, Id, Named, Seen, is_named};
-pub use check::{Checked, Fault, Store, check, open_blob, open_tree};
+pub use check::{Checked, Fault, Store, check, open_blob, open_tree, repeated_name};
 pub use find::find;
 pub use index::{Index, Pack, Place, read_index};
 pub use key_file::{KeyError, open_key_file};

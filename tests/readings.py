@@ -11,9 +11,10 @@ import os
 import pathlib
 import subprocess
 import tempfile
+import unicodedata
 
 from forge import Forged, node, seal, write_named
-from helpers import PASSWORD, expect, program, remove
+from helpers import PASSWORD, expect, listed, program, remove
 
 
 def forged(parent, name="repository"):
@@ -27,10 +28,10 @@ def files(folder):
             for at, _, names in os.walk(root) for name in names if not os.path.islink(os.path.join(at, name))}
 
 
-def expect_restore(what, it, wanted, missing=(), snapshot="latest", faults=0):
+def expect_restore(what, it, wanted, missing=(), snapshot="latest", faults=0, more=()):
     """`wanted` are the bytes of each file, `missing` what the lines say that start so, `faults` how many others there are."""
     target = it.folder.parent / "target"
-    run = program("restore", it.folder, snapshot, target)
+    run = program("restore", *more, it.folder, snapshot, target)
     folder = target.with_name("target.incomplete") if missing else target
     found = [line.removeprefix("missing: ") for line in run.stdout.decode().splitlines() if line.startswith("missing: ")]
     expect(f"{what}: the status", (run.returncode, run.stderr), (int(bool(missing or faults)), b""))
@@ -242,6 +243,65 @@ def check_days(parent):
         expect(day, is_taken(day), False)
 
 
+def check_paths(parent):
+    """What `list` prints of a path leads to that path, in a shell and here, and what looks alike is not printed alike."""
+    # Restic writes a byte that is no UTF-8 as an escape in the name.
+    names = {"a\\nb": b"a\nb", "a\\\\nb": b"a\\nb", "\\xfe": b"\xfe", "\\xff": b"\xff", "\\\\xff": b"\\xff", "'": b"'", "$'x'": b"$'x'",
+             "caf\u00e9": "caf\u00e9".encode(), "cafe\u0301": "cafe\u0301".encode(), "a\u202eb": "a\u202eb".encode(), "a b": b"a b",
+             "a\u00a0b": "a\u00a0b".encode(), "--path": b"--path", "$HOME": b"$HOME", "*": b"*", "\u0301": "\u0301".encode(),
+             "\\x1b[31m": b"\x1b[31m", "\\x1bA": b"\x1bA", "a\u200bb": "a\u200bb".encode(), "\\\"": b'"', "\\\"\\n": b'"\n'}
+    it = forged(parent)
+    seconds, day = 951_868_799, "2000-02-29T23:59:59Z"
+    nodes = [node(name, "file", content=[it.blob("data", raw)], mtime=day) for name, raw in names.items()]
+    nodes.append(node("loose", "file", content=["0" * 64], size=77, mtime="1969-12-31T23:59:59.5+00:00"))
+    below = it.tree(nodes)
+    it.finish(it.tree([node("top", "dir", subtree=below, mtime="2100-03-01T01:00:00+01:00"), node("lost", "dir", subtree="0" * 64),
+                       node("link", "symlink", linktarget="x"), node("pipe", "fifo")]))
+    expect("the seconds of the day", datetime.datetime.fromtimestamp(seconds, datetime.UTC).isoformat(), day.replace("Z", "+00:00"))
+
+    run = program("list", it.folder, "latest")
+    usual = "2026-01-02T03:04:05Z"
+    wanted = [(b"/top/" + raw, "file", str(len(raw)), day) for raw in names.values()]
+    wanted += [(b"/top", "folder", "-", "2100-03-01T00:00:00Z"), (b"/top/loose", "file", "77", "1969-12-31T23:59:59Z"),
+               (b"/lost", "folder", "-", usual), (b"/link", "link", "-", usual), (b"/pipe", "special", "-", usual)]
+    expect("the list", sorted(listed(run)), sorted(wanted))
+    expect("a folder that can't be read", (run.returncode, run.stdout.count(b"\nfault: what is in /lost can't be read: ")), (1, 1))
+    lines = [unicodedata.normalize("NFC", line) for line in run.stdout.decode().splitlines()]
+    expect("no two lines look the same", len(set(lines)), len(lines))
+    expect("nothing moves the cursor", [line for line in lines if not line.isprintable()], [])
+
+    for path, kind, *_ in listed(run):
+        if path.startswith(b"/top/") and path != b"/top/loose":
+            remove(expect_part(it, path, {path[5:]: path[5:]}))
+            one = listed(program("list", it.folder, "latest", os.fsdecode(path)))
+            expect(f"the list of {path}", [entry[0] for entry in one], [path])
+    remove(expect_part(it, b"/pipe", {}))
+    remove(expect_part(it, b"/top", {b"top/" + raw: raw for raw in names.values()} | {b"top/loose": b""}, ["top/loose"]))
+    remove(expect_part(it, b"/lost", {}, ["what was in lost: "]))
+    for path in ("/top/none", "/link/x", "/top/loose/x", "/lost/x", "/top/..", "..", "/TOP"):
+        for command in (["list", it.folder, "latest", path], ["restore", it.folder, "latest", parent / "target", "--path", path]):
+            run = program(*command)
+            expect(f"{command[0]} of {path}", (run.returncode, bool(run.stderr), names_in(parent)), (2, True, ["repository"]))
+    remove(it.folder)
+
+    # Which of the two is meant?
+    it = forged(parent)
+    it.finish(it.tree([node("a", "file", content=[it.blob("data", text)]) for text in (b"one", b"two")]))
+    run = program("restore", it.folder, "latest", "--path", "a", parent / "target")
+    expect("a name that is there twice", (run.returncode, names_in(parent)), (2, ["repository"]))
+    run = program("list", it.folder, "latest")
+    expect("its list", (run.returncode, len(listed(run)), run.stdout.count(b"\nfault: ")), (1, 2, 1))
+    remove(it.folder)
+
+
+def expect_part(it, path, wanted, missing=()):
+    return expect_restore(f"restoring {path}", it, wanted, missing, more=["--path", os.fsdecode(path)])
+
+
+def names_in(folder):
+    return sorted(path.name for path in folder.iterdir())
+
+
 def check_quotes(parent):
     """restic writes names as Go quotes them. The wanted bytes are written out here, and restic must agree on what is none."""
     names = {"plain": b"plain", "\\n": b"\n", "\\\\n": b"\\n", "\\\"": b'"', "\\xff\\u00e9": b"\xff\xc3\xa9", "\t": b"\t", "\u00e9": b"\xc3\xa9",
@@ -355,6 +415,7 @@ with tempfile.TemporaryDirectory() as folder:
     check_lengths(parent)
     check_days(parent)
     check_quotes(parent)
+    check_paths(parent)
     check_unlisted(parent)
     check_two_lengths(parent)
 print("what the repositories have is restored, and what is wrong with them is told")

@@ -1,20 +1,26 @@
 //! Lists the snapshots of a repository made by restic, checks it, and restores from it.
 
+mod password;
+
+use password::password;
 use std::env;
 use std::ffi::OsString;
-use std::io::{self, BufRead, IsTerminal, Write};
-use std::os::unix::ffi::{OsStrExt, OsStringExt};
-use std::path::{Path, PathBuf};
+use std::io::{self, BufWriter, Write};
+use std::ops::ControlFlow;
+use std::os::unix::ffi::OsStrExt;
+use std::path::Path;
 use std::process::ExitCode;
-use store::{Depth, Error, Found, LeftOut, Missing, Report, Repository, Restored, Room, Snapshots, quoted};
+use store::{Depth, EntryKind, Error, Found, LeftOut, Missing, Report, Repository, Restored, Room, Snapshots, quoted};
 
 const USAGE: &str = "\
 usage: snapshot_store snapshots [--full-ids] REPOSITORY
+       snapshot_store list REPOSITORY SNAPSHOT [PATH]
        snapshot_store check [--read-data] REPOSITORY
-       snapshot_store restore [--skip-space-check] REPOSITORY SNAPSHOT TARGET
+       snapshot_store restore [--skip-space-check] [--path PATH] REPOSITORY SNAPSHOT TARGET
 
 SNAPSHOT is the start of a snapshot's id, or `latest` for the last of all hosts and paths.
-TARGET is a folder that does not exist yet.
+PATH is a file or a folder of the snapshot, as `list` prints it. Without it, all is meant. What follows `--` is no option.
+TARGET is a folder that does not exist yet. What is restored is put into it.
 The password comes from the file that RESTIC_PASSWORD_FILE names, from RESTIC_PASSWORD, or from the first line of the input.
 Names and paths are printed as a shell takes them.
 Nothing is written into the repository.
@@ -63,12 +69,6 @@ impl From<Error> for Failure {
 const ID_DIGITS: usize = 64;
 const LEAST_DIGITS: usize = 8;
 
-/// The bytes of a `struct termios`, the place of its local flags in there, and the flag that shows what is typed.
-const SETTINGS_BYTES: usize = 36;
-const LOCAL_FLAGS: usize = 12;
-const ECHO: u8 = 8;
-const TCGETS: u32 = 0x5401;
-
 fn main() -> ExitCode {
     let arguments: Vec<OsString> = env::args_os().skip(1).collect();
     match run(&arguments) {
@@ -80,111 +80,91 @@ fn main() -> ExitCode {
     }
 }
 
-/// Does what is asked, and says whether it had to print a line that starts with `fault:` or `missing:`.
-fn run(arguments: &[OsString]) -> Result<bool, Failure> {
-    let words: Vec<&[u8]> = arguments.iter().map(|argument| argument.as_encoded_bytes()).collect();
-    match words[..] {
-        [b"snapshots", b"--full-ids", _] => print_snapshots(&open(&arguments[2])?.snapshots(), ID_DIGITS),
-        [b"snapshots", _] => print_snapshots(&open(&arguments[1])?.snapshots(), LEAST_DIGITS),
-        [b"check", b"--read-data", _] => print_report(&open(&arguments[2])?.check(Depth::Everything)),
-        [b"check", _] => print_report(&open(&arguments[1])?.check(Depth::Structure)),
-        [b"restore", b"--skip-space-check", _, _, _] => restore(&arguments[2..], Room::BytesUnchecked),
-        [b"restore", _, _, _] => restore(&arguments[1..], Room::Checked),
-        [b"help" | b"--help" | b"-h"] => {
-            print(&USAGE.lines().map(str::to_string).collect::<Vec<_>>())?;
-            Ok(false)
+/// What stands behind the command: the options, in any place, and the others in their order.
+#[derive(Default)]
+struct Given<'a> {
+    flags: Vec<&'a [u8]>,
+    path: Option<&'a Path>,
+    places: Vec<&'a Path>,
+}
+
+impl<'a> Given<'a> {
+    fn read(arguments: &'a [OsString]) -> Option<Given<'a>> {
+        let mut given = Given::default();
+        let mut arguments = arguments.iter();
+        while let Some(argument) = arguments.next() {
+            match argument.as_bytes() {
+                b"--" => given.places.extend(arguments.by_ref().map(Path::new)),
+                b"--path" if given.path.is_none() => given.path = Some(Path::new(arguments.next()?)),
+                flag if flag.starts_with(b"--") => given.flags.push(flag),
+                _ => given.places.push(Path::new(argument)),
+            }
         }
-        _ => Err(USAGE.to_string().into()),
+        Some(given)
     }
 }
 
-/// The arguments are the repository, the snapshot and the target.
-fn restore(arguments: &[OsString], room: Room) -> Result<bool, Failure> {
-    let repository = open(&arguments[0])?;
+/// Does what is asked, and says whether it had to print a line that starts with `fault:` or `missing:`.
+fn run(arguments: &[OsString]) -> Result<bool, Failure> {
+    let usage = || Failure::from(USAGE.to_string());
+    let (command, others) = arguments.split_first().ok_or_else(usage)?;
+    let given = Given::read(others).ok_or_else(usage)?;
+    match (command.as_bytes(), &given.flags[..], given.path, &given.places[..]) {
+        (b"snapshots", [], None, [folder]) => print_snapshots(&open(folder)?.snapshots(), LEAST_DIGITS),
+        (b"snapshots", [b"--full-ids"], None, [folder]) => print_snapshots(&open(folder)?.snapshots(), ID_DIGITS),
+        (b"list", [], None, [folder, snapshot]) => list(folder, snapshot, Path::new("/")),
+        (b"list", [], None, [folder, snapshot, path]) => list(folder, snapshot, path),
+        (b"check", [], None, [folder]) => print_report(&open(folder)?.check(Depth::Structure)),
+        (b"check", [b"--read-data"], None, [folder]) => print_report(&open(folder)?.check(Depth::Everything)),
+        (b"restore", flags @ ([] | [b"--skip-space-check"]), path, [folder, snapshot, target]) => {
+            let room = if flags.is_empty() { Room::Checked } else { Room::BytesUnchecked };
+            restore(folder, snapshot, path.unwrap_or(Path::new("/")), target, room)
+        }
+        (b"help" | b"--help" | b"-h", [], None, []) => {
+            print(&USAGE.lines().map(str::to_string).collect::<Vec<_>>())?;
+            Ok(false)
+        }
+        _ => Err(usage()),
+    }
+}
+
+fn restore(folder: &Path, snapshot: &Path, from: &Path, target: &Path, room: Room) -> Result<bool, Failure> {
+    let repository = open(folder)?;
     let snapshots = repository.snapshots();
-    let found = chosen(&snapshots, arguments[1].as_encoded_bytes())?;
+    let found = chosen(&snapshots, snapshot.as_os_str().as_bytes())?;
     print(&[format!("restoring {}", described(found, digits(&snapshots.ids, LEAST_DIGITS)))])?;
-    let mut restored = repository.restore(found, Path::new(&arguments[2]), room)?;
+    let mut restored = repository.restore(found, from, target, room)?;
     restored.faults.extend(snapshots.faults);
     print_restored(&restored)
 }
 
-fn open(folder: &OsString) -> Result<Repository, Failure> {
-    Ok(Repository::open(Path::new(folder), &password()?)?)
+/// One line for each entry. They are printed as they are found, since there may be more than the memory holds.
+fn list(folder: &Path, snapshot: &Path, from: &Path) -> Result<bool, Failure> {
+    let repository = open(folder)?;
+    let snapshots = repository.snapshots();
+    let found = chosen(&snapshots, snapshot.as_os_str().as_bytes())?;
+    let mut output = BufWriter::new(io::stdout().lock());
+    let mut end = Ok(());
+    let mut faults = repository.list(found, from, |entry| {
+        let kind = match entry.kind {
+            EntryKind::File => "file",
+            EntryKind::Folder => "folder",
+            EntryKind::Link => "link",
+            EntryKind::Special => "special",
+        };
+        let size = entry.size.map_or("-".to_string(), |size| size.to_string());
+        end = writeln!(output, "{kind:7} {size:>12} {} {}", entry.modified, shown(entry.path));
+        if end.is_ok() { ControlFlow::Continue(()) } else { ControlFlow::Break(()) }
+    })?;
+    end.and_then(|()| output.flush()).map_err(unprinted)?;
+    drop(output);
+    faults.extend(snapshots.faults);
+    print(&as_faults(&faults).collect::<Vec<_>>())?;
+    Ok(!faults.is_empty())
 }
 
-/// The password, from the same places in the same order as restic has them.
-fn password() -> Result<Vec<u8>, String> {
-    let set = |name| env::var_os(name).filter(|value| !value.is_empty());
-    if let Some(path) = set("RESTIC_PASSWORD_FILE") {
-        let path = PathBuf::from(path);
-        let text = std::fs::read(&path).map_err(|error| format!("{}: {error}", shown(&path)))?;
-        return Ok(password_in(&text));
-    }
-    if let Some(password) = set("RESTIC_PASSWORD") {
-        return Ok(password.into_vec());
-    }
-    typed_password().map_err(|error| format!("the password can't be read: {error}"))
-}
-
-/// The password in a file, as restic takes it: UTF-16 if it starts with the mark of that, and without spaces around it.
-fn password_in(text: &[u8]) -> Vec<u8> {
-    let from_utf16 = |rest: &[u8], unit: fn([u8; 2]) -> u16| {
-        let (pairs, odd) = rest.as_chunks::<2>();
-        let mut text = String::from_utf16_lossy(&pairs.iter().map(|pair| unit(*pair)).collect::<Vec<_>>());
-        if !odd.is_empty() {
-            text.push(char::REPLACEMENT_CHARACTER);
-        }
-        text.into_bytes()
-    };
-    let text = match text {
-        [0xef, 0xbb, 0xbf, rest @ ..] => rest.to_vec(),
-        [0xff, 0xfe, rest @ ..] => from_utf16(rest, u16::from_le_bytes),
-        [0xfe, 0xff, rest @ ..] => from_utf16(rest, u16::from_be_bytes),
-        _ => text.to_vec(),
-    };
-    let is_space = |bytes: &[u8]| match str::from_utf8(bytes) {
-        Ok(text) => text.chars().count() == 1 && text.chars().all(char::is_whitespace),
-        Err(_) => false,
-    };
-    // It need not be UTF-8, and a space has at most 3 bytes.
-    let mut rest = text.as_slice();
-    while let Some(end) = (1..=rest.len().min(3)).find(|end| is_space(&rest[..*end])) {
-        rest = &rest[end..];
-    }
-    while let Some(count) = (1..=rest.len().min(3)).find(|count| is_space(&rest[rest.len() - count..])) {
-        rest = &rest[..rest.len() - count];
-    }
-    rest.to_vec()
-}
-
-/// One line, without its end.
-fn typed_password() -> io::Result<Vec<u8>> {
-    let is_terminal = io::stdin().is_terminal();
-    if is_terminal {
-        // The standard library can read a terminal's settings but not change them.
-        if shows_what_is_typed() {
-            let message = "the terminal would show it. Run `read -rs RESTIC_PASSWORD; export RESTIC_PASSWORD` first";
-            return Err(io::Error::other(message));
-        }
-        eprint!("password: ");
-    }
-    let mut line = Vec::new();
-    io::stdin().lock().read_until(b'\n', &mut line)?;
-    if is_terminal {
-        eprintln!();
-    }
-    for end in [b'\n', b'\r'] {
-        if line.last() == Some(&end) {
-            line.pop();
-        }
-    }
-    Ok(line)
-}
-
-fn shows_what_is_typed() -> bool {
-    let mut settings = [0; SETTINGS_BYTES];
-    std::os::linux::ioctl_tcgets(0, TCGETS, &mut settings) != 0 || settings[LOCAL_FLAGS] & ECHO != 0
+fn open(folder: &Path) -> Result<Repository, Failure> {
+    Ok(Repository::open(folder, &password()?)?)
 }
 
 fn chosen<'a>(snapshots: &'a Snapshots, wanted: &[u8]) -> Result<&'a Found, String> {
@@ -221,7 +201,11 @@ fn print(lines: &[String]) -> Result<(), String> {
         text.push('\n');
     }
     let mut output = io::stdout().lock();
-    output.write_all(text.as_bytes()).and_then(|()| output.flush()).map_err(|error| format!("standard output: {error}"))
+    output.write_all(text.as_bytes()).and_then(|()| output.flush()).map_err(unprinted)
+}
+
+fn unprinted(error: io::Error) -> String {
+    format!("standard output: {error}")
 }
 
 /// So many digits of its id, its time, host and paths.
@@ -325,10 +309,10 @@ fn print_restored(restored: &Restored) -> Result<bool, Failure> {
     lines.push(format!("{files} with {} bytes, {folders} and {links} restored", restored.bytes));
     let folder = shown(&restored.folder);
     let is_complete = restored.missing.is_empty();
-    let end = if is_complete {
-        format!("complete, but for what is said to be left out: {folder}")
-    } else {
-        format!("NOT COMPLETE, as the lines say that start with `missing:`: {folder}")
+    let end = match (is_complete, restored.left_out.is_empty() && restored.owners.is_empty()) {
+        (true, true) => format!("complete: {folder}"),
+        (true, false) => format!("complete, but for what is said to be left out: {folder}"),
+        (false, _) => format!("NOT COMPLETE, as the lines say that start with `missing:`: {folder}"),
     };
     lines.push(end.clone());
     // The restore is done by now, so whoever reads only the error must learn how it ended.

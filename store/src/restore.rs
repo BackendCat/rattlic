@@ -1,5 +1,6 @@
 use crate::error::Error;
-use crate::folder::{Found, Packs, Repository};
+use crate::folder::{Found, Packs, Repository, Top};
+use crate::listing::WholeIndex;
 use crate::open_folder::OpenFolder;
 use crate::room::{Extent, Free, Room};
 use crate::work::in_parallel;
@@ -147,20 +148,18 @@ struct Root<'a> {
 }
 
 impl Repository {
-    /// Restores into the folder `target`, which must not exist. It appears under this name only when all is restored and the
-    /// system says that it is on the disk. Until then it has the name `target.incomplete`, and keeps that if something is
-    /// missing or an error stops the restore. Every byte that is written had the hash that names it.
-    pub fn restore(&self, found: &Found, target: &Path, room: Room) -> Result<Restored, Error> {
+    /// Restores what `from` leads to in the snapshot, with its own name, or all if that is empty, into the folder `target`, which
+    /// must not exist. It appears under this name only when all is restored and the system says that it is on the disk. Until
+    /// then it has the name `target.incomplete`, and keeps that if something is missing or an error stops the restore. Every
+    /// byte that is written had the hash that names it.
+    pub fn restore(&self, found: &Found, from: &Path, target: &Path, room: Room) -> Result<Restored, Error> {
         let target = self.target(target)?;
         let listing = self.listing();
         let mut faults = Vec::new();
-        let listed = self.readable_packs(&mut faults);
-        let mut unread = Vec::new();
-        let unlisted = self.described(&self.unlisted_packs(&listed, &mut faults), &mut unread);
-        let unlisted_packs = unlisted.len();
-        let index = self.index(&listed.into_iter().chain(unlisted).collect::<Vec<_>>(), &mut faults);
+        let WholeIndex { index, unlisted_packs, unread } = self.whole_index(&mut faults);
+        let top = self.top(found, from, &index)?;
         let mut unmeasured = BTreeSet::new();
-        let extent = Extent::of(&found.snapshot.tree, &index, &mut Packs::new(self), &mut unmeasured);
+        let extent = Extent::of(&top, &index, &mut Packs::new(self), &mut unmeasured);
         extent.fits(Free::around(&target.parent).map_err(|error| in_file(&target.path, error))?, room)?;
 
         let path = &target.incomplete;
@@ -169,7 +168,7 @@ impl Repository {
         let folder = target.parent.folder(name_of(path)).map_err(|error| in_file(path, error))?;
         let root = Root { folder, path, room, unmeasured };
         let mut restored = Restored::new(path, faults, unlisted_packs);
-        self.write(&index, &found.snapshot.tree, &root, &mut restored)
+        self.write(&index, top, &root, &mut restored)
             .map_err(|error| Error::Stopped(path.clone(), Box::new(error)))?;
 
         if restored.missing.is_empty() {
@@ -206,10 +205,10 @@ impl Repository {
         Ok(target)
     }
 
-    /// Writes all that the tree has, waits until it is on the disk, and lists what is missing.
-    fn write(&self, index: &Index, tree: &Id, root: &Root, restored: &mut Restored) -> Result<(), Error> {
+    /// Writes all, waits until it is on the disk, and lists what is missing.
+    fn write(&self, index: &Index, top: Top, root: &Root, restored: &mut Restored) -> Result<(), Error> {
         let metadata = root.folder.as_file().metadata().map_err(|error| in_file(root.path, error))?;
-        let work = self.make_entries(index, tree, root, (metadata.uid(), metadata.gid()), restored)?;
+        let work = self.make_entries(index, top, root, (metadata.uid(), metadata.gid()), restored)?;
         self.fill(index, &work, root, restored)?;
 
         // No link is there before all files are written, so none can lead a write out of the folder.
@@ -236,26 +235,31 @@ impl Repository {
     fn make_entries(
         &self,
         index: &Index,
-        tree: &Id,
+        top: Top,
         root: &Root,
         owner: (u32, u32),
         restored: &mut Restored,
     ) -> Result<Work, Error> {
         let mut reader = Packs::new(self);
         let mut work = Work::default();
-        let mut waiting = vec![(PathBuf::new(), *tree)];
-        while let Some((folder, tree)) = waiting.pop() {
-            let nodes = match open_tree(&mut reader, index, &tree) {
-                Ok(nodes) => nodes,
-                Err(fault) => {
-                    restored.add_missing(&folder, Missing::Content(Error::from(fault)));
-                    continue;
-                }
+        let mut waiting = vec![(PathBuf::new(), top)];
+        while let Some((folder, top)) = waiting.pop() {
+            let nodes = match top {
+                Top::One(node) => vec![node],
+                Top::Tree(tree) => match open_tree(&mut reader, index, &tree) {
+                    Ok(nodes) => {
+                        if root.unmeasured.contains(&tree) {
+                            let free = Free::around(&root.folder).map_err(|error| in_file(root.path, error))?;
+                            Extent::of(&Top::Tree(tree), index, &mut reader, &mut BTreeSet::new()).fits(free, root.room)?;
+                        }
+                        nodes
+                    }
+                    Err(fault) => {
+                        restored.add_missing(&folder, Missing::Content(Error::from(fault)));
+                        continue;
+                    }
+                },
             };
-            if root.unmeasured.contains(&tree) {
-                let free = Free::around(&root.folder).map_err(|error| in_file(root.path, error))?;
-                Extent::of(&tree, index, &mut reader, &mut BTreeSet::new()).fits(free, root.room)?;
-            }
             for node in nodes {
                 let path = folder.join(OsStr::from_bytes(&node.name));
                 let finish = Finish { permissions: node.permissions, modified: node.modified };
@@ -275,7 +279,7 @@ impl Repository {
                     Content::Folder(tree) => root.folder.make_folder(&path).map(|()| {
                         restored.folders += 1;
                         work.folders.push((path.clone(), finish));
-                        waiting.push((path.clone(), tree));
+                        waiting.push((path.clone(), Top::Tree(tree)));
                     }),
                     Content::Link(leads_to) => {
                         work.links.push((path.clone(), leads_to, node.modified));

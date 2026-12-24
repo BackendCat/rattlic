@@ -66,3 +66,12 @@ def remove(folder):
     """Also folders that their owner may not change."""
     subprocess.run(["chmod", "-R", "u+rwx", folder], check=True)
     subprocess.run(["rm", "-r", folder], check=True)
+
+
+def listed(run):
+    """What `list` printed: each path as bash takes it, with its kind, size and time."""
+    lines = [line.split(None, 3) for line in run.stdout.splitlines() if not line.startswith(b"fault: ")]
+    script = b"printf '%s\\0' " + b" ".join(path for *_, path in lines) + b"\n"
+    paths = subprocess.run(["bash", "-s"], input=script, capture_output=True, check=True).stdout.split(b"\0")[:-1]
+    expect("each line has one path", len(paths), len(lines))
+    return [(path, *(word.decode() for word in words)) for path, (*words, _) in zip(paths, lines)]

@@ -4,12 +4,13 @@ use crate::error::{Error, hex};
 use crate::open_folder::Identity;
 use encoding::from_hex;
 use repository::{
-    Blob, Damage, Id, Index, KeyError, Keys, Kind, Named, Pack, Piece, Place, Snapshot, Store, is_known_version, is_named,
-    open_blob, open_header, open_key_file, read_index, read_snapshot,
+    Blob, Damage, Id, Index, KeyError, Keys, Kind, Named, Node, Pack, Piece, Place, Snapshot, Store, find, is_known_version,
+    is_named, open_blob, open_header, open_key_file, read_index, read_snapshot,
 };
 use std::collections::BTreeSet;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read};
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{FileExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use unpacking::open_file;
@@ -36,6 +37,13 @@ pub struct Snapshots {
     /// Those that can't be read have names too, and a name that is cut short must not be taken for another.
     pub ids: Vec<String>,
     pub faults: Vec<Error>,
+}
+
+/// What is asked of a snapshot.
+pub(crate) enum Top {
+    /// All that the tree has.
+    Tree(Id),
+    One(Node),
 }
 
 impl Repository {
@@ -90,6 +98,20 @@ impl Repository {
         }
         found.sort_by_key(|found| (found.snapshot.time.seconds, found.snapshot.time.nanoseconds));
         Snapshots { found, ids, faults }
+    }
+
+    /// What this path of the snapshot leads to. An empty one, or `/`, is that of all.
+    pub(crate) fn top(&self, found: &Found, path: &Path, index: &Index) -> Result<Top, Error> {
+        let bytes = path.as_os_str().as_bytes();
+        let names: Vec<Vec<u8>> = bytes.split(|byte| *byte == b'/').filter(|name| !name.is_empty()).map(<[u8]>::to_vec).collect();
+        let tree = found.snapshot.tree;
+        if names.is_empty() {
+            return Ok(Top::Tree(tree));
+        }
+        match find(&mut Packs::new(self), index, &tree, &names)? {
+            Some(node) => Ok(Top::One(node)),
+            None => Err(Error::NoSuchPath(path.to_path_buf())),
+        }
     }
 
     /// The names of all snapshots and index files. If they differ later, another program added or removed something.

@@ -7,6 +7,14 @@ use repository::{Blob, Id, Index, Kind, Pack, Store};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 
+pub(crate) struct WholeIndex {
+    pub(crate) index: Index,
+    /// How many packs no index file names.
+    pub(crate) unlisted_packs: usize,
+    /// Why others of those could not be read. That only matters if something is missing.
+    pub(crate) unread: Vec<Error>,
+}
+
 impl Repository {
     /// The packs that no index file names. A backup that was cut off leaves such packs, and so does a lost index file.
     pub(crate) fn unlisted_packs(&self, listed: &[Pack], faults: &mut Vec<Error>) -> Vec<Id> {
@@ -43,6 +51,16 @@ impl Repository {
             }
         }
         described
+    }
+
+    /// The index of all that is there, for a restore: what the index files say, and the packs that they don't name.
+    pub(crate) fn whole_index(&self, faults: &mut Vec<Error>) -> WholeIndex {
+        let mut packs = self.readable_packs(faults);
+        let mut unread = Vec::new();
+        let unlisted = self.described(&self.unlisted_packs(&packs, faults), &mut unread);
+        let unlisted_packs = unlisted.len();
+        packs.extend(unlisted);
+        WholeIndex { index: self.index(&packs, faults), unlisted_packs, unread }
     }
 
     /// The index of these packs. If two places give a blob different lengths, the blob itself decides, since the pieces of a

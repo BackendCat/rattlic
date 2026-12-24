@@ -6,6 +6,7 @@
 mod check;
 mod error;
 mod folder;
+mod list;
 mod listing;
 mod open_folder;
 mod path_text;
@@ -17,6 +18,7 @@ mod work;
 pub use check::{Depth, Report};
 pub use error::Error;
 pub use folder::{Found, Repository, Snapshots};
+pub use list::{Entry, EntryKind};
 pub use quoted::quoted;
 pub use restore::{LeftOut, Missing, Restored};
 pub use room::Room;
