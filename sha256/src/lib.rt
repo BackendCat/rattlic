@@ -31,9 +31,27 @@ const ROUND_CONSTANTS: [u32; 64] = [
 pub fn sha256(message: &[u8]) -> [u8; 32]
     ensures { result ≡ specs.sha256 message.now }
 {
-    let mut state = INITIAL_STATE;
+    hash_from(&INITIAL_STATE, 0, message)
+}
+
+/// The hash of `block` followed by `message`, for constructions such as HMAC that put a key in front.
+pub fn sha256_after(block: &[u8; 64], message: &[u8]) -> [u8; 32]
+    ensures { result ≡ specs.sha256 (block.now ++ message.now) }
+{
+    hash_from(&compress(&INITIAL_STATE, block), BLOCK_BYTES, message)
+}
+
+/// Goes on from the state after `done` bytes of a message, which are whole blocks, and ends the hash.
+fn hash_from(state: &[u32; 8], done: usize, message: &[u8]) -> [u8; 32]
+    requires { (done ≤ 64) × (done % 64 ≡ 0) }
+    ensures {
+        result ≡ specs.bytes_of_words
+            (specs.hash_whole state.now (message.now ++ specs.padding (done + length message.now)))
+    }
+{
+    let mut state = *state;
     let rest = hash_whole_blocks(&mut state, message);
-    let (padded, count) = last_blocks(rest, message.len());
+    let (padded, count) = last_blocks(rest, done + message.len());
     hash_whole_blocks(&mut state, &padded[..count]);
     digest(&state)
 }

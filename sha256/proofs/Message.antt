@@ -1,19 +1,40 @@
 -- The whole message: its blocks, and then what is left with the padding.
 from RattleGenerated.Prelude use ThisTarget, ℕ, length, inl, inr, ◌%◌, ◌+◌, ◌++◌, ◌-◌, ◌≡◌, ◌≤◌
 mod Message ⦃this_target : ThisTarget⦄ where
-from Rattle.sha256.crate.needs use last_blocks-returns-clause-padded-goal, sha256-returns-goal
+from Rattle.sha256.crate.needs use 
+    hash_from-returns-goal, last_blocks-returns-clause-padded-goal, sha256-returns-goal, sha256_after-returns-goal
 from Rattle.sha256.specs use after_whole, bytes_of_words, hash_whole, initial, padding, sha256
-from Rattle.sha256.specs.Lemmas.Steps use hash_whole-append
+from Rattle.sha256.specs.Lemmas.Steps use hash_whole-append, hash_whole-next
 from Rattle.sha256.specs.Lemmas.Writes use length_bytes, padded
-from native.List use drop-replicate, length-replicate, replicate, take_of_length-le
+from native.List use drop-replicate, drop_left, length-append, take_left
+from native.Nat use zero-add
+from std.List use append_assoc
 from std.Path use ap, sym, ◌∙◌
+
+pub hash_from-returns {𝓁} : hash_from-returns-goal {𝓁}
+hash_from-returns known =
+    let message = known.args.message.now in
+    known.digest.ensures.value
+    ∙ ap bytes_of_words
+        (grind (
+          hash_whole-append known.args.state.now message (padding (known.args.done + length message))
+        ))
 
 pub sha256-returns {𝓁} : sha256-returns-goal {𝓁}
 unfolding initial sha256
-sha256-returns known =
+sha256-returns known = grind (zero-add (length known.args.message.now))
+
+pub sha256_after-returns {𝓁} : sha256_after-returns-goal {𝓁}
+unfolding initial sha256
+sha256_after-returns known =
+    let block = known.args.block.now in
     let message = known.args.message.now in
-    known.digest.ensures.value
-    ∙ ap bytes_of_words (grind (hash_whole-append initial message (padding (length message))))
+    let rest = message ++ padding (64 + length message) in
+    grind (
+      hash_whole-next initial (block ++ rest), take_left block rest, drop_left block rest,
+      append_assoc block message (padding (64 + length message)), length-append block message,
+      length-append block rest
+    )
 
 pub last_blocks-returns-clause-padded {𝓁} : last_blocks-returns-clause-padded-goal {𝓁}
 last_blocks-returns-clause-padded known =
