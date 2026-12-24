@@ -1,5 +1,8 @@
 from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
+pub mod Strings
+from Rattle.json.crate.proofs.Strings use next, advance
+from native.List use length-append
 pub mod Units
 from Rattle.json.crate.proofs.Units use unit-bound, same-unit, low-follows
 from Rattle.core.specs.Text.Utf8 use IsScalar, encode
@@ -278,3 +281,72 @@ string-unicode-returns-clause-read known it got =
     inr (hi.0, lo.0, pair.1.now, (grind, grind), (grind, grind), grind only (code.0, known.code.is, got),
         rw (sym tail) (known.unit-high.ensures.read hi known.in_ok-high.is),
         rw same (known.unit-low.ensures.read lo known.in_ok-low.is))
+
+pub string-string-loop-rest-preserved {𝓁} : needs.string-string-loop-rest-preserved-goal {𝓁}
+string-string-loop-rest-preserved known =
+    let pair = known.in-Some.field-0 in
+    let old = known.loop-rest in
+    let new = known.after-match-byte in
+    let step = advance known.args.text.now old.content old.rest.now in
+    let start : old.rest.now ≡ pair.0.now ∷ pair.1.now = grind in
+    elim known.after-match-byte.branch [
+      | inl way ↦
+          let it = way.in_ok-character.field-0 in
+          let escape = way.escaped-character.ensures.read it way.in_ok-character.is in
+          let appended = way.extend_from_slice.ensures.value in
+          let bytes = equal_clones way.as_bytes.result.now appended.0 appended.1
+              ∙ way.as_bytes.ensures.same ∙ way.encode_utf8.ensures.value in
+          step (encode it.0) new.content new.rest.now old.invariant.0 old.invariant.1
+              (inr (it.0, pair.1.now, refl, grind only (start, way.in_92.is), rw way.rest-is escape))
+              (grind only (bytes, appended.2, way.content-is))
+      | inr way ↦
+          step [ pair.0.now ] new.content new.rest.now old.invariant.0 old.invariant.1
+              (inl (pair.0.now, refl, rw way.rest-is start, grind, grind, grind)) (way.content-is ∙ way.push.ensures.value)
+    ]
+
+pub string-string-returns-in_34-clause-all {𝓁} : needs.string-string-returns-in_34-clause-all-goal {𝓁}
+string-string-returns-in_34-clause-all known body back content eq written =
+    let old = known.loop-rest in
+    let p = next known.args.text.now old.content old.rest.now body back content old.invariant.1 eq written in
+    let start : old.rest.now ≡ 34 ∷ known.in-Some.field-0.1.now = grind in
+    elim p.2 [
+      | inl done ↦ ((old.content, known.in-Some.field-0.1), refl, grind only (p.1, done.0, append-nil), grind only (start, done.1))
+      | inr found ↦ elim found.4 [
+          | inl d ↦ absurd (d.4 (grind only (start, d.2)))
+          | inr e ↦ absurd (grind only (start, e.3))
+        ]
+    ]
+
+pub string-string-returns-in_err-character-clause-all {𝓁} : needs.string-string-returns-in_err-character-clause-all-goal {𝓁}
+string-string-returns-in_err-character-clause-all known body back content eq written =
+    let old = known.loop-rest in
+    let p = next known.args.text.now old.content old.rest.now body back content old.invariant.1 eq written in
+    let start : old.rest.now ≡ 92 ∷ known.in-Some.field-0.1.now = grind in
+    elim p.2 [
+      | inl done ↦ absurd (grind only (start, done.1))
+      | inr found ↦ elim found.4 [
+          | inl d ↦ absurd (d.5 (grind only (start, d.2)))
+          | inr e ↦
+              let same : known.in-Some.field-0.1.now ≡ e.1 = grind only (start, e.3) in
+              absurd (known.escaped-character.ensures.refused known.in_err-character.is e.0
+                  (found.2 ++ 34 ∷ back) (rw same e.4))
+        ]
+    ]
+
+pub string-string-returns-then-byte-le31-clause-all {𝓁} : needs.string-string-returns-then-byte-le31-clause-all-goal {𝓁}
+string-string-returns-then-byte-le31-clause-all known body back content eq written =
+    let old = known.loop-rest in
+    let p = next known.args.text.now old.content old.rest.now body back content old.invariant.1 eq written in
+    let start : old.rest.now ≡ known.in-Some.field-0.0.now ∷ known.in-Some.field-0.1.now = grind in
+    elim p.2 [
+      | inl done ↦ absurd (grind only (start, done.1, known.if-byte-le31.is))
+      | inr found ↦ elim found.4 [
+          | inl d ↦ absurd (grind only (start, d.2, d.3, known.if-byte-le31.is))
+          | inr e ↦ absurd (grind only (start, e.3, known.if-byte-le31.is))
+        ]
+    ]
+
+pub string-string-returns-clause-all {𝓁} : needs.string-string-returns-clause-all-goal {𝓁}
+string-string-returns-clause-all known body back content eq written =
+    let p = known.loop-rest.invariant.1 body back content eq written in
+    absurd (grind (p.2, length-append p.0 (34 ∷ back)))
