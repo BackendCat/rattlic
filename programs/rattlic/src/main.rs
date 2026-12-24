@@ -10,22 +10,26 @@ use std::ops::ControlFlow;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use store::{Depth, EntryKind, Error, Found, LeftOut, Missing, ODD_ENTRY, Report, Repository, Restored, Room, Snapshots, quoted};
+use store::{
+    Depth, Entry, EntryKind, Error, Found, LeftOut, Missing, ODD_ENTRY, Report, Repository, Restored, Room, Snapshots, in_words, quoted,
+};
 
 const USAGE: &str = "\
 usage: rattlic snapshots [--full-ids] REPOSITORY
-       rattlic list REPOSITORY SNAPSHOT [PATH]
+       rattlic find REPOSITORY NAME
+       rattlic list [--host HOST] REPOSITORY SNAPSHOT [PATH]
        rattlic check [--read-data] REPOSITORY
-       rattlic restore [--skip-space-check] [--path PATH] REPOSITORY SNAPSHOT TARGET
+       rattlic restore [--host HOST] [--skip-space-check] [--path PATH] REPOSITORY SNAPSHOT TARGET
 
-SNAPSHOT is the start of a snapshot's id, or `latest` for the last of all hosts and paths.
+NAME is the name of a file or a folder, or a part of it, in capitals or small letters. All snapshots are searched.
+SNAPSHOT is the start of a snapshot's id, or `latest` for the last of all hosts and paths, or of HOST.
 PATH is a file or a folder of the snapshot, as `list` prints it. Without it, all is meant. What follows `--` is no option.
 TARGET is a folder that does not exist yet. What is restored is put into it.
 The password comes from the file that RESTIC_PASSWORD_FILE names, from RESTIC_PASSWORD, or from the first line of the input.
 Names and paths are printed as a shell takes them.
 Nothing is written into the repository.
 
-ends with 0  all is well, and all was done
+ends with 0  all is well, and all was done, also if `find` finds nothing
           1  it was done as far as possible, and lines that start with `fault:` or `missing:` say what is wrong
           2  it was not done, or not all of it, and the standard error says why and what is there
          10  the same: there is no repository
@@ -65,6 +69,9 @@ impl From<Error> for Failure {
     }
 }
 
+/// The snapshot that was made last.
+const LATEST: &str = "latest";
+
 /// Of a snapshot's id.
 const ID_DIGITS: usize = 64;
 const LEAST_DIGITS: usize = 8;
@@ -85,6 +92,7 @@ fn main() -> ExitCode {
 struct Given<'a> {
     flags: Vec<&'a [u8]>,
     path: Option<&'a Path>,
+    host: Option<&'a [u8]>,
     places: Vec<&'a Path>,
 }
 
@@ -96,6 +104,7 @@ impl<'a> Given<'a> {
             match argument.as_bytes() {
                 b"--" => given.places.extend(arguments.by_ref().map(Path::new)),
                 b"--path" if given.path.is_none() => given.path = Some(Path::new(arguments.next()?)),
+                b"--host" if given.host.is_none() => given.host = Some(arguments.next()?.as_bytes()),
                 flag if flag.starts_with(b"--") => given.flags.push(flag),
                 _ => given.places.push(Path::new(argument)),
             }
@@ -113,16 +122,20 @@ fn run(arguments: &[OsString]) -> Result<bool, Failure> {
     if given.path.is_some_and(is_empty) || command == "list" && given.places.get(2).copied().is_some_and(is_empty) {
         return Err("PATH is empty: name something, or give `/` for all".to_string().into());
     }
+    if given.host.is_some() && command != "list" && command != "restore" {
+        return Err(usage());
+    }
     match (command.as_bytes(), &given.flags[..], given.path, &given.places[..]) {
         (b"snapshots", [], None, [folder]) => print_snapshots(&open(folder)?.snapshots(), LEAST_DIGITS),
         (b"snapshots", [b"--full-ids"], None, [folder]) => print_snapshots(&open(folder)?.snapshots(), ID_DIGITS),
-        (b"list", [], None, [folder, snapshot]) => list(folder, snapshot, Path::new("/")),
-        (b"list", [], None, [folder, snapshot, path]) => list(folder, snapshot, path),
+        (b"find", [], None, [folder, name]) => find(folder, name.as_os_str().as_bytes()),
+        (b"list", [], None, [folder, snapshot]) => list(folder, snapshot, given.host, Path::new("/")),
+        (b"list", [], None, [folder, snapshot, path]) => list(folder, snapshot, given.host, path),
         (b"check", [], None, [folder]) => print_report(&open(folder)?.check(Depth::Structure)),
         (b"check", [b"--read-data"], None, [folder]) => print_report(&open(folder)?.check(Depth::Everything)),
         (b"restore", flags @ ([] | [b"--skip-space-check"]), path, [folder, snapshot, target]) => {
             let room = if flags.is_empty() { Room::Checked } else { Room::BytesUnchecked };
-            restore(folder, snapshot, path.unwrap_or(Path::new("/")), target, room)
+            restore(folder, snapshot, given.host, path.unwrap_or(Path::new("/")), target, room)
         }
         (b"help" | b"--help" | b"-h", [], None, []) => {
             print(&USAGE.lines().map(str::to_string).collect::<Vec<_>>())?;
@@ -136,10 +149,10 @@ fn is_empty(path: &Path) -> bool {
     path.as_os_str().is_empty()
 }
 
-fn restore(folder: &Path, snapshot: &Path, from: &Path, target: &Path, room: Room) -> Result<bool, Failure> {
+fn restore(folder: &Path, snapshot: &Path, host: Option<&[u8]>, from: &Path, target: &Path, room: Room) -> Result<bool, Failure> {
     let repository = open(folder)?;
     let snapshots = repository.snapshots();
-    let found = chosen(&snapshots, snapshot.as_os_str().as_bytes())?;
+    let found = chosen(&snapshots, snapshot.as_os_str().as_bytes(), host)?;
     let what = format!("restoring {}", described(found, digits(&snapshots.ids, LEAST_DIGITS)));
     print(&[what].into_iter().chain(as_unfinished(&snapshots.unfinished)).collect::<Vec<_>>())?;
     let mut restored = repository.restore(found, from, target, room)?;
@@ -148,21 +161,17 @@ fn restore(folder: &Path, snapshot: &Path, from: &Path, target: &Path, room: Roo
 }
 
 /// One line for each entry. They are printed as they are found, since there may be more than the memory holds.
-fn list(folder: &Path, snapshot: &Path, from: &Path) -> Result<bool, Failure> {
+fn list(folder: &Path, snapshot: &Path, host: Option<&[u8]>, from: &Path) -> Result<bool, Failure> {
     let repository = open(folder)?;
     let snapshots = repository.snapshots();
-    let found = chosen(&snapshots, snapshot.as_os_str().as_bytes())?;
+    let found = chosen(&snapshots, snapshot.as_os_str().as_bytes(), host)?;
+    if snapshot == Path::new(LATEST) {
+        eprintln!("listing {}", described(found, digits(&snapshots.ids, LEAST_DIGITS)));
+    }
     let mut output = BufWriter::new(io::stdout().lock());
     let mut end = Ok(());
     let mut faults = repository.list(found, from, |entry| {
-        let kind = match entry.kind {
-            EntryKind::File => "file",
-            EntryKind::Folder => "folder",
-            EntryKind::Link => "link",
-            EntryKind::Special => "special",
-        };
-        let size = entry.size.map_or("-".to_string(), |size| size.to_string());
-        end = writeln!(output, "{kind:7} {size:>12} {} {}", entry.modified, shown(entry.path));
+        end = writeln!(output, "{} {}", details(&entry), shown(entry.path));
         if end.is_ok() { ControlFlow::Continue(()) } else { ControlFlow::Break(()) }
     })?;
     end.and_then(|()| output.flush()).map_err(unprinted)?;
@@ -172,14 +181,60 @@ fn list(folder: &Path, snapshot: &Path, from: &Path) -> Result<bool, Failure> {
     Ok(!faults.is_empty())
 }
 
+/// An entry's kind, size and time.
+fn details(entry: &Entry) -> String {
+    let kind = match entry.kind {
+        EntryKind::File => "file",
+        EntryKind::Folder => "folder",
+        EntryKind::Link => "link",
+        EntryKind::Special => "special",
+    };
+    let size = entry.size.map_or("-".to_string(), |size| size.to_string());
+    format!("{kind:7} {size:>12} {}", entry.modified)
+}
+
+/// Each path has a line, and below it one for each version, that of the newest snapshot first. So the first of them says
+/// where to restore from, and a file that never changed has one, however many snapshots there are.
+fn find(folder: &Path, name: &[u8]) -> Result<bool, Failure> {
+    if name.is_empty() || name.contains(&b'/') {
+        let why = "NAME is the name of one file or folder, or a part of it, so it is not empty and has no `/`";
+        return Err(format!("{why}. For a path there is `list`").into());
+    }
+    let repository = open(folder)?;
+    let snapshots = repository.snapshots();
+    let digits = digits(&snapshots.ids, LEAST_DIGITS);
+    let mut lines = Vec::new();
+    let mut last_path = PathBuf::new();
+    let mut faults = repository.find(&snapshots.found, name, |entry, newest, older| {
+        if entry.path != last_path {
+            lines.push(shown(entry.path));
+            last_path = entry.path.to_path_buf();
+        }
+        let (id, time, host) = (&newest.id[..digits], in_words(&newest.snapshot.time), quoted(&newest.snapshot.hostname));
+        let others = if older == 0 { String::new() } else { format!(", and in {}", counted(older, "older snapshot")) };
+        lines.push(format!("  {} in {id} of {time} on {host}{others}", details(&entry)));
+    });
+    if lines.is_empty() {
+        let searched = counted(snapshots.found.len(), "snapshot");
+        eprintln!("nothing found: no name in {searched} that could be read contains {}", quoted(name));
+        eprintln!("a shorter part of the name may find more");
+    }
+    faults.extend(snapshots.faults);
+    lines.extend(as_unfinished(&snapshots.unfinished).chain(as_faults(&faults)));
+    print(&lines)?;
+    Ok(!faults.is_empty())
+}
+
 fn open(folder: &Path) -> Result<Repository, Failure> {
     Ok(Repository::open(folder, &password()?)?)
 }
 
-fn chosen<'a>(snapshots: &'a Snapshots, wanted: &[u8]) -> Result<&'a Found, String> {
+/// `host` is that of the latest one.
+fn chosen<'a>(snapshots: &'a Snapshots, wanted: &[u8], host: Option<&[u8]>) -> Result<&'a Found, String> {
     let Snapshots { found, ids, unfinished, faults } = snapshots;
     let name_one = "name the one that you want: `snapshots` lists them";
-    if wanted == b"latest" {
+    if wanted == LATEST.as_bytes() {
+        let found: Vec<&Found> = found.iter().filter(|found| host.is_none_or(|host| found.snapshot.hostname == host)).collect();
         if let Some(fault) = faults.first() {
             return Err(format!("{fault}\nit might be the latest snapshot, so {name_one}"));
         }
@@ -188,12 +243,16 @@ fn chosen<'a>(snapshots: &'a Snapshots, wanted: &[u8]) -> Result<&'a Found, Stri
         {
             return Err(format!("{} and {} have the same time, so {name_one}", other.id, last.id));
         }
-        return found.last().ok_or_else(|| {
-            let no_snapshot = "the repository has no snapshot".to_string();
+        return found.last().copied().ok_or_else(|| {
+            let of_host = host.map_or(String::new(), |host| format!(" of the host {}", quoted(host)));
+            let no_snapshot = format!("the repository has no snapshot{of_host}");
             [no_snapshot].into_iter().chain(as_unfinished(unfinished)).collect::<Vec<_>>().join("\n")
         });
     }
     let name = quoted(wanted);
+    if host.is_some() {
+        return Err(format!("`--host` is for `{LATEST}`, and not for {name}"));
+    }
     let fitting: Vec<&String> = ids.iter().filter(|id| !wanted.is_empty() && id.as_bytes().starts_with(wanted)).collect();
     match fitting[..] {
         [] => Err(format!("there is no snapshot {name}")),
