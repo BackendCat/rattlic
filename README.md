@@ -53,8 +53,8 @@ file ends there. Each file or folder that is not whole is listed. Very old versi
 differs from the file's content. Such a file is restored, and listed too.
 
 **The target** must not exist. Until the restore is complete, its name is `TARGET.incomplete`, and it keeps that name
-if something is missing. It gets its name after the system says that all is on the disk. If a path is too long for the
-system, try a short target.
+if something is missing. It gets its name after the system says that all is on the disk. If a path of the snapshot is
+too long for the system, restore a deeper folder with `--path`.
 
 **Room** is estimated before anything is written, and the restore stops if there is less. That also stops a forged
 repository of a few kilobytes that unfolds into more files than any disk can hold. For a file system that compresses

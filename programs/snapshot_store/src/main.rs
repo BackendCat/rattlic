@@ -301,14 +301,15 @@ fn print_restored(restored: &Restored) -> Result<bool, Failure> {
     }
 
     if restored.unlisted_packs > 0 {
-        lines.push(format!("{} in no index file, which were used too", counted(restored.unlisted_packs, "pack")));
+        lines.push(format!("{} in no index file, but used too", counted(restored.unlisted_packs, "pack")));
     }
     let files = counted(restored.files, "file");
     let folders = counted(restored.folders, "folder");
     let links = counted(restored.links, "link");
-    lines.push(format!("{files} with {} bytes, {folders} and {links} restored", restored.bytes));
-    let folder = shown(&restored.folder);
     let is_complete = restored.missing.is_empty();
+    let whole = if is_complete { "" } else { " whole" };
+    lines.push(format!("{files} with {} bytes, {folders} and {links} restored{whole}", restored.bytes));
+    let folder = shown(&restored.folder);
     let end = match (is_complete, restored.left_out.is_empty() && restored.owners.is_empty()) {
         (true, true) => format!("complete: {folder}"),
         (true, false) => format!("complete, but for what is said to be left out: {folder}"),
