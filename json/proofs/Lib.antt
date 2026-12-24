@@ -1,5 +1,17 @@
 from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
+from Rattle.core.specs.Lemmas.Traits.Clone use equal_clones
+use Rattle.json.crate.needs as needs
+pub mod Digits
+from Rattle.json.crate.proofs.Digits use snoc-digit, suffix, digits-found, cut, optional, digit-first, first, end-byte, end-digit, exponent-stop, fraction-stop, whole-start, signed, marker-at-end
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next, take_next
+from Rattle.json.specs use Ends, StartsNoDigit, IsDigit, AllDigits, AreDigits, IsWholePart, IsExponentSign, IsNumber, StartsWithout
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from native.List use length-take_of_le, drop_of_length-le, get_elem?
+from std.List use ◌∷◌
+from std.Logic use ◌⊎◌, ◌≢◌
+from std.Option use some
+from std.Path use subst
 from Rattle.core.specs.Lemmas.Auto use with_elements, with_lists
 from Rattle.json.crate.needs use
     value-after_word-returns-clause-read-goal, value-read-returns-clause-refused-goal,
@@ -47,3 +59,162 @@ value-read-returns-clause-refused known none value shallow written =
       | inl way ↦ grind
       | inr way ↦ grind (empty, known.is_empty.ensures.value)
     ]
+
+pub number-after_digits-loop-count-preserved {𝓁} : needs.number-after_digits-loop-count-preserved-goal {𝓁}
+number-after_digits-loop-count-preserved known =
+    let n = known.loop-count.count in
+    let text = known.args.text.now in
+    let digit : IsDigit known.element-text.value = (grind, grind) in
+    let extended = snoc-digit (take n text) known.element-text.value known.loop-count.invariant.1 digit in
+    (grind, rw (known.count.is, take_next text n known.element-text.is) extended)
+
+pub number-after_digits-returns-clause-read {𝓁} : needs.number-after_digits-returns-clause-read-goal {𝓁}
+number-after_digits-returns-clause-read known rest got = elim known.if-count-eq0.branch [
+  | inl missing ↦ grind
+  | inr way ↦
+      let n = known.loop-count.count in
+      let text = known.args.text.now in
+      let suffix-eq : rest.now ≡ drop n text = grind (way.index.ensures.value, way.value-is, got) in
+      let nonempty : take n text ≢ [] = λ empty. grind (length-take_of_le n text known.loop-count.invariant.0, empty, way.if-count-eq0.is) in
+      let stop : StartsNoDigit (drop n text) = elim known.not-then-count-len.branch [
+        | inl end ↦ rw (drop_of_length-le text {i = n} (grind only (end.if-count-len.is, known.len.ensures.value))) tt
+        | inr next ↦ rw (drop_next text n next.element-text.is) (λ digit. grind (digit.0, digit.1))
+      ] in
+      ((take n text, rw suffix-eq (sym (take-append-drop n text)), (nonempty, known.loop-count.invariant.1)), rw suffix-eq stop)
+]
+
+pub number-after_sign-returns-clause-read {𝓁} : needs.number-after_sign-returns-clause-read-goal {𝓁}
+number-after_sign-returns-clause-read known = elim known.after-match-split_first.branch [
+  | inl way ↦ ([ 45 ], grind, inr refl)
+  | inr way ↦ ([], grind, inl refl)
+]
+
+pub number-after_whole-returns-clause-read {𝓁} : needs.number-after_whole-returns-clause-read-goal {𝓁}
+number-after_whole-returns-clause-read known rest got =
+    let pair = known.in_ok-split_first.field-0 in
+    let start : known.args.text.now ≡ pair.0.now ∷ pair.1.now = grind in
+    elim known.after-if-split_first-eq48.branch [
+      | inl way ↦ ([ 48 ], grind, inl refl)
+      | inr way ↦
+          let ds = (way.after_digits.ensures.read rest (sym way.value-is ∙ got)).0 in
+          let head = first ds.0 rest.now pair.0.now pair.1.now ds.2 (sym start ∙ ds.1) in
+          (ds.0, ds.1, inr (ds.2, grind only (head, way.if-split_first-eq48.is)))
+    ]
+
+pub number-after_whole-returns-clause-all {𝓁} : needs.number-after_whole-returns-clause-all-goal {𝓁}
+number-after_whole-returns-clause-all known front back eq whole stop =
+    let pair = known.in_ok-split_first.field-0 in
+    let start : known.args.text.now ≡ pair.0.now ∷ pair.1.now = grind in
+    elim known.after-if-split_first-eq48.branch [
+      | inl way ↦ elim whole [
+          | inl single ↦ (pair.1, way.value-is, grind)
+          | inr many ↦ absurd (many.1 (first front back 48 pair.1.now many.0 (grind)))
+        ]
+      | inr way ↦ elim whole [
+          | inl single ↦ grind
+          | inr many ↦
+              let found = digits-found (λ x. x.now) way.after_digits.result known.args.text.now front back
+                  way.after_digits.ensures.read way.after_digits.ensures.refused eq many.0 stop in
+              (found.0, way.value-is ∙ found.1, found.2)
+        ]
+    ]
+
+pub number-after_fraction-returns-clause-read {𝓁} : needs.number-after_fraction-returns-clause-read-goal {𝓁}
+number-after_fraction-returns-clause-read known rest got = elim known.after-match-split_first.branch [
+  | inl way ↦
+      let ds = (way.after_digits.ensures.read rest (sym way.value-is ∙ got)).0 in
+      (46 ∷ ds.0, grind ds.1, inr (ds.0, refl, ds.2))
+  | inr way ↦ ([], grind, inl refl)
+]
+
+pub number-after_fraction-returns-clause-all {𝓁} : needs.number-after_fraction-returns-clause-all-goal {𝓁}
+number-after_fraction-returns-clause-all known front back eq frac stop no-dot =
+    elim known.after-match-split_first.branch [
+      | inl way ↦ elim frac [
+          | inl empty ↦ absurd (no-dot (grind))
+          | inr p ↦
+              let found = digits-found (λ x. x.now) way.after_digits.result way.in-Some.field-0.1.now p.0 back
+                  way.after_digits.ensures.read way.after_digits.ensures.refused (grind p.1) p.2 stop in
+              (found.0, way.value-is ∙ found.1, found.2)
+        ]
+      | inr way ↦ elim frac [
+          | inl empty ↦ (known.args.text, way.value-is, grind)
+          | inr p ↦ elim way.not-in-Some.branch [ inl missing ↦ grind p.1 | inr other ↦ grind p.1 ]
+        ]
+    ]
+
+pub number-after_exponent-returns-clause-read {𝓁} : needs.number-after_exponent-returns-clause-read-goal {𝓁}
+number-after_exponent-returns-clause-read known rest got =
+    let e = known.in-Some.field-0.0.now in
+    let d = known.in_ok-split_first.field-0.0.now in
+    let marker : (e ≡ 101) ⊎ (e ≡ 69) = grind in
+    elim known.after-match-split_first-2.branch [
+      | inl way ↦
+          let sign : IsExponentSign [ d ] = grind in
+          let ds = (way.after_digits.ensures.read rest (sym way.value-is ∙ got)).0 in
+          (e ∷ d ∷ ds.0, grind ds.1, inr (e, [ d ], ds.0, refl, marker, sign, ds.2))
+      | inr way ↦
+          let ds = (way.after_digits-2.ensures.read rest (sym way.value-is ∙ got)).0 in
+          (e ∷ ds.0, grind ds.1, inr (e, [], ds.0, refl, marker, inl refl, ds.2))
+    ]
+
+pub number-after_exponent-returns-clause-all {𝓁} : needs.number-after_exponent-returns-clause-all-goal {𝓁}
+number-after_exponent-returns-clause-all known front back eq exp stop =
+    let e = known.in-Some.field-0.0.now in
+    let marker : (e ≡ 101) ⊎ (e ≡ 69) = grind in
+    let pair = known.in_ok-split_first.field-0 in
+    let tail = known.in-Some.field-0.1.now in
+    let start : known.args.text.now ≡ e ∷ tail = grind in
+    let next : tail ≡ pair.0.now ∷ pair.1.now = grind in
+    elim exp [
+      | inl empty ↦ absurd (marker-at-end e tail marker (subst Ends {x = back} {y = e ∷ tail} (grind) stop))
+      | inr p ↦
+          let form = signed p.1 p.2 back pair.0.now pair.1.now p.5 p.6 (grind (append_assoc, p.3)) in
+          let end = end-digit back stop in
+          elim known.after-match-split_first-2.branch [
+            | inl way ↦
+                let ds : pair.1.now ≡ p.2 ++ back = elim form [
+                  | inl plus ↦ plus.1
+                  | inr digit ↦ grind (digit.0.0, digit.0.1)
+                ] in
+                let found = digits-found (λ x. x.now) way.after_digits.result pair.1.now p.2 back
+                    way.after_digits.ensures.read way.after_digits.ensures.refused ds p.6 end in
+                (found.0, way.value-is ∙ found.1, found.2)
+            | inr way ↦
+                let ds : tail ≡ p.2 ++ back = elim form [
+                  | inl plus ↦ grind plus.0
+                  | inr digit ↦ next ∙ digit.1
+                ] in
+                let found = digits-found (λ x. x.now) way.after_digits-2.result tail p.2 back
+                    way.after_digits-2.ensures.read way.after_digits-2.ensures.refused ds p.6 end in
+                (found.0, way.value-is ∙ found.1, found.2)
+          ]
+    ]
+
+pub number-number-returns-clause-read {𝓁} : needs.number-number-returns-clause-read-goal {𝓁}
+number-number-returns-clause-read known it got =
+    let s = known.after_sign.ensures.read in
+    let w = known.after_whole-rest.ensures.read known.in_ok-rest.field-0 known.in_ok-rest.is in
+    let f = known.after_fraction.ensures.read known.in_ok-after_fraction.field-0 known.in_ok-after_fraction.is in
+    let e = known.after_exponent-rest.ensures.read known.in_ok-rest-2.field-0 known.in_ok-rest-2.is in
+    let front = s.0 ++ w.0 ++ f.0 ++ e.0 in
+    let back = known.in_ok-rest-2.field-0.now in
+    let split : known.args.text.now ≡ front ++ back = grind only (s.1, w.1, f.1, e.1, append_assoc) in
+    let bytes = cut known.args.text.now front back split in
+    let same : it.0 ≡ front = (grind only (equal_clones known.index.result.now known.to_vec.result known.to_vec.ensures.value, known.index.ensures.value, known.len.ensures.value, known.len-2.ensures.value, got)) ∙ bytes in
+    (grind (split, same), (s.0, w.0, f.0, e.0, same, s.2, w.2, f.2, e.2))
+
+pub number-number-returns-clause-all {𝓁} : needs.number-number-returns-clause-all-goal {𝓁}
+number-number-returns-clause-all known front back eq num stop =
+    let after-f = num.3 ++ back in
+    let after-w = num.2 ++ after-f in
+    let after-s = num.1 ++ after-w in
+    let start = whole-start num.1 after-w num.6 in
+    let sign = known.after_sign.ensures.all num.0 after-s (grind only (eq, num.4, append_assoc)) num.5
+        (rw start.2 (grind only start.3.0)) in
+    let ends = exponent-stop num.3 back num.8 stop in
+    let w = known.after_whole-rest.ensures.all num.1 after-w sign num.6 (fraction-stop num.2 after-f num.7 ends.0) in
+    let f = known.after_fraction.ensures.all num.2 after-f (grind only (w.1, w.2, known.in_ok-rest.is)) num.7 ends.0 ends.1 in
+    let e = known.after_exponent-rest.ensures.all num.3 back (grind only (f.1, f.2, known.in_ok-after_fraction.is)) num.8 stop in
+    let tail : known.in_ok-rest-2.field-0.now ≡ back = grind only (e.1, e.2, known.in_ok-rest-2.is) in
+    ((known.to_vec.result, known.in_ok-rest-2.field-0), refl, (grind only (equal_clones known.index.result.now known.to_vec.result known.to_vec.ensures.value, known.index.ensures.value, known.len.ensures.value, known.len-2.ensures.value, tail)) ∙ cut known.args.text.now front back eq, tail)
