@@ -3,11 +3,12 @@
 use crate::error::Error;
 use crate::folder::{Found, Packs, Repository, Top};
 use crate::listing::WholeIndex;
-use repository::{Content, Fault, Index, Node, Time, plan, readable_nodes, size_of};
+use repository::{Content, Index, Node, Time, plan, readable_nodes, size_of};
 use std::ffi::OsStr;
 use std::ops::ControlFlow;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 pub struct Entry<'a> {
     /// From the snapshot's root, and ready to be given to `restore`.
@@ -54,7 +55,8 @@ impl Repository {
                     Top::Tree(tree) => {
                         let mut in_tree = Vec::new();
                         let nodes = readable_nodes(&mut reader, &index, &tree, &mut in_tree);
-                        faults.extend(in_tree.into_iter().map(|(_, fault)| in_folder(&folder, fault)));
+                        let is_in_folder = |(_, fault)| Error::Unlistable(folder.clone(), Arc::new(Error::from(fault)));
+                        faults.extend(in_tree.into_iter().map(is_in_folder));
                         nodes
                     }
                 };
@@ -88,14 +90,6 @@ impl<'a> Entry<'a> {
             Content::Special => (EntryKind::Special, None),
         };
         Entry { path, kind, size, modified: in_words(&node.modified) }
-    }
-}
-
-/// What is wrong with the listing of this folder. A name that is there twice hides nothing.
-pub(crate) fn in_folder(folder: &Path, fault: Fault<Error>) -> Error {
-    match fault {
-        Fault::Repeated(..) => Error::from(fault),
-        _ => Error::Unlistable(folder.to_path_buf(), Box::new(Error::from(fault))),
     }
 }
 

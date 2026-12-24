@@ -3,6 +3,7 @@ use encoding::to_hex;
 use repository::{Damage, Fault, Id, Kind, Odd};
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::{fmt, io};
 
 /// Why something can't be done, or what is wrong with the repository.
@@ -44,8 +45,8 @@ pub enum Error {
     UnknownVersion,
     /// The snapshot has nothing at this path.
     NoSuchPath(PathBuf),
-    /// What is in this folder of the snapshot can't be read.
-    Unlistable(PathBuf, Box<Error>),
+    /// The listing of this folder of the snapshot has this fault. Many folders may have one listing.
+    Unlistable(PathBuf, Arc<Error>),
     /// This is so in the snapshot with this id, and in so many older ones.
     InSnapshots(String, usize, Box<Error>),
     /// Nothing is restored to a place where something is.
@@ -93,6 +94,11 @@ impl From<Fault<Error>> for Error {
             Fault::WrongSize(tree, name) => Error::WrongSize(hex(&tree), name),
         }
     }
+}
+
+/// All entries of such a listing are printed.
+fn hides_nothing(error: &Error) -> bool {
+    matches!(error, Error::RepeatedName(..))
 }
 
 fn reason(damage: Damage) -> &'static str {
@@ -160,6 +166,7 @@ impl fmt::Display for Error {
             Error::WrongPassword => write!(f, "the password opens none of the repository's keys"),
             Error::UnknownVersion => write!(f, "the repository has a version of the format other than 1 and 2"),
             Error::NoSuchPath(path) => write!(f, "the snapshot has no {}: `list` prints what it has", shown(path)),
+            Error::Unlistable(folder, error) if hides_nothing(error) => write!(f, "in {}, {error}", shown(folder)),
             Error::Unlistable(folder, error) => write!(f, "what is in {} can't be read: {error}", shown(folder)),
             Error::InSnapshots(id, 0, error) => write!(f, "in snapshot {id}, {error}"),
             Error::InSnapshots(id, older, error) => write!(f, "in snapshot {id} and {older} older, {error}"),

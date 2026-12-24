@@ -2,12 +2,13 @@
 
 use crate::error::Error;
 use crate::folder::{Found, Packs, Repository};
-use crate::list::{Entry, in_folder};
+use crate::list::Entry;
 use crate::listing::WholeIndex;
-use repository::{Id, Listings, Matches};
+use repository::{Id, Listings, Matches, Unsearched};
 use std::ffi::OsStr;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 impl Repository {
     /// Gives `tell` each entry whose own name has `name` in it, with the newest snapshot that has it so, and how many older ones do.
@@ -29,11 +30,11 @@ impl Repository {
                 tell(Entry::new(&path, version.node, &index), newest_first[version.first], version.count - 1);
             }
         }
-        for (tree, fault) in in_trees {
-            // One place is enough, since the listing is the same in all of them.
-            if let Some(place) = searched.unsearched.iter().find(|place| place.tree == tree) {
-                let fault = in_folder(&path_of(&place.folder), fault);
-                faults.push(Error::InSnapshots(newest_first[place.first].id.clone(), place.count - 1, Box::new(fault)));
+        let in_trees: Vec<(Id, Arc<Error>)> = in_trees.into_iter().map(|(tree, fault)| (tree, Arc::new(Error::from(fault)))).collect();
+        for Unsearched { folder, tree, first, count } in &searched.unsearched {
+            for (_, fault) in in_trees.iter().filter(|(faulty, _)| faulty == tree) {
+                let in_folder = Error::Unlistable(path_of(folder), Arc::clone(fault));
+                faults.push(Error::InSnapshots(newest_first[*first].id.clone(), count - 1, Box::new(in_folder)));
             }
         }
         if !faults.is_empty() {
