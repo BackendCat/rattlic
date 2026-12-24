@@ -1,6 +1,8 @@
 // Copyright 2026 olivetty (https://github.com/olivetty)
 // SPDX-License-Identifier: MIT
 
+#![dialect(Rust)]
+
 //! Finite State Entropy tables (RFC 8878, 4.1.1): building them and reading their descriptions.
 
 use crate::bits::{bad, high_bit};
@@ -15,12 +17,19 @@ pub(crate) struct Fse {
 }
 
 impl Fse {
-    pub(crate) fn new() -> Fse {
+    pub(crate) fn new() -> Fse
+        ensures { (result.log ≤ 9) × specs.Bounded result.bits 9 }
+    {
         Fse { log: 0, sym: [0u8; 512], bits: [0u8; 512], base: [0u16; 512] }
     }
 
     /// A table of one state that always gives `symbol` and reads no bits (RLE mode).
-    pub(crate) fn rle(&mut self, symbol: u8) {
+    pub(crate) fn rle(&mut self, symbol: u8)
+        requires { specs.Bounded self.old.bits 9 }
+        ensures {
+            (self.new.log ≡ 0) × specs.Bounded self.new.bits 9 × specs.Transitions self.new.bits self.new.base 1 1
+        }
+    {
         self.log = 0;
         self.sym[0] = symbol;
         self.bits[0] = 0;
@@ -28,7 +37,11 @@ impl Fse {
     }
 
     /// Builds the table from a normalized distribution whose absolute values (with -1 counting 1) sum to 2^log.
-    pub(crate) fn build(&mut self, norm: &[i16], log: u32) -> Result<(), String> {
+    pub(crate) fn build(&mut self, norm: &[i16], log: u32) -> Result<(), String>
+        requires { specs.Bounded self.old.bits 9 }
+        ensures { result ≡ Ok tt → (self.new.log ≤ 9) × specs.Bounded self.new.bits 9 }
+        ensures { result ≡ Ok tt → specs.Transitions self.new.bits self.new.base (2 ^ self.new.log) (2 ^ self.new.log) }
+    {
         if log > 9 || norm.len() > 256 {
             return Err(bad("an FSE table too large"));
         }
@@ -104,7 +117,10 @@ pub(crate) fn read_distribution(
     max_log: u32,
     max_symbol: usize,
     norm: &mut [i16; 64],
-) -> Result<(usize, u32, usize), String> {
+) -> Result<(usize, u32, usize), String>
+    requires { length src.now ≤ 2 ^ 32 }
+    ensures { (info : ℕ × ℕ × ℕ) → result ≡ Ok info → (info.1 ≤ 20) × (info.2 ≤ 1024) }
+{
     if src.is_empty() {
         return Err(bad("an FSE table description cut short"));
     }
@@ -164,7 +180,10 @@ pub(crate) fn read_distribution(
 }
 
 /// `n` bits (n <= 16) of a little-endian bitstream read forwards from bit `at`, with zeros past the end.
-fn forward_bits(src: &[u8], at: usize, n: u32) -> u32 {
+fn forward_bits(src: &[u8], at: usize, n: u32) -> u32
+    requires { n < 32 }
+    ensures { result < 2 ^ n }
+{
     let byte = at >> 3;
     let mut w: u32 = 0;
     let mut k = 0;

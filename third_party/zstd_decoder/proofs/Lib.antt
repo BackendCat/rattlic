@@ -4,5 +4,116 @@
 from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
 
--- The default tactic proves every goal of src/huf4.rt; no lemma is needed.
-pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic
+from Rattle.core.specs.Lemmas.Auto use with_lists, with_powers
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_set, at_bound, at_set_other
+from Rattle.zstd_decoder.crate.needs use
+    bits-high_bit-returns-goal, bits-impl-Back-a-peek-returns-goal,
+    decoder-frame-impl-Decoder-frame-loop-len-preserved-goal,
+    decoder-huffman-impl-Decoder-huffman_table-shl-count-allowed-goal,
+    decoder-sequences-impl-Decoder-fill_dinfo-loop-i-preserved-goal, exec-seq_bits-returns-goal,
+    fse-impl-Fse-build-loop-i-2-preserved-goal
+from RattleGenerated.Prelude use bit_or, ◌+◌, ◌*◌, ◌%◌, bit_and, ◌≡◌, ◌^◌, ◌/◌, ◌<◌, ◌≤◌, inl, inr, ℕ, ◌-◌
+from native.Bits use
+    bit_and-two-pow-sub-one, bit_or-mod-two-pow, le-bit_or_left, log2_self-le, lt-log2_self,
+    mul-two-pow-bit_or, mul-two-pow-lt-two-pow, two-pow-le-two-pow, two-pow-pos
+from native.Nat use mul-le-mul_right, pow-add, pow-suc, mul-le-mul, div-lt_iff_lt-mul
+
+pub rank_size : (r k : ℕ) → r ≤ 256 → k ≤ 10 → r * 2 ^ k ≤ 262144
+rank_size r k small short = mul-le-mul small (two-pow-le-two-pow k 10 short)
+
+pub mask_log : (x : ℕ) → x ≤ 9 → bit_and x 15 ≡ x
+mask_log x small = grind (bit_and-two-pow-sub-one 4 x)
+
+pub ruleset default_tactic = (with_powers, with_lists, at_set, at_bound, rank_size, at_set_other, mask_log)
+
+pub bits-high_bit-returns {𝓁} : bits-high_bit-returns-goal {𝓁}
+bits-high_bit-returns known =
+  grind (known.leading_zeros.ensures.value.above_one, log2_self-le known.args.v, lt-log2_self known.args.v, two-pow-le-two-pow 8)
+
+pub bits-impl-Back-a-peek-returns {𝓁} : bits-impl-Back-a-peek-returns-goal {𝓁}
+bits-impl-Back-a-peek-returns known =
+  elim known.if-pos-n.branch [
+    | inl way ↦ grind with_powers
+    | inr way ↦
+      let p : ℕ = known.args.self.now.pos in
+      grind (with_powers, mul-two-pow-lt-two-pow p (known.n.result - p) known.n.result)
+  ]
+
+shifted_below : (x k : ℕ) → x < 2 ^ 64 → 32 ≤ k → x / 2 ^ k < 2 ^ 32
+shifted_below x k bound large =
+  let enough : 2 ^ 32 ≤ 2 ^ k = two-pow-le-two-pow 32 k large in
+  (div-lt_iff_lt-mul {k = 2 ^ k} {x = x} {y = 2 ^ 32} omega).1 omega
+
+taking_bits : (n x : ℕ) → n ≤ 31 → x < 2 ^ 63 → x / 2 ^ (63 - n) < 2 ^ n
+taking_bits n x width small =
+  let size : 2 ^ n * 2 ^ (63 - n) ≡ 2 ^ 63 = grind (pow-add 2 n (63 - n)) in
+  (div-lt_iff_lt-mul {k = 2 ^ (63 - n)} {x = x} {y = 2 ^ n} (two-pow-pos (63 - n))).1 omega
+
+pub exec-seq_bits-returns {𝓁} : exec-seq_bits-returns-goal {𝓁}
+exec-seq_bits-returns known =
+  let shift : ℕ = 63 - bit_and known.args.n 31 in
+  let small : bit_and shift 63 ≡ shift = grind (with_powers, bit_and-two-pow-sub-one 6 shift) in
+  (grind (with_powers, shifted_below), grind (with_powers, taking_bits (bit_and known.args.n 31)), grind with_powers)
+
+pub decoder-huffman-impl-Decoder-huffman_table-shl-count-allowed {𝓁} : decoder-huffman-impl-Decoder-huffman_table-shl-count-allowed-goal {𝓁}
+decoder-huffman-impl-Decoder-huffman_table-shl-count-allowed known =
+  λ large. absurd (grind only (large, known.w.is, known.last.is, known.high_bit-2.ensures.value.0,
+    known.loop-i-2.invariant.3 known.loop-s.s known.element-weights-2.value, known.loop-i-2-test.is,
+    known.loop-s-test.is, at_set known.if-hb-ge128.weights known.if-hb-ge128.n known.loop-s.s (known.last.result % 256) known.element-weights-2.is))
+
+-- The FSE base subtracts one table size from the shifted counter. Its interval fits below twice that size.
+interval : (x top log k : ℕ) → x < 2 ^ (top + 1) → top + k ≡ log →
+  x * 2 ^ k + 2 ^ k ≤ 2 ^ log * 2
+interval x top log k hi sum =
+  let upper : (x + 1) * 2 ^ k ≤ 2 ^ (top + 1) * 2 ^ k = mul-le-mul_right (2 ^ k) omega in
+  let twice : 2 ^ (top + 1) * 2 ^ k ≡ 2 ^ log * 2 =
+        grind (pow-add 2 (top + 1) k, pow-suc 2 log) in
+  omega
+
+pub fse-impl-Fse-build-loop-i-2-preserved {𝓁} : fse-impl-Fse-build-loop-i-2-preserved-goal {𝓁}
+fse-impl-Fse-build-loop-i-2-preserved known =
+  let step = interval known.element-next.value known.high_bit-top.result known.args.log known.nb.result
+        known.high_bit-top.ensures.value.2 (grind with_powers) in
+  grind (default_tactic, step)
+
+abbrev word : ℕ → ℕ → ℕ → ℕ → ℕ
+word b a k v =
+  bit_or (bit_or (bit_or (b * 2 ^ 32 % 2 ^ 64) (a * 2 ^ 24 % 2 ^ 64)) (k * 65536 % 2 ^ 64)) v
+
+unpack : (b a k v : ℕ) → k ≤ 9 → v < 65536 →
+  (bit_and (word b a k v) 65535 ≡ v)
+  × (bit_and (word b a k v / 65536) 15 ≡ k)
+  × (bit_and (bit_and (word b a k v / 65536) 15) 31 ≡ k)
+  × (0 < b → b < 2 ^ 32 → 0 < word b a k v / 2 ^ 32)
+unpack b a k v width base =
+  let upper = bit_or (b * 2 ^ 32 % 2 ^ 64) (a * 2 ^ 24 % 2 ^ 64) in
+  let aligned : upper % 2 ^ 24 ≡ 0 =
+        grind (bit_or-mod-two-pow 24 (b * 2 ^ 32 % 2 ^ 64) (a * 2 ^ 24 % 2 ^ 64)) in
+  let mid : bit_or upper (k * 65536 % 2 ^ 64) ≡ upper + k * 65536 =
+        grind (mul-two-pow-bit_or 24 (upper / 2 ^ 24) (k * 65536)) in
+  let full : word b a k v ≡ upper + k * 65536 + v =
+        grind (mul-two-pow-bit_or 16 (upper / 65536 + k) v) in
+  grind (bit_and-two-pow-sub-one 16 (word b a k v),
+    bit_and-two-pow-sub-one 4 (word b a k v / 65536), bit_and-two-pow-sub-one 5 k,
+    le-bit_or_left (b * 2 ^ 32 % 2 ^ 64) (a * 2 ^ 24 % 2 ^ 64))
+
+pub decoder-sequences-impl-Decoder-fill_dinfo-loop-i-preserved {𝓁} : decoder-sequences-impl-Decoder-fill_dinfo-loop-i-preserved-goal {𝓁}
+decoder-sequences-impl-Decoder-fill_dinfo-loop-i-preserved known =
+  let t = known.element-self-tables.value in
+  let shape : bit_and t.log 15 ≡ t.log = grind (default_tactic, bit_and-two-pow-sub-one 4 t.log) in
+  let fields = unpack known.if-kind-eq0.value-field-0 known.if-kind-eq0.value-field-1
+        known.element-t-bits.value known.element-t-base.value (grind default_tactic) known.ranges-t-base.value in
+  grind (default_tactic, fields)
+
+pub decoder-frame-impl-Decoder-frame-loop-len-preserved {𝓁} : decoder-frame-impl-Decoder-frame-loop-len-preserved-goal {𝓁}
+decoder-frame-impl-Decoder-frame-loop-len-preserved known =
+  elim known.if-kind-eq0.branch [
+    | inl raw ↦ grind default_tactic
+    | inr other ↦ elim other.if-kind-eq1.branch [
+      | inl rle ↦ grind default_tactic
+      | inr compressed ↦
+        (grind default_tactic, grind default_tactic, grind default_tactic,
+          grind default_tactic, grind default_tactic,
+          grind only (other.self-is, compressed.self-is, compressed.in_ok-block.is, compressed.block.ensures))
+    ]
+  ]

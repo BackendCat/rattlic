@@ -4,9 +4,15 @@
 from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 
-from Rattle.zstd_decoder.crate.given use huf4-fast4-given
-from Prim.Native.Nat use suc, zero
-from RattleGenerated.Prelude use length, ⊤, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≡◌, ◌≤◌
+from Rattle.zstd_decoder.crate.given use
+    bits-impl-Back-a-word-given, bits-le_n-given, checksum-xxh64-given, decoder-frame-decompress-given,
+    decoder-frame-impl-Decoder-frame-given, decoder-huffman-impl-Decoder-huffman4-given,
+    decoder-huffman-impl-Decoder-huffman_table-given, decoder-sequences-impl-Decoder-fill_dinfo-given,
+    decoder-sequences-impl-Decoder-run-given, exec-exec-given, fse-impl-Fse-build-given,
+    fse-read_distribution-given, huf4-fast4-given
+from Rattle.zstd_decoder.specs use Bounded, Transitions, Packed, Ready, Widths
+from RattleGenerated.Prelude use length, ⊤, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≡◌, ◌≤◌, pos, ◌≤ℤ◌, ◌^◌, Some
+from native.List use get_elem?
 
 -- The fast loop of huf4.rt: every stream's word stays 8 bytes inside the input and at or after 8 bytes from its start
 -- (through `lo`), and no stream has written past its output.
@@ -16,8 +22,104 @@ huf4-fast4 = record {
     (8 ≤ now.lo0) × (8 ≤ now.lo1) × (8 ≤ now.lo2) × (8 ≤ now.lo3)
     × (now.s.p0 + 8 ≤ length now.src.now) × (now.s.p1 + 8 ≤ length now.src.now)
     × (now.s.p2 + 8 ≤ length now.src.now) × (now.s.p3 + 8 ≤ length now.src.now)
+    × (now.s.p0 ≤ now.args.f.p0) × (now.lo0 ≤ now.args.f.p0 + 8 → now.lo0 ≤ now.s.p0 + 8)
+    × (now.s.p1 ≤ now.args.f.p1) × (now.lo1 ≤ now.args.f.p1 + 8 → now.lo1 ≤ now.s.p1 + 8)
+    × (now.s.p2 ≤ now.args.f.p2) × (now.lo2 ≤ now.args.f.p2 + 8 → now.lo2 ≤ now.s.p2 + 8)
+    × (now.s.p3 ≤ now.args.f.p3) × (now.lo3 ≤ now.args.f.p3 + 8 → now.lo3 ≤ now.s.p3 + 8)
     × (now.s.o0 ≤ length now.d0.old) × (now.s.o1 ≤ length now.d1.old)
     × (now.s.o2 ≤ length now.d2.old) × (now.s.o3 ≤ length now.d3.old);
   -- Each step writes five literals of the first stream, so the loop ends.
   steps-measure = λ now. length now.d0 - now.s.o0;
+}
+
+abbrev pub bits-le_n {𝓁} : bits-le_n-given {𝓁, _}
+bits-le_n = record {
+  loop-k = λ now. now.n ≡ 2 → (now.k ≡ 0 → now.v ≡ 0) × (now.k ≡ 1 → now.v < 256) × (now.v < 65536);
+}
+
+abbrev pub bits-impl-Back-a-word {𝓁} : bits-impl-Back-a-word-given {𝓁, _}
+bits-impl-Back-a-word = record { loop-at = λ now. now.k ≤ 8; }
+
+abbrev pub checksum-xxh64 {𝓁} : checksum-xxh64-given {𝓁, _}
+checksum-xxh64 = record {
+  loop-len = λ now. now.i ≤ now.len;
+  loop-len-2 = λ now. now.i ≤ now.len;
+  loop-i = λ now. ⊤;
+}
+
+abbrev pub exec-exec {𝓁} : exec-exec-given {𝓁, _}
+exec-exec = record {
+  loop-k = λ now. ⊤;
+  loop-k-then-ml-gt16 = λ now. ⊤;
+  loop-d = λ now. now.src ≤ now.d + 8;
+}
+
+-- Allow 64 bits per symbol after the four-bit header. A zero run needs two bits per repeat code.
+abbrev pub fse-read_distribution {𝓁} : fse-read_distribution-given {𝓁, _}
+fse-read_distribution = record {
+  loop-remaining = λ now. (now.remaining ≤ℤ pos 1048576) × (now.count ≤ 64) × (now.bit ≤ 64 * now.count + 4);
+  loop-k = λ now. (now.count ≤ 64) × (now.bit + 2 ≤ 64 * now.count + 4);
+  loop-k-then-p-eq0 = λ now. (now.count ≤ 64) × (now.bit + 2 * now.k ≤ 64 * now.count + 4);
+}
+
+abbrev pub fse-impl-Fse-build {𝓁} : fse-impl-Fse-build-given {𝓁, _}
+fse-impl-Fse-build = record {
+  loop-s = λ now. Bounded now.next 32767 × Bounded now.self.old.bits 9;
+  loop-s-2 = λ now. Bounded now.next 32767 × Bounded now.self.old.bits 9 × (now.pos ≤ 511);
+  loop-i = λ now. Bounded now.self.old.bits 9 × (now.pos ≤ 511);
+  loop-pos = λ now. (now.pos ≤ 511) × (now.tries ≤ now.size);
+  loop-i-2 = λ now. Bounded now.next (32767 + now.i) × Bounded now.self.old.bits 9
+    × (now.i ≤ now.size) × Transitions now.self.old.bits now.self.old.base now.size now.i;
+}
+
+abbrev pub decoder-huffman-impl-Decoder-huffman4 {𝓁} : decoder-huffman-impl-Decoder-huffman4-given {𝓁, _}
+decoder-huffman-impl-Decoder-huffman4 = record {
+  loop-i = λ now.
+    ((j a b : ℕ) → j < now.i → get_elem? now.at j ≡ Some a → get_elem? now.at (j + 1) ≡ Some b → a < b)
+    × ((j b v : ℕ) → 0 < j → j ≤ now.i → get_elem? now.at j ≡ Some b →
+        get_elem? now.src.now (b - 1) ≡ Some v → 0 < v);
+  loop-i-else-sub-ge8 = λ now. ⊤;
+}
+
+-- Each nonzero weight contributes a power of two to the sum. This bounds the shift for each symbol.
+abbrev pub decoder-huffman-impl-Decoder-huffman_table {𝓁} : decoder-huffman-impl-Decoder-huffman_table-given {𝓁, _}
+decoder-huffman-impl-Decoder-huffman_table = record {
+  loop-i = λ now. ⊤;
+  loop-i-2 = λ now.
+    (now.i ≤ now.n) × (now.sum ≤ now.i * 1024) × Bounded now.rank now.i
+    × ((j w : ℕ) → j < now.i → get_elem? now.weights j ≡ Some w → (w ≤ 11) × (0 < w → 2 ^ (w - 1) ≤ now.sum));
+  loop-wt = λ now.
+    (1 ≤ now.wt) × (now.wt ≤ 12) × (now.acc ≤ now.wt * 262144) × Bounded now.start (now.wt * 262144);
+  loop-s = λ now.
+    (now.s ≤ now.n + 1) × Bounded now.start (3145728 + now.s * 2048);
+  loop-k = λ now. ⊤;
+}
+
+abbrev pub decoder-sequences-impl-Decoder-fill_dinfo {𝓁} : decoder-sequences-impl-Decoder-fill_dinfo-given {𝓁, _}
+decoder-sequences-impl-Decoder-fill_dinfo = record {
+  loop-i = λ now. Packed now.d.old now.kind (2 ^ now.t.now.log) now.i;
+}
+
+abbrev pub decoder-sequences-impl-Decoder-run {𝓁} : decoder-sequences-impl-Decoder-run-given {𝓁, _}
+decoder-sequences-impl-Decoder-run = record {
+  loop-i = λ now.
+    (now.i ≤ now.nseq) × (now.args.w0 ≤ now.w) × (now.w ≤ now.end) × (now.lp ≤ now.lit_len)
+    × (now.ip ≤ length now.src.now) × (now.used ≤ 7)
+    × (now.sl < 2 ^ now.lt.now.log) × (now.so < 2 ^ now.ot.now.log) × (now.sm < 2 ^ now.mt.now.log);
+  loop-i-2 = λ now.
+    (now.args.w0 ≤ now.w) × (now.w ≤ now.end) × (now.lp ≤ now.lit_len);
+}
+
+abbrev pub decoder-frame-impl-Decoder-frame {𝓁} : decoder-frame-impl-Decoder-frame-given {𝓁, _}
+decoder-frame-impl-Decoder-frame = record {
+  loop-len = λ now.
+    (now.pos ≤ now.len) × (now.frame_start ≤ length now.out.old) × (length now.out.old ≤ now.limit)
+    × (now.self.old.huf_bits < 64) × Bounded now.self.old.weights.bits 9
+    × Ready now.self.old.tables now.self.old.dinfo now.self.old.have;
+}
+
+abbrev pub decoder-frame-decompress {𝓁} : decoder-frame-decompress-given {𝓁, _}
+decoder-frame-decompress = record {
+  loop-pos = λ now.
+    (length now.out ≤ now.limit) × Bounded now.decoder.weights.bits 9 × Widths now.decoder.tables;
 }

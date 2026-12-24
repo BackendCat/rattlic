@@ -6,6 +6,8 @@
 // This file follows libzstd v1.5.7 (BSD-3-Clause, Copyright (c) Meta Platforms, Inc. and affiliates), which was
 // read for it: see LICENSE-LIBZSTD and the README's "Origin and licences".
 
+#![dialect(Rust)]
+
 //! The offset of a sequence and the copies that carry it out (RFC 8878, 3.1.1.4 and 3.1.2), and the bit helpers of
 //! the fast sequences loop.
 
@@ -15,7 +17,9 @@ use crate::bits::{bad, le64};
 /// (RFC 8878, 3.1.2.5). A repeat offset of 0 is invalid: as in libzstd's ZSTD_decodeSequence (v1.5.7), it becomes a
 /// distance too large for any match, which `exec` refuses.
 #[inline(always)]
-pub(crate) fn repeat_offset(ov: u64, llv: u32, reps: &mut [u64; 3]) -> u64 {
+pub(crate) fn repeat_offset(ov: u64, llv: u32, reps: &mut [u64; 3]) -> u64
+    requires { 0 < ov }
+{
     if ov > 3 {
         let off = ov - 3;
         reps[2] = reps[1];
@@ -80,7 +84,11 @@ pub(crate) fn exec(
     floor: usize,
     window: u64,
     block_cap: bool,
-) -> Result<usize, String> {
+) -> Result<usize, String>
+    requires { (floor ≤ w) × (w ≤ end) × (end ≤ length o.old) × (lp ≤ lit_len) × (lit_len ≤ length lits.now) }
+    requires { (ll < 2 ^ 32) × (ml < 2 ^ 32) }
+    ensures { (next : ℕ) → result ≡ Ok next → (w ≤ next) × (next ≤ end) × (lp + ll ≤ lit_len) }
+{
     // The sums and differences below cannot wrap: the callers keep lp <= lit_len and floor <= w <= end, lengths
     // are under 2^18, and the slices are indexed with checks.
     if ll > lit_len.wrapping_sub(lp) {
@@ -143,7 +151,9 @@ pub(crate) fn exec(
 /// The next `n` bits (at most 31) of a sequences bitstream in `Decoder::sequences`' fast part, below the `used` bits
 /// already taken from the top of `c` (libzstd's BIT_readBitsFast; 0 bits give 0).
 #[inline(always)]
-pub(crate) fn seq_bits(c: u64, used: &mut u32, n: u32) -> u64 {
+pub(crate) fn seq_bits(c: u64, used: &mut u32, n: u32) -> u64
+    ensures { (result < 2 ^ 32) × (result < 2 ^ (bit_and n 31)) × (used.new ≤ used.old + n) }
+{
     let v = ((c << (*used & 63)) >> 1) >> ((63 - (n & 31)) & 63);
     *used = used.wrapping_add(n & 31);
     v
@@ -151,7 +161,10 @@ pub(crate) fn seq_bits(c: u64, used: &mut u32, n: u32) -> u64 {
 
 /// Loads the word whose top bit is the next one to take (libzstd's BIT_reloadDStream, away from the stream's start).
 #[inline(always)]
-pub(crate) fn seq_reload(c: &mut u64, ip: &mut usize, used: &mut u32, src: &[u8]) {
+pub(crate) fn seq_reload(c: &mut u64, ip: &mut usize, used: &mut u32, src: &[u8])
+    requires { (used.old / 8 ≤ ip.old) × (ip.old ≤ length src.now) }
+    ensures { (ip.new ≡ ip.old - used.old / 8) × (used.new ≤ 7) }
+{
     *ip = ip.wrapping_sub((*used >> 3) as usize);
     *used &= 7;
     *c = le64(src, *ip);

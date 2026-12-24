@@ -1,6 +1,8 @@
 // Copyright 2026 olivetty (https://github.com/olivetty)
 // SPDX-License-Identifier: MIT
 
+#![dialect(Rust)]
+
 //! Little-endian reads and the backward bitstream of RFC 8878, 4.1.
 
 pub(crate) fn bad(what: &str) -> String {
@@ -11,13 +13,18 @@ pub(crate) fn le32(d: &[u8], at: usize) -> u32 {
     (d[at] as u32) | ((d[at + 1] as u32) << 8) | ((d[at + 2] as u32) << 16) | ((d[at + 3] as u32) << 24)
 }
 
-pub(crate) fn le64(d: &[u8], at: usize) -> u64 {
+pub(crate) fn le64(d: &[u8], at: usize) -> u64
+    requires { at ≤ length d.now }
+{
     let s = &d[at..at + 8];
     u64::from_le_bytes([s[0], s[1], s[2], s[3], s[4], s[5], s[6], s[7]])
 }
 
 /// The little-endian number in `n` bytes at `at` (n <= 8), which the caller has checked are there.
-pub(crate) fn le_n(d: &[u8], at: usize, n: usize) -> u64 {
+pub(crate) fn le_n(d: &[u8], at: usize, n: usize) -> u64
+    requires { (at ≤ length d.now) × (n ≤ 8) }
+    ensures { n ≡ 2 → result < 65536 }
+{
     let mut v: u64 = 0;
     let mut k = 0;
     while k < n {
@@ -28,7 +35,10 @@ pub(crate) fn le_n(d: &[u8], at: usize, n: usize) -> u64 {
 }
 
 /// The index of the highest set bit of `v`, which is not 0.
-pub(crate) fn high_bit(v: u32) -> u32 {
+pub(crate) fn high_bit(v: u32) -> u32
+    requires { 0 < v }
+    ensures { (result < 32) × (2 ^ result ≤ v) × (v < 2 ^ (result + 1)) × (v < 256 → result < 8) }
+{
     31 - v.leading_zeros()
 }
 
@@ -41,7 +51,10 @@ pub(crate) struct Back<'a> {
 }
 
 impl<'a> Back<'a> {
-    pub(crate) fn new(d: &'a [u8]) -> Result<Back<'a>, String> {
+    pub(crate) fn new(d: &'a [u8]) -> Result<Back<'a>, String>
+        requires { length d.now ≤ 2 ^ 32 }
+        ensures { (b : types.bits-Back) → result ≡ Ok b → b.pos < length d.now * 8 }
+    {
         if d.is_empty() {
             return Err(bad("an empty bitstream"));
         }
@@ -54,7 +67,9 @@ impl<'a> Back<'a> {
 
     /// Eight bytes from `at` as a little-endian word, with zeros past the end.
     #[inline]
-    fn word(&self, at: usize) -> u64 {
+    fn word(&self, at: usize) -> u64
+        requires { at < 2 ^ 61 }
+    {
         let len = self.d.len();
         if at + 8 <= len {
             return le64(self.d, at);
@@ -70,7 +85,10 @@ impl<'a> Back<'a> {
 
     /// The next `n` bits (n <= 56) without consuming them; the first bit to be read is the highest.
     #[inline]
-    pub(crate) fn peek(&self, n: u32) -> u64 {
+    pub(crate) fn peek(&self, n: u32) -> u64
+        requires { n < 64 }
+        ensures { result < 2 ^ n }
+    {
         let n = n as usize;
         let mask = (1u64 << n) - 1;
         if self.pos >= n {
@@ -82,7 +100,10 @@ impl<'a> Back<'a> {
     }
 
     #[inline]
-    pub(crate) fn read(&mut self, n: u32) -> u64 {
+    pub(crate) fn read(&mut self, n: u32) -> u64
+        requires { n < 64 }
+        ensures { (result < 2 ^ n) × (result < 2 ^ 63) × (self.new.pos ≤ self.old.pos) }
+    {
         let v = self.peek(n);
         if (n as usize) <= self.pos {
             self.pos -= n as usize;

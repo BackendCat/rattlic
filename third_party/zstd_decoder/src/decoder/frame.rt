@@ -1,6 +1,8 @@
 // Copyright 2026 olivetty (https://github.com/olivetty)
 // SPDX-License-Identifier: MIT
 
+#![dialect(Rust)]
+
 //! Frames and blocks (RFC 8878, 3.1.1): the headers, the raw, RLE and compressed blocks, and the checksum.
 
 use super::*;
@@ -8,7 +10,13 @@ use super::*;
 impl Decoder {
     /// Decodes the frame whose header starts at `start` (after the magic number), appending to `out`. Returns where
     /// the frame ends.
-    fn frame(&mut self, input: &[u8], start: usize, out: &mut Vec<u8>, limit: usize) -> Result<usize, String> {
+    fn frame(&mut self, input: &[u8], start: usize, out: &mut Vec<u8>, limit: usize) -> Result<usize, String>
+        requires { (length out.old ≤ limit) × specs.Bounded self.old.weights.bits 9 × specs.Widths self.old.tables }
+        ensures {
+            (p : ℕ) → result ≡ Ok p → (length out.new ≤ limit) × specs.Bounded self.new.weights.bits 9
+            × specs.Widths self.new.tables
+        }
+    {
         let len = input.len();
         let mut pos = start;
         if pos >= len {
@@ -137,7 +145,21 @@ impl Decoder {
         block_max: usize,
         window: u64,
         limit: usize,
-    ) -> Result<(), String> {
+    ) -> Result<(), String>
+        requires {
+            (length b.now ≤ 2 ^ 32) × (block_max ≤ 131072) × (frame_start ≤ length out.old)
+            × (length out.old ≤ limit)
+        }
+        requires {
+            (self.old.huf_bits < 64) × specs.Bounded self.old.weights.bits 9
+            × specs.Ready self.old.tables self.old.dinfo self.old.have
+        }
+        ensures { result ≡ Ok tt → (length out.old ≤ length out.new) × (length out.new ≤ limit) }
+        ensures {
+            result ≡ Ok tt → (self.new.huf_bits < 64) × specs.Bounded self.new.weights.bits 9
+            × specs.Ready self.new.tables self.new.dinfo self.new.have
+        }
+    {
         // 32 bytes to spare, for literals copied 16 at a time.
         if self.lits.len() < MAX_BLOCK + 32 {
             self.lits.resize(MAX_BLOCK + 32, 0);

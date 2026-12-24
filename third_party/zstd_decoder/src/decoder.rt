@@ -1,6 +1,8 @@
 // Copyright 2026 olivetty (https://github.com/olivetty)
 // SPDX-License-Identifier: MIT
 
+#![dialect(Rust)]
+
 //! The decoder: what a frame keeps from block to block. Its methods are in the modules below, by concern.
 
 use crate::bits::*;
@@ -31,7 +33,9 @@ struct Decoder {
 }
 
 impl Decoder {
-    fn new() -> Decoder {
+    fn new() -> Decoder
+        ensures { specs.Bounded result.weights.bits 9 × specs.Widths result.tables }
+    {
         Decoder {
             huf: [0u16; 4096],
             huf_bits: 0,

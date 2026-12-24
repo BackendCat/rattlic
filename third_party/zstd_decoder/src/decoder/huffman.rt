@@ -5,13 +5,17 @@
 // This file follows libzstd v1.5.7 (BSD-3-Clause, Copyright (c) Meta Platforms, Inc. and affiliates), which was
 // read for it: see LICENSE-LIBZSTD and the README's "Origin and licences".
 
+#![dialect(Rust)]
+
 //! The Huffman literals of a block (RFC 8878, 4.2): the tree, its FSE-coded weights, and the one and four streams.
 
 use super::*;
 
 /// Decodes literals into `dst[from..]` one at a time from `r`, with the Huffman table `huf` of `hb` bits; the stream
 /// must then be used up exactly.
-fn huffman_tail(huf: &[u16; 4096], hb: u32, mut r: Back, dst: &mut [u8], from: usize) -> Result<(), String> {
+fn huffman_tail(huf: &[u16; 4096], hb: u32, mut r: Back, dst: &mut [u8], from: usize) -> Result<(), String>
+    requires { hb < 64 }
+{
     let mut i = from;
     while i < dst.len() {
         let e = huf[(r.peek(hb) as usize) & 4095];
@@ -31,7 +35,14 @@ fn huffman_tail(huf: &[u16; 4096], hb: u32, mut r: Back, dst: &mut [u8], from: u
 
 impl Decoder {
     /// Reads a Huffman tree description (RFC 8878, 4.2.1) and builds the literals table. Returns the bytes used.
-    pub(super) fn huffman_table(&mut self, c: &[u8]) -> Result<usize, String> {
+    pub(super) fn huffman_table(&mut self, c: &[u8]) -> Result<usize, String>
+        requires { specs.Bounded self.old.weights.bits 9 }
+        ensures { (n : ℕ) → result ≡ Ok n → (self.new.huf_bits ≤ 11) × specs.Bounded self.new.weights.bits 9 }
+        ensures {
+            (n : ℕ) → result ≡ Ok n → (self.new.tables ≡ self.old.tables) × (self.new.dinfo ≡ self.old.dinfo)
+            × (self.new.have ≡ self.old.have)
+        }
+    {
         if c.is_empty() {
             return Err(bad("a Huffman tree description cut short"));
         }
@@ -121,7 +132,14 @@ impl Decoder {
     }
 
     /// Decodes FSE-compressed Huffman weights (RFC 8878, 4.2.1.2) into `weights`: how many there are.
-    fn fse_weights(&mut self, src: &[u8], weights: &mut [u8; 256]) -> Result<usize, String> {
+    fn fse_weights(&mut self, src: &[u8], weights: &mut [u8; 256]) -> Result<usize, String>
+        requires { (length src.now ≤ 2 ^ 32) × specs.Bounded self.old.weights.bits 9 }
+        ensures {
+            (n : ℕ) → result ≡ Ok n → (n ≤ 255) × specs.Bounded self.new.weights.bits 9
+            × (self.new.tables ≡ self.old.tables) × (self.new.dinfo ≡ self.old.dinfo)
+            × (self.new.have ≡ self.old.have)
+        }
+    {
         let mut norm = [0i16; 64];
         let (count, log, used) = read_distribution(src, 6, HUF_MAX_BITS as usize, &mut norm)?;
         self.weights.build(&norm[..count], log)?;
@@ -162,7 +180,14 @@ impl Decoder {
     }
 
     /// Decodes `count` literals from one Huffman-coded stream into `self.lits[at..]`; the stream must end exactly.
-    pub(super) fn huffman_stream(&mut self, src: &[u8], at: usize, count: usize) -> Result<(), String> {
+    pub(super) fn huffman_stream(&mut self, src: &[u8], at: usize, count: usize) -> Result<(), String>
+        requires { (length src.now ≤ 2 ^ 32) × (at ≡ 0) × (self.old.huf_bits < 64) }
+        ensures {
+            (self.new.huf_bits ≡ self.old.huf_bits) × (self.new.weights ≡ self.old.weights)
+            × (self.new.tables ≡ self.old.tables) × (self.new.dinfo ≡ self.old.dinfo)
+            × (self.new.have ≡ self.old.have)
+        }
+    {
         let r = Back::new(src)?;
         if at + count > self.lits.len() {
             return Err(bad("literals over their buffer"));
@@ -178,7 +203,15 @@ impl Decoder {
     /// in plain Rattle, whose indices are proved in range when the crate is built. It runs only while every stream
     /// has 8 bytes or more before what it holds, so that its symbols never take bits from before its start; each
     /// stream's last symbols are decoded one at a time, as `huffman_stream` does, which checks its end.
-    pub(super) fn huffman4(&mut self, src: &[u8], at: [usize; 5], size: usize) -> Result<(), String> {
+    pub(super) fn huffman4(&mut self, src: &[u8], at: [usize; 5], size: usize) -> Result<(), String>
+        requires { (length src.now ≤ 2 ^ 32) × (size ≤ 2 ^ 32) × (self.old.huf_bits < 64) }
+        requires { specs.Bounded at (length src.now) }
+        ensures {
+            (self.new.huf_bits ≡ self.old.huf_bits) × (self.new.weights ≡ self.old.weights)
+            × (self.new.tables ≡ self.old.tables) × (self.new.dinfo ≡ self.old.dinfo)
+            × (self.new.have ≡ self.old.have)
+        }
+    {
         let seg = (size + 3) / 4;
         if size > self.lits.len() || 3 * seg > size {
             return Err(bad("literals over their buffer"));

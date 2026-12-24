@@ -86,6 +86,7 @@ fn five(huf: &[u16; 4096], shift: u32, b: u64, d: &mut [u8], o: usize) -> u64
 fn reload(src: &[u8], p: usize, b: u64) -> (usize, u64)
     requires { 8 ≤ p × p + 8 ≤ length src.now }
     ensures { result.0 ≤ p }
+    ensures retreat { p ≤ result.0 + 8 }
 {
     let c = b.trailing_zeros();
     let q = p - (c >> 3) as usize;
@@ -107,7 +108,12 @@ pub fn fast4(
     d1: &mut [u8],
     d2: &mut [u8],
     d3: &mut [u8],
-) -> Four {
+) -> Four
+    ensures { specs.Retreat lo 0 f.p0 result.p0 }
+    ensures { specs.Retreat lo 1 f.p1 result.p1 }
+    ensures { specs.Retreat lo 2 f.p2 result.p2 }
+    ensures { specs.Retreat lo 3 f.p3 result.p3 }
+{
     let (lo0, lo1, lo2, lo3) = (lo[0], lo[1], lo[2], lo[3]);
     let n = src.len();
     if shift >= 64

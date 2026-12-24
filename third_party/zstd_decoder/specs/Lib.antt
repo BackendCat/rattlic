@@ -1,2 +1,41 @@
--- The decoder has no contracts. What it may do besides computing: also to be read and trusted.
+-- Bounds on the per-state bit counts and on temporary frequency tables.
+from RattleGenerated.Prelude use List, Some, ℕ, ◌≡◌, ◌≤◌, ◌+◌, ◌<◌, ◌^◌, bit_and, ◌/◌, Bool, true
+pub from native.List use get_elem?
+from Rattle.zstd_decoder.types use fse-Fse
 pub mod Allows
+
+abbrev pub Bounded : List ℕ → ℕ → Type 0
+Bounded xs bound = (i v : ℕ) → get_elem? xs i ≡ Some v → v ≤ bound
+
+-- A reload may take a stream below its loop threshold by at most eight bytes.
+abbrev pub Retreat : List ℕ → ℕ → ℕ → ℕ → Type 0
+Retreat lo i before after =
+  (after ≤ before) × ((p : ℕ) → get_elem? lo i ≡ Some p → p ≤ before + 8 → p ≤ after + 8)
+
+-- Each filled entry points to an interval of states of the same table.
+abbrev pub Transitions : List ℕ → List ℕ → ℕ → ℕ → Type 0
+Transitions bits base size filled = (i k b : ℕ) → i < filled →
+  get_elem? bits i ≡ Some k → get_elem? base i ≡ Some b → b + 2 ^ k ≤ size
+
+abbrev pub Built : fse-Fse → Type 0
+Built t = (t.log ≤ 9) × Bounded t.bits 9 × Transitions t.bits t.base (2 ^ t.log) (2 ^ t.log)
+
+-- The decoder reads the low 16 bits as a base, then four bits for the transition width.
+-- In the offset table the upper half must also give a nonzero offset base.
+abbrev pub Packed : List ℕ → ℕ → ℕ → ℕ → Type 0
+Packed words kind size filled = (i w : ℕ) → i < filled → get_elem? words i ≡ Some w →
+  (bit_and (w / 65536) 15 ≤ 9)
+  × (bit_and w 65535 + 2 ^ (bit_and (bit_and (w / 65536) 15) 31) ≤ size)
+  × (kind ≡ 1 → 0 < w / 4294967296)
+
+abbrev pub Widths : List fse-Fse → Type 0
+Widths tables = (i : ℕ) (t : fse-Fse) → get_elem? tables i ≡ Some t →
+  (t.log ≤ 9) × Bounded t.bits 9
+
+abbrev pub Ready : List fse-Fse → List (List ℕ) → List Bool → Type 0
+Ready tables words have =
+  Widths tables × ((i : ℕ) (t : fse-Fse) (d : List ℕ) → get_elem? have i ≡ Some true →
+    get_elem? tables i ≡ Some t → get_elem? words i ≡ Some d → Packed d i (2 ^ t.log) (2 ^ t.log))
+
+abbrev pub Active : List Bool → Type 0
+Active have = (get_elem? have 0 ≡ Some true) × (get_elem? have 1 ≡ Some true) × (get_elem? have 2 ≡ Some true)
