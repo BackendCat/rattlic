@@ -52,7 +52,8 @@ impl Value {
 
     /// `None` also for a number with a sign, a fraction or an exponent, and for one that needs more than 64 bits.
     pub fn as_u64(&self) -> Option<u64>
-        ensures { (number : _) → result ≡ Some number → specs.IsWhole self.now number }
+        ensures read { (number : _) → result ≡ Some number → specs.IsWhole self.now number }
+        ensures all { (number : _) → specs.IsWhole self.now number → number < 2 ^ 64 → result ≡ Some number }
     {
         let Value::Number(digits) = self else { return None };
         let mut number: u64 = 0;
@@ -69,7 +70,7 @@ impl Value {
 /// `None` if the text is not one JSON value with nothing but spaces around it, or if it is deeper than `DEEPEST`. The escape
 /// of half a surrogate pair is refused, because it is no character.
 pub fn read(text: &str) -> Option<Value>
-    ensures read { (value : _) → result ≡ Some value → specs.WritesAll value text.now }
+    ensures read { (value : _) → result ≡ Some value → specs.WritesAll value text.now × specs.depth value ≤ 64 }
     ensures refused { result ≡ None → (value : _) → specs.depth value ≤ 64 → ¬ specs.WritesAll value text.now }
 {
     let (value, rest) = padded_value(text.as_bytes(), DEEPEST)?;

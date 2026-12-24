@@ -6,7 +6,7 @@ pub mod Padding
 pub mod Series
 pub mod Strings
 pub mod Units
-from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 from Rattle.core.specs.Lemmas.Auto use with_elements, with_lists
 from Rattle.core.specs.Lemmas.Traits.Clone use equal_clones
 from Rattle.core.specs.Lemmas.Traits.CmpLists use list_eq_itself, nat_eq_is_eqb, same_if_list_eq
@@ -28,10 +28,10 @@ use Rattle.json.crate.proofs.Series as series
 from Rattle.json.crate.proofs.Strings use advance, next
 from Rattle.json.crate.proofs.Units use low-follows, same-unit, unit-bound
 from Rattle.json.specs use
-    Ends, Follows, HasNone, IsDigit, IsExponentSign, StartsNoDigit, WritesAll, WritesText, depth,
-    members_of, name_of, without_spaces
+    AllDigits, Ends, Follows, HasNone, IsDigit, IsExponentSign, IsWhole, StartsNoDigit, WritesAll,
+    WritesText, decimal, depth, members_of, name_of, without_spaces
 from Rattle.json.types use
-    make, value-Member, value-Member-list-back, value-Member-list-view-back, value-Value,
+    Number, make, value-Member, value-Member-list-back, value-Member-list-view-back, value-Value,
     value-Value-list-back
 from RattleOwnership.References use RefValue
 from native.Bool use eqb
@@ -39,7 +39,7 @@ from native.List use
     drop, drop_of_length-le, get_elem?, length, length-append, length-take_of_le, take,
     take-append-drop
 from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
-from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Logic use inl, inr, ◌↔◌, ◌≢◌, ◌⊎◌
 from std.Option use Option, some
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
@@ -1174,3 +1174,55 @@ value-members-loop-after-smaller known =
         (known.padded_value-value.ensures.read it known.in_ok-value.is) in
     let split : it.1.now ≡ 44 ∷ known.in_ok-split_first.field-0.1.now = grind in
     grind only (parsed.1, split, length-append parsed.0 it.1.now)
+
+-- ---- Numbers that fit
+
+decimal-grows : (digits : List ℕ) (so_far : ℕ) → so_far ≤ decimal digits so_far
+decimal-grows [] so_far = omega
+decimal-grows (digit ∷ rest) so_far = omega (decimal-grows rest (so_far * 10 + (digit - 48)))
+
+-- What `IsWhole` says when the loop stands at `digit`, `so_far` being the number up to there.
+at_digit : (value : value-Value) (digits left rest : List ℕ) (digit so_far number : ℕ)
+    → value ≡ Number digits
+    → left ≡ digit ∷ rest
+    → (AllDigits left ↔ AllDigits digits) × (decimal digits 0 ≡ decimal left so_far)
+    → IsWhole value number
+    → IsDigit digit × (so_far * 10 + (digit - 48) ≤ number)
+at_digit value digits left rest digit so_far number is_number is_left (same_digits, same_number)
+      whole =
+    let (all, is_it) = subst (λ it. IsWhole it number) is_number whole in
+    let here : number ≡ decimal (digit ∷ rest) so_far =
+      is_it ∙ same_number ∙ ap (λ list. decimal list so_far) is_left in
+    ((subst AllDigits is_left (same_digits.1 all)).0,
+      omega (here, decimal-grows rest (so_far * 10 + (digit - 48))))
+
+pub value-impl-Value-as_u64-returns-then-not-contains-clause-all {𝓁} :
+    needs.value-impl-Value-as_u64-returns-then-not-contains-clause-all-goal {𝓁}
+value-impl-Value-as_u64-returns-then-not-contains-clause-all known number whole fits =
+    let (is_digit, _) =
+      at_digit _ _ _ known.borrow-next.new known.in-Some.field-0.now known.loop-digit.number number
+        known.in-Number.is (grind (known.next.ensures.value, known.in-Some.is))
+        known.loop-digit.invariant whole in
+    absurd (
+      grind
+        (is_digit, known.new.ensures.value, known.contains.ensures.value, known.if-not-contains.is))
+
+pub value-impl-Value-as_u64-returns-in_err-checked_mul-clause-all {𝓁} :
+    needs.value-impl-Value-as_u64-returns-in_err-checked_mul-clause-all-goal {𝓁}
+value-impl-Value-as_u64-returns-in_err-checked_mul-clause-all known number whole fits =
+    let (_, least) =
+      at_digit _ _ _ known.borrow-next.new known.in-Some.field-0.now known.loop-digit.number number
+        known.in-Number.is (grind (known.next.ensures.value, known.in-Some.is))
+        known.loop-digit.invariant whole in
+    absurd (grind (least, fits, known.checked_mul.ensures.value, known.in_err-checked_mul.is))
+
+pub value-impl-Value-as_u64-returns-in_err-number-clause-all {𝓁} :
+    needs.value-impl-Value-as_u64-returns-in_err-number-clause-all-goal {𝓁}
+value-impl-Value-as_u64-returns-in_err-number-clause-all known number whole fits =
+    let (_, least) =
+      at_digit _ _ _ known.borrow-next.new known.in-Some.field-0.now known.loop-digit.number number
+        known.in-Number.is (grind (known.next.ensures.value, known.in-Some.is))
+        known.loop-digit.invariant whole in
+    absurd (
+      grind (least, fits, known.checked_mul.ensures.value, known.in_ok-checked_mul.is,
+        known.checked_add-number.ensures.value, known.in_err-number.is))

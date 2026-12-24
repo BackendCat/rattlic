@@ -15,7 +15,7 @@ from Rattle.json.types use
 from RattleOwnership.References use RefValue
 from native.List use drop, length, take
 from std.List use List, [], ◌++◌, ◌∷◌
-from std.Logic use ◌≢◌
+from std.Logic use ◌↔◌, ◌≢◌
 from std.Path use ◌≡◌
 
 -- ---- Sizes. A value is larger than what it holds, and each level of nesting takes two calls.
@@ -84,7 +84,7 @@ string-string = record {
 abbrev pub value-impl-Value-as_u64 {𝓁} : value-impl-Value-as_u64-given {𝓁, _}
 value-impl-Value-as_u64 = record {
   loop-digit = λ now.
-      (AllDigits now.digit-iterator → AllDigits now.digits.now)
+      (AllDigits now.digit-iterator ↔ AllDigits now.digits.now)
       × (decimal now.digits.now 0 ≡ decimal now.digit-iterator now.number);
 }
 

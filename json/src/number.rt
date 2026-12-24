@@ -1,6 +1,7 @@
 //! Numbers, RFC 8259, section 6.
 
-/// The number at the start, as it is written, and what follows. `None` too if a number is followed by a part of another.
+/// The number at the start, as it is written, and what follows. `None` too if a part breaks off,
+/// as in `1.` or `1e`. Of `01` it reads `0` and leaves `1`, and that byte makes `read` refuse the text.
 pub fn number(text: &[u8]) -> Option<(Vec<u8>, &[u8])>
     ensures read { (it : _) → result ≡ Some it → (text.now ≡ it.0 ++ it.1.now) × specs.IsNumber it.0 }
     ensures all {

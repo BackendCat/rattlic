@@ -232,11 +232,11 @@ key_file-settings-returns known it is_it =
             ∙ ap Text (grind (with_elements, known.to_vec.ensures.value)))
           (known.member.ensures.found _ known.in_ok-member.is),
         (known.in_ok-member-2.field-0.now, known.member-2.ensures.found _ known.in_ok-member-2.is,
-          known.as_u64.ensures.value _ known.in_ok-as_u64.is),
+          known.as_u64.ensures.read _ known.in_ok-as_u64.is),
         (known.in_ok-member-3.field-0.now, known.member-3.ensures.found _ known.in_ok-member-3.is,
-          known.as_u64-2.ensures.value _ known.in_ok-as_u64-2.is),
+          known.as_u64-2.ensures.read _ known.in_ok-as_u64-2.is),
         (known.in_ok-member-4.field-0.now, known.member-4.ensures.found _ known.in_ok-member-4.is,
-          known.as_u64-3.ensures.value _ known.in_ok-as_u64-3.is),
+          known.as_u64-3.ensures.read _ known.in_ok-as_u64-3.is),
         bytes-member object _ _ _ _ (known.member-5.ensures.found _ known.in_ok-member-5.is)
           ((known.as_text-2.ensures.value known.in_ok-as_text-2.field-0).0 known.in_ok-as_text-2.is)
           (known.from_base64.ensures.read _ known.in_ok-from_base64.is)
