@@ -27,8 +27,10 @@ absorbed r message (suc more) a =
 abbrev pub tag : (a : ℕ) (s : List ℕ) → List ℕ
 tag a s = little_endian 16 ((a + of_little_endian s) % 2 ^ 128)
 
-unfoldable pub poly1305 : (r s message : List ℕ) → List ℕ
-poly1305 r s message = tag (absorbed (clamped r) message ((length message + 15) / 16) 0) s
+-- The key is `r` and then `s`, each of 16 bytes.
+unfoldable pub poly1305 : (key message : List ℕ) → List ℕ
+poly1305 key message =
+    tag (absorbed (clamped (take 16 key)) message ((length message + 15) / 16) 0) (drop 16 key)
 
 -- ---- Limbs of 64 bits
 

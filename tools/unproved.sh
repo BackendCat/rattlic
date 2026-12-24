@@ -21,8 +21,9 @@ shift
 below=core,std
 roots=()
 for crate in "$@"; do
-  roots+=("$crate=$crate/src/lib.rt,$below")
-  below+=,$crate
+  name=$(basename "$crate")
+  roots+=("$name=$crate/src/lib.rt,$below")
+  below+=,$name
 done
 
 "${RATTLE_COMPILER:-$upstream/build/rattle}" build --unproved -O3 --whole-program --crate-name "$program" \

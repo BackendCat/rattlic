@@ -10,4 +10,4 @@ mod scrypt;
 
 pub use hmac::hmac_sha256;
 pub use pbkdf2::pbkdf2_hmac_sha256;
-pub use scrypt::{Params, scrypt};
+pub use scrypt::{ScryptParams, scrypt};

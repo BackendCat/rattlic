@@ -1,4 +1,4 @@
--- AES-128, and AES-256 in counter mode. AES-256 itself is `third_party/rattle-tls/specs/Aes.antt`. A reader has to trust
+-- AES-128, and AES-256 in counter mode. AES-256 itself is `sealing/third_party/rattle-tls/specs/Aes.antt`. A reader has to trust
 -- that file, `Aes128`, `Counter` and `Allows`. `State` and `Rounds` only serve the contracts of private functions.
 
 pub mod Aes128

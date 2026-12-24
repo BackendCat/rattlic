@@ -11,10 +11,12 @@
 #![targets("x86_64-linux")]
 #![total]
 
-/// The tag of a message under the one-time key `(r, s)`. A second message under the same key gives the key away.
-pub fn poly1305(r: &[u8; 16], s: &[u8; 16], message: &[u8]) -> [u8; 16]
-    ensures { result ≡ specs.poly1305 r.now s.now message.now }
+/// The tag of a message under a one-time key, which is `r` and then `s`. A second message under the same key gives the key
+/// away.
+pub fn poly1305(key: &[u8; 32], message: &[u8]) -> [u8; 16]
+    ensures { result ≡ specs.poly1305 key.now message.now }
 {
+    let (r, s) = key.split_at(16);
     let r = clamped(r);
     let mut h = [0; 3];
     let mut rest = message;
@@ -32,12 +34,21 @@ pub fn poly1305(r: &[u8; 16], s: &[u8; 16], message: &[u8]) -> [u8; 16]
     tag(h, s)
 }
 
+/// Whether `tag` is that of the message. The time does not depend on where the two differ.
+pub fn verify(key: &[u8; 32], message: &[u8], tag: &[u8; 16]) -> bool
+    ensures { result ≡ true ↔ tag.now ≡ specs.poly1305 key.now message.now }
+{
+    let expected = poly1305(key, message);
+    u128::from_le_bytes(expected) ^ u128::from_le_bytes(*tag) == 0
+}
+
 /// Two limbs, each below 2^60: the products in `absorb` rely on that.
-fn clamped(r: &[u8; 16]) -> [u64; 2]
+fn clamped(r: &[u8]) -> [u64; 2]
+    requires { length r.now ≡ 16 }
     ensures value { specs.number2 result ≡ specs.clamped r.now }
     ensures small { specs.AreClamped result }
 {
-    let r = u128::from_le_bytes(*r) & 0x0fff_fffc_0fff_fffc_0fff_fffc_0fff_ffff;
+    let r = little_endian(r) & 0x0fff_fffc_0fff_fffc_0fff_fffc_0fff_ffff;
     [low_half(r), (r >> 64) as u64]
 }
 
@@ -74,8 +85,9 @@ fn absorb(h: [u64; 3], block: &[u8; 16], high: u64, r: [u64; 2]) -> [u64; 3]
 }
 
 /// The accumulator modulo 2^130 - 5, plus `s` modulo 2^128.
-fn tag(h: [u64; 3], s: &[u8; 16]) -> [u8; 16]
-    requires { specs.IsReduced h }
+fn tag(h: [u64; 3], s: &[u8]) -> [u8; 16]
+    requires h { specs.IsReduced h }
+    requires s { length s.now ≡ 16 }
     ensures { result ≡ specs.tag (specs.number3 h % specs.prime) s.now }
 {
     let [h0, h1, h2] = h;
@@ -90,7 +102,7 @@ fn tag(h: [u64; 3], s: &[u8; 16]) -> [u8; 16]
     let h1 = (h1 & !mask) | (g1 & mask);
 
     let h = h0 as u128 | (h1 as u128) << 64;
-    h.wrapping_add(u128::from_le_bytes(*s)).to_le_bytes()
+    h.wrapping_add(little_endian(s)).to_le_bytes()
 }
 
 /// The sum of two numbers of two limbs, as two limbs and a carry. It has no branch that depends on the limbs.
@@ -105,6 +117,15 @@ fn add(low: u64, high: u64, other_low: u64, other_high: u64) -> (u64, u64, u64)
     let (high, over) = high.overflowing_add(other_high);
     let (high, over_again) = high.overflowing_add(carry as u64);
     (low, high, over as u64 + over_again as u64)
+}
+
+fn little_endian(bytes: &[u8]) -> u128
+    requires { length bytes.now ≡ 16 }
+    ensures { result ≡ specs.little_endian_number bytes.now }
+{
+    let mut array = [0; 16];
+    array.copy_from_slice(bytes);
+    u128::from_le_bytes(array)
 }
 
 #[inline]

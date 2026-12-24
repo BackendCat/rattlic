@@ -5,7 +5,7 @@
 //!
 //! What differs, and why:
 //! - Blocks are words between the two calls of PBKDF2, not bytes that each step converts: less work and fewer lemmas.
-//! - `Params` refuses more than `MEMORY_LIMIT`, since the parameters come out of a file that may be damaged.
+//! - `ScryptParams` refuses more than `MEMORY_LIMIT`, since the parameters come out of a file that may be damaged.
 //!
 //! Which part of the table is read depends on the password. That is how scrypt is defined (RFC 7914, section 9).
 
@@ -17,7 +17,7 @@ pub const MEMORY_LIMIT: usize = 1 << 30;
 
 /// The cost: `n` steps over blocks of `128 * r` bytes, `p` times.
 #[derive(Clone, Copy)]
-pub struct Params {
+pub struct ScryptParams {
     n: usize,
     r: usize,
     p: usize,
@@ -25,9 +25,9 @@ pub struct Params {
     ghost power: { specs.scrypt.IsPowerOfTwo n },
 }
 
-impl Params {
+impl ScryptParams {
     /// `None` if `n` is not a power of two above 1, if `r` or `p` is 0, or if they need more than `MEMORY_LIMIT`.
-    pub fn new(n: u64, r: u64, p: u64) -> Option<Params>
+    pub fn new(n: u64, r: u64, p: u64) -> Option<ScryptParams>
         ensures {
             (it : _) → result ≡ Some it
                 → (it.n ≡ n) × (it.r ≡ r) × (it.p ≡ p) × specs.scrypt.IsPowerOfTwo n
@@ -43,16 +43,16 @@ impl Params {
         if 128 * r * (n + p) > MEMORY_LIMIT {
             return None;
         }
-        Some(Params { n, r, p })
+        Some(ScryptParams { n, r, p })
     }
 }
 
 /// The first `count` bytes of the key. Aborts if the heap cannot hold the table of `128 * r * n` bytes.
-pub fn scrypt(password: &[u8], salt: &[u8], params: Params, count: usize) -> Vec<u8>
+pub fn scrypt(password: &[u8], salt: &[u8], params: ScryptParams, count: usize) -> Vec<u8>
     requires { count ≤ (2 ^ 32 - 1) * 32 }
     ensures { result ≡ specs.scrypt.scrypt password.now salt.now params.n params.r params.p count }
 {
-    let Params { n, r, p } = params;
+    let ScryptParams { n, r, p } = params;
     let blocks = words_of(&pbkdf2_hmac_sha256(password, salt, 1, 128 * r * p));
 
     let mut mixed = Vec::with_capacity(32 * r * p);
