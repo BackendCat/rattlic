@@ -2,19 +2,21 @@
 
 use std::env;
 use std::ffi::OsString;
-use std::io::{self, IsTerminal, Read, Write};
-use std::os::unix::ffi::OsStringExt;
+use std::io::{self, BufRead, IsTerminal, Write};
+use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use store::{Depth, Error, Found, LeftOut, Missing, Report, Repository, Restored, Room, Snapshots};
+use store::{Depth, Error, Found, LeftOut, Missing, Report, Repository, Restored, Room, Snapshots, quoted};
 
 const USAGE: &str = "\
-usage: snapshot_store snapshots REPOSITORY
+usage: snapshot_store snapshots [--full-ids] REPOSITORY
        snapshot_store check [--read-data] REPOSITORY
        snapshot_store restore [--skip-space-check] REPOSITORY SNAPSHOT TARGET
 
-SNAPSHOT is the start of a snapshot's name, or `latest`. TARGET is a folder that does not exist yet.
-The password comes from RESTIC_PASSWORD, from the file that RESTIC_PASSWORD_FILE names, or from the standard input.
+SNAPSHOT is the start of a snapshot's id, or `latest` for the last of all hosts and paths.
+TARGET is a folder that does not exist yet.
+The password comes from the file that RESTIC_PASSWORD_FILE names, from RESTIC_PASSWORD, or from the first line of the input.
+Names and paths are printed as a shell takes them.
 Nothing is written into the repository.
 
 ends with 0  all is well, and all was done
@@ -57,6 +59,10 @@ impl From<Error> for Failure {
     }
 }
 
+/// Of a snapshot's id.
+const ID_DIGITS: usize = 64;
+const LEAST_DIGITS: usize = 8;
+
 /// The bytes of a `struct termios`, the place of its local flags in there, and the flag that shows what is typed.
 const SETTINGS_BYTES: usize = 36;
 const LOCAL_FLAGS: usize = 12;
@@ -68,9 +74,7 @@ fn main() -> ExitCode {
     match run(&arguments) {
         Ok(are_faults) => ExitCode::from(if are_faults { FAULTS } else { 0 }),
         Err(Failure { message, status }) => {
-            for line in message.lines() {
-                eprintln!("{}", visible(line));
-            }
+            eprintln!("{message}");
             ExitCode::from(status)
         }
     }
@@ -80,7 +84,8 @@ fn main() -> ExitCode {
 fn run(arguments: &[OsString]) -> Result<bool, Failure> {
     let words: Vec<&[u8]> = arguments.iter().map(|argument| argument.as_encoded_bytes()).collect();
     match words[..] {
-        [b"snapshots", _] => print_snapshots(&open(&arguments[1])?.snapshots()),
+        [b"snapshots", b"--full-ids", _] => print_snapshots(&open(&arguments[2])?.snapshots(), ID_DIGITS),
+        [b"snapshots", _] => print_snapshots(&open(&arguments[1])?.snapshots(), LEAST_DIGITS),
         [b"check", b"--read-data", _] => print_report(&open(&arguments[2])?.check(Depth::Everything)),
         [b"check", _] => print_report(&open(&arguments[1])?.check(Depth::Structure)),
         [b"restore", b"--skip-space-check", _, _, _] => restore(&arguments[2..], Room::BytesUnchecked),
@@ -98,7 +103,7 @@ fn restore(arguments: &[OsString], room: Room) -> Result<bool, Failure> {
     let repository = open(&arguments[0])?;
     let snapshots = repository.snapshots();
     let found = chosen(&snapshots, arguments[1].as_encoded_bytes())?;
-    print(&[format!("restoring {}", described(found))])?;
+    print(&[format!("restoring {}", described(found, digits(&snapshots.ids, LEAST_DIGITS)))])?;
     let mut restored = repository.restore(found, Path::new(&arguments[2]), room)?;
     restored.faults.extend(snapshots.faults);
     print_restored(&restored)
@@ -108,40 +113,73 @@ fn open(folder: &OsString) -> Result<Repository, Failure> {
     Ok(Repository::open(Path::new(folder), &password()?)?)
 }
 
-/// The password as restic takes it: a line's end behind it does not belong to it, unless it comes from the variable.
+/// The password, from the same places in the same order as restic has them.
 fn password() -> Result<Vec<u8>, String> {
-    if let Some(password) = env::var_os("RESTIC_PASSWORD") {
+    let set = |name| env::var_os(name).filter(|value| !value.is_empty());
+    if let Some(path) = set("RESTIC_PASSWORD_FILE") {
+        let path = PathBuf::from(path);
+        let text = std::fs::read(&path).map_err(|error| format!("{}: {error}", shown(&path)))?;
+        return Ok(password_in(&text));
+    }
+    if let Some(password) = set("RESTIC_PASSWORD") {
         return Ok(password.into_vec());
     }
-    let mut text = match env::var_os("RESTIC_PASSWORD_FILE") {
-        Some(path) => {
-            let path = PathBuf::from(path);
-            std::fs::read(&path).map_err(|error| format!("{}: {error}", path.display()))?
-        }
-        None => typed_password().map_err(|error| format!("the password can't be read: {error}"))?,
-    };
-    while let Some(b'\n' | b'\r') = text.last() {
-        text.pop();
-    }
-    Ok(text)
+    typed_password().map_err(|error| format!("the password can't be read: {error}"))
 }
 
+/// The password in a file, as restic takes it: UTF-16 if it starts with the mark of that, and without spaces around it.
+fn password_in(text: &[u8]) -> Vec<u8> {
+    let from_utf16 = |rest: &[u8], unit: fn([u8; 2]) -> u16| {
+        let (pairs, odd) = rest.as_chunks::<2>();
+        let mut text = String::from_utf16_lossy(&pairs.iter().map(|pair| unit(*pair)).collect::<Vec<_>>());
+        if !odd.is_empty() {
+            text.push(char::REPLACEMENT_CHARACTER);
+        }
+        text.into_bytes()
+    };
+    let text = match text {
+        [0xef, 0xbb, 0xbf, rest @ ..] => rest.to_vec(),
+        [0xff, 0xfe, rest @ ..] => from_utf16(rest, u16::from_le_bytes),
+        [0xfe, 0xff, rest @ ..] => from_utf16(rest, u16::from_be_bytes),
+        _ => text.to_vec(),
+    };
+    let is_space = |bytes: &[u8]| match str::from_utf8(bytes) {
+        Ok(text) => text.chars().count() == 1 && text.chars().all(char::is_whitespace),
+        Err(_) => false,
+    };
+    // It need not be UTF-8, and a space has at most 3 bytes.
+    let mut rest = text.as_slice();
+    while let Some(end) = (1..=rest.len().min(3)).find(|end| is_space(&rest[..*end])) {
+        rest = &rest[end..];
+    }
+    while let Some(count) = (1..=rest.len().min(3)).find(|count| is_space(&rest[rest.len() - count..])) {
+        rest = &rest[..rest.len() - count];
+    }
+    rest.to_vec()
+}
+
+/// One line, without its end.
 fn typed_password() -> io::Result<Vec<u8>> {
-    let mut text = Vec::new();
-    if !io::stdin().is_terminal() {
-        io::stdin().read_to_end(&mut text)?;
-        return Ok(text);
+    let is_terminal = io::stdin().is_terminal();
+    if is_terminal {
+        // The standard library can read a terminal's settings but not change them.
+        if shows_what_is_typed() {
+            let message = "the terminal would show it. Run `read -rs RESTIC_PASSWORD; export RESTIC_PASSWORD` first";
+            return Err(io::Error::other(message));
+        }
+        eprint!("password: ");
     }
-    // The standard library can read a terminal's settings but not change them.
-    if shows_what_is_typed() {
-        let message = "the terminal would show it. Run `read -rs RESTIC_PASSWORD; export RESTIC_PASSWORD` first";
-        return Err(io::Error::other(message));
+    let mut line = Vec::new();
+    io::stdin().lock().read_until(b'\n', &mut line)?;
+    if is_terminal {
+        eprintln!();
     }
-    eprint!("password: ");
-    let mut line = String::new();
-    io::stdin().read_line(&mut line)?;
-    eprintln!();
-    Ok(line.into_bytes())
+    for end in [b'\n', b'\r'] {
+        if line.last() == Some(&end) {
+            line.pop();
+        }
+    }
+    Ok(line)
 }
 
 fn shows_what_is_typed() -> bool {
@@ -150,20 +188,28 @@ fn shows_what_is_typed() -> bool {
 }
 
 fn chosen<'a>(snapshots: &'a Snapshots, wanted: &[u8]) -> Result<&'a Found, String> {
-    let name = String::from_utf8_lossy(wanted);
-    let Snapshots { found, faults } = snapshots;
+    let Snapshots { found, ids, faults } = snapshots;
+    let name_one = "name the one that you want: `snapshots` lists them";
     if wanted == b"latest" {
         if let Some(fault) = faults.first() {
-            return Err(format!("{fault}\nit might be the latest snapshot, so name the one that you want: `snapshots` lists them"));
+            return Err(format!("{fault}\nit might be the latest snapshot, so {name_one}"));
+        }
+        if let [.., other, last] = found.as_slice()
+            && other.snapshot.time == last.snapshot.time
+        {
+            return Err(format!("{} and {} have the same time, so {name_one}", other.id, last.id));
         }
         return found.last().ok_or_else(|| "the repository has no snapshot".to_string());
     }
-    let mut fitting = found.iter().filter(|found| !wanted.is_empty() && found.id.as_bytes().starts_with(wanted));
-    match (fitting.next(), fitting.next()) {
-        (Some(found), None) => Ok(found),
-        (Some(_), Some(_)) => Err(format!("more than one snapshot's name starts with {name}")),
-        (None, _) if faults.is_empty() => Err(format!("there is no snapshot {name}")),
-        (None, _) => Err(format!("there is no snapshot {name} among those that can be read")),
+    let name = quoted(wanted);
+    let fitting: Vec<&String> = ids.iter().filter(|id| !wanted.is_empty() && id.as_bytes().starts_with(wanted)).collect();
+    match fitting[..] {
+        [] => Err(format!("there is no snapshot {name}")),
+        [id] => match found.iter().find(|found| found.id == *id) {
+            Some(found) => Ok(found),
+            None => Err(format!("snapshot {id} can't be read, and `snapshots` says why")),
+        },
+        _ => Err(format!("more than one snapshot's id starts with {name}, so give more of it")),
     }
 }
 
@@ -171,25 +217,31 @@ fn chosen<'a>(snapshots: &'a Snapshots, wanted: &[u8]) -> Result<&'a Found, Stri
 fn print(lines: &[String]) -> Result<(), String> {
     let mut text = String::new();
     for line in lines {
-        text.push_str(&visible(line));
+        text.push_str(line);
         text.push('\n');
     }
     let mut output = io::stdout().lock();
     output.write_all(text.as_bytes()).and_then(|()| output.flush()).map_err(|error| format!("standard output: {error}"))
 }
 
-/// The start of its name, its time, host and paths.
-fn described(found: &Found) -> String {
+/// So many digits of its id, its time, host and paths.
+fn described(found: &Found, digits: usize) -> String {
     let snapshot = &found.snapshot;
-    let paths: Vec<_> = snapshot.paths.iter().map(|path| String::from_utf8_lossy(path)).collect();
+    let paths: Vec<_> = snapshot.paths.iter().map(|path| quoted(path)).collect();
     let time = String::from_utf8_lossy(&snapshot.written_time);
-    let host = String::from_utf8_lossy(&snapshot.hostname);
-    format!("{}  {time}  {host}  {}", &found.id[..8], paths.join(" "))
+    format!("{}  {time}  {}  {}", &found.id[..digits], quoted(&snapshot.hostname), paths.join(" "))
 }
 
-fn print_snapshots(snapshots: &Snapshots) -> Result<bool, Failure> {
-    let Snapshots { found, faults } = snapshots;
-    let mut lines: Vec<String> = found.iter().map(described).collect();
+/// How many digits tell each of these ids from the others, and at least so many as are asked. The ids are in order.
+fn digits(ids: &[String], least: usize) -> usize {
+    let shared = |both: &[String]| both[0].bytes().zip(both[1].bytes()).take_while(|(one, other)| one == other).count();
+    ids.windows(2).map(|both| shared(both) + 1).fold(least, usize::max)
+}
+
+fn print_snapshots(snapshots: &Snapshots, least_digits: usize) -> Result<bool, Failure> {
+    let Snapshots { found, ids, faults } = snapshots;
+    let digits = digits(ids, least_digits);
+    let mut lines: Vec<String> = found.iter().map(|found| described(found, digits)).collect();
     lines.push(counted(found.len(), "snapshot"));
     lines.extend(as_faults(faults));
     print(&lines)?;
@@ -205,17 +257,8 @@ fn as_faults(faults: &[Error]) -> impl Iterator<Item = String> + '_ {
     faults.iter().map(|fault| format!("fault: {fault}"))
 }
 
-/// The text without characters that a terminal would obey, since names come from the repository.
-fn visible(text: &str) -> String {
-    let mut shown = String::new();
-    for character in text.chars() {
-        if character.is_control() {
-            shown.push_str(&format!("{}", character.escape_default()));
-        } else {
-            shown.push(character);
-        }
-    }
-    shown
+fn shown(path: &Path) -> String {
+    quoted(path.as_os_str().as_bytes())
 }
 
 fn print_report(report: &Report) -> Result<bool, Failure> {
@@ -250,14 +293,14 @@ fn print_restored(restored: &Restored) -> Result<bool, Failure> {
             LeftOut::HardLink => "it had other names, and is restored as a file of its own",
             LeftOut::SpecialBits => "its setuid, setgid or sticky bit is not restored",
         };
-        lines.push(format!("left out: {}: {what}", path.display()));
+        lines.push(format!("left out: {}: {what}", shown(path)));
     }
     for ((user, group), count) in &restored.owners {
         lines.push(format!("left out: the owner of {count} of the entries, user {user} and group {group}"));
     }
     lines.extend(as_faults(&restored.faults));
     for (path, what) in &restored.missing {
-        let path = if path.as_os_str().is_empty() { "the snapshot".to_string() } else { path.display().to_string() };
+        let path = if path.as_os_str().is_empty() { "the snapshot".to_string() } else { shown(path) };
         lines.push(match what {
             Missing::Entry(error) => format!("missing: {path}: {error}"),
             Missing::Content(error) => format!("missing: what was in {path}: {error}"),
@@ -280,7 +323,7 @@ fn print_restored(restored: &Restored) -> Result<bool, Failure> {
     let folders = counted(restored.folders, "folder");
     let links = counted(restored.links, "link");
     lines.push(format!("{files} with {} bytes, {folders} and {links} restored", restored.bytes));
-    let folder = restored.folder.display();
+    let folder = shown(&restored.folder);
     let is_complete = restored.missing.is_empty();
     let end = if is_complete {
         format!("complete, but for what is said to be left out: {folder}")

@@ -30,7 +30,7 @@ impl Repository {
     pub fn check(&self, depth: Depth) -> Report {
         let listing = self.listing();
         // Snapshots are read first. So the index has all blobs of each one, also if a backup ends at this moment.
-        let Snapshots { found, mut faults } = self.snapshots();
+        let Snapshots { found, mut faults, .. } = self.snapshots();
         let snapshots: Vec<Snapshot> = found.into_iter().map(|found| found.snapshot).collect();
         self.check_keys(&mut faults);
         let packs = merged(self.readable_packs(&mut faults));

@@ -122,6 +122,34 @@ def expect_check(what, it, faults):
             expect(f"{what}: {line!r} has {part!r}", part in line, True)
 
 
+def check_choice(parent):
+    """No start of an id may choose a snapshot if it also fits another one, readable or not, and no two may both be the latest."""
+    it = forged(parent)
+    with_file(it, b"one")
+    [first] = (path.name for path in (it.folder / "snapshots").iterdir())
+    restores = lambda snapshot: program("restore", it.folder, snapshot, parent / "target")
+
+    unreadable = it.folder / "snapshots" / (first[:11] + "0" * 53)
+    unreadable.write_bytes(b"damaged")
+    listed = program("snapshots", it.folder).stdout.decode().splitlines()
+    expect("the shown digits tell the two apart", listed[0].split()[0], first[:12])
+    expect("eight digits of two", (restores(first[:8]).returncode, restores(first[:11]).returncode), (2, 2))
+    run = restores(unreadable.name[:12])
+    expect("the one that can't be read", (run.returncode, b"can't be read" in run.stderr), (2, True))
+    expect("all digits", program("snapshots", "--full-ids", it.folder).stdout.split()[0].decode(), first)
+    for wanted in (first[:12], first):
+        remove(expect_restore("the readable one", it, {b"a": b"one"}, snapshot=wanted, faults=1))
+    unreadable.unlink()
+
+    second = it.snapshot("0" * 64, hostname="other")
+    run = restores("latest")
+    expect("two latest", (run.returncode, first in run.stderr.decode(), second in run.stderr.decode()), (2, True, True))
+    third = it.snapshot("0" * 64, time="2026-01-02T03:04:06+00:00")
+    expect("the latest", program("restore", it.folder, "latest", parent / "target").stdout.split()[1].decode(), third[:8])
+    remove(parent / "target.incomplete")
+    remove(it.folder)
+
+
 def check_sizes(parent):
     """If a file's size and its pieces differ, nobody knows which is right. The pieces are kept, and it is said."""
     for size, content, is_right in [(3, ["abc"], True), (6, ["abc", "xyz"], True), (0, [], True), (None, ["abc"], True),
@@ -321,6 +349,7 @@ with tempfile.TemporaryDirectory() as folder:
     parent = pathlib.Path(folder)
     check_times(parent)
     check_names(parent)
+    check_choice(parent)
     check_sizes(parent)
     check_spellings(parent)
     check_lengths(parent)

@@ -1,6 +1,8 @@
+use crate::quoted::quoted;
 use encoding::to_hex;
 use repository::{Damage, Fault, Id, Kind};
-use std::path::PathBuf;
+use std::os::unix::ffi::OsStrExt;
+use std::path::{Path, PathBuf};
 use std::{fmt, io};
 
 /// Why something can't be done, or what is wrong with the repository.
@@ -95,16 +97,20 @@ pub(crate) fn hex(id: &[u8]) -> String {
     String::from_utf8(to_hex(id)).unwrap()
 }
 
+fn shown(path: &Path) -> String {
+    quoted(path.as_os_str().as_bytes())
+}
+
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Error::File(path, error) => write!(f, "{}: {error}", path.display()),
-            Error::Damaged(path, reason) => write!(f, "{} is damaged: {reason}", path.display()),
+            Error::File(path, error) => write!(f, "{}: {error}", shown(path)),
+            Error::Damaged(path, reason) => write!(f, "{} is damaged: {reason}", shown(path)),
             Error::DamagedBlob(pack, blob, reason) => {
-                write!(f, "blob {blob} in {} is damaged: {reason}", pack.display())
+                write!(f, "blob {blob} in {} is damaged: {reason}", shown(pack))
             }
             Error::OddName(path) => {
-                write!(f, "{} was not read: its name is not one that restic gives, which has 64 digits and small letters", path.display())
+                write!(f, "{} was not read: its name is not one that restic gives, which has 64 digits and small letters", shown(path))
             }
             Error::Unlisted(kind, blob) => write!(f, "{kind} blob {blob} is missing: no pack is known to hold it"),
             Error::Unseen(blob) => write!(f, "data blob {blob} is missing: a file needs it, and no copy that an index file names is undamaged"),
@@ -112,10 +118,10 @@ impl fmt::Display for Error {
                 write!(f, "tree {tree} is not in restic's format, or has a name that is no single part of a path")
             }
             Error::RepeatedName(tree, name) => {
-                write!(f, "tree {tree} has the name {} twice", String::from_utf8_lossy(name))
+                write!(f, "tree {tree} has the name {} twice", quoted(name))
             }
             Error::WrongSize(tree, name) => {
-                write!(f, "tree {tree} has another size for the file {} than its pieces have", String::from_utf8_lossy(name))
+                write!(f, "tree {tree} has another size for the file {} than its pieces have", quoted(name))
             }
             Error::TwoLengths(blob) => {
                 write!(f, "data blob {blob} has two lengths in the index files or packs: only one that the blob confirms is used")
@@ -123,14 +129,14 @@ impl fmt::Display for Error {
             Error::Changed => {
                 write!(f, "the repository was changed while it was read, which may be the cause: try again when nothing else uses it")
             }
-            Error::NoRepository(path) => write!(f, "{} is no repository: it has no file `config`", path.display()),
-            Error::NoKeys(path) => write!(f, "{} has no key file, so no password can open the repository", path.display()),
+            Error::NoRepository(path) => write!(f, "{} is no repository: it has no file `config`", shown(path)),
+            Error::NoKeys(path) => write!(f, "{} has no key file, so no password can open the repository", shown(path)),
             Error::WrongPassword => write!(f, "the password opens none of the repository's keys"),
             Error::UnknownVersion => write!(f, "the repository has a version of the format other than 1 and 2"),
             Error::TargetExists(path) => {
-                write!(f, "{} is there already: keep it, and name another target", path.display())
+                write!(f, "{} is there already: keep it, and name another target", shown(path))
             }
-            Error::InsideRepository(path) => write!(f, "{} lies in the repository itself", path.display()),
+            Error::InsideRepository(path) => write!(f, "{} lies in the repository itself", shown(path)),
             Error::NoRoom(needed, free) => {
                 write!(f, "the snapshot needs {needed} bytes, and the target's file system has {free} free")
             }
@@ -138,18 +144,18 @@ impl fmt::Display for Error {
                 write!(f, "the snapshot has {needed} files, folders and links, and the target's file system has room for {free}")
             }
             Error::Stopped(folder, error) => {
-                write!(f, "the restore stopped, and what it wrote is in {}: {error}", folder.display())
+                write!(f, "the restore stopped, and what it wrote is in {}: {error}", shown(folder))
             }
             Error::Unnamed(folder, target, error) => {
-                let (folder, target) = (folder.display(), target.display());
+                let (folder, target) = (shown(folder), shown(target));
                 write!(f, "all was restored and is on the disk in {folder}, but that could not be renamed to {target}: {error}")
             }
             Error::Moved(path) => {
-                let path = path.display();
+                let path = shown(path);
                 write!(f, "{path} is not the restored folder: another program renamed that one, and all was restored into it")
             }
             Error::Unsure(folder, error) => {
-                write!(f, "all was restored into {}, but the system does not confirm its name: {error}", folder.display())
+                write!(f, "all was restored into {}, but the system does not confirm its name: {error}", shown(folder))
             }
         }
     }

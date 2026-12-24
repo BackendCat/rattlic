@@ -12,7 +12,7 @@ import subprocess
 import sys
 import tempfile
 
-from helpers import PASSWORD, expect, program, restic
+from helpers import PASSWORD, PROGRAM, expect, program, restic
 
 DRIVER = sys.argv[1]
 PASSWORDS = [PASSWORD, "пароль с пробелом", "x" * 200]
@@ -27,6 +27,33 @@ def expect_opens(folder, password, answer):
     refused = run.returncode == 12 and b"opens none" in run.stderr
     found = "opens" if run.returncode == 0 else "refused" if refused else "damaged" if run.returncode == 2 else run.returncode
     expect(f"{folder.name} with {password[:20]!r}", found, answer)
+
+
+def check_password_sources(folder, password):
+    """The program takes a password from where restic takes it, and the same part of it."""
+    file, spaces = folder.with_name("password file"), " \t\r\n\v\f\u0085\u00a0\u1680\u2003\u2028\u3000"
+    mark, right = "\ufeff", password.encode()
+    in_file = [right, right + b"\r\n\n", (spaces + password + spaces).encode(), (password + "\u200b").encode(), right + b"\nmore\n",
+               (mark + password).encode(), (" " + mark + password).encode(), (mark + password + "\n").encode("utf-16-le"),
+               (mark + password).encode("utf-16-be"), (mark + password).encode("utf-32-le"), b"\xff" + right, right + b"\x85", b"x"]
+    typed = [right, right + b"\n", right + b"\r\n", right + b"\r\r\n", right + b" \n", right + b"\nmore\n", (mark + password).encode(), b"x"]
+    tries = [({"RESTIC_PASSWORD_FILE": file}, content, b"") for content in in_file] + [({}, b"", line) for line in typed]
+    tries += [({"RESTIC_PASSWORD": password + end}, b"", b"") for end in ("", " ", "\n")]
+    # Which one counts if there are several, and whether an empty one counts.
+    for in_variable, content, line in [(password, b"x", b"x"), ("x", right, b"x"), ("", right, b"x"), ("", b"x", right)]:
+        tries.append(({"RESTIC_PASSWORD_FILE": file, "RESTIC_PASSWORD": in_variable}, content, line))
+        tries.append(({"RESTIC_PASSWORD_FILE": "", "RESTIC_PASSWORD": in_variable}, content, line))
+
+    opened = 0
+    for variables, content, line in tries:
+        file.write_bytes(content)
+        environment = {name: value for name, value in os.environ.items() if not name.startswith("RESTIC_")} | variables
+        answers = [subprocess.run(command, env=environment, input=line, capture_output=True).returncode
+                   for command in (["restic", "--no-cache", "-r", folder, "snapshots"], [PROGRAM, "snapshots", folder])]
+        expect(f"how both end with {variables}, the file {content} and the line {line}", answers[1], answers[0])
+        opened += answers[0] == 0
+    expect("how many passwords are right", opened, 15)
+    file.unlink()
 
 
 def replace_key(folder, change):
@@ -71,6 +98,7 @@ def check_blobs(folder, keys):
 def check_version(parent, version):
     folder = parent / f"version {version}"
     restic(folder, "init", "--repository-version", str(version))
+    check_password_sources(folder, PASSWORD)
     for password in PASSWORDS[1:]:
         new = parent / "password"
         new.write_text(password + "\n")
