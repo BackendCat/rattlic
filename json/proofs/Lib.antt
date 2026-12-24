@@ -1,5 +1,10 @@
 from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
+pub mod Series
+use Rattle.json.crate.proofs.Series as series
+from Rattle.json.crate.proofs.Padding use skipped
+from RattleOwnership.References use RefValue
+from std.Option use Option
 pub mod Padding
 from Rattle.json.crate.proofs.Padding use expose, pad, Token, select, null-case, true-case, false-case,
     text-case, array-case, object-case, number-case
@@ -633,3 +638,113 @@ value-padded_value-returns-clause-all known front back v eq written follows shal
            grind only (way.value-field-1-is, p.6, result, found.3))
     ] in
     ((m.value-field-0, known.without_spaces.result), refl, same.0, known.without_spaces.ensures.value ∙ same.1)
+
+-- The completeness clause of padded_value, shared by both kinds of entries.
+abbrev FindsValue : (text : List ℕ) (limit : ℕ) → Option (value-Value × RefValue (List ℕ)) → Type 0
+FindsValue text limit result =
+    (front back : List ℕ) (v : value-Value) → text ≡ front ++ back → WritesAll v front → Follows back →
+    depth v ≤ limit → (it : value-Value × RefValue (List ℕ)) × (result ≡ some it) × (it.0 ≡ v) × (it.1.now ≡ back)
+
+item-progress : (text : List ℕ) (done : List value-Value) (rest : List ℕ) (limit : ℕ)
+    (it : value-Value × RefValue (List ℕ)) (new : List value-Value) (result : Option (value-Value × RefValue (List ℕ))) →
+    series.Remaining series.items text done rest limit → new ≡ done ++ [ it.0 ] →
+    FindsValue rest limit result → result ≡ some it → series.Progress series.items text new it.1.now limit
+item-progress text done rest limit it new result pending pushed find success =
+    series.reached series.items text done rest limit it.0 it.1.now new pending pushed
+        (λ v part suffix eq w follows shallow.
+          let found = find part suffix v eq w follows shallow in
+          let same : it ≡ found.0 = grind only (success, found.1) in
+          (rw same found.2, rw same found.3))
+
+pub value-items-returns-then-split_first-eq93-clause-read {𝓁} : needs.value-items-returns-then-split_first-eq93-clause-read-goal {𝓁}
+value-items-returns-then-split_first-eq93-clause-read known it got =
+    let start : without_spaces known.args.text.now ≡ 93 ∷ it.1.now = grind in
+    let empty : it.0 ≡ [] = grind only (got, known.new-items.ensures.value) in
+    let p = skipped known.args.text.now in
+    (p.0, grind only (start, p.1), rw empty p.2, rw empty omega)
+
+pub value-items-returns-then-split_first-eq93-clause-all {𝓁} : needs.value-items-returns-then-split_first-eq93-clause-all-goal {𝓁}
+value-items-returns-then-split_first-eq93-clause-all known front back whole eq written shallow =
+    let pair = known.in-Some.field-0 in
+    let start : without_spaces (front ++ 93 ∷ back) ≡ 93 ∷ pair.1.now = grind in
+    let empty = series.empty-only series.items whole front back pair.1.now written start in
+    ((known.new-items.result, pair.1), refl, known.new-items.ensures.value ∙ sym empty.0, empty.1)
+
+pub value-items-loop-after-init {𝓁} : needs.value-items-loop-after-init-goal {𝓁}
+value-items-loop-after-init known =
+    rw known.new-items.ensures.value
+        (([], refl, refl), omega, λ front back whole eq written shallow.
+          let not-close : without_spaces known.args.text.now ≢ 93 ∷ back =
+              elim known.not-in-Some.branch [ inl missing ↦ grind | inr other ↦ grind ] in
+          (front, whole, eq, refl,
+              series.not-empty series.items whole front back known.args.text.now eq written not-close, written, shallow))
+
+pub value-items-returns-in_err-item-clause-all {𝓁} : needs.value-items-returns-in_err-item-clause-all-goal {𝓁}
+value-items-returns-in_err-item-clause-all known front back whole eq written shallow =
+    let old = known.loop-after in
+    let p = series.expect series.items old.items old.rest.now back whole known.args.depth
+        (old.invariant.2 front back whole eq written shallow) in
+    let found = known.padded_value-item.ensures.all p.1 p.2 p.0 p.3 p.4 p.5 p.6 in
+    absurd (grind only (found.1, known.in_err-item.is))
+
+pub value-items-returns-in_err-split_first-clause-all {𝓁} : needs.value-items-returns-in_err-split_first-clause-all-goal {𝓁}
+value-items-returns-in_err-split_first-clause-all known front back whole eq written shallow =
+    let old = known.loop-after in
+    let it = known.in_ok-item.field-0 in
+    let new = known.borrow-push.new in
+    let progress = item-progress known.args.text.now old.items old.rest.now known.args.depth it new
+        known.padded_value-item.result old.invariant.2 known.push.ensures.value
+        known.padded_value-item.ensures.all known.in_ok-item.is in
+    let after = progress front back whole eq written shallow in
+    let sep = series.separator series.items new it.1.now back whole known.args.depth after in
+    absurd (grind (sep.2, sep.3))
+
+pub value-items-returns-in_93-clause-all {𝓁} : needs.value-items-returns-in_93-clause-all-goal {𝓁}
+value-items-returns-in_93-clause-all known front back whole eq written shallow =
+    let old = known.loop-after in
+    let it = known.in_ok-item.field-0 in
+    let new = known.borrow-push.new in
+    let progress = item-progress known.args.text.now old.items old.rest.now known.args.depth it new
+        known.padded_value-item.result old.invariant.2 known.push.ensures.value
+        known.padded_value-item.ensures.all known.in_ok-item.is in
+    let after = progress front back whole eq written shallow in
+    let pair = known.in_ok-split_first.field-0 in
+    let end : it.1.now ≡ 93 ∷ pair.1.now = grind in
+    let same = series.closed series.items new pair.1.now back whole known.args.depth (rw end at after) in
+    ((new, pair.1), refl, same.0, same.1)
+
+pub value-items-returns-clause-all {𝓁} : needs.value-items-returns-clause-all-goal {𝓁}
+value-items-returns-clause-all known front back whole eq written shallow =
+    let old = known.loop-after in
+    let it = known.in_ok-item.field-0 in
+    let new = known.borrow-push.new in
+    let progress = item-progress known.args.text.now old.items old.rest.now known.args.depth it new
+        known.padded_value-item.result old.invariant.2 known.push.ensures.value
+        known.padded_value-item.ensures.all known.in_ok-item.is in
+    let after = progress front back whole eq written shallow in
+    let sep = series.separator series.items new it.1.now back whole known.args.depth after in
+    absurd (grind (sep.2, sep.3))
+
+pub value-items-returns-in_93-clause-read {𝓁} : needs.value-items-returns-in_93-clause-read-goal {𝓁}
+value-items-returns-in_93-clause-read known result got =
+    let old = known.loop-after in
+    let it = known.in_ok-item.field-0 in
+    let new = known.borrow-push.new in
+    let parsed = known.padded_value-item.ensures.read it known.in_ok-item.is in
+    let end : it.1.now ≡ 93 ∷ result.1.now = grind in
+    let pushed : result.0 ≡ old.items ++ [ it.0 ] = grind only (got, known.push.ensures.value) in
+    rw pushed (series.finish series.items old.items (it.0) known.args.text.now old.rest.now result.1.now
+        known.args.depth old.invariant.0 old.invariant.1 (rw end at parsed))
+
+pub value-items-loop-after-preserved {𝓁} : needs.value-items-loop-after-preserved-goal {𝓁}
+value-items-loop-after-preserved known =
+    let old = known.loop-after in
+    let it = known.in_ok-item.field-0 in
+    let new = known.borrow-push.new in
+    let parsed = known.padded_value-item.ensures.read it known.in_ok-item.is in
+    let progress = item-progress known.args.text.now old.items old.rest.now known.args.depth it new
+        known.padded_value-item.result old.invariant.2 known.push.ensures.value
+        known.padded_value-item.ensures.all known.in_ok-item.is in
+    series.preserve series.items known.args.text.now old.items old.rest.now known.args.depth (it.0)
+        it.1.now known.in_ok-split_first.field-0.1.now new old.invariant.0 old.invariant.1 parsed
+        known.push.ensures.value (grind) progress

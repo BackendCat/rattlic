@@ -1,0 +1,247 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Series ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use max, ℕ, ◌<◌, ◌≤◌
+from Rattle.json.crate.invariants use WritesFirstItems, WritesFirstMembers
+from Rattle.json.specs use
+    AreSpaces, Follows, IsSpace, WritesAll, WritesItems, WritesMember, WritesMembers, deepest,
+    deepest_member, depth, depth_of_member, without_spaces
+from Rattle.json.types use
+    make, value-Member, value-Member-list-back, value-Value, value-Value-list-back
+from Rattle.json.crate.proofs.Padding use expose, leading-byte, strip-to
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌, ◌≢◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- Both loops read a comma-separated list. The clauses below are the defining
+-- equations of the two grammars and their prefix invariants.
+pub record SeriesOf (A : Type 0) : Type 1 where
+  pub close : ℕ
+  pub delimiter : (close ≡ 93) ⊎ (close ≡ 125)
+  pub entry : A → List ℕ → Type 0
+  pub height : A → ℕ
+  pub bound : List A → ℕ
+  pub empty-depth : bound [] ≡ 0
+  pub cons-depth : (x : A) (xs : List A) → bound (x ∷ xs) ≡ max (height x) (bound xs)
+  pub prefix : List A → List ℕ → Type 0
+  pub begin : (t : List ℕ) → prefix [] t ≡ (t ≡ [])
+  pub comma : (x : A) (xs : List A) (t : List ℕ) → prefix (x ∷ xs) t ≡
+      ((a b : List ℕ) × (t ≡ a ++ 44 ∷ b) × entry x a × prefix xs b)
+  pub whole : List A → List ℕ → Type 0
+  pub empty : (t : List ℕ) → whole [] t ≡ AreSpaces t
+  pub single : (x : A) (t : List ℕ) → whole [ x ] t ≡ entry x t
+  pub many : (x y : A) (xs : List A) (t : List ℕ) → whole (x ∷ y ∷ xs) t ≡
+      ((a b : List ℕ) × (t ≡ a ++ 44 ∷ b) × entry x a × whole (y ∷ xs) b)
+  pub distinct : (x : A) (a b rest : List ℕ) → entry x a → without_spaces (a ++ b) ≢ close ∷ rest
+
+pub member-start : (m : value-Member) (a b rest : List ℕ) → WritesMember m a → without_spaces (a ++ b) ≢ 125 ∷ rest
+member-start (make name v) a b rest w eq =
+    let p = w.3 in
+    let tail = p.5.0 ++ 34 ∷ (p.2 ++ 58 ∷ (w.1 ++ b)) in
+    let split : a ++ b ≡ p.0 ++ 34 ∷ tail = grind only (w.2, p.3, p.5.1, append_assoc) in
+    let lead = strip-to p.0 34 tail p.4 (grind) in
+    grind only (eq, split, lead)
+
+abbrev pub items : SeriesOf value-Value
+items = record {
+  close = 93;
+  delimiter = inl refl;
+  entry = WritesAll;
+  height = depth;
+  bound = λ xs. deepest (value-Value-list-back xs);
+  empty-depth = refl;
+  cons-depth = λ x xs. refl;
+  prefix = WritesFirstItems;
+  begin = λ t. refl;
+  comma = λ x xs t. refl;
+  whole = λ xs. WritesItems (value-Value-list-back xs);
+  empty = λ t. refl;
+  single = λ x t. refl;
+  many = λ x y xs t. refl;
+  distinct = λ v a b rest w eq.
+      let p = expose (a ++ b) a b v refl w in
+      (leading-byte p.0 v p.3).1 (grind only (eq, p.2));
+}
+
+abbrev pub members : SeriesOf value-Member
+members = record {
+  close = 125;
+  delimiter = inr refl;
+  entry = WritesMember;
+  height = depth_of_member;
+  bound = λ xs. deepest_member (value-Member-list-back xs);
+  empty-depth = refl;
+  cons-depth = λ x xs. refl;
+  prefix = WritesFirstMembers;
+  begin = λ t. refl;
+  comma = λ x xs t. refl;
+  whole = λ xs. WritesMembers (value-Member-list-back xs);
+  empty = λ t. refl;
+  single = λ x t. refl;
+  many = λ x y xs t. refl;
+  distinct = member-start;
+}
+
+mod _ {A : Type 0} (g : SeriesOf A) where
+  pub empty-only : (xs : List A) (front back rest : List ℕ) →
+      g.whole xs front → without_spaces (front ++ g.close ∷ back) ≡ g.close ∷ rest →
+      (xs ≡ []) × (rest ≡ back)
+  empty-only [] front back rest w eq =
+      let trims = strip-to front g.close back (rw (g.empty front) at w) (grind only g.delimiter) in
+      (refl, grind only (eq, trims))
+  empty-only (x ∷ []) front back rest w eq =
+      absurd (g.distinct x front (g.close ∷ back) rest (rw (g.single x front) at w) eq)
+  empty-only (x ∷ y ∷ xs) front back rest w eq =
+      let p = rw (g.many x y xs front) at w in
+      absurd (g.distinct x p.0 (44 ∷ (p.1 ++ g.close ∷ back)) rest p.3 (grind only (p.2, eq, append_assoc)))
+
+  pub not-empty : (xs : List A) (front back text : List ℕ) → text ≡ front ++ g.close ∷ back →
+      g.whole xs front → without_spaces text ≢ g.close ∷ back → xs ≢ []
+  not-empty [] front back text eq w test _ =
+      test (rw eq (strip-to front g.close back (rw (g.empty front) at w) (grind only g.delimiter)))
+  not-empty (x ∷ xs) front back text eq w test impossible = grind only impossible
+
+  -- A new entry may be the last one or have a comma behind it.
+  snoc-not-empty : (xs : List A) (x : A) → xs ++ [ x ] ≢ []
+  snoc-not-empty [] x eq = grind only eq
+  snoc-not-empty (y ∷ ys) x eq = grind only eq
+
+  prepend : (y : A) (ys : List A) (a b text : List ℕ) → text ≡ a ++ 44 ∷ b → g.entry y a
+      → g.whole ys b → ys ≢ [] → g.whole (y ∷ ys) text
+  prepend y [] a b text eq first rest more = absurd (more refl)
+  prepend y (z ∷ zs) a b text eq first rest more =
+      rw (g.many y z zs text) (a, b, eq, first, rest)
+
+  extend : (xs : List A) (x : A) (front part : List ℕ) (limit : ℕ) →
+      g.prefix xs front → g.entry x part → g.bound xs ≤ limit → g.height x ≤ limit →
+      (g.bound (xs ++ [ x ]) ≤ limit)
+      × g.whole (xs ++ [ x ]) (front ++ part)
+      × g.prefix (xs ++ [ x ]) (front ++ part ++ [ 44 ])
+  extend [] x front part limit prior valid small fits =
+      let empty = rw (g.begin front) at prior in
+      (omega only (g.cons-depth x [], g.empty-depth, fits),
+       rw (empty, g.single x part) valid,
+       rw (empty, g.comma x [] (part ++ [ 44 ])) (part, [], refl, valid, rw (g.begin []) refl))
+  extend (y ∷ ys) x front part limit prior valid small fits =
+      let first = rw (g.comma y ys front) at prior in
+      let tail = extend ys x first.1 part limit first.4 valid (omega only (small, g.cons-depth y ys)) fits in
+      let bound : g.bound (y ∷ (ys ++ [ x ])) ≤ limit =
+          omega only (g.cons-depth y (ys ++ [ x ]), g.cons-depth y ys, small, tail.0) in
+      let joined : g.whole (y ∷ (ys ++ [ x ])) (front ++ part) =
+          prepend y (ys ++ [ x ]) first.0 (first.1 ++ part) (front ++ part)
+              (grind only (first.2, append_assoc)) first.3 tail.1 (snoc-not-empty ys x) in
+      (bound, joined, rw (g.comma y (ys ++ [ x ]) (front ++ part ++ [ 44 ]))
+          (first.0, first.1 ++ part ++ [ 44 ], grind only (first.2, append_assoc), first.3, tail.2))
+
+  abbrev pub Seen : (xs : List A) (text rest : List ℕ) → Type 0
+  Seen xs text rest = (front : List ℕ) × (text ≡ front ++ rest) × g.prefix xs front
+
+  abbrev pub Parsed : (x : A) (text rest : List ℕ) (limit : ℕ) → Type 0
+  Parsed x text rest limit =
+      (part : List ℕ) × (text ≡ part ++ rest) × g.entry x part × (g.height x ≤ limit)
+
+  abbrev pub Complete : (xs : List A) (text back : List ℕ) (limit : ℕ) → Type 0
+  Complete xs text back limit =
+      (front : List ℕ) × (text ≡ front ++ g.close ∷ back) × g.whole xs front × (g.bound xs ≤ limit)
+
+  pub finish : (xs : List A) (x : A) (text rest back : List ℕ) (limit : ℕ) →
+      Seen xs text rest → g.bound xs ≤ limit → Parsed x rest (g.close ∷ back) limit →
+      Complete (xs ++ [ x ]) text back limit
+  finish xs x text rest back limit seen shallow parsed =
+      let p = extend xs x seen.0 parsed.0 limit seen.2 parsed.2 shallow parsed.3 in
+      (seen.0 ++ parsed.0, grind only (seen.1, parsed.1, append_assoc), p.1, p.0)
+
+  pub continue-list : (xs : List A) (x : A) (text rest back : List ℕ) (limit : ℕ) →
+      Seen xs text rest → g.bound xs ≤ limit → Parsed x rest (44 ∷ back) limit →
+      Seen (xs ++ [ x ]) text back × (g.bound (xs ++ [ x ]) ≤ limit)
+  continue-list xs x text rest back limit seen shallow parsed =
+      let p = extend xs x seen.0 parsed.0 limit seen.2 parsed.2 shallow parsed.3 in
+      ((seen.0 ++ parsed.0 ++ [ 44 ], grind only (seen.1, parsed.1, append_assoc), p.2), p.0)
+
+  -- For completeness, the invariant supplies a nonempty suffix of the list.
+  abbrev pub Pending : (done : List A) (rest back : List ℕ) (whole : List A) (limit : ℕ) → Type 0
+  Pending done rest back whole limit =
+      (left : List ℕ) × (more : List A) × (rest ≡ left ++ g.close ∷ back) × (whole ≡ done ++ more)
+      × (more ≢ []) × g.whole more left × (g.bound more ≤ limit)
+
+  abbrev pub After : (done : List A) (tail back : List ℕ) (whole : List A) (limit : ℕ) → Type 0
+  After done tail back whole limit =
+      ((tail ≡ g.close ∷ back) × (whole ≡ done))
+      ⊎ ((rest : List ℕ) × (tail ≡ 44 ∷ rest) × Pending done rest back whole limit)
+
+  abbrev pub Expected : (done : List A) (rest back : List ℕ) (whole : List A) (limit : ℕ) → Type 0
+  Expected done rest back whole limit =
+      (x : A) × (part tail : List ℕ) × (rest ≡ part ++ tail) × g.entry x part × Follows tail
+      × (g.height x ≤ limit) × After (done ++ [ x ]) tail back whole limit
+
+  split : (done xs whole : List A) (front rest back : List ℕ) (limit : ℕ) →
+      rest ≡ front ++ g.close ∷ back → whole ≡ done ++ xs → xs ≢ [] → g.whole xs front →
+      g.bound xs ≤ limit → Expected done rest back whole limit
+  split done [] whole front rest back limit eq same nonempty valid shallow = absurd (nonempty refl)
+  split done (x ∷ []) whole front rest back limit eq same nonempty valid shallow =
+      (x, front, g.close ∷ back, eq, rw (g.single x front) at valid, inr g.delimiter,
+          omega only (shallow, g.cons-depth x []), inl (refl, same))
+  split done (x ∷ y ∷ ys) whole front rest back limit eq same nonempty valid shallow =
+      let p = rw (g.many x y ys front) at valid in
+      let tail = p.1 ++ g.close ∷ back in
+      let bound = g.cons-depth x (y ∷ ys) in
+      (x, p.0, 44 ∷ tail, grind only (p.2, eq, append_assoc), p.3, inl refl, omega only (shallow, bound),
+          inr (tail, refl, (p.1, y ∷ ys, refl, same ∙ sym (append_assoc done [ x ] (y ∷ ys)),
+              grind, p.4, omega only (shallow, bound))))
+
+  pub expect : (done : List A) (rest back : List ℕ) (whole : List A) (limit : ℕ) →
+      Pending done rest back whole limit → Expected done rest back whole limit
+  expect done rest back whole limit p =
+      split done p.1 whole p.0 rest back limit p.2 p.3 p.4 p.5 p.6
+
+  pub closed : (done : List A) (tail back : List ℕ) (whole : List A) (limit : ℕ) →
+      After done (g.close ∷ tail) back whole limit → (done ≡ whole) × (tail ≡ back)
+  closed done tail back whole limit p = elim p [
+    | inl last ↦ (sym last.1, grind only last.0)
+    | inr more ↦ absurd (grind only (g.delimiter, more.1))
+  ]
+
+  pub continued : (done : List A) (tail back : List ℕ) (whole : List A) (limit : ℕ) →
+      After done (44 ∷ tail) back whole limit → Pending done tail back whole limit
+  continued done tail back whole limit p = elim p [
+    | inl last ↦ absurd (grind only (g.delimiter, last.0))
+    | inr more ↦
+        let same : tail ≡ more.0 = grind only more.1 in
+        rw same more.2
+  ]
+
+  pub separator : (done : List A) (tail back : List ℕ) (whole : List A) (limit : ℕ) →
+      After done tail back whole limit → (d : ℕ) × (rest : List ℕ) × (tail ≡ d ∷ rest) × ((d ≡ 44) ⊎ (d ≡ g.close))
+  separator done tail back whole limit p = elim p [
+    | inl last ↦ (g.close, back, last.0, inr refl)
+    | inr more ↦ (44, more.0, more.1, inl refl)
+  ]
+
+  -- The caller proves one entry matched. All subsequent branches can then
+  -- reason just about the delimiter and the new prefix.
+  abbrev pub Remaining : (text : List ℕ) (done : List A) (rest : List ℕ) (limit : ℕ) → Type 0
+  Remaining text done rest limit =
+      (front back : List ℕ) (whole : List A) → text ≡ front ++ g.close ∷ back → g.whole whole front →
+      g.bound whole ≤ limit → Pending done rest back whole limit
+
+  abbrev pub Progress : (text : List ℕ) (done : List A) (tail : List ℕ) (limit : ℕ) → Type 0
+  Progress text done tail limit =
+      (front back : List ℕ) (whole : List A) → text ≡ front ++ g.close ∷ back → g.whole whole front →
+      g.bound whole ≤ limit → After done tail back whole limit
+
+  pub reached : (text : List ℕ) (done : List A) (rest : List ℕ) (limit : ℕ) (x : A) (tail : List ℕ) (new : List A) →
+      Remaining text done rest limit → new ≡ done ++ [ x ] →
+      ((y : A) (part suffix : List ℕ) → rest ≡ part ++ suffix → g.entry y part → Follows suffix →
+        g.height y ≤ limit → (x ≡ y) × (tail ≡ suffix)) → Progress text new tail limit
+  reached text done rest limit x tail new pending pushed matches front back whole eq written shallow =
+      let p = expect done rest back whole limit (pending front back whole eq written shallow) in
+      let same = matches p.0 p.1 p.2 p.3 p.4 p.5 p.6 in
+      rw (pushed, same.0, same.1) p.7
+
+  pub preserve : (text : List ℕ) (done : List A) (rest : List ℕ) (limit : ℕ) (x : A) (tail back : List ℕ) (new : List A) →
+      Seen done text rest → g.bound done ≤ limit → Parsed x rest tail limit →
+      new ≡ done ++ [ x ] → tail ≡ 44 ∷ back → Progress text new tail limit →
+      Seen new text back × (g.bound new ≤ limit) × Remaining text new back limit
+  preserve text done rest limit x tail back new seen small parsed pushed comma progress =
+      let result = continue-list done x text rest back limit seen small (rw comma at parsed) in
+      (rw pushed result.0, rw pushed result.1, λ front suffix whole eq written shallow.
+          continued new back suffix whole limit (rw comma at (progress front suffix whole eq written shallow)))
