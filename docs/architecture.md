@@ -10,7 +10,8 @@
            | encrypted bytes          ^ texts and pieces             | "open the      ^ next tree,
            v                          | that have their name         |  pack here"    | faults, plan
     +----------------------------------------------+   +---------------------------------------------+
-    |  unpacking       open_blob          PROVED   |   |  repository    check, find, plan    PROVED  |
+    |  unpacking       open_blob          PROVED   |   |  repository    check, find, search, PROVED  |
+    |                                              |   |                plan                         |
     |                  open_file          TESTED   |   |                index, times, links  TESTED  |
     +----------------------------------------------+   +---------------------------------------------+
            |                          |                    |            |              |
@@ -83,6 +84,11 @@ odd ones as missing, and `check` has a fault for them. Which name and number an 
 hash of the snapshot's tree, the next one in a listing with the hash that this entry has, and so on. It refuses a name
 that is in a listing twice, or that an odd entry has, and that is only tested.
 
+**`Listings::search`** (`repository/src/search.rt`), behind the command `find`, gives an entry together with the names
+that lead to it and the number of a snapshot. `HasAtPath` says that `IsAtPath` holds for these names from the tree of
+that snapshot. That no entry is missed, that the snapshot is the newest one, how many others have the same version, and
+that a name fits are only tested, against folders that the tests kept a list of when restic saved them.
+
 **`open_blob`** (`unpacking/src/lib.rt`) gives bytes only if they have the hash, and the length if one was given. It
 does not say that it succeeds for every sound input, or that it ends. `open_file`, for index and snapshot files,
 promises neither.
@@ -113,6 +119,25 @@ refused by `repository/src/fields.rt`, since other readers choose differently th
 
 Between the last look at `TARGET.incomplete` and that call, someone who may write to the folder around it can still
 exchange it. The program looks again afterwards, and says so.
+
+## How `find` searches
+
+It reads each distinct folder listing once, however many snapshots have it, and keeps the folders and the entries whose
+name fits. Then it goes down from all snapshots at once, path by path, and at each path it looks at each distinct
+listing once. So a hundred snapshots of one unchanged folder cost as much as one. As with `list`, a forged repository
+that unfolds into more paths than anybody can wait for keeps it busy.
+
+**A version** is the pieces of a file or the target of a link, with the size and the time in seconds. A file whose
+rights or owner changed is the same version. A folder's listing changes with everything below it, so of a folder only
+the time counts. Versions at one path are put together across hosts, and each line names the host of the newest
+snapshot that has it. If a damaged listing has one entry twice, both are counted as if two snapshots had it.
+
+**Capitals and small letters** are the same, and an accent that is written in another way is not. A line too many costs
+a glance, but a file that is there and not found might be given up.
+
+**What can't be searched** is told for each folder, with the newest snapshot and the number of older ones that have it
+so, and the status is 1. If nothing is found and all could be read, the status is 0, as with restic: the search was
+done. `grep` ends with 1 then, but here 1 says that something is damaged.
 
 ## Where a restore goes
 
