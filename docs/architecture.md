@@ -22,50 +22,94 @@
     |  overflow      |   |                    |   |            |   | PROVED   |   |                    |
     +----------------+   +--------------------+   +------------+   +----------+   +--------------------+
 
-One rule shapes this: what decides does no input or output, and what does input or output decides as little as possible.
-Rattle can prove things about functions from values to values. About a disk it can only say which call was made and what
-it answered. So `store` fetches bytes and `repository` says what they mean.
+One rule shapes this: what decides does no input or output, and what does input or output decides as little as
+possible. Rattle can prove things about functions from values to values. About a disk it can only say which call was
+made and what it answered. So `store` fetches bytes and `repository` says what they mean.
 
 ## The way of a piece of a file
 
 1. `store` reads the snapshot and the index files. Each has the SHA-256 of its bytes as its name, and that is compared
-   first.
-2. `repository` puts the index in order. For a name, it gives the places: pack, offset and length.
-3. `store` reads those bytes. `unpacking` checks the authenticator, decrypts, unpacks, hashes, and gives a `Named`.
-4. A `Named` is bytes together with their hash. It can be made in one way only, by comparing the two. So everything
-   behind this step can rely on it, and nothing is hashed twice.
+   first. For a restore it also reads the headers of the packs that no index file names.
+2. `repository` puts the index in order. For a name, it gives the places: pack, offset and length. If two places give
+   a piece two lengths, `store` opens them, and the one whose bytes have the name decides.
+3. `store` reads those bytes. `unpacking` checks the authenticator, decrypts, unpacks, compares the length, hashes,
+   and gives a `Named`.
+4. A `Named` is bytes together with their hash. It can be made in one way only, by comparing the two, and everything
+   behind this step can rely on it.
 5. `store` writes it to the place in the file that `plan` gave.
+
+A `Named` lives as long as one reading. Folder listings are read, and so hashed, more than once: a restore needs them
+to measure and again to make the folders, and a deep check meets them in their pack, by their place in the index, and
+on the way from the snapshot. So one damaged pack can give several faults. Each is a report of one reading, not a
+count of what is lost.
 
 What `aes`, `poly1305`, `zstd_decoder` and the index do before step 4 can only be wrong in one harmless way: the hash
 does not fit, and a fault is told, or the program stops. That is why it is enough to prove of the decoder that its
-arithmetic stays in range and that it only computes, and not that its bytes are right. For snapshot and index files the
-hash is that of the encrypted bytes. There the decoder's bytes count, and only tests stand behind them.
+arithmetic stays in range and that it only computes, and not that its bytes are right. For snapshot and index files
+the hash is that of the encrypted bytes. There the decoder's bytes count, and only tests stand behind them. An index
+entry that nothing needs can be read wrongly without a word.
 
-## How `check` knows
+## How far the promises go
 
-`repository::check` owns the whole loop: from the snapshots' trees to the trees below them, each tree once. It gets its
-bytes through the trait `Store`, which may answer anything, also something else each time. So its promise does not
-depend on the disk. It gives a list of faults, and promises for the empty one that nothing was skipped.
+**`check`** (`repository/src/check.rt`) owns the whole loop: from the snapshots' trees to the trees below them, each
+tree once. It gets its bytes through the trait `Store`, which may answer anything, also something else each time. If
+it ends with an empty list of faults, then there is a list of tree ids that has the root of each snapshot that was
+given, and for each of them
 
-With `--read-data`, `store` first reads all packs, one for each thread. Of each piece it keeps only a `Seen`, the name
-of bytes that had it. `check` then looks for every piece of every file among them.
+- a text with that hash, which is a folder listing in the sense of `WritesTree`,
+- the trees of all folders in it are in the list too,
+- each piece of each file has a place in the given index, and
+- if a list of `Seen` was given, its id is among them. A `Seen` can only be made from bytes that had the hash.
+
+That is `IsComplete` in `repository/specs/Lib.antt`. It does not say that these bytes are on a disk, now or later, nor
+how many snapshots there are. `store/src/check.rs` makes the inputs: it lists the snapshots, reads the index files,
+and with `--read-data` reads all packs, one for each thread, and keeps a `Seen` of each piece. That a file's size fits
+its pieces is checked too, and it is proved only that this check takes no other fault away.
+
+**Two readings** (`restored-is-stored` in `repository/lemmas/Restored.antt`) are two ways to follow one root tree id.
+They have the same folders in the same order, with the same bytes in the regular files, or two of the hashed texts
+differ and have one SHA-256. Links and special files are one thing there. Names, rights, times, sizes and the targets
+of links are not in the statement, nor is the folder that was once backed up.
+
+**`find`** (`repository/src/find.rt`) gives an entry only if `IsAtPath` holds: the first name is in a listing with the
+hash of the snapshot's tree, the next one in a listing with the hash that this entry has, and so on. It refuses a name
+that is in a listing twice, and that is only tested.
+
+**`open_blob`** (`unpacking/src/lib.rt`) gives bytes only if they have the hash, and the length if one was given. It
+does not say that it succeeds for every sound input, or that it ends. `open_file`, for index and snapshot files,
+promises neither.
+
+**Names** that `read_tree` lets through are not empty, not `.` or `..`, and have no `/` and no zero byte. That is a
+statement about texts. Where a link leads, what is mounted where, and what other programs rename is outside of it.
+
+**The formats** are the parts that restic uses: hexadecimal in small letters, Base64 with padding and without line
+breaks, and JSON up to a depth of 64 and without halves of surrogate pairs, of which each text has one reading only
+(`json/lemmas/OneReading.antt`). A name that is there twice, or that differs from a known one only in capitals, is
+refused by `repository/src/fields.rt`, since other readers choose differently there.
 
 ## How `restore` ends well or tells
 
 1. It walks over each distinct tree once and adds up entries and bytes. A tree that is used a thousand times is read
-   once and counted a thousand times, so a forged repository is seen through at once. The sum is compared with what the
-   target's file system has free.
-2. It makes `TARGET.incomplete`, and in it all folders and empty files.
-3. Threads fill the files. A lost piece leaves zeros and is noted. An error that would hit every file, such as a full
-   disk, ends the restore.
+   once and counted a thousand times, so a forged repository is seen through at once. The sum is compared with what
+   the target's file system has free. It is an estimate, since each file system has its own needs. A tree that can't
+   be read then, and can be read later, is measured before it is unpacked.
+2. It opens the folder around the target, and makes `TARGET.incomplete` in it. From here on it names everything from
+   the folders that it holds open, so nothing is made elsewhere if a folder above is renamed.
+3. It makes all folders and empty files, and threads fill the files. A lost piece leaves zeros and is noted. An error
+   that would hit every file, such as a full disk, ends the restore.
 4. Only now it makes the links. Before, no link existed that a write could follow out of the target.
-5. Times and permissions of folders come last, from the inside out, since making something in a folder changes its time.
-6. `syncfs` waits until all is on the disk, and tells of any write that failed. Then the folder gets its name.
+5. Times and permissions of folders come last, from the inside out, since making something in a folder changes its
+   time. They are read back, because some file systems keep another time and report no error.
+6. `syncfs` waits until all is on the disk, and tells of any write that failed. Then the folder gets its name, in a
+   call that fails if something has that name by now.
+
+Between the last look at `TARGET.incomplete` and that call, someone who may write to the folder around it can still
+exchange it. The program looks again afterwards, and says so.
 
 ## Why the crates are cut like this
 
-One open goal keeps a whole crate from its verdict, so a crate holds only what belongs together. `unpacking` is the only
-one that uses the decoder, and `repository` can be proved, read and used without it.
+One open goal keeps a whole crate from its verdict, so a crate holds only what belongs together. `unpacking` is the
+only one that uses the decoder, and `repository` can be proved, read and used without it.
 
 `hashing` and `sealing` know nothing of each other or of restic. The one thing that restic does in its own way, a
 Poly1305 whose nonce is encrypted with AES-128, is put together in `repository/src/sealed.rt`.

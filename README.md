@@ -4,137 +4,138 @@ Gets your files back from a [restic](https://restic.net) backup, and tells you w
 needing restic. (`NAME` stands for a name that is not chosen yet. The program is now called `snapshot_store`.)
 
 restic is the original, and this project owes it everything that matters: the format, its public description, and many
-years of care for other people's data. Thank you. Make your backups with restic. This is a second program that can read
-them, for the day when you want a second opinion.
+years of care for other people's data. Thank you. Make your backups with restic. This is a second program that can
+read them, for the day when you want a second opinion.
 
-It is early. It only reads, and only repositories in a folder of this computer. It is written in
+It is early, and nobody has audited it. It reads repositories in a folder of this computer. It is written in
 [Rattle](https://github.com/anthropics/rattle), a language like Rust in which a program can carry proofs about itself.
-Below is what is proved, and what is only tested. Nobody has audited it.
+
+## If you have just lost your files
+
+1. Leave the backup as it is. Stop every job that writes to it or prunes it, and mount it read-only if you can. If its
+   disk makes errors, copy it first, and work on the copy.
+2. Look for the snapshot: `snapshot_store snapshots /mnt/backup`. Compare host, paths and time, and note its id.
+3. Restore into a new folder on another disk, in a place that only you can write to:
+   `snapshot_store restore /mnt/backup ID restored`. For a part, find its path with `list`, and add `--path PATH`.
+4. Read the lines that start with `missing:`, `fault:` and `left out:`, and look whether the files you need are there.
+5. If something is missing, keep what you have and try an older snapshot. If index files are lost, you need no repair:
+   a restore also reads the packs that no index names.
+6. Delete no other copy before you have opened your files. "Complete" means all that this snapshot has. If restic
+   could not read a file on the day of the backup, only restic's output of that day says so.
 
 ## Use
 
-    snapshot_store snapshots REPOSITORY
+    snapshot_store snapshots [--full-ids] REPOSITORY
+    snapshot_store list REPOSITORY SNAPSHOT [PATH]
     snapshot_store check [--read-data] REPOSITORY
-    snapshot_store restore [--skip-space-check] REPOSITORY SNAPSHOT TARGET
+    snapshot_store restore [--skip-space-check] [--path PATH] REPOSITORY SNAPSHOT TARGET
 
-`SNAPSHOT` is the start of a snapshot's name, or `latest`. The password comes from `RESTIC_PASSWORD`, from the file that
-`RESTIC_PASSWORD_FILE` names, or from the standard input.
+`SNAPSHOT` is the start of an id, or `latest`, the last one of all hosts and paths. `latest` is refused while a
+snapshot can't be read, since that one might be it. The password comes from the file that `RESTIC_PASSWORD_FILE`
+names, else from `RESTIC_PASSWORD`, else from the first line of the standard input.
 
-    $ snapshot_store restore /mnt/backup latest restored
-    restoring 8f6b846c  2026-12-24T13:19:37.21450357+01:00  laptop  /home/ada/photos
-    left out: photos/pipe: a device, socket or pipe is not restored
-    2 files with 3000006 bytes, 2 folders and 1 link restored
-    complete, but for what is said to be left out: restored
+    $ snapshot_store list /mnt/backup latest /home/ada
+    folder             - 2026-12-24T12:01:10Z /home/ada
+    file         3000000 2026-12-20T08:15:00Z '/home/ada/our trip.jpg'
+    $ snapshot_store restore --path '/home/ada/our trip.jpg' /mnt/backup latest restored
+    restoring 8f6b846c  2026-12-24T13:19:37.21450357+01:00  laptop  /home/ada
+    1 file with 3000000 bytes, 0 folders and 0 links restored
+    complete: restored
 
-**Is my backup whole?** `check` reads all snapshots, index files and folder listings, and looks for every piece of every
-file in the index and in the packs' own headers. `check --read-data` also reads and hashes all the data. Only that finds
-a byte that the disk has changed inside a file. Neither can know of a snapshot that somebody deleted.
+Paths are printed as bash and zsh read them, so you can paste them. What can't be seen is written as its bytes.
 
-**If the backup is damaged**, `restore` goes on and saves what it can. A piece of a file that is lost becomes zeros, and
-each file or folder that is not whole is listed at the end, with the reason.
+**`check`** reads all snapshots, index files and folder listings, and looks for every piece of every file in the index
+and in the packs' own headers. `check --read-data` also reads and hashes all the data. Only that finds a byte that has
+changed inside a file. Neither can know of a snapshot that somebody deleted.
 
-**The target** must not exist. Until the restore is complete, the folder has the name `TARGET.incomplete`. So a folder
-with the name that you asked for has everything in it, also if the power fails, and if something is missing it never
-gets that name.
+**`restore`** goes on if something is damaged. A lost piece of a file becomes zeros. If its length is lost too, the
+file ends there. Each file or folder that is not whole is listed. Very old versions of restic could store a size that
+differs from the file's content. Such a file is restored, and listed too.
 
-**Before it writes**, `restore` adds up what the snapshot needs, and stops if the target's file system has less room.
-That also stops a forged repository of a few kilobytes that unfolds into more files than any disk can hold. An honest
-snapshot that is refused would have filled the disk. Some file systems can take more than they say is free, because they
-compress, or keep a reserve for root. For them there is `--skip-space-check`. Files, folders and links are still counted
-then.
+**The target** must not exist. Until the restore is complete, its name is `TARGET.incomplete`, and it keeps that name
+if something is missing. It gets its name after the system says that all is on the disk. If a path is too long for the
+system, try a short target.
 
-**Not restored**, but listed: owners, extended attributes and access lists, devices, sockets and pipes, the setuid,
-setgid and sticky bits, and which files were hard links of each other (each comes back as a file of its own). Files,
-folders, symbolic links, permissions and modification times are restored.
+**Room** is estimated before anything is written, and the restore stops if there is less. That also stops a forged
+repository of a few kilobytes that unfolds into more files than any disk can hold. For a file system that compresses
+there is `--skip-space-check`. Files, folders and links are still counted then.
 
-**It takes no lock**, since it writes nothing into the repository, which may be on a read-only disk. If `restic prune`
-runs at the same time, a restore can miss data. It then says so, and that the repository was changed. Try again when
-nothing else uses it.
+**Not restored**, but listed: owners, extended attributes, access lists, devices, sockets, pipes, the setuid, setgid
+and sticky bits, and which files were hard links of each other. If the folder around the target has a default access
+list, new files get it: look at the rights before you share them. Links are restored as they were, also those that
+lead out of the target.
 
-### How it ends
+**Other programs.** Nothing is written into the repository, and no lock is taken. If `restic prune` runs at the same
+time, a restore can miss data. It says what is missing, and often, but not always, that the repository changed. The
+target must not lie in the repository. That is checked by device and inode, which some network and overlay mounts
+hide. Someone who may write to the folder around the target can move or replace it while the restore runs.
 
-| Status | Means | Look at |
-|---|---|---|
-| 0 | all is well, and all was done | |
-| 1 | it was done as far as possible: the repository has faults, or something is missing in the target | lines on the standard output that start with `fault:` or `missing:` |
-| 2 | it was not done | the reason on the standard error |
-| 10 | the same: there is no repository in that folder | the same |
-| 12 | the same: the password opens none of the repository's keys | the same |
-
-These hold for every command. 10 and 12 mean the same as for restic. After status 1, a restore is whole if `TARGET` is
-there, and not if only `TARGET.incomplete` is. Lines that start with `left out:` name what this program never restores,
-and change no status.
+| Status | Means |
+|---|---|
+| 0 | all was done, and no fault was found |
+| 1 | it was done as far as possible. Lines that start with `fault:` or `missing:` say what is wrong. A restore is whole if `TARGET` is there |
+| 2 | it was not done, or not all of it. The standard error says why |
+| 10, 12 | there is no repository, or the password is wrong, as for restic |
 
 ## What is proved
 
-Proved means that Rattle's checker accepted a proof about the code itself, for every input. You have to trust the
-statements, that checker and compiler, and the assumption that nobody finds two texts with one SHA-256.
+Rattle's checker accepted these statements for every input. They speak of functions, not of your disk: the crate
+`store` fetches the bytes and is only tested. You also trust the checker, the compiler, and that nobody finds two
+texts with one SHA-256.
 
-- **"No faults".** If `check` reports none, then every folder listing that a snapshot leads to was read and had the hash
-  that is its name, and every piece of every file in them is in the index that was read. With `--read-data`, each of these pieces was
-  also among those that were read and had the hash that is its name. The statement stands at `check` in
-  `repository/src/check.rt`, and holds whatever the disk answers, if `check` ends. That the program hands it what the
-  disk really has is up to the crate `store`, which is only tested.
-- **What was stored is what is read.** Two readings that follow the same snapshot give the same folders with the same
-  bytes in the files, or two different texts that were hashed on the way have the same SHA-256
-  (`repository/lemmas/Restored.antt`).
-- **The building blocks do what their standards say**: SHA-256, HMAC, PBKDF2, scrypt, Poly1305, AES in counter mode,
-  hexadecimal, Base64, and JSON, of which each text is also proved to have one reading only.
-- **What is unpacked has its name.** `open_blob` in `unpacking/src/lib.rt` gives bytes only if they have the hash that
-  was asked for, whatever the decryption and the decoder before it did.
-- **The Zstandard decoder** keeps its arithmetic in range, and does nothing but compute and use the heap. Not proved is
-  that no index is out of bounds, which would stop the program but not break its memory, that it ends, and that it gives
-  the right bytes. For the pieces of files and the folder listings the hash decides that.
-- **Names are plain.** Each name in a folder listing that the reader lets through is one part of a path: not empty, not `.`
-  or `..`, and without `/`. So no path made of them leads out of the target. That `store` makes its paths so is tested.
+- **`check`**, if it ends and lists no faults: each folder listing that is reached from the snapshots that it was
+  given has a matching text, each piece of a file has a place in the given index, and with `--read-data` it also
+  appears among the verified ids that `store` supplied.
+- **Two readings** of one snapshot's tree give the same ordered folder structure and the same contents of regular
+  files. The statement leaves out names, times and permissions.
+- **`open_blob`** gives only bytes that have the hash, and the length if one is known, that was asked for.
+- **`find`**, behind `--path`: the entry that it gives is reached by these names, one in the other, through listings
+  that have the hashes that lead to them.
+- **Entry names** cannot themselves introduce a parent or an absolute path.
+- **SHA-256, HMAC, PBKDF2, scrypt, Poly1305, AES-CTR, and the parts of hexadecimal, Base64 and JSON that are used** do
+  what the specifications beside them say.
+- **The Zstandard decoder** keeps its arithmetic in range, and only computes and uses the heap. A wrong index would
+  stop the program.
 
-## What is only tested
+[How it is built](docs/architecture.md) has the exact scope of each.
 
-- **All that touches files**: the crate `store` and the program. They pass the checker, but have no contracts, so that
-  says only that they keep to the conditions of what they call. The tests restore what restic backed up, compare each
-  file with the source and with restic's own restore, damage repositories in some hundred ways each run, forge hostile
-  ones, let writes fail, fill disks, and stop the program at random moments.
-- **That the decoder gives the right bytes** for index and snapshot files, whose names cover the compressed bytes only.
-  The tests compare it with libzstd, on whole and on damaged input.
-- **That names, times, permissions, the targets of links and index files are read right.** An index file that is read wrongly
-  shows as a piece that is missing or damaged.
-- **That the time an operation takes does not tell something about the key.** AES is written so that no branch and no
-  index depends on the key or the text, but no proof speaks of that, and a compiler may undo it. The other parts were
-  not written for it. Keys are not wiped from memory either.
+## What is tested or open
+
+- The tests compare restores with the source and with restic's own, damage repositories, forge hostile ones, let
+  system calls fail, move folders during a restore, fill disks, and kill the program.
+- Only tests say that names, times, permissions, links and index files are read right, and that the decoder's bytes
+  are right for index and snapshot files. For pieces of files and folder listings the hash decides that.
+- Nobody measured whether the time that an operation takes tells something about the key. Keys are not wiped from
+  memory.
 
 ## Limits
 
-- Local folders only, on x86-64 Linux. Repositories of format versions 1 and 2.
-- Memory: a pack is read whole, one for each thread. The decoder reserves the size that a compressed frame declares
-  before it reads any of it: up to 256 MiB for an index or snapshot file, and up to the length that the index gives for
-  a piece of a file. Only somebody with the repository's key can make such a frame.
-- Windows over 8 MiB and dictionaries are refused. restic uses neither.
-- One snapshot is restored as a whole. A single file or folder can't be chosen yet.
+- x86-64 Linux, and repositories of format versions 1 and 2.
+- Each thread holds one piece of a file, or one pack during `check --read-data`. Large index files need several times
+  their size. Too little memory for a file is told as a fault. Elsewhere it ends the program.
+- Zstandard windows over 8 MiB and dictionaries are refused. restic uses neither.
 
 ## Build and test
 
-You need x86-64 Linux, a checkout of Rattle at `.cache/upstream` whose library is built as `tools/unproved.sh` says, and
-for the tests restic and Python 3.14.
+You need x86-64 Linux, a checkout of Rattle at `.cache/upstream` whose library is built as `tools/unproved.sh` says,
+and for the tests restic and Python 3.14.
 
     bazel build //programs/snapshot_store       # checks all proofs, and builds the program
     tools/unproved.sh programs/snapshot_store   # only builds it, into .scratch/unproved/
     tests/run.sh                                # all tests; TMPDIR needs 2 GB, and all is removed at the end
-    tests/run.sh damage                         # only the damaged and the forged repositories
-
-[How it is built](docs/architecture.md) shows the parts and which of them to trust for what.
 
 ## Others' work in here
 
-- [RustCrypto](https://github.com/RustCrypto): SHA-256, HMAC, PBKDF2, scrypt, Salsa20, Poly1305 and AES are ported from
-  its crates. Each file names its source and what differs.
+- [RustCrypto](https://github.com/RustCrypto): the cryptography is ported from its crates. Each file names its source
+  and what differs.
 - [zstd-decoder](https://github.com/olivetty/zstd-decoder) by olivetty is copied, and follows
-  [libzstd](https://github.com/facebook/zstd) in part. We added contracts and proofs, and changed no code:
-  [the list](third_party/README.md), and `third_party/compare.py` to check that.
+  [libzstd](https://github.com/facebook/zstd) in part. We added contracts and proofs, and changed no code: [the
+  list](third_party/README.md).
 - [rattle-tls](https://github.com/mikekelly/rattle-tls) by Mike Kelly has the statement of AES that ours is proved
   against: [the list](sealing/third_party/README.md).
 
-There are more Rattle crates for some of these blocks. If you need just one of them, look at
-[rattle-sha256](https://github.com/martinshane/rattle-sha256), [rattle-sha2](https://github.com/mikekelly/rattle-sha2),
-[rattle-crypto](https://github.com/safdafang/rattle-crypto) and [coilson](https://github.com/iluebbe/coilson), a JSON
-library with strong contracts. The blocks here are cut to what a reader of backups needs. In Rust,
-[rustic](https://github.com/rustic-rs/rustic) reads and writes the same format, and does far more than this.
+If you need one of these blocks for something else, look at
+[rattle-sha256](https://github.com/martinshane/rattle-sha256),
+[rattle-sha2](https://github.com/mikekelly/rattle-sha2), [rattle-crypto](https://github.com/safdafang/rattle-crypto)
+and [coilson](https://github.com/iluebbe/coilson), a JSON library with strong contracts. In Rust,
+[rustic](https://github.com/rustic-rs/rustic) reads and writes restic's format, and does far more than this.
