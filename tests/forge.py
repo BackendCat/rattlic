@@ -68,11 +68,12 @@ class Forged:
 
     def close_pack(self):
         """Writes the pack, and gives what an index file says of it."""
-        header = b""
+        parts = []
         for blob in self.blobs:
             plain = blob.get("uncompressed_length")
-            header += bytes([(blob["type"] == "tree") + 2 * (plain is not None)]) + blob["length"].to_bytes(4, "little")
-            header += (b"" if plain is None else plain.to_bytes(4, "little")) + bytes.fromhex(blob["id"])
+            parts += [bytes([(blob["type"] == "tree") + 2 * (plain is not None)]), blob["length"].to_bytes(4, "little")]
+            parts += [b"" if plain is None else plain.to_bytes(4, "little"), bytes.fromhex(blob["id"])]
+        header = b"".join(parts)
         content = self.pack + seal(header) + (len(header) + 32).to_bytes(4, "little")
         name = write_named(self.folder / "data" / name_of(content)[:2], content)
         self.packs.append({"id": name, "blobs": self.blobs})

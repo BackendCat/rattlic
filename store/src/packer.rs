@@ -13,6 +13,8 @@ use steps::Steps;
 
 /// A pack is closed when it has so many bytes, as restic does it.
 const PACK_BYTES: usize = 16 << 20;
+/// It is also closed with so many blobs, since restic reads no header with more than 16 MiB.
+const PACK_BLOBS: usize = 50_000;
 /// An index file is written for so many packs or blobs. What it lists need not be stored again if the backup is cut off later.
 const PACKS_LISTED: usize = 64;
 const BLOBS_LISTED: usize = 50_000;
@@ -58,7 +60,7 @@ impl<'a> Packer<'a> {
             let pack = if kind == Kind::Data { &mut state.files } else { &mut state.trees };
             pack.blobs.push(Blob { kind, id, offset: pack.bytes.len() as u64, length, plain_length: None });
             pack.bytes.extend_from_slice(&sealed);
-            if pack.bytes.len() < PACK_BYTES {
+            if pack.bytes.len() < PACK_BYTES && pack.blobs.len() < PACK_BLOBS {
                 return Ok(id);
             }
             mem::take(pack)

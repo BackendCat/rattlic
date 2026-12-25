@@ -5,6 +5,9 @@ use repository::{Blob, Checked, Damage, Id, Index, Pack, Seen, Snapshot, is_name
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
+/// In bytes. restic takes a pack with a longer one for damaged.
+const LONGEST_HEADER: u64 = 16 << 20;
+
 #[derive(Clone, Copy, PartialEq)]
 pub enum Depth {
     /// Each snapshot, index file, tree and pack header is read, and each blob is in a pack that is there.
@@ -122,10 +125,13 @@ impl Packs<'_> {
 
     /// Compares the pack's own header with what the index files say of it.
     pub(crate) fn check_header(&mut self, pack: &Pack) -> Result<(), Error> {
-        let (blobs, end) = self.header(&pack.id)?;
+        let (blobs, header) = self.header(&pack.id)?;
         let fault = |reason| Err(Error::Damaged(self.repository.pack_path(&pack.id), reason));
-        if blobs.last().map_or(0, |last| last.offset + last.length as u64) != end {
+        if blobs.last().map_or(0, |last| last.offset + last.length as u64) != header.start {
             return fault("its size is not the one that its header gives");
+        }
+        if header.end - header.start > LONGEST_HEADER {
+            return fault("its header is longer than 16 MiB, which restic does not read");
         }
         let by_offset: BTreeMap<u64, &Blob> = blobs.iter().map(|blob| (blob.offset, blob)).collect();
         for blob in &pack.blobs {

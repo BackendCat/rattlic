@@ -11,6 +11,7 @@ use repository::{
 use std::collections::BTreeSet;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read};
+use std::ops::Range;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{FileExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
@@ -250,8 +251,8 @@ impl<'a> Packs<'a> {
         read(&self.repository.pack_path(pack))
     }
 
-    /// The blobs that the pack's own header names, and the pack's length without the header.
-    pub(crate) fn header(&mut self, pack: &Id) -> Result<(Vec<Blob>, u64), Error> {
+    /// The blobs that the pack's own header names, and from where to where that lies in the pack.
+    pub(crate) fn header(&mut self, pack: &Id) -> Result<(Vec<Blob>, Range<u64>), Error> {
         let malformed = || Error::damaged(self.repository.pack_path(pack), Damage::Malformed);
         let length = self.open_pack(pack)?.length;
         let end = length.checked_sub(TAIL).ok_or_else(malformed)?;
@@ -260,7 +261,7 @@ impl<'a> Packs<'a> {
         let start = end.checked_sub(header_length as u64).ok_or_else(malformed)?;
         let sealed = self.bytes(pack, start, header_length)?;
         match open_header(&sealed, &self.repository.keys) {
-            Ok(blobs) => Ok((blobs, start)),
+            Ok(blobs) => Ok((blobs, start..end)),
             Err(damage) => Err(Error::damaged(self.repository.pack_path(pack), damage)),
         }
     }
