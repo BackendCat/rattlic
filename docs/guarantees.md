@@ -59,7 +59,7 @@ No proof covers names, sizes and times, or how index files are read.
 | Ctrl+C soon ends `backup`, `prune` and `forget`, and gives the lock back | tests | `check_signals` in `strange.py` and in `interrupted.py` |
 | A backup beside a `prune`, also by restic or rattlic 0.3.0: one refuses, or both end well | proof of the rule, tests | `snapshots_stay_whole`; `check_others` in `stopping.py` |
 | Backups at the same time are all whole | tests | `check_together` in `interrupted.py` |
-| The lock of a `backup` or `prune` stays fresh, however long that takes | tests, with a shorter time | `main` in `renewal.py` |
+| The lock of a `backup` or `prune` stays fresh, however long that takes | tests, with a shorter time | all of `renewal.py` |
 | Beside a `forget` and `prune`, no command that missed something ends with 0 | tests | `check_readers` in `stopping.py`, `check_prune` in `trouble.py` |
 | After each of restic's commands that write, both programs go on | tests | `check_commands` in `commands.py` |
 
