@@ -1,7 +1,7 @@
 # How it is built
 
         password                 the repository's folder                      the target's folder
-           |                (only a backup writes, and only new files)                 ^
+           |                (what writes and removes: see below)                      ^
            v                               |                                           |
     +------------------------------------------------------------------------------------------------+
     |  programs/rattlic            arguments, password, texts, exit status                           |
@@ -23,9 +23,9 @@
     |  overflow      |   |                    |   |            |   | PROVED   |   |                    |
     +----------------+   +--------------------+   +------------+   +----------+   +--------------------+
 
-Two more crates serve only a backup, and use the standard library, `steps` also `repository`: `chunking` cuts files into
-pieces, and `steps` knows which file may be written next. Both are PROVED, as far as "How a backup ends well or tells"
-says.
+Two more crates serve what changes a repository, and use the standard library, `steps` also `repository`: `chunking` cuts
+files into pieces, and `steps` knows which file may be written or removed next. Both are PROVED, as far as "How a backup ends
+well or tells" and "How a prune ends well or tells" say.
 
 TESTED inside a proved crate means that these functions compute, keep their arithmetic in range, and promise nothing of
 their result. In `repository` those are `read_index`, the reading of escaped names (`unquoted`), of times and of the
@@ -165,6 +165,50 @@ from restic itself, and backups by both programs that read the same files anew.
 **The JSON writer** (`decode_encode` in `json/lemmas/WriteRead.antt`): what it writes is read back as the same value. Which
 values a backup writes, so which name, time or right, is tested against restic's restore.
 
+## How a prune ends well or tells
+
+`forget` removes snapshots, and `prune` what no snapshot needs. The order of `prune` is what keeps the others whole:
+
+1. It takes a lock that excludes all others: the file that restic knows, and `flock`. Before each removal it looks whether
+   the lock is still there.
+2. It syncs the whole repository. Else a power cut could bring back a snapshot that another program has removed, after its
+   packs went.
+3. Only now it lists the snapshots and index files, and reads all of them, all folder listings that the snapshots need, and the
+   headers of all packs. If anything is missing, damaged or unknown, it ends.
+4. Index files that only name packs without anything needed go, their folder is synced and listed again, and then the packs that no index
+   file names go. This writes nothing, so it makes room.
+5. For index files that name such packs and others, new ones are written, which say the same of the others. The folder is
+   synced and listed, and only then the old ones go. After another sync and listing go the packs that nothing names now.
+6. A program that ignores the lock may still have made a snapshot. The names are compared again before 4 and 5, and if they
+   changed, it stops. That is a net with holes, and no part of the proof.
+
+**What is proved.** `steps` decides what goes. `Cleaning` in `steps/src/prune.rt` gives the lists of files to remove, and
+`forget.rt` those of snapshots. A `Removal` can be made nowhere else.
+
+- `forget` removes only the snapshots that were named (`only-named-ones-go`), or those with N later ones of the same host and paths
+  (`only-old-ones-go`), in `steps/lemmas/Forgotten.antt`.
+- In any sequence of calls of `Cleaning`, every place that an index file gave for something needed is still given at the end, so
+  all copies stay, and no pack that went had such a place (`steps/lemmas/Cleaned.antt`).
+- `steps/specs/Disk.antt` and `Protocol.antt` describe a disk on which each change of a name may be lost by a power cut until
+  its folder is synced, and any number of programs that take locks, add, remove, stop and start. Every run of `prune`, also one that is stopped
+  among its removals, is a run of this model (`core_follows_model` and `prune_steps_allowed` in `steps/lemmas/Cleanup.antt`). It
+  may start from what any program has left, if it passes the checks of step 3 (`foreign_store_is_good`). From then on, whatever backups,
+  restores, prunes and power cuts follow by the rules of the model, each snapshot that is there finds all that it needs, and the prune
+  took none away (`snapshots_stay_whole` and `snapshots_stay` in `steps/lemmas/Foreign.antt`).
+
+**What it rests on**, and only tests cover:
+
+- `store` does what it tells `steps`: it holds the lock, syncs before it lists, reads and compares all that it listed (`HasRead` in
+  `steps/specs/Cleanup.antt`), and removes just the given files. `Cleaning::new` takes that on trust.
+- The other programs keep the rules of the model. restic is taken to do so, and rustic does not.
+- The disk does what a sync promises, and no two folder listings have one SHA-256.
+- The index and snapshot files are read rightly: `read_index` promises nothing.
+
+`tests/stopping.py` checks this from outside. It compares the order of the system calls, kills the program at each call that
+changes something, lets each of them fail, cuts the power after each, with all that was not synced kept or lost in every combination, and starts
+a backup of ours and of restic's at each. After each of these the rest is checked by rattlic, and by restic in part of them.
+`tests/pruning.py` compares what goes with a plain computation of what is needed, for repositories made at random.
+
 ## How `find` searches
 
 It reads each distinct folder listing once, however many snapshots have it, and keeps the folders and the entries whose
@@ -205,7 +249,7 @@ folders and links are still counted. If a path of the snapshot is too long for t
 share them. Someone who may write to the folder around the target can move or replace it while the restore runs.
 
 **The repository** is not written to by a restore. The target must not lie in it. That is checked by device and inode, which some
-network and overlay mounts hide. If `restic prune` runs at the same time, the restore says what is missing, and often,
+network and overlay mounts hide. If a `prune` runs at the same time, the restore says what is missing, and often,
 but not always, that the repository changed.
 
 **Threads.** Each holds one piece of a file, or one pack during `check --read-data`.
@@ -226,6 +270,8 @@ Poly1305 whose nonce is encrypted with AES-128, is put together in `repository/s
 | Is what I get what I stored? | `restored-is-stored`, at the end of `repository/lemmas/Restored.antt` |
 | What does a piece's name guarantee? | `open_blob` in `unpacking/src/lib.rt`, `Named` in `repository/src/blob.rt` |
 | What may a backup do, and when? | `MayList`, `MayAppear` and `MayReport` in `steps/specs/Lib.antt`, and `steps/lemmas/Order.antt` |
+| Does a prune leave my snapshots whole? | `snapshots_stay_whole` in `steps/lemmas/Foreign.antt`, `Needs` and `HasRead` in `steps/specs/Cleanup.antt` |
+| Which snapshots does `forget` remove? | `steps/lemmas/Forgotten.antt`, `all_but_last` in `steps/src/forget.rt` |
 | Where does a piece end? | `IsFirstPiece` in `chunking/specs/Lib.antt`, `first_piece` in `chunking/src/cutter.rt` |
 | What is JSON here? | `Writes` in `json/specs/Lib.antt`, and `one_reading` in `json/lemmas/OneReading.antt` |
 | What may each function do besides computing? | `specs/Allows.antt` in each crate |

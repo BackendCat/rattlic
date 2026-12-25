@@ -7,10 +7,14 @@
     rattlic list [--host HOST] REPOSITORY SNAPSHOT [PATH]
     rattlic check [--read-data] REPOSITORY
     rattlic restore [--host HOST] [--skip-space-check] [--path PATH] REPOSITORY SNAPSHOT TARGET
+    rattlic forget [--dry-run] REPOSITORY SNAPSHOT...
+    rattlic forget [--dry-run] --keep-last N REPOSITORY
+    rattlic prune [--dry-run] REPOSITORY
     rattlic --version
 
-`--help` prints all of them, also after a command. Options may stand in any place. What follows `--` is no option, for a name that starts with one. Only `init` and
-`backup` write into the repository, and nothing in it is ever changed or removed but a file that the same run has made.
+`--help` prints all of them, also after a command. Options may stand in any place. What follows `--` is no option, for a name that starts with one. Only `init`,
+`backup`, `forget` and `prune` write into the repository. No file in it is ever changed. Only `forget` and `prune` remove
+what another run has made, apart from the lock files of programs that have ended.
 
 **`REPOSITORY`** is a folder that restic or `init` made. For a repository on a server or in a cloud, copy it to a disk first.
 
@@ -94,7 +98,7 @@ as with restic. For photos, music and films there is hardly a difference.
 
 **When it is safe.** The last line comes after all was synced, also what the backup only found in the repository. If the
 program is killed or the power fails before, there may be no new snapshot. What was written already is used by the next
-backup or taken away by `restic prune`.
+backup or taken away by `prune`, ours or restic's.
 
 **Locks.** Several backups may run at the same time, also restic's. While one runs, `restic prune` and `restic check`
 refuse, and while they run, `backup` refuses with status 11 and says who holds the lock and since when. A backup that was
@@ -173,6 +177,51 @@ before it writes. For a file system that compresses there is `--skip-space-check
 those that lead out of the target. Some file systems, such as NTFS, don't keep permissions or times. Then each file has a
 line with `missing:`, and the count at the end says that the files are whole apart from that. [More on this](architecture.md#where-a-restore-goes).
 
+## `forget`
+
+Removes snapshots, and prints a line for each. What they needed stays until `prune` runs. **It can't be undone**, so try it
+with `--dry-run` first, which says what would go and changes nothing.
+
+- `forget REPOSITORY SNAPSHOT...` removes those that you name, each by 8 digits of its id or more, as `snapshots` prints
+  them. `latest` is refused.
+- `forget --keep-last N REPOSITORY` puts the snapshots of the same host and the same paths into one group, and keeps the last
+  N of each. Those that were made at the same moment all stay or all go, so it may keep more than N. A host or folder that is no
+  longer backed up keeps its last ones too.
+
+Rules like restic's `--keep-daily` are missing. Tags are not looked at: with `--keep-last`, a snapshot with a tag goes like any other.
+
+## `prune`
+
+Removes the packs that hold nothing that a snapshot needs, and the index files that name them. **It can't be undone.**
+
+    12 packs and 3 index files removed, 190840832 bytes are free
+
+`--dry-run` says what would go. It takes no lock and works on a read-only disk.
+
+**What stays.** A pack goes only as a whole. If one piece in it is needed, all of it stays, and a line says how many bytes that no
+snapshot needs stay for that reason. `restic prune` writes such packs anew and so frees more. Files with `-tmp-`
+in their names, which a killed backup leaves, stay too.
+
+**When it refuses.** It reads all snapshots, index files, folder listings and the headers of all packs first. If one of them is
+damaged, missing or not finished, it removes nothing, names it, and the status is 2. The same goes if there is no snapshot at
+all. It doesn't read the data of files: a byte that has changed there is found by `check --read-data`.
+
+**If it is stopped**, by Ctrl+C, a crash, a full disk or a power cut, every snapshot is still whole. The next `prune` does the rest.
+
+**On a full disk** it needs a few kilobytes, since its lock is a file, and so does `forget`. With no byte free it changes nothing
+and says `No space left on device`. Then remove or move something else on that disk first. It removes the index files and packs that it can
+without writing a new index file, and then writes that.
+
+**Other programs.** `forget` and `prune` need the repository for themselves. While a backup of ours or a command of restic's holds a
+lock, they refuse with status 11, and while they run, those refuse. Two kinds of programs are not kept out:
+
+- `snapshots`, `find`, `list`, `check` and `restore` of rattlic take no lock, so that they work on a read-only disk. If a file goes
+  while they read, they say that it is not there. That is no damage: run them again.
+- **rustic takes no lock and heeds none.** Never run it while `prune` runs. A `prune` of rustic's marks packs in an index file and
+  removes them later. While there is such a mark, or anything else in an index file that rattlic doesn't know, `prune` refuses.
+
+The same goes for copying: don't let `rsync` or a cloud client copy the repository while `prune` runs.
+
 ## The lines at the end
 
 | Line starts with | Means | Status |
@@ -198,5 +247,5 @@ line with `missing:`, and the count at the end says that the files are whole apa
 - Index files are held in memory: 60 MB of them take about 430 MB. If memory runs out for a file, that is told as a
   fault. Elsewhere it ends the program.
 - Zstandard windows over 8 MiB and dictionaries are refused. restic uses neither.
-- If `restic prune` runs at the same time, a restore can miss data, and says what. Only `backup` takes a lock.
+- If a `prune` runs at the same time, a restore can miss data, and says what. [Run it again](#prune).
 - Nobody measured whether timing tells something about the key. Keys are not wiped from memory.
