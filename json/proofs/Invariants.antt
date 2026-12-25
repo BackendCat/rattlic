@@ -4,7 +4,8 @@ from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌≤◌
 from Rattle.json.crate.given use
     number-after_digits-given, string-string-given, value-impl-Value-as_u64-given,
     value-impl-Value-member-given, value-items-given, value-members-given,
-    value-without_spaces-given
+    value-without_spaces-given, write-push_items-given, write-push_members-given,
+    write-push_string-given
 from Rattle.json.specs use
     AllDigits, HasNone, Padded, Writes, WritesItems, WritesMember, WritesMembers, WritesText,
     decimal, deepest, deepest_member, without_spaces
@@ -12,7 +13,7 @@ from Rattle.json.types use
     Array, Object, make, value-Member, value-Member-list, value-Member-list-back,
     value-Member-list-cons, value-Member-list-nil, value-Value, value-Value-list,
     value-Value-list-back, value-Value-list-cons, value-Value-list-nil
-from RattleOwnership.References use RefValue
+from RattleOwnership.References use MutValue, RefValue
 from native.List use drop, length, take
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Logic use ◌↔◌, ◌≢◌
@@ -145,4 +146,48 @@ value-members = record {
             × WritesMembers (value-Member-list-back more) left
             × deepest_member (value-Member-list-back more) ≤ now.depth);
   loop-after-measure = λ now. length now.rest;
+}
+
+-- ---- Writing. What is written so far, with any text of the rest behind it, is a text of the whole.
+
+abbrev pub write-push_value-size : MutValue (List ℕ) → RefValue value-Value → ℕ
+write-push_value-size text value = size value.now
+
+abbrev pub write-push_items-size : MutValue (List ℕ) → RefValue (List value-Value) → ℕ
+write-push_items-size text items = size_of_items (value-Value-list-back items.now)
+
+abbrev pub write-push_members-size : MutValue (List ℕ) → RefValue (List value-Member) → ℕ
+write-push_members-size text members = size_of_members (value-Member-list-back members.now)
+
+abbrev pub write-push_items {𝓁} : write-push_items-given {𝓁, _}
+write-push_items = record {
+  loop-rest = λ now.
+      ((done : List ℕ) × (now.text.old ≡ now.args.text.old ++ 0x5b ∷ done)
+        × ((more : List ℕ)
+            → WritesItems (value-Value-list-back now.rest.now) more
+            → WritesItems (value-Value-list-back now.items.now) (done ++ more)))
+      × (size_of_items (value-Value-list-back now.rest.now)
+          ≤ size_of_items (value-Value-list-back now.items.now));
+  loop-rest-measure = λ now. length now.rest;
+}
+
+abbrev pub write-push_members {𝓁} : write-push_members-given {𝓁, _}
+write-push_members = record {
+  loop-rest = λ now.
+      ((done : List ℕ) × (now.text.old ≡ now.args.text.old ++ 0x7b ∷ done)
+        × ((more : List ℕ)
+            → WritesMembers (value-Member-list-back now.rest.now) more
+            → WritesMembers (value-Member-list-back now.members.now) (done ++ more)))
+      × (size_of_members (value-Member-list-back now.rest.now)
+          ≤ size_of_members (value-Member-list-back now.members.now));
+  loop-rest-measure = λ now. length now.rest;
+}
+
+abbrev pub write-push_string {𝓁} : write-push_string-given {𝓁, _}
+write-push_string = record {
+  loop-byte = λ now.
+      (done : List ℕ) × (now.text.old ≡ now.args.text.old ++ 0x22 ∷ done)
+      × ((more : List ℕ)
+          → WritesText now.byte-iterator more
+          → WritesText now.content.now (done ++ more));
 }

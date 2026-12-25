@@ -16,4 +16,10 @@ allowances = [
   ("value::members", allocations),
   ("number::number", allocations),
   ("string::string", allocations),
+  ("write::write", allocations),
+  ("write::push_value", allocations),
+  ("write::push_items", allocations),
+  ("write::push_members", allocations),
+  ("write::push_string", allocations),
+  ("write::push_byte", allocations),
 ]

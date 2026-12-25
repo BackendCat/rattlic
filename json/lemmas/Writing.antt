@@ -1,0 +1,90 @@
+-- Putting the texts of parts together. Nothing stands around a part, as the writer does it.
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Text.Utf8 use encode
+from Rattle.json.specs use
+    AreSpaces, Padded, StartsWithEscape, Writes, WritesItems, WritesMember, WritesMembers,
+    WritesString, WritesText, hex_value, simple_escape
+from Rattle.json.types use
+    make, value-Member, value-Member-list-back, value-Value, value-Value-list-back
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌≢◌
+from std.Option use some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+bare : (P : List ℕ → Type 0) (part : List ℕ) → P part → Padded P part
+bare P part is = ([], part, [], sym (append-nil part), tt, is, tt)
+
+pub last_item : (item : value-Value) (part more : List ℕ)
+    → Writes item part
+    → AreSpaces more
+    → WritesItems (value-Value-list-back [ item ]) (part ++ more)
+last_item item part more is spaces = ([], part, more, refl, tt, is, spaces)
+
+pub next_item : (item : value-Value) (after : List value-Value) (part more : List ℕ)
+    → after ≢ []
+    → Writes item part
+    → WritesItems (value-Value-list-back after) more
+    → WritesItems (value-Value-list-back (item ∷ after)) (part ++ 0x2c ∷ more)
+next_item item [] part more has_next is rest = absurd (has_next refl)
+next_item item (next ∷ after) part more has_next is rest =
+    (part, more, refl, bare (Writes item) part is, rest)
+
+pub member : (name : List ℕ) (value : value-Value) (quoted part : List ℕ)
+    → WritesString name quoted
+    → Writes value part
+    → WritesMember (make name value) (quoted ++ 0x3a ∷ part)
+member name value quoted part is_name is_value =
+    (quoted, part, refl, bare (WritesString name) quoted is_name, bare (Writes value) part is_value)
+
+-- A member has no spaces behind it but those of its value.
+pub last_member : (it : value-Member) (part more : List ℕ)
+    → WritesMember it part
+    → AreSpaces more
+    → WritesMembers (value-Member-list-back [ it ]) (part ++ more)
+last_member it part [] is spaces = subst (WritesMember it) (sym (append-nil part)) is
+last_member (make name value) part (space ∷ more) is spaces =
+    let (first, rest, whole, is_name, (before, inside, after, parts, blank, is_value, end)) = is in
+    (first, rest ++ space ∷ more, rw whole (append_assoc first (0x3a ∷ rest) (space ∷ more)),
+      is_name, (before, inside, after ++ space ∷ more, grind only (parts, append_assoc), blank,
+      is_value, join after (space ∷ more) end spaces))
+  where
+    join : (one other : List ℕ) → AreSpaces one → AreSpaces other → AreSpaces (one ++ other)
+    join [] other _ is = is
+    join (byte ∷ one) other (space, more) is = (space, join one other more is)
+
+pub next_member : (it : value-Member) (after : List value-Member) (part more : List ℕ)
+    → after ≢ []
+    → WritesMember it part
+    → WritesMembers (value-Member-list-back after) more
+    → WritesMembers (value-Member-list-back (it ∷ after)) (part ++ 0x2c ∷ more)
+next_member it [] part more has_next is rest = absurd (has_next refl)
+next_member it (next ∷ after) part more has_next is rest = (part, more, refl, is, rest)
+
+-- ---- Single bytes of a string
+
+pub plain : (byte : ℕ) → 0x20 ≤ byte → byte ≢ 0x22 → byte ≢ 0x5c → WritesText [ byte ] [ byte ]
+plain byte seen no_quote no_backslash =
+    (1, inr (inl (byte, [], [], refl, refl, seen, no_quote, no_backslash, (refl, refl))))
+
+escaped : (byte : ℕ) (after : List ℕ)
+    → byte < 0x80
+    → StartsWithEscape byte after []
+    → WritesText [ byte ] (0x5c ∷ after)
+escaped byte after small is = (1, inr (inr (byte, [], after, [], grind, refl, is, (refl, refl))))
+
+pub letter : (byte symbol : ℕ)
+    → byte < 0x80
+    → simple_escape symbol ≡ some byte
+    → WritesText [ byte ] [ 0x5c, symbol ]
+letter byte symbol small is = escaped byte [ symbol ] small (inl (symbol, refl, is))
+
+pub digits : (byte high low : ℕ)
+    → byte < 0x80
+    → hex_value high ≡ some (byte / 16)
+    → hex_value low ≡ some (byte % 16)
+    → WritesText [ byte ] [ 0x5c, 0x75, 0x30, 0x30, high, low ]
+digits byte high low small is_high is_low = escaped byte [ 0x75, 0x30, 0x30, high, low ] small (
+    inr ([ 0x30, 0x30, high, low ], refl,
+      inl (inl omega, (0x30, 0x30, high, low, 0, 0, byte / 16, byte % 16, refl, refl, refl, is_high,
+        is_low, omega))))

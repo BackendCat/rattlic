@@ -1,0 +1,20 @@
+-- What `write` gives, `read` reads as the same value.
+
+from Prim.Native.Nat use ℕ, ◌≤◌
+from Rattle.json.specs use WritesAll, depth
+from Rattle.json.specs.Lemmas.OneReading use one_reading
+from Rattle.json.types use value-Value
+from std.List use List
+from std.Option use Option, none, some
+from std.Path use ap, refl, ◌≡◌
+
+-- The first premise is the promise of `write`, the last two are those of `read` for this text.
+pub decode_encode : (value : value-Value) (text : List ℕ) (found : Option value-Value)
+    → WritesAll value text
+    → depth value ≤ 64
+    → ((other : value-Value) → found ≡ some other → WritesAll other text × depth other ≤ 64)
+    → (found ≡ none → (other : value-Value) → depth other ≤ 64 → ¬ (WritesAll other text))
+    → found ≡ some value
+decode_encode value text none writes flat read refused = absurd (refused refl value flat writes)
+decode_encode value text (some other) writes flat read refused =
+    ap some (one_reading other value text (read other refl).0 writes)

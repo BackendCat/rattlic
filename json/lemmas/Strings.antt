@@ -30,7 +30,7 @@ unique x y text a b l r = elim l [
 ]
 
 -- Appending two bodies adds their step bounds.
-join : (n : ℕ) (xs body ys tail : List ℕ)
+pub join : (n : ℕ) (xs body ys tail : List ℕ)
     → WritesTextIn n xs body
     → WritesText ys tail
     → WritesText (xs ++ ys) (body ++ tail)
@@ -52,7 +52,7 @@ join (suc n) xs body ys tail p q = elim p [
   ]
 ]
 
-one : (chunk text rest : List ℕ)
+pub one : (chunk text rest : List ℕ)
     → Step chunk text rest
     → (part : List ℕ) × (text ≡ part ++ rest) × WritesText chunk part
 one chunk text rest step = elim step [

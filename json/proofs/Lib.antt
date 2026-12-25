@@ -1,10 +1,10 @@
-from RattleGenerated.Prelude use ThisTarget
+from RattleGenerated.Prelude use ThisTarget, true
 mod proofs ⦃this_target : ThisTarget⦄ where
 pub mod Member
 pub mod Series
 from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 from Rattle.core.specs.Lemmas.Auto use with_elements, with_lists
-from Rattle.core.specs.Lemmas.Traits.Clone use equal_clones
+from Rattle.core.specs.Lemmas.Traits.Clone use equal_appends, equal_clones
 from Rattle.core.specs.Lemmas.Traits.CmpLists use list_eq_itself, nat_eq_is_eqb, same_if_list_eq
 from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next, take_next
 from Rattle.core.specs.Text.Utf8 use IsScalar, encode
@@ -12,20 +12,28 @@ from Rattle.json.crate.invariants use size, size_of_items, size_of_member, size_
 use Rattle.json.crate.needs as needs
 from Rattle.json.crate.needs use
     value-after_word-returns-clause-read-goal, value-read-returns-clause-refused-goal,
-    value-read-returns-in_err-value-clause-refused-goal
+    value-read-returns-in_err-value-clause-refused-goal,
+    write-push_byte-returns-else-byte-eq38-goal, write-push_byte-returns-goal,
+    write-push_byte-returns-then-byte-eq38-goal, write-push_items-loop-rest-preserved-goal,
+    write-push_items-returns-goal, write-push_members-loop-rest-preserved-goal,
+    write-push_members-returns-goal, write-push_string-loop-byte-preserved-goal,
+    write-push_string-returns-goal
 from Rattle.json.crate.proofs.Member use assemble, unpack
 use Rattle.json.crate.proofs.Series as series
 from Rattle.json.specs use
     AllDigits, Ends, Follows, HasNone, IsDigit, IsExponentSign, IsWhole, StartsNoDigit, WritesAll,
-    WritesText, decimal, depth, members_of, name_of, without_spaces
+    WritesItems, WritesMember, WritesMembers, WritesString, WritesText, decimal, depth, members_of,
+    name_of, without_spaces
 from Rattle.json.specs.Lemmas.Digits use
     cut, digits-found, end-digit, exponent-stop, first, fraction-stop, marker-at-end, signed,
     snoc-digit, suffix, whole-start
 from Rattle.json.specs.Lemmas.Padding use
     Token, array-case, expose, false-case, null-case, number-case, object-case, pad, select,
     skipped, text-case, true-case
-from Rattle.json.specs.Lemmas.Strings use advance, next
+from Rattle.json.specs.Lemmas.Strings use advance, join, next
 from Rattle.json.specs.Lemmas.Units use low-follows, same-unit, unit-bound
+from Rattle.json.specs.Lemmas.Writing use
+    digits, last_item, last_member, letter, member, next_item, next_member, plain
 from Rattle.json.types use
     Number, make, value-Member, value-Member-list-back, value-Member-list-view-back, value-Value,
     value-Value-list-back
@@ -1222,3 +1230,192 @@ value-impl-Value-as_u64-returns-in_err-number-clause-all known number whole fits
     absurd (
       grind (least, fits, known.checked_mul.ensures.value, known.in_ok-checked_mul.is,
         known.checked_add-number.ensures.value, known.in_err-number.is))
+
+-- ---- Writing
+
+no_items : {A : Type 0} (items : List A) → eqb (length items) 0 ≡ true → items ≡ []
+no_items [] _ = refl
+no_items (_ ∷ _) none = absurd (grind only none)
+
+pub write-push_items-loop-rest-preserved {𝓁} : write-push_items-loop-rest-preserved-goal {𝓁}
+write-push_items-loop-rest-preserved known =
+    let ((done, so_far, goes_on), least) = known.loop-rest.invariant in
+    let item = known.in-Some.field-0.0.now in
+    let after = known.in-Some.field-0.1.now in
+    let split : known.loop-rest.rest.now ≡ item ∷ after =
+      grind only (known.split_first.ensures.value, known.in-Some.is) in
+    let (part, added, is) = known.push_value.ensures.value known.in_ok-push_value.is in
+    let whole : (more : List ℕ)
+        → WritesItems (value-Value-list-back (item ∷ after)) more
+        → WritesItems (value-Value-list-back known.args.items.now) (done ++ more) =
+      subst
+        (λ rest.
+          (more : List ℕ)
+          → WritesItems (value-Value-list-back rest) more
+          → WritesItems (value-Value-list-back known.args.items.now) (done ++ more))
+        split goes_on in
+    let smaller : size_of_items (value-Value-list-back after)
+        ≤ size_of_items (value-Value-list-back known.args.items.now) =
+      omega (
+        subst
+          (λ rest.
+            size_of_items (value-Value-list-back rest)
+            ≤ size_of_items (value-Value-list-back known.args.items.now))
+          split least) in
+    elim known.if-not-is_empty.branch [
+      | inl way ↦
+          let has_next : after ≢ [] = λ none.
+            absurd (grind only (none, way.if-not-is_empty.is, known.is_empty.ensures.value)) in
+          ((done ++ part ++ [ 0x2c ],
+              grind only (way.text-is, way.push-then-not-is_empty.ensures.value, added, so_far,
+                append_assoc),
+              λ more rest.
+                subst (WritesItems (value-Value-list-back known.args.items.now))
+                  (grind only append_assoc)
+                  (whole _ (next_item item after part more has_next is rest))),
+            smaller)
+      | inr way ↦
+          let none : after ≡ [] =
+            no_items after (grind only (way.if-not-is_empty.is, known.is_empty.ensures.value)) in
+          ((done ++ part, grind only (way.text-is, added, so_far, append_assoc),
+              λ more rest.
+                subst (WritesItems (value-Value-list-back known.args.items.now))
+                  (sym (append_assoc done part more))
+                  (whole _ (
+                    subst
+                      (λ after. WritesItems (value-Value-list-back (item ∷ after)) (part ++ more))
+                      (sym none)
+                      (last_item item part more is (
+                        subst (λ after. WritesItems (value-Value-list-back after) more) none
+                          rest))))),
+            smaller)
+    ]
+
+pub write-push_items-returns {𝓁} : write-push_items-returns-goal {𝓁}
+write-push_items-returns known _ =
+    let ((done, so_far, goes_on), _) = known.loop-rest.invariant in
+    let none : known.loop-rest.rest.now ≡ [] = grind in
+    let whole =
+      goes_on [] (subst (λ rest. WritesItems (value-Value-list-back rest) []) (sym none) tt) in
+    (0x5b ∷ done ++ [ 0x5d ], grind only (known.push-2.ensures.value, so_far, append_assoc), (done,
+      refl,
+      subst (WritesItems (value-Value-list-back known.args.items.now)) (append-nil done) whole))
+
+pub write-push_members-loop-rest-preserved {𝓁} : write-push_members-loop-rest-preserved-goal {𝓁}
+write-push_members-loop-rest-preserved known =
+    let ((done, so_far, goes_on), least) = known.loop-rest.invariant in
+    let it = known.in-Some.field-0.0.now in
+    let after = known.in-Some.field-0.1.now in
+    let split : known.loop-rest.rest.now ≡ it ∷ after =
+      grind only (known.split_first.ensures.value, known.in-Some.is) in
+    let (quoted, quoted_added, is_name) = known.push_string.ensures.value in
+    let (part, added, is_value) = known.push_value.ensures.value known.in_ok-push_value.is in
+    let is : WritesMember it (quoted ++ 0x3a ∷ part) =
+      subst (λ it. WritesMember it (quoted ++ 0x3a ∷ part)) (sym known.fields_of-member.is)
+        (member known.fields_of-member.name known.fields_of-member.value quoted part
+          (subst (λ name. WritesString name quoted) (grind only known.deref.ensures.value) is_name)
+          is_value) in
+    let whole : (more : List ℕ)
+        → WritesMembers (value-Member-list-back (it ∷ after)) more
+        → WritesMembers (value-Member-list-back known.args.members.now) (done ++ more) =
+      subst
+        (λ rest.
+          (more : List ℕ)
+          → WritesMembers (value-Member-list-back rest) more
+          → WritesMembers (value-Member-list-back known.args.members.now) (done ++ more))
+        split goes_on in
+    let smaller : size_of_members (value-Member-list-back after)
+        ≤ size_of_members (value-Member-list-back known.args.members.now) =
+      omega (
+        subst
+          (λ rest.
+            size_of_members (value-Member-list-back rest)
+            ≤ size_of_members (value-Member-list-back known.args.members.now))
+          split least) in
+    let text = quoted ++ 0x3a ∷ part in
+    let so_far : known.borrow-push_value.new ≡ known.args.text.old ++ 0x7b ∷ done ++ text =
+      grind only (added, known.push-in-Some.ensures.value, quoted_added, so_far, append_assoc) in
+    elim known.if-not-is_empty.branch [
+      | inl way ↦
+          let has_next : after ≢ [] = λ none.
+            absurd (grind only (none, way.if-not-is_empty.is, known.is_empty.ensures.value)) in
+          ((done ++ text ++ [ 0x2c ],
+              grind only
+                (way.text-is, way.push-then-not-is_empty.ensures.value, so_far, append_assoc),
+              λ more rest.
+                subst (WritesMembers (value-Member-list-back known.args.members.now))
+                  (grind only append_assoc)
+                  (whole _ (next_member it after text more has_next is rest))),
+            smaller)
+      | inr way ↦
+          let none : after ≡ [] =
+            no_items after (grind only (way.if-not-is_empty.is, known.is_empty.ensures.value)) in
+          ((done ++ text, grind only (way.text-is, so_far, append_assoc),
+              λ more rest.
+                subst (WritesMembers (value-Member-list-back known.args.members.now))
+                  (sym (append_assoc done text more))
+                  (whole _ (
+                    subst
+                      (λ after. WritesMembers (value-Member-list-back (it ∷ after)) (text ++ more))
+                      (sym none)
+                      (last_member it text more is (
+                        subst (λ after. WritesMembers (value-Member-list-back after) more) none
+                          rest))))),
+            smaller)
+    ]
+
+pub write-push_members-returns {𝓁} : write-push_members-returns-goal {𝓁}
+write-push_members-returns known _ =
+    let ((done, so_far, goes_on), _) = known.loop-rest.invariant in
+    let none : known.loop-rest.rest.now ≡ [] = grind in
+    let whole =
+      goes_on [] (subst (λ rest. WritesMembers (value-Member-list-back rest) []) (sym none) tt) in
+    (0x7b ∷ done ++ [ 0x7d ], grind only (known.push-2.ensures.value, so_far, append_assoc), (done,
+      refl,
+      subst (WritesMembers (value-Member-list-back known.args.members.now)) (append-nil done)
+        whole))
+
+pub write-push_string-loop-byte-preserved {𝓁} : write-push_string-loop-byte-preserved-goal {𝓁}
+write-push_string-loop-byte-preserved known =
+    let (done, so_far, goes_on) = known.loop-byte.invariant in
+    let byte = known.in-Some.field-0.now in
+    let (part, added, (steps, is)) = known.push_byte.ensures.value in
+    let split : known.loop-byte.byte-iterator ≡ byte ∷ known.borrow-next.new = grind in
+    (done ++ part, grind only (added, so_far, append_assoc),
+      λ more rest. subst (WritesText known.args.content.now) (sym (append_assoc done part more)) (
+        goes_on (part ++ more) (
+          subst (λ left. WritesText left (part ++ more)) (sym split)
+            (join steps [ byte ] part known.borrow-next.new more is rest))))
+
+pub write-push_string-returns {𝓁} : write-push_string-returns-goal {𝓁}
+write-push_string-returns known =
+    let (done, so_far, goes_on) = known.loop-byte.invariant in
+    let none : known.loop-byte.byte-iterator ≡ [] = grind in
+    let whole = goes_on [] (subst (λ left. WritesText left []) (sym none) (0, (refl, refl))) in
+    (0x22 ∷ done ++ [ 0x22 ], grind only (known.push-2.ensures.value, so_far, append_assoc), (done,
+      refl, subst (WritesText known.args.content.now) (append-nil done) whole))
+
+pub write-push_byte-returns-then-byte-eq38 {𝓁} : write-push_byte-returns-then-byte-eq38-goal {𝓁}
+write-push_byte-returns-then-byte-eq38 known =
+    let byte = known.args.byte in
+    let high = known.hex_digit.result in
+    let low = known.hex_digit-then-byte-eq38.result in
+    let small : byte < 0x80 = grind in
+    ([ 0x5c, 0x75, 0x30, 0x30, high, low ],
+      grind only
+        (equal_appends {originals = [ 0x5c, 0x75, 0x30, 0x30 ]}
+            known.extend_from_slice.ensures.value,
+          known.push.ensures.value, known.push-then-byte-eq38.ensures.value, append_assoc),
+      digits byte high low small known.hex_digit.ensures.value
+        known.hex_digit-then-byte-eq38.ensures.value)
+
+pub write-push_byte-returns-else-byte-eq38 {𝓁} : write-push_byte-returns-else-byte-eq38-goal {𝓁}
+write-push_byte-returns-else-byte-eq38 known = ([ known.args.byte ],
+    known.push-else-byte-eq38.ensures.value, plain known.args.byte grind grind grind)
+
+pub write-push_byte-returns {𝓁} : write-push_byte-returns-goal {𝓁}
+write-push_byte-returns known =
+    let symbol = known.after-match-byte.symbol in
+    ([ 0x5c, symbol ],
+      grind only (known.push-2.ensures.value, known.push-3.ensures.value, append_assoc),
+      letter known.args.byte symbol grind grind)

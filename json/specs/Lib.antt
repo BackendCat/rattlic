@@ -246,3 +246,7 @@ abbrev pub StartsWithMembers : (limit : ℕ) (members : List value-Member) (text
 StartsWithMembers limit members text rest =
     (front : List ℕ) × (text ≡ front ++ 0x7d ∷ rest) × WritesMembers (value-Member-list-back members) front
     × deepest_member (value-Member-list-back members) ≤ limit
+
+-- `new` is `old` with something behind it for which `P` holds.
+abbrev pub Adds : (P : List ℕ → Type 0) (old new : List ℕ) → Type 0
+Adds P old new = (part : List ℕ) × (new ≡ old ++ part) × P part
