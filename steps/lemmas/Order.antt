@@ -1,0 +1,205 @@
+-- Whatever a backup does, it does it in the right order.
+
+from Prim.Native.Nat use ℕ
+from Rattle.repository.specs.Lemmas.Among use
+    among-behind, among-cons, among-none, among-pushed, first-among
+from Rattle.repository.types use index-Pack
+from Rattle.steps.specs use
+    Event, HasBlob, IsAmong, IsListed, IsStart, Key, MayAppear, MayList, MayReport,
+    MayWriteSnapshot, Moves, Runs, index_synced, index_written, needed, pack_synced,
+    snapshot_synced, snapshot_written
+from Rattle.steps.types use Steps
+from std.Bool use false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+listed_later : (found : List index-Pack) (events : List Event) (event : Event) (blob : Key)
+    → IsListed found events blob
+    → IsListed found (event ∷ events) blob
+listed_later found events event blob (inl before) = inl before
+listed_later found events event blob (inr (packs, there, has)) =
+    inr (packs, among-behind (index_written packs) event events there, has)
+
+-- What the state says is true of the events.
+record Knows (found : List index-Pack) (events : List Event) (steps : Steps) : Type 0 where
+  needs : (blob : Key) → IsAmong (needed blob) events → IsAmong (blob, tt) steps.needed
+  lists : (blob : Key) → IsAmong (blob, tt) steps.listed → IsListed found events blob
+  packs : MayList events steps.packs
+  safe :
+      steps.is_index_safe ≡ true
+      → (later earlier : List Event) × (events ≡ later ++ index_synced ∷ earlier)
+        × ((blob : Key) → IsAmong (blob, tt) steps.listed → IsListed found earlier blob)
+  written :
+      steps.is_snapshot_written ≡ true
+      → (between before : List Event) × (events ≡ between ++ snapshot_written ∷ before)
+        × MayAppear found before
+  reported : steps.is_snapshot_safe ≡ true → MayReport found events
+
+may_appear : (found : List index-Pack) (events : List Event) (steps : Steps)
+    → Knows found events steps
+    → MayWriteSnapshot steps
+    → MayAppear found events
+may_appear found events steps known (is_safe, all) =
+    let (later, earlier, split, lists) = known.safe is_safe in
+    (later, earlier, split, λ blob need. lists blob (all blob (known.needs blob need)))
+
+-- An event leaves all that it does not change.
+mod _ (found : List index-Pack) (before : List Event) (event : Event) (old : Steps)
+    (known : Knows found before old) where
+  still_needs :
+      ((blob : Key) → needed blob ≢ event)
+      → (blob : Key) → IsAmong (needed blob) (event ∷ before)
+      → IsAmong (blob, tt) old.needed
+  still_needs other blob there = elim (among-cons (needed blob) event before there) [
+    | inl same ↦ absurd (other blob same)
+    | inr behind ↦ known.needs blob behind
+  ]
+
+  still_lists : (blob : Key) → IsAmong (blob, tt) old.listed → IsListed found (event ∷ before) blob
+  still_lists blob there = listed_later found before event blob (known.lists blob there)
+
+  still_packs : MayList (event ∷ before) old.packs
+  still_packs pack there = among-behind (pack_synced pack) event before (known.packs pack there)
+
+  still_safe :
+      old.is_index_safe ≡ true
+      → (later earlier : List Event) × (event ∷ before ≡ later ++ index_synced ∷ earlier)
+        × ((blob : Key) → IsAmong (blob, tt) old.listed → IsListed found earlier blob)
+  still_safe is =
+      let (later, earlier, split, lists) = known.safe is in
+      (event ∷ later, earlier, ap (λ events. event ∷ events) split, lists)
+
+  still_written :
+      old.is_snapshot_written ≡ true
+      → (between earlier : List Event) × (event ∷ before ≡ between ++ snapshot_written ∷ earlier)
+        × MayAppear found earlier
+  still_written is =
+      let (between, earlier, split, may) = known.written is in
+      (event ∷ between, earlier, ap (λ events. event ∷ events) split, may)
+
+  still_reported : old.is_snapshot_safe ≡ true → MayReport found (event ∷ before)
+  still_reported is =
+      let (last, between, earlier, split, may) = known.reported is in
+      (event ∷ last, between, earlier, ap (λ events. event ∷ events) split, may)
+
+abbrev blob_of : Event → Key → Key
+blob_of (needed blob) _ = blob
+blob_of _ other = other
+
+knows : (found : List index-Pack) (events : List Event) (steps : Steps)
+    → Runs found events steps
+    → Knows found events steps
+knows found [] steps (no_need, lists, no_packs, not_safe, not_written, not_reported) = record {
+  needs = λ blob there. absurd (among-none (needed blob) there);
+  lists = λ blob there. inl (lists blob there);
+  packs = λ pack there. absurd (among-none pack (subst (IsAmong pack) no_packs there));
+  safe = λ is. absurd (cc only (not_safe, is));
+  written = λ is. absurd (cc only (not_written, is));
+  reported = λ is. absurd (cc only (not_reported, is));
+}
+knows found (needed new ∷ before) steps (old, runs, (there, stays, is)) =
+    let known = knows found before old runs in
+    subst (Knows found (needed new ∷ before)) (sym is) (record {
+      needs = λ blob has. elim (among-cons (needed blob) (needed new) before has) [
+        | inl same ↦
+            subst (λ it. IsAmong (it, tt) steps.needed)
+              (sym (ap (λ event. blob_of event blob) same)) there
+        | inr behind ↦ stays blob (known.needs blob behind)
+      ];
+      lists = still_lists found before (needed new) old known;
+      packs = still_packs found before (needed new) old known;
+      safe = still_safe found before (needed new) old known;
+      written = still_written found before (needed new) old known;
+      reported = still_reported found before (needed new) old known;
+    })
+knows found (pack_synced new ∷ before) steps (old, runs, is) =
+    let known = knows found before old runs in
+    subst (Knows found (pack_synced new ∷ before)) (sym is) (record {
+      needs = still_needs found before (pack_synced new) old known λ _ same. cc only same;
+      lists = still_lists found before (pack_synced new) old known;
+      packs = λ pack there. elim (among-pushed pack new old.packs there) [
+        | inl was ↦ still_packs found before (pack_synced new) old known pack was
+        | inr same ↦
+            subst (λ it. IsAmong (pack_synced it) (pack_synced new ∷ before)) (sym same)
+              (first-among (pack_synced new) before)
+      ];
+      safe = still_safe found before (pack_synced new) old known;
+      written = still_written found before (pack_synced new) old known;
+      reported = still_reported found before (pack_synced new) old known;
+    })
+knows found (index_written packs ∷ before) steps (old, runs, (_, lists, is)) =
+    let known = knows found before old runs in
+    subst (Knows found (index_written packs ∷ before)) (sym is) (record {
+      needs = still_needs found before (index_written packs) old known λ _ same. cc only same;
+      lists = λ blob there. elim (lists blob there) [
+        | inl was ↦ still_lists found before (index_written packs) old known blob was
+        | inr has ↦ inr (packs, first-among (index_written packs) before, has)
+      ];
+      packs = λ pack there. absurd (among-none pack there);
+      safe = λ is. absurd (cc only is);
+      written = still_written found before (index_written packs) old known;
+      reported = still_reported found before (index_written packs) old known;
+    })
+knows found (index_synced ∷ before) steps (old, runs, is) =
+    let known = knows found before old runs in
+    subst (Knows found (index_synced ∷ before)) (sym is) (record {
+      needs = still_needs found before index_synced old known λ _ same. cc only same;
+      lists = still_lists found before index_synced old known;
+      packs = still_packs found before index_synced old known;
+      safe = λ _. ([], before, refl, known.lists);
+      written = still_written found before index_synced old known;
+      reported = still_reported found before index_synced old known;
+    })
+knows found (snapshot_written ∷ before) steps (old, runs, (allowed, is)) =
+    let known = knows found before old runs in
+    subst (Knows found (snapshot_written ∷ before)) (sym is) (record {
+      needs = still_needs found before snapshot_written old known λ _ same. cc only same;
+      lists = still_lists found before snapshot_written old known;
+      packs = still_packs found before snapshot_written old known;
+      safe = still_safe found before snapshot_written old known;
+      written = λ was. ([], before, refl, may_appear found before old known (allowed was));
+      reported = λ is. absurd (cc only is);
+    })
+knows found (snapshot_synced ∷ before) steps (old, runs, is) =
+    let known = knows found before old runs in
+    subst (Knows found (snapshot_synced ∷ before)) (sym is) (record {
+      needs = still_needs found before snapshot_synced old known λ _ same. cc only same;
+      lists = still_lists found before snapshot_synced old known;
+      packs = still_packs found before snapshot_synced old known;
+      safe = still_safe found before snapshot_synced old known;
+      written = still_written found before snapshot_synced old known;
+      reported = λ was.
+          let (between, earlier, split, may) = known.written was in
+          ([], between, earlier, ap (λ events. snapshot_synced ∷ events) split, may);
+    })
+
+-- Each index file lists only packs that were safe before, whatever came later.
+index_allowed :
+    (found : List index-Pack) (later earlier : List Event) (packs : List index-Pack) (steps : Steps)
+    → Runs found (later ++ index_written packs ∷ earlier) steps
+    → MayList earlier packs
+index_allowed found [] earlier packs steps (old, runs, (same, _, _)) =
+    subst (MayList earlier) (sym same) (knows found earlier old runs).packs
+index_allowed found (_ ∷ later) earlier packs steps (old, runs, _) =
+    index_allowed found later earlier packs old runs
+
+-- In any run, an index file lists only packs that are safe, and `may_write_snapshot` allows only a snapshot that may appear.
+pub backup_steps_allowed : (found : List index-Pack) (events : List Event) (steps : Steps)
+    → Runs found events steps
+    → ((later earlier : List Event) (packs : List index-Pack)
+        → events ≡ later ++ index_written packs ∷ earlier
+        → MayList earlier packs)
+      × (MayWriteSnapshot steps → MayAppear found events)
+backup_steps_allowed found events steps runs =
+    (λ later earlier packs split.
+        index_allowed found later earlier packs steps
+          (subst (λ events. Runs found events steps) split runs),
+      may_appear found events steps (knows found events steps runs))
+
+-- What `may_report` answers: a snapshot is safe that was allowed to appear when it was written.
+pub sync_before_report : (found : List index-Pack) (events : List Event) (steps : Steps)
+    → Runs found events steps
+    → steps.is_snapshot_safe ≡ true
+    → MayReport found events
+sync_before_report found events steps runs = (knows found events steps runs).reported

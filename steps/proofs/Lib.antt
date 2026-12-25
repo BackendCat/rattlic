@@ -1,0 +1,115 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ◌+◌
+from Rattle.core.specs.Lemmas.Auto use with_elements
+from Rattle.repository.specs.Lemmas.Among use
+    added, among-behind, among-cons, among-none, first-among, kept-in-set, key-in-set, known-in-set,
+    only-key-added
+from Rattle.repository.types use index-Pack, pack-Blob
+from Rattle.steps.crate.needs use
+    impl-Steps-lists_all-loop-key-init-goal, impl-Steps-lists_all-loop-key-preserved-goal,
+    impl-Steps-need-returns-goal, list-loop-blob-preserved-goal, list-loop-pack-preserved-goal
+from Rattle.steps.specs use HasBlob, IsAmong, Key, key
+from Rattle.steps.specs.Lemmas.Keys use order, same
+from Rattle.steps.types use Steps
+from native.List use length
+from std.List use List, [], append-nil, append_assoc, map, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub ruleset default_tactic = (with_elements, append-nil, append_assoc)
+
+pub impl-Steps-need-returns {𝓁} : impl-Steps-need-returns-goal {𝓁}
+impl-Steps-need-returns known =
+    let blob = known.key-key.result in
+    let old = known.args.self.old.needed in
+    let is_key : blob ≡ key known.args.kind known.args.id.now = known.key-key.ensures.value in
+    let new_is : known.args.self.new.needed ≡ added (order blob) blob (same blob) old =
+      ap (λ (it : Steps). it.needed) known.end-self ∙ known.insert.ensures.value.1.1 in
+    (subst (λ it. IsAmong (it, tt) known.args.self.new.needed) is_key
+        (subst (IsAmong (blob, tt)) (sym new_is) (key-in-set (order blob) blob (same blob) old)),
+      λ other there.
+        subst (IsAmong (other, tt)) (sym new_is)
+          (kept-in-set (order blob) blob (same blob) old other there),
+      grind only known.end-self)
+
+key_among : (blob : Key) (entries : List (Key × Unit {0}))
+    → IsAmong (blob, tt) entries
+    → IsAmong blob (map (λ (it : Key × Unit {0}). it.0) entries)
+key_among blob [] there = absurd (among-none (blob, tt) there)
+key_among blob (first ∷ rest) there = elim (among-cons (blob, tt) first rest there) [
+  | inl is_first ↦
+      subst (λ it. IsAmong blob (it.0 ∷ map (λ (it : Key × Unit {0}). it.0) rest)) is_first
+        (first-among blob (map (λ (it : Key × Unit {0}). it.0) rest))
+  | inr behind ↦
+      among-behind blob first.0 (map (λ (it : Key × Unit {0}). it.0) rest)
+        (key_among blob rest behind)
+]
+
+pub impl-Steps-lists_all-loop-key-init {𝓁} : impl-Steps-lists_all-loop-key-init-goal {𝓁}
+impl-Steps-lists_all-loop-key-init known =
+    let made = known.into_iter.ensures.value.0 in
+    (ap (λ it. it.len) made ∙ ap (λ it. length it.left) (sym made),
+      λ blob there. inl (
+        subst (IsAmong blob) (ap (λ it. it.left) (sym made))
+          (key_among blob known.args.self.now.needed there)))
+
+pub impl-Steps-lists_all-loop-key-preserved {𝓁} : impl-Steps-lists_all-loop-key-preserved-goal {𝓁}
+impl-Steps-lists_all-loop-key-preserved known =
+    let this = known.in-Some.field-0.now in
+    let listed = known.args.self.now.listed in
+    let (exact, all) = known.loop-key.invariant in
+    let head : known.loop-key.key-iterator.left ≡ this ∷ known.borrow-next.new.left =
+      grind (known.next.ensures.value, known.in-Some.is) in
+    let shorter : known.loop-key.key-iterator.len ≡ known.borrow-next.new.len + 1 =
+      grind (known.next.ensures.value, known.in-Some.is) in
+    let is_there : IsAmong (this, tt) listed =
+      known-in-set (order this) this (same this) listed
+        (grind (known.contains.ensures.value, known.if-not-contains.is)) in
+    (grind only (exact, shorter, ap length head),
+      λ blob there. elim (all blob there) [
+        | inl left ↦
+            elim (among-cons blob this known.borrow-next.new.left
+              (subst (IsAmong blob) head left)) [
+                | inl is_this ↦ inr (subst (λ it. IsAmong (it, tt) listed) (sym is_this) is_there)
+                | inr behind ↦ inl behind
+              ]
+        | inr done ↦ inr done
+      ])
+
+pub list-loop-blob-preserved {𝓁} : list-loop-blob-preserved-goal {𝓁}
+list-loop-blob-preserved known =
+    let this = known.in-Some-next.field-0.now in
+    let pack = known.in-Some.field-0.now in
+    let (from, behind) = known.loop-blob.invariant in
+    let blob = known.key.result in
+    let new_is = known.insert.ensures.value.1.1 in
+    let head : known.loop-blob.blob-iterator ≡ this ∷ known.borrow-next-2.new =
+      grind (known.next-2.ensures.value, known.in-Some-next.is) in
+    let pack_head : known.loop-pack.pack-iterator ≡ pack ∷ known.borrow-next.new =
+      grind (known.next.ensures.value, known.in-Some.is) in
+    let pack_there : IsAmong pack known.args.packs.now =
+      known.loop-pack.invariant.1 pack
+        (subst (IsAmong pack) (sym pack_head) (first-among pack known.borrow-next.new)) in
+    (λ other there.
+        elim (only-key-added (order blob) blob (same blob) known.loop-blob.listed other
+          (subst (IsAmong (other, tt)) new_is there)) [
+            | inl was ↦ from other was
+            | inr is_this ↦ inr (pack, this, pack_there,
+                behind this
+                  (subst (IsAmong this) (sym head) (first-among this known.borrow-next-2.new)),
+                sym (is_this ∙ known.key.ensures.value))
+          ],
+      λ other there.
+        behind other (
+          subst (IsAmong other) (sym head) (among-behind other this known.borrow-next-2.new there)))
+
+pub list-loop-pack-preserved {𝓁} : list-loop-pack-preserved-goal {𝓁}
+list-loop-pack-preserved known =
+    let pack = known.in-Some.field-0.now in
+    let head : known.loop-pack.pack-iterator ≡ pack ∷ known.borrow-next.new =
+      grind (known.next.ensures.value, known.in-Some.is) in
+    (known.loop-blob.invariant.0,
+      λ other there.
+        known.loop-pack.invariant.1 other
+          (subst (IsAmong other) (sym head) (among-behind other pack known.borrow-next.new there)))

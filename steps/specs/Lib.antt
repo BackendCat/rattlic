@@ -1,0 +1,106 @@
+-- What a backup may do, and when. An event has the name of what happened on the disk.
+
+from Prim.Native.Nat use ℕ
+from Rattle.repository.specs use is_tree
+pub from Rattle.repository.specs use IsAmong
+from Rattle.repository.types use index-Pack, pack-Blob, pack-Kind
+from Rattle.steps.types use Steps
+from std.Bool use Bool, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use ◌⊎◌
+from std.Path use ◌≡◌
+-- What each function may do besides computing: also to be read and trusted.
+pub mod Allows
+-- Theorems about the definitions. AnTT checks them, so a reader can skip their proofs.
+pub mod Lemmas
+
+-- Whether it is a tree, and its name.
+abbrev pub Key : Type 0
+Key = Bool × List ℕ
+
+abbrev pub key : (kind : pack-Kind) (id : List ℕ) → Key
+key kind id = (is_tree kind, id)
+
+abbrev pub HasBlob : (packs : List index-Pack) (it : Key) → Type 0
+HasBlob packs it =
+    (pack : index-Pack) × (blob : pack-Blob) × IsAmong pack packs
+    × IsAmong blob pack.blobs
+    × (key blob.kind blob.id ≡ it)
+
+pub data Event : Type 0 where
+  -- It turned out that the snapshot needs this blob.
+  needed : (blob : Key) → Event
+  -- The pack is on the disk with its name.
+  pack_synced : (pack : index-Pack) → Event
+  -- An index file that lists these packs.
+  index_written : (packs : List index-Pack) → Event
+  -- All index files that were read or written are on the disk with their names.
+  index_synced : Event
+  snapshot_written : Event
+  -- All snapshots that were written are on the disk with their names.
+  snapshot_synced : Event
+
+-- ---- The promise, in terms of the events alone. The latest event is the first in a list of them.
+
+abbrev pub IsListed : (found : List index-Pack) (events : List Event) (blob : Key) → Type 0
+IsListed found events blob =
+    HasBlob found blob
+    ⊎ ((packs : List index-Pack) × IsAmong (index_written packs) events × HasBlob packs blob)
+
+-- An index file may list these packs: each was on the disk before.
+abbrev pub MayList : (events : List Event) (packs : List index-Pack) → Type 0
+MayList events packs = (pack : index-Pack) → IsAmong pack packs → IsAmong (pack_synced pack) events
+
+-- A snapshot may appear: each blob that it needs is in an index file that was on the disk before.
+abbrev pub MayAppear : (found : List index-Pack) (events : List Event) → Type 0
+MayAppear found events =
+    (later earlier : List Event) × (events ≡ later ++ index_synced ∷ earlier)
+    × ((blob : Key) → IsAmong (needed blob) events → IsListed found earlier blob)
+
+-- A snapshot is on the disk, and it was allowed to appear when it was written.
+abbrev pub MayReport : (found : List index-Pack) (events : List Event) → Type 0
+MayReport found events =
+    (last between before : List Event) × (events ≡ last
+        ++ snapshot_synced ∷ between
+        ++ snapshot_written ∷ before)
+    × MayAppear found before
+
+-- ---- What the functions do, which their contracts say
+
+abbrev pub MayWriteSnapshot : (steps : Steps) → Type 0
+MayWriteSnapshot steps =
+    (steps.is_index_safe ≡ true)
+    × ((blob : Key) → IsAmong (blob, tt) steps.needed → IsAmong (blob, tt) steps.listed)
+
+-- `found` is what the index files say that were read.
+abbrev pub IsStart : (found : List index-Pack) (steps : Steps) → Type 0
+IsStart found steps =
+    ((blob : Key) → ¬ IsAmong (blob, tt) steps.needed)
+    × ((blob : Key) → IsAmong (blob, tt) steps.listed → HasBlob found blob)
+    × (steps.packs ≡ [])
+    × (steps.is_index_safe ≡ false)
+    × (steps.is_snapshot_written ≡ false)
+    × (steps.is_snapshot_safe ≡ false)
+
+abbrev pub Moves : (event : Event) (old new : Steps) → Type 0
+Moves (needed blob) old new =
+    IsAmong (blob, tt) new.needed
+    × ((other : Key) → IsAmong (other, tt) old.needed → IsAmong (other, tt) new.needed)
+    × (new ≡ record old { needed = new.needed })
+Moves (pack_synced pack) old new = new ≡ record old { packs = old.packs ++ [ pack ] }
+Moves (index_written packs) old new =
+    (packs ≡ old.packs)
+    × ((blob : Key)
+        → IsAmong (blob, tt) new.listed
+        → IsAmong (blob, tt) old.listed ⊎ HasBlob packs blob)
+    × (new ≡ record old { listed = new.listed; packs = []; is_index_safe = false })
+Moves index_synced old new = new ≡ record old { is_index_safe = true }
+Moves snapshot_written old new =
+    (new.is_snapshot_written ≡ true → MayWriteSnapshot old)
+    × (new ≡ record old { is_snapshot_written = new.is_snapshot_written; is_snapshot_safe = false })
+Moves snapshot_synced old new = new ≡ record old { is_snapshot_safe = old.is_snapshot_written }
+
+-- Any run of a backup, up to `steps`.
+abbrev pub Runs : (found : List index-Pack) (events : List Event) (steps : Steps) → Type 0
+Runs found [] steps = IsStart found steps
+Runs found (event ∷ before) steps = (old : Steps) × Runs found before old × Moves event old steps

@@ -8,36 +8,36 @@
 
 use repository::{Id, Kind, Pack};
 use std::collections::BTreeSet;
+use std::mem::replace;
 
-/// A tree may have the same bytes as a file, and so the same name.
+/// Whether it is a tree, and its name. A tree may have the same bytes as a file, and so the same name.
 type Key = (bool, Id);
 
 #[derive(Drop)]
 pub struct Steps {
+    /// The blobs that the snapshot needs.
+    needed: BTreeSet<Key>,
     /// The blobs in the index files that were read or written.
     listed: BTreeSet<Key>,
-    /// Blobs that the snapshot needs and no index file has yet.
-    unlisted: BTreeSet<Key>,
     /// Packs that are on the disk with their names, and in no index file yet.
     packs: Vec<Pack>,
     /// All index files that were read or written are on the disk with their names.
     is_index_safe: bool,
+    /// Written when it was allowed.
     is_snapshot_written: bool,
     is_snapshot_safe: bool,
 }
 
 impl Steps {
     /// `packs` is what the index files say that were read, without the packs that are not there.
-    pub fn new(packs: &[Pack]) -> Steps {
+    pub fn new(packs: &[Pack]) -> Steps
+        ensures { specs.IsStart packs.now result }
+    {
         let mut listed = BTreeSet::new();
-        for pack in packs {
-            for blob in &pack.blobs {
-                listed.insert(key(blob.kind, &blob.id));
-            }
-        }
+        list(packs, &mut listed);
         Steps {
+            needed: BTreeSet::new(),
             listed,
-            unlisted: BTreeSet::new(),
             packs: Vec::new(),
             is_index_safe: false,
             is_snapshot_written: false,
@@ -46,59 +46,97 @@ impl Steps {
     }
 
     /// Says that the snapshot needs this blob. True if the blob is new, and so has to be put into a pack.
-    pub fn need(&mut self, kind: Kind, id: &Id) -> bool {
+    pub fn need(&mut self, kind: Kind, id: &Id) -> bool
+        ensures { specs.Moves (specs.needed (specs.key kind id.now)) self.old self.new }
+    {
         let key = key(kind, id);
-        !self.listed.contains(&key) && self.unlisted.insert(key)
+        self.needed.insert(key) && !self.listed.contains(&key)
     }
 
     /// The pack was written, and then its folder was synced.
-    pub fn pack_is_safe(&mut self, pack: Pack) {
+    pub fn pack_is_safe(&mut self, pack: Pack)
+        ensures { specs.Moves (specs.pack_synced pack) self.old self.new }
+    {
         self.packs.push(pack);
     }
 
-    /// What the next index file may list: nothing but packs that are safe.
-    pub fn packs_to_list(&self) -> &[Pack] {
+    /// What the next index file has to list.
+    pub fn packs_to_list(&self) -> &[Pack]
+        ensures { result.now ≡ self.now.packs }
+    {
         &self.packs
     }
 
     /// The index file with `packs_to_list` was written.
-    pub fn index_is_written(&mut self) {
-        for pack in &self.packs {
-            for blob in &pack.blobs {
-                let key = key(blob.kind, &blob.id);
-                self.unlisted.remove(&key);
-                self.listed.insert(key);
-            }
-        }
-        self.packs = Vec::new();
+    pub fn index_is_written(&mut self)
+        ensures { specs.Moves (specs.index_written self.old.packs) self.old self.new }
+    {
+        let packs = replace(&mut self.packs, Vec::new());
+        list(&packs, &mut self.listed);
         self.is_index_safe = false;
     }
 
     /// The folder of the index files was synced.
-    pub fn index_is_safe(&mut self) {
+    pub fn index_is_safe(&mut self)
+        ensures { specs.Moves specs.index_synced self.old self.new }
+    {
         self.is_index_safe = true;
     }
 
     /// Whether each blob that the snapshot needs is in an index file that is safe.
-    pub fn may_write_snapshot(&self) -> bool {
-        self.unlisted.is_empty() && self.is_index_safe
+    pub fn may_write_snapshot(&self) -> bool
+        ensures { result ≡ true → specs.MayWriteSnapshot self.now }
+    {
+        self.is_index_safe && self.lists_all()
     }
 
-    pub fn snapshot_is_written(&mut self) {
-        self.is_snapshot_written = true;
+    fn lists_all(&self) -> bool
+        ensures { result ≡ true → (key : _) → specs.IsAmong (key, tt) self.now.needed → specs.IsAmong (key, tt) self.now.listed }
+    {
+        for key in &self.needed {
+            if !self.listed.contains(key) {
+                return false;
+            }
+        }
+        true
+    }
+
+    pub fn snapshot_is_written(&mut self)
+        ensures { specs.Moves specs.snapshot_written self.old self.new }
+    {
+        self.is_snapshot_written = self.may_write_snapshot();
         self.is_snapshot_safe = false;
     }
 
     /// The folder of the snapshots was synced.
-    pub fn snapshot_is_safe(&mut self) {
+    pub fn snapshot_is_safe(&mut self)
+        ensures { specs.Moves specs.snapshot_synced self.old self.new }
+    {
         self.is_snapshot_safe = self.is_snapshot_written;
     }
 
-    pub fn may_report(&self) -> bool {
+    pub fn may_report(&self) -> bool
+        ensures { result ≡ self.now.is_snapshot_safe }
+    {
         self.is_snapshot_safe
     }
 }
 
-fn key(kind: Kind, id: &Id) -> Key {
+/// Adds the blobs of these packs.
+fn list(packs: &[Pack], listed: &mut BTreeSet<Key>)
+    ensures {
+        (key : _) → specs.IsAmong (key, tt) listed.new → specs.IsAmong (key, tt) listed.old ⊎ specs.HasBlob packs.now key
+    }
+{
+    for pack in packs {
+        for blob in &pack.blobs {
+            listed.insert(key(blob.kind, &blob.id));
+        }
+    }
+}
+
+fn key(kind: Kind, id: &Id) -> Key
+    ensures { result ≡ specs.key kind id.now }
+{
     (kind == Kind::Tree, *id)
 }

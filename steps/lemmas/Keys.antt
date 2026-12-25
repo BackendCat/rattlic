@@ -1,0 +1,15 @@
+-- The order of the keys in a set tells apart any two of them.
+
+from Rattle.core.specs.Traits.Cmp use Equal, Ordering, and_then, bool_cmp, list_cmp, nat_cmp
+from Rattle.repository.specs.Lemmas.Order use keys_same, then_nothing
+from Rattle.steps.specs use IsAmong, Key
+from std.List use List, ◌∷◌
+from std.Path use ap, sym, ◌∙◌, ◌≡◌
+
+abbrev pub order : (x y : Key) → Ordering
+order x y = and_then (bool_cmp x.0 y.0) (and_then (list_cmp nat_cmp x.1 y.1) Equal)
+
+pub same : (x y : Key) → order x y ≡ Equal → x ≡ y
+same x y tie =
+    keys_same x y
+      (ap (and_then (bool_cmp x.0 y.0)) (sym (then_nothing (list_cmp nat_cmp x.1 y.1))) ∙ tie)

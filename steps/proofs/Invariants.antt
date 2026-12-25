@@ -1,0 +1,32 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+from Rattle.repository.types use index-Pack, pack-Blob
+from Rattle.steps.crate.given use impl-Steps-lists_all-given, list-given
+from Rattle.steps.specs use HasBlob, IsAmong, Key
+from native.List use length
+from std.List use List
+from std.Logic use ◌⊎◌
+from std.Path use ◌≡◌
+
+abbrev pub impl-Steps-lists_all {𝓁} : impl-Steps-lists_all-given {𝓁, _}
+impl-Steps-lists_all = record {
+  loop-key = λ now.
+      (now.key-iterator.len ≡ length now.key-iterator.left)
+      × ((blob : Key)
+          → IsAmong (blob, tt) now.self.now.needed
+          → IsAmong blob now.key-iterator.left ⊎ IsAmong (blob, tt) now.self.now.listed);
+}
+
+abbrev pub list {𝓁} : list-given {𝓁, _}
+list = record {
+  loop-pack = λ now.
+      ((blob : Key)
+        → IsAmong (blob, tt) now.listed.old
+        → IsAmong (blob, tt) now.args.listed.old ⊎ HasBlob now.packs.now blob)
+      × ((pack : index-Pack) → IsAmong pack now.pack-iterator → IsAmong pack now.packs.now);
+  loop-blob = λ now.
+      ((blob : Key)
+        → IsAmong (blob, tt) now.listed.old
+        → IsAmong (blob, tt) now.args.listed.old ⊎ HasBlob now.packs.now blob)
+      × ((blob : pack-Blob) → IsAmong blob now.blob-iterator → IsAmong blob now.pack.now.blobs);
+}
