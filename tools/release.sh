@@ -27,6 +27,7 @@ out=.scratch/release
 rm -rf "${out:?}/$name"
 mkdir -p "$out/$name"
 install -m 755 "$program" "$out/$name/rattlic"
+install -m 755 programs/rattlic/rattlic.sh "$out/$name/"
 tools/licenses.sh > "$out/$name/LICENSES-OF-OTHERS.txt"
 install -m 644 LICENSE "$out/$name/"
 

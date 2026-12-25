@@ -31,6 +31,7 @@ PATH is a file or a folder of the snapshot, as `list` prints it. Without it, all
 For `backup` it is one of this machine, and all that lies in it is saved.
 TARGET is a folder that does not exist yet. What is restored is put into it.
 The password comes from the file that RESTIC_PASSWORD_FILE names, from RESTIC_PASSWORD, or from the first line of the input.
+On a terminal, `init` asks for it once more. `rattlic.sh`, which lies beside the program, hides what is typed.
 Names and paths are printed as a shell takes them.
 Only `init` and `backup` write into the repository, and nothing in it is ever changed or removed.
 
@@ -162,7 +163,7 @@ fn is_empty(path: &Path) -> bool {
 
 fn init(folder: &Path) -> Result<bool, Failure> {
     let id = Repository::create(folder, &new_password()?)?;
-    print(&[format!("made: repository {} in {}", &id[..LEAST_DIGITS], shown(folder)), "without the password, nobody can read it".to_string()])?;
+    print(&[format!("made: repository {} in {}", &id[..LEAST_DIGITS], shown(folder)), "without this password nobody can open the backup, so keep it somewhere else too".to_string()])?;
     Ok(false)
 }
 

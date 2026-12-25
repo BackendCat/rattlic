@@ -1,0 +1,77 @@
+"""What is typed on a terminal: `init` finds a mistake in it, and nothing of it is shown.
+
+Usage: tests/passwords.py PROGRAM
+"""
+
+import os
+import pathlib
+import pty
+import signal
+import tempfile
+
+from helpers import PROGRAM, expect, restic
+
+HERE = pathlib.Path(__file__).parent
+WRAPPER = str(HERE.parent / "programs" / "rattlic" / "rattlic.sh")
+PROMPTS = (b"password: ", b"once more: ")
+
+
+def on_terminal(command, typed, **variables):
+    """Types each line when it is asked for. Gives the status and all that the terminal showed."""
+    environment = {name: value for name, value in os.environ.items() if not name.startswith("RESTIC_")}
+    process, terminal = pty.fork()
+    if process == 0:
+        signal.alarm(30)
+        os.execvpe(command[0], [str(part) for part in command], environment | {"RATTLIC": PROGRAM} | variables)
+    shown, seen = b"", 0
+    typed = list(typed)
+    while True:
+        try:
+            shown += os.read(terminal, 4096)
+        except OSError:  # The other end is closed.
+            break
+        if typed and shown[seen:].endswith(PROMPTS):
+            seen = len(shown)
+            os.write(terminal, typed.pop(0))
+    os.close(terminal)
+    expect("what was not asked for", typed, [])
+    return os.waitstatus_to_exitcode(os.waitpid(process, 0)[1]), shown
+
+
+with tempfile.TemporaryDirectory() as parent:
+    parent = pathlib.Path(parent)
+    repository = parent / "repository"
+
+    def init(*typed, command=WRAPPER, **variables):
+        status, shown = on_terminal([command, "init", repository], typed, **variables)
+        return status, repository.exists(), shown
+
+    for what, wanted, (status, is_made, shown) in [
+        ("two passwords that differ", b"this is not the first one, so nothing was made", init(b"secret\n", b"secrte\n")),
+        ("a mistake in the variable", b"this is not the one in RESTIC_PASSWORD, so nothing was made", init(b"secret\n", RESTIC_PASSWORD="secrte")),
+        ("a terminal that shows it", b"Run `rattlic.sh`", init(command=PROGRAM)),
+        ("the same with the variable", b"Run `rattlic.sh`", init(command=PROGRAM, RESTIC_PASSWORD="secret")),
+        ("no password", b"the password is empty", init(b"\n")),
+        ("Ctrl+C at the question", b"password: ", init(b"\x03")),
+    ]:
+        expect(what, (status in (2, 130), is_made, wanted in shown, b"secr" in shown), (True, False, True, False))
+
+    status, is_made, shown = init(b"secret\n", b"secret\n")
+    last = b"without this password nobody can open the backup, so keep it somewhere else too"
+    expect("init", (status, is_made, shown.splitlines()[-1], b"secret" in shown), (0, True, last, False))
+    restic(repository, "check", password="secret")
+    expect("one question for the others", on_terminal([WRAPPER, "snapshots", repository], [b"secret\n"])[0], 0)
+    expect("the status", on_terminal([WRAPPER, "snapshots", repository], [b"secrte\n"])[0], 12)
+
+    # The terminal shows again what is typed, also after Ctrl+C.
+    for typed in (b"secret\n", b"\x03"):
+        script = f"'{WRAPPER}' snapshots '{repository}'; stty -a"
+        expect("the terminal afterwards", b" echo " in on_terminal(["bash", "--norc", "-c", script], [typed])[1], True)
+
+    file = parent / "password"
+    file.write_text("secret\n")
+    for variables in ({"RESTIC_PASSWORD": "secret"}, {"RESTIC_PASSWORD_FILE": str(file)}):
+        repository = parent / f"with {next(iter(variables))}"
+        typed = [b"secret\n"] if "RESTIC_PASSWORD" in variables else []
+        expect(f"init with {variables}", init(*typed, **variables)[:2], (0, True))
+    print("passwords: init asks on every terminal and finds a mistake, and nothing that is typed is shown")

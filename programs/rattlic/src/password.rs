@@ -1,10 +1,14 @@
 //! Where the password comes from.
 
 use std::env;
+use std::ffi::OsString;
 use std::io::{self, BufRead, IsTerminal, Write};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::PathBuf;
 use store::quoted;
+
+const FILE: &str = "RESTIC_PASSWORD_FILE";
+const VARIABLE: &str = "RESTIC_PASSWORD";
 
 /// The bytes of a `struct termios`, the place of its local flags in there, and the flag that shows what is typed.
 const SETTINGS_BYTES: usize = 36;
@@ -14,30 +18,34 @@ const TCGETS: u32 = 0x5401;
 
 /// The password, from the same places in the same order as restic has them.
 pub fn password() -> Result<Vec<u8>, String> {
-    let set = |name| env::var_os(name).filter(|value| !value.is_empty());
-    if let Some(path) = set("RESTIC_PASSWORD_FILE") {
+    if let Some(path) = set(FILE) {
         let path = PathBuf::from(path);
         let text = std::fs::read(&path).map_err(|error| format!("{}: {error}", quoted(path.as_os_str().as_bytes())))?;
         return Ok(password_in(&text));
     }
-    if let Some(password) = set("RESTIC_PASSWORD") {
+    if let Some(password) = set(VARIABLE) {
         return Ok(password.into_vec());
     }
-    typed_password().map_err(|error| format!("the password can't be read: {error}"))
+    typed_password("password: ")
 }
 
-/// The same for a new repository. What is typed on a terminal is asked for twice, since nobody sees a mistake in it.
+/// The same for a new repository. On a terminal it is asked for once more, since nobody saw a mistake in it. That holds for the
+/// variable too: a shell's `read -s` filled it. What is in a file can be looked at.
 pub fn new_password() -> Result<Vec<u8>, String> {
     let first = password()?;
     if first.is_empty() {
         return Err("the password is empty, and restic opens no such repository without a special option".to_string());
     }
-    let is_set = |name| env::var_os(name).is_some_and(|value| !value.is_empty());
-    let is_typed = !is_set("RESTIC_PASSWORD_FILE") && !is_set("RESTIC_PASSWORD") && io::stdin().is_terminal();
-    if is_typed && password()? != first {
-        return Err("the two passwords differ, so nothing was made".to_string());
+    if set(FILE).is_some() || !io::stdin().is_terminal() || typed_password("the new password once more: ")? == first {
+        return Ok(first);
     }
-    Ok(first)
+    let first_one = if set(VARIABLE).is_some() { format!("the one in {VARIABLE}") } else { "the first one".to_string() };
+    Err(format!("this is not {first_one}, so nothing was made"))
+}
+
+/// A variable without a value counts as none, as for restic.
+fn set(name: &str) -> Option<OsString> {
+    env::var_os(name).filter(|value| !value.is_empty())
 }
 
 /// The password in a file, as restic takes it: UTF-16 if it starts with the mark of that, and without spaces around it.
@@ -72,15 +80,18 @@ fn password_in(text: &[u8]) -> Vec<u8> {
 }
 
 /// One line, without its end.
-fn typed_password() -> io::Result<Vec<u8>> {
+fn typed_password(prompt: &str) -> Result<Vec<u8>, String> {
+    // The standard library can read a terminal's settings but not change them.
+    if io::stdin().is_terminal() && shows_what_is_typed() {
+        return Err("the terminal would show the password. Run `rattlic.sh` in place of `rattlic`, which hides it".to_string());
+    }
+    typed_line(prompt).map_err(|error| format!("the password can't be read: {error}"))
+}
+
+fn typed_line(prompt: &str) -> io::Result<Vec<u8>> {
     let is_terminal = io::stdin().is_terminal();
     if is_terminal {
-        // The standard library can read a terminal's settings but not change them.
-        if shows_what_is_typed() {
-            let message = "the terminal would show it. Run `IFS= read -rs RESTIC_PASSWORD; export RESTIC_PASSWORD` first";
-            return Err(io::Error::other(message));
-        }
-        write!(io::stderr(), "password: ")?;
+        write!(io::stderr(), "{prompt}")?;
     }
     let mut line = Vec::new();
     io::stdin().lock().read_until(b'\n', &mut line)?;
