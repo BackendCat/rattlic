@@ -337,10 +337,56 @@ def check_changing_files(repository, source, parent):
     for what, change in (("grows", append), ("shrinks", lambda: os.truncate(victim, 10)), ("is written again", lambda: victim.write_bytes(content[::-1]) and None)):
         victim.write_bytes(content)
         backed_up(f"a file that {what}", READ, on_read(change), [b"it changed while it was read"], True)
+
+    def on_later_name(process, folder, name, *_):
+        if text_at(process, name) == b"the same file":
+            (source / "file 1").write_bytes(b"new")
+    old = (source / "file 1").read_bytes()
+    os.link(source / "file 1", parent / "the same file")
+    run = watched([PROGRAM, "backup", repository, source, parent / "the same file"], OPENAT, on_later_name, PASSWORD.encode())
+    lines = [line for line in run.stdout.splitlines() if line.startswith(b"missing: ")]
+    said = [any(name in line and b"it changed while it was read" in line for line in lines) for name in (b"/the same file", b"/file 1")]
+    expect("a file that changes between its two names", (run.returncode, len(lines), said), (1, 2, [True, True]))
+    (parent / "the same file").unlink()
+    (source / "file 1").write_bytes(old)
+
     victim.write_bytes(content)
     backed_up("a file that can't be read", READ, on_read(lambda: errno.EIO), [os.strerror(errno.EIO).encode()], False)
     expect_goes_on("after all that", repository, source, parent)
     print("files that change, vanish, become a pipe or a link, or can't be read are named")
+
+
+def check_replaced_requests(repository, parent):
+    """What was asked for becomes something else after it was looked at, when the backup writes its lock."""
+    asked, outside = parent / "asked", parent / "outside"
+    (asked / "inner").mkdir(parents=True)
+    (asked / "inner" / "file").write_text("x")
+
+    def back_up_while(change, *paths):
+        def on_lock(process, folder, *_):
+            if os.readlink(f"/proc/{process}/fd/{folder}").endswith("/locks") and not outside.exists():
+                change()
+        run = watched([PROGRAM, "backup", repository, *paths], RENAMEAT2, on_lock, PASSWORD.encode())
+        return run.returncode, [line for line in run.stdout.splitlines() if line.startswith(b"missing: ")]
+
+    def become_link(path):
+        path.rename(outside)
+        path.symlink_to(outside)
+
+    def put_back(path):
+        path.unlink()
+        outside.rename(path)
+    replaced = b"missing: %s as it was when the backup began: something else got its name, or it was removed"
+    for what, path in (("a folder", asked), ("a file", asked / "inner" / "file")):
+        expect(f"{what} that becomes a link", back_up_while(lambda: become_link(path), path), (1, [replaced % os.fsencode(path)]))
+        put_back(path)
+
+    lost = b"missing: %s: it was asked for, and is not in the snapshot" % os.fsencode(asked / "inner" / "file")
+    found = back_up_while(lambda: become_link(asked / "inner"), asked, asked / "inner" / "file")
+    expect("a file in a folder that becomes a link", found, (1, [lost]))
+    put_back(asked / "inner")
+    remove(asked)
+    print("a request that becomes a link, or lies behind one, is named")
 
 
 def check_rights(repository, source, parent):
@@ -365,8 +411,8 @@ def check_rights(repository, source, parent):
     (source / "secret").unlink()
 
     run = program("backup", repository, "/proc", "/sys", "/dev/null")
-    made_up = run.stdout.count(b"Linux makes up what is in there")
-    expect("folders of the system", (run.returncode, made_up), (0, 2))
+    said = [run.stdout.count(text) for text in (b"Linux makes up what is in there", b"it was asked for, and is not in the snapshot")]
+    expect("folders of the system that are asked for", (run.returncode, said), (1, [2, 2]))
     print("files and folders without rights are named, and so are sockets and /proc")
 
 
@@ -466,6 +512,7 @@ with tempfile.TemporaryDirectory() as parent:
     check_power_cuts(repository, source, parent)
     check_full_disk(repository, source, parent)
     check_changing_files(repository, source, parent)
+    check_replaced_requests(repository, parent)
     check_rights(repository, source, parent)
     check_together(repository, parent)
     check_locks(repository, source, parent)

@@ -185,6 +185,8 @@ fn backup(folder: &Path, paths: &[&Path]) -> Result<bool, Failure> {
         lines.push(match what {
             Unsaved::Entry(error) => format!("missing: {path}: {error}"),
             Unsaved::Changed => format!("missing: {path} as it was at one moment: it changed while it was read, and what was read is saved"),
+            Unsaved::LeftOut => format!("missing: {path}: it was asked for, and is not in the snapshot"),
+            Unsaved::Replaced => format!("missing: {path} as it was when the backup began: something else got its name, or it was removed"),
             Unsaved::Attributes(error) => format!("missing: extended attributes of {path}: {error}"),
         });
     }

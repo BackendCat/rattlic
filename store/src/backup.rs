@@ -7,17 +7,15 @@ use crate::lock::{Lock, Watch};
 use crate::maker::now;
 use crate::open_folder::OpenFolder;
 use crate::packer::Packer;
+use crate::requests::{names_from_top, requests};
 use crate::source::{Saved, Source};
 use crate::texts::{self, Maker};
 use crate::work::in_parallel;
 use chunking::Cutter;
 use repository::{Id, Pack, read_snapshot};
 use std::collections::BTreeSet;
-use std::env;
-use std::fs;
-use std::io;
 use std::os::unix::ffi::OsStrExt;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::signal::{Signal, Signals};
 use std::thread;
 
@@ -43,9 +41,10 @@ impl Drop for Watched<'_> {
 impl Repository {
     /// Saves these files and folders. No other thread may run yet, since the signals that end a program are taken from here on.
     pub fn backup(&self, paths: &[PathBuf]) -> Result<Backup, Error> {
-        let places = places(paths)?;
+        let requests = requests(paths)?;
+        let from_top = names_from_top(&requests)?;
         let repository = self.folders()?;
-        for place in &places {
+        for place in requests.keys() {
             let folder = if place.is_dir() { place.as_path() } else { place.parent().unwrap_or(place) };
             let open = OpenFolder::at(folder).map_err(|error| Error::File(folder.to_path_buf(), error))?;
             if open.lies_in(|above| repository.contains(&above)).map_err(|error| Error::File(folder.to_path_buf(), error))? {
@@ -65,9 +64,9 @@ impl Repository {
             let packs = self.usable_packs(&mut faults);
             self.sync_found(&packs)?;
             let packer = Packer::new(self, &watch, &packs);
-            let source = Source::new(&packer, &watch, Cutter::new(&polynomial), repository);
+            let source = Source::new(&packer, &watch, Cutter::new(&polynomial), repository, &requests);
             let started = now();
-            let top = source.top(&names_from_top(&places))?;
+            let top = source.top(&from_top)?;
             let saved = source.finish();
             let (mut steps, added) = packer.finish()?;
 
@@ -76,7 +75,7 @@ impl Repository {
             if !steps.may_write_snapshot() {
                 return Err(Error::Unreadable("a piece that this backup needs"));
             }
-            let named: Vec<Vec<u8>> = places.iter().map(|place| place.as_os_str().as_bytes().to_vec()).collect();
+            let named: Vec<Vec<u8>> = requests.keys().map(|place| place.as_os_str().as_bytes().to_vec()).collect();
             let text = texts::snapshot(&started, &top, &named, &maker);
             if !read_snapshot(&text).is_some_and(|snapshot| snapshot.tree == top && snapshot.time == started) {
                 return Err(Error::Unreadable("the snapshot"));
@@ -126,32 +125,4 @@ impl Repository {
         }
         Ok(())
     }
-}
-
-/// The paths from `/`, in order, each once. A link among them is refused, since only the link would be saved.
-fn places(paths: &[PathBuf]) -> Result<Vec<PathBuf>, Error> {
-    let mut places = Vec::new();
-    for path in paths {
-        let has_plain_names = path.components().all(|part| part != Component::ParentDir) && !path.as_os_str().is_empty();
-        if !has_plain_names {
-            return Err(Error::NoPlainPath(path.clone()));
-        }
-        let here = env::current_dir().map_err(|error| Error::File(PathBuf::from("."), error))?;
-        let place: PathBuf = here.join(path).components().collect();
-        let failed = |error: io::Error| Error::File(place.clone(), error);
-        if place.symlink_metadata().map_err(failed)?.is_symlink() {
-            return Err(Error::IsLink(place.clone(), fs::canonicalize(&place).map_err(failed)?));
-        }
-        places.push(place);
-    }
-    places.sort();
-    places.dedup();
-    Ok(places)
-}
-
-/// The names that lead to each place, without places that lie in others.
-fn names_from_top(places: &[PathBuf]) -> Vec<Vec<Vec<u8>>> {
-    let is_inner = |place: &Path| places.iter().any(|other| place != other && place.starts_with(other));
-    let names = |place: &PathBuf| place.iter().skip(1).map(|name| name.as_bytes().to_vec()).collect();
-    places.iter().filter(|place| !is_inner(place)).map(names).collect()
 }

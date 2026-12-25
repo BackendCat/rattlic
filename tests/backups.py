@@ -161,6 +161,9 @@ def check_refusals(repository, parent):
     before = contents(repository)
     (parent / "link").symlink_to("file")
     (parent / "beside").symlink_to(repository)
+    (parent / "folder").mkdir()
+    (parent / "folder" / "via").symlink_to(parent)
+    behind = parent / "folder" / "via" / "file"
     cases = [
         ("a missing path", [parent / "no"], b"No such file"),
         ("a link", [parent / "link"], b"name what it leads to, " + os.fsencode(file)),
@@ -168,6 +171,8 @@ def check_refusals(repository, parent):
         ("an empty path", [""], b"without `..`"),
         ("the repository", [repository], b"in the repository itself"),
         ("a folder of the repository", [parent / "beside" / "data"], b"in the repository itself"),
+        ("a path behind a link in another one", [behind, parent / "folder"],
+         b"%s lies in %s, but behind a link, and only the link would be saved: name %s instead of it" % tuple(map(os.fsencode, (behind, parent / "folder", file)))),
         ("one good and one bad path", [file, parent / "no"], b"No such file"),
     ]
     for what, paths, why in cases:
@@ -191,6 +196,7 @@ def check_refusals(repository, parent):
     expect("a folder with files", (run.returncode, b"is not empty" in run.stderr), (2, True))
     expect_same("a folder with files", contents(made), before)
     remove(made)
+    remove(parent / "folder")
     for name in ("file", "link", "beside", "config"):
         (parent / name).unlink()
     print("what is refused changes nothing")

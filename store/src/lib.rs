@@ -17,6 +17,7 @@ mod open_folder;
 mod packer;
 mod path_text;
 mod quoted;
+mod requests;
 mod restore;
 mod room;
 mod save;

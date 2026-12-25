@@ -6,6 +6,7 @@ use crate::maker::names_in;
 use crate::open_folder::{Identity, OpenFolder, done};
 use crate::packer::Packer;
 use crate::path_text::path_text;
+use crate::requests::{Requests, Thing};
 use crate::texts::{self, NewContent, NewNode, S_IFBLK, S_IFCHR, S_IFDIR, S_IFIFO, S_IFLNK, S_IFMT, S_IFREG, S_IFSOCK};
 use crate::work::in_parallel;
 use chunking::{Cutter, LARGEST, Uncut};
@@ -61,6 +62,10 @@ pub enum Unsaved {
     Entry(io::Error),
     /// The file is there, but may be a mix of what it was at several moments.
     Changed,
+    /// It was asked for, and nothing of it is in the snapshot.
+    LeftOut,
+    /// It was asked for, and something else got its name while the backup ran. One of the two is in the snapshot.
+    Replaced,
     /// It is there without its extended attributes, or without some of them.
     Attributes(io::Error),
 }
@@ -81,7 +86,19 @@ pub(crate) struct Source<'a> {
     groups: BTreeMap<u32, Vec<u8>>,
     /// The folders of the repository, which are not saved into itself.
     repository: BTreeSet<Identity>,
+    requests: &'a Requests,
+    /// What was saved of them.
+    requested: Mutex<Requests>,
+    /// Files with several names.
+    linked: Mutex<BTreeMap<Identity, Linked>>,
     saved: Mutex<Saved>,
+}
+
+struct Linked {
+    names: Vec<PathBuf>,
+    /// What was read by the first name.
+    content: (Vec<Id>, u64),
+    is_same_by_all: bool,
 }
 
 /// Why something was not saved.
@@ -111,13 +128,38 @@ enum Entry {
 }
 
 impl<'a> Source<'a> {
-    pub(crate) fn new(packer: &'a Packer<'a>, watch: &'a Watch, cutter: Cutter, repository: BTreeSet<Identity>) -> Source<'a> {
+    pub(crate) fn new(
+        packer: &'a Packer<'a>,
+        watch: &'a Watch,
+        cutter: Cutter,
+        repository: BTreeSet<Identity>,
+        requests: &'a Requests,
+    ) -> Source<'a> {
         let (users, groups) = (names_in("/etc/passwd"), names_in("/etc/group"));
-        Source { packer, watch, cutter, users, groups, repository, saved: Mutex::new(Saved::default()) }
+        let (requested, linked, saved) = (Mutex::default(), Mutex::default(), Mutex::default());
+        Source { packer, watch, cutter, users, groups, repository, requests, requested, linked, saved }
     }
 
     pub(crate) fn finish(self) -> Saved {
         let mut saved = self.saved.into_inner().unwrap();
+        let mut requested = self.requested.into_inner().unwrap();
+        for (path, asked) in self.requests {
+            let what = match requested.remove(path) {
+                Some(thing) if thing == *asked && Thing::at(path).is_ok_and(|now| now == *asked) => continue,
+                Some(_) => Unsaved::Replaced,
+                None if saved.missing.iter().any(|(missing, _)| missing == path) => continue,
+                None => Unsaved::LeftOut,
+            };
+            saved.missing.push((path.clone(), what));
+        }
+        // restic restores one file for all names, so one of the contents would be lost.
+        for linked in self.linked.into_inner().unwrap().into_values().filter(|linked| !linked.is_same_by_all) {
+            for name in linked.names {
+                if !saved.missing.iter().any(|(path, what)| *path == name && matches!(what, Unsaved::Changed)) {
+                    saved.missing.push((name, Unsaved::Changed));
+                }
+            }
+        }
         saved.missing.sort_by(|one, other| one.0.cmp(&other.0));
         saved.left_out.sort_by(|one, other| one.0.cmp(&other.0));
         saved
@@ -128,7 +170,10 @@ impl<'a> Source<'a> {
     pub(crate) fn top(&self, places: &[Vec<Vec<u8>>]) -> Result<Id, Error> {
         if places.iter().any(Vec::is_empty) {
             let root = Path::new("/");
-            let id = OpenFolder::at(root).map_err(Failure::from).and_then(|folder| self.listing(&folder, root, 0));
+            let id = OpenFolder::at(root).map_err(Failure::from).and_then(|folder| {
+                self.note(root, &folder.as_file().metadata()?);
+                self.listing(&folder, root, 0)
+            });
             return id.map_err(|failure| match failure {
                 Failure::Here(error) => Error::File(root.to_path_buf(), error),
                 Failure::Everywhere(error) => error,
@@ -153,7 +198,7 @@ impl<'a> Source<'a> {
             let tree = self.leading_to(&path, &below)?;
             let metadata = fs::metadata(&path).map_err(failed)?;
             let attributes = self.attributes(&path, &path);
-            nodes.push(self.node(name, NewContent::Folder(tree), &metadata, attributes));
+            nodes.push(self.node(&path, NewContent::Folder(tree), &metadata, attributes));
         }
         self.save_tree(&nodes)
     }
@@ -210,7 +255,7 @@ impl<'a> Source<'a> {
             }
             S_IFREG => {
                 let file = folder.file_to_read(Path::new(OsStr::from_bytes(name)))?;
-                return self.file(file, name, path).map(Entry::Node);
+                return self.file(file, path).map(Entry::Node);
             }
             S_IFLNK => {
                 self.saved.lock().unwrap().links += 1;
@@ -224,10 +269,10 @@ impl<'a> Source<'a> {
             self.saved.lock().unwrap().specials += 1;
         }
         let attributes = self.attributes(&through(&entry), path);
-        Ok(Entry::Node(self.node(name, content, &metadata, attributes)))
+        Ok(Entry::Node(self.node(path, content, &metadata, attributes)))
     }
 
-    fn file(&self, mut file: File, name: &[u8], path: &Path) -> Result<NewNode, Failure> {
+    fn file(&self, mut file: File, path: &Path) -> Result<NewNode, Failure> {
         let before = file.metadata()?;
         if !before.is_file() {
             return Err(io::Error::other("it became something else while it was read").into());
@@ -264,8 +309,15 @@ impl<'a> Source<'a> {
             saved.files += 1;
             saved.bytes += size;
         }
+        if before.nlink() > 1 {
+            let content = (pieces.clone(), size);
+            let mut linked = self.linked.lock().unwrap();
+            let first = linked.entry(Identity::of(&before)).or_insert_with(|| Linked { names: Vec::new(), content: content.clone(), is_same_by_all: true });
+            first.names.push(path.to_path_buf());
+            first.is_same_by_all &= first.content == content;
+        }
         let attributes = self.attributes(&through(&file), path);
-        Ok(self.node(name, NewContent::File(pieces, size), &before, attributes))
+        Ok(self.node(path, NewContent::File(pieces, size), &before, attributes))
     }
 
     /// `None` if it is left out.
@@ -283,13 +335,15 @@ impl<'a> Source<'a> {
         let tree = self.listing(&folder, path, depth + 1)?;
         self.saved.lock().unwrap().folders += 1;
         let attributes = self.attributes(&through(folder.as_file()), path);
-        Ok(Some(self.node(name, NewContent::Folder(tree), &metadata, attributes)))
+        Ok(Some(self.node(path, NewContent::Folder(tree), &metadata, attributes)))
     }
 
-    fn node(&self, name: &[u8], content: NewContent, metadata: &Metadata, attributes: Vec<(String, Vec<u8>)>) -> NewNode {
+    /// The entry for what is all saved now.
+    fn node(&self, path: &Path, content: NewContent, metadata: &Metadata, attributes: Vec<(String, Vec<u8>)>) -> NewNode {
+        self.note(path, metadata);
         let name_of = |names: &BTreeMap<u32, Vec<u8>>, number| (number, names.get(&number).cloned().unwrap_or_default());
         NewNode {
-            name: name.to_vec(),
+            name: path.file_name().unwrap_or_default().as_bytes().to_vec(),
             content,
             mode: metadata.mode(),
             modified: modified(metadata),
@@ -341,6 +395,13 @@ impl<'a> Source<'a> {
             }
         }
         attributes
+    }
+
+    /// Remembers what was saved of a request.
+    fn note(&self, path: &Path, metadata: &Metadata) {
+        if self.requests.contains_key(path) {
+            self.requested.lock().unwrap().insert(path.to_path_buf(), Thing::of(metadata));
+        }
     }
 
     fn miss(&self, path: &Path, what: Unsaved) {
