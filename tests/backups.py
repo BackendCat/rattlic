@@ -275,6 +275,10 @@ def check_refusals(repository, parent):
         run = program("backup", repository, *paths)
         expect(what, (run.returncode, run.stdout, why in run.stderr), (2, b"", True))
     expect("no paths", program("backup", repository).returncode, 2)
+    asked = [program("--help"), program("backup", "--help"), program("restore", "--path", "a", "--help", repository)]
+    expect("help after a command", [(run.returncode, run.stdout) for run in asked], [(0, asked[0].stdout)] * 3)
+    run = program("--version")
+    expect("the version", (run.returncode, re.fullmatch(rb"rattlic \d+\.\d+\.\d+\n", run.stdout) is not None), (0, True))
     expect("a wrong password", program("backup", repository, file, password="no").returncode, 12)
     expect("no repository", program("backup", parent / "no", file).returncode, 10)
     expect_same("the repository after refusals", contents(repository), before)
