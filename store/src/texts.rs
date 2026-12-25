@@ -2,6 +2,7 @@
 //! not change has the same listing from both programs.
 
 use crate::list::in_words_exactly;
+use crate::printable::is_printed;
 use encoding::{to_base64, to_hex};
 use json::{Member, Value};
 use repository::{Blob, Id, Keys, Kind, Pack, Time};
@@ -135,8 +136,8 @@ fn go_mode(mode: u32) -> u32 {
 /// The control characters that Go writes as a letter.
 const LETTERS: [(u8, u8); 7] = [(7, b'a'), (8, b'b'), (9, b't'), (10, b'n'), (11, b'v'), (12, b'f'), (13, b'r')];
 
-/// A name with Go's escapes. Go has more of them, for characters beyond ASCII that can't be seen. Those stand for themselves here,
-/// which every reader takes for the same.
+/// A name as Go's `strconv.Quote` writes it, without the quotes. Every reader takes a character for the same as its escape, but
+/// `restic rewrite` refuses a listing that it would write in another way.
 fn escaped(name: &[u8]) -> Vec<u8> {
     let mut escaped = Vec::new();
     let mut push_bytes = |escaped: &mut Vec<u8>, bytes: &[u8]| {
@@ -145,12 +146,15 @@ fn escaped(name: &[u8]) -> Vec<u8> {
         }
     };
     for chunk in name.utf8_chunks() {
-        for byte in chunk.valid().bytes() {
-            match (byte, LETTERS.iter().find(|(control, _)| byte == *control)) {
+        for character in chunk.valid().chars() {
+            match (character, LETTERS.iter().find(|(control, _)| character == *control as char)) {
                 (_, Some((_, letter))) => escaped.extend_from_slice(&[b'\\', *letter]),
-                (b'"' | b'\\', _) => escaped.extend_from_slice(&[b'\\', byte]),
-                (0..0x20 | 0x7f, _) => push_bytes(&mut escaped, &[byte]),
-                _ => escaped.push(byte),
+                ('"' | '\\', _) => escaped.extend_from_slice(&[b'\\', character as u8]),
+                ('\0'..' ' | '\x7f', _) => push_bytes(&mut escaped, &[character as u8]),
+                (' '..'\x7f', _) => escaped.push(character as u8),
+                _ if is_printed(character) => escaped.extend_from_slice(character.encode_utf8(&mut [0; 4]).as_bytes()),
+                ('\0'..='\u{ffff}', _) => escaped.extend_from_slice(format!("\\u{:04x}", character as u32).as_bytes()),
+                _ => escaped.extend_from_slice(format!("\\U{:08x}", character as u32).as_bytes()),
             }
         }
         push_bytes(&mut escaped, chunk.invalid());

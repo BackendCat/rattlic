@@ -16,6 +16,7 @@ mod maker;
 mod open_folder;
 mod packer;
 mod path_text;
+mod printable;
 mod quoted;
 mod requests;
 mod restore;

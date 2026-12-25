@@ -3,6 +3,7 @@
 Usage: tests/backups.py [SEED] PROGRAM. It needs about 500 MB in TMPDIR.
 """
 
+import itertools
 import json
 import os
 import pathlib
@@ -31,10 +32,18 @@ def snapshot(repository):
     return json.loads(restic(repository, "snapshots", "--json"))[-1]
 
 
+def nodes_of(repository, name, folder):
+    """The entries of this folder in the snapshot."""
+    return json.loads(restic(repository, "cat", "tree", f"{name}:{folder}"))["nodes"]
+
+
 def pieces_of(repository, name, folder):
-    """The pieces of each file in this folder of the snapshot."""
-    nodes = json.loads(restic(repository, "cat", "tree", f"{name}:{folder}"))["nodes"]
-    return {node["name"]: node["content"] for node in nodes if node["type"] == "file"}
+    return {node["name"]: node["content"] for node in nodes_of(repository, name, folder) if node["type"] == "file"}
+
+
+def tree_of(repository, name, folder):
+    """The hash of the folder's listing. Those of the folders above it change when restic makes a temporary file in one."""
+    return next(node["subtree"] for node in nodes_of(repository, name, folder.parent) if node["name"] == folder.name)
 
 
 def expect_sound(repository):
@@ -71,8 +80,6 @@ def check_beside_restic(parent, made_by_restic):
     else:
         run = program("init", repository)
         expect("init", (run.returncode, run.stderr), (0, b""))
-    # restic writes these characters in another way, so the listings differ by their names.
-    unseen = [path.rename(parent / f"unseen {i}") and path for i, path in enumerate(sorted(source.rglob("\u2028*"), reverse=True))]
     names = []
     for i in range(2):
         before = contents(repository)
@@ -94,8 +101,6 @@ def check_beside_restic(parent, made_by_restic):
         names.append(ours["id"])
         if i == 0:
             change_source(source, LARGE_BYTES)
-            for j in reversed(range(len(unseen))):
-                (parent / f"unseen {j}").rename(unseen[j])
     expect_sound(repository)
     restic(repository, "forget", names[0], "--prune", "--max-unused", "0")
     expect_restored("after a prune", repository, names[1], source, parent)
@@ -136,6 +141,23 @@ def check_places(repository, parent):
     print("paths: several, nested, relative and behind links, and a repository among them")
 
 
+def check_names(repository, parent):
+    """Each character is in the name of a file, also what is none in UTF-8. Such a listing is the same from restic, which otherwise
+    refuses to rewrite it."""
+    folder = parent / "names"
+    folder.mkdir()
+    characters = [chr(i).encode("utf-8", "surrogatepass") for i in range(1, sys.maxunicode + 1) if chr(i) != "/"]
+    for some in itertools.batched(characters + [bytes([i]) for i in range(0x80, 0x100)], 50):
+        os.close(os.open(os.fsencode(folder) + b"/" + b"".join(some), os.O_CREAT))
+    ours = back_up("a folder with all characters", repository, folder)
+    restic(repository, "backup", "--force", folder)
+    trees = [tree_of(repository, name, folder) for name in (ours, snapshot(repository)["id"])]
+    expect("the tree of a folder with all characters", *trees)
+    restic(repository, "rewrite", "--exclude", "a*", ours)
+    remove(folder)
+    print("names with each character of Unicode: the same listing as restic's, and restic can rewrite it")
+
+
 def check_shifted(repository, parent):
     """A byte in front of a large file moves all that follows, and most of its pieces are found again."""
     file = parent / "large"
@@ -164,7 +186,7 @@ def check_long(repository, parent):
     os.makedirs(source / "/".join("d" * 300))
     back_up("a wide and deep folder", repository, source)
     ours = snapshot(repository)["tree"]
-    restic(repository, "backup", source)
+    restic(repository, "backup", "--force", source)
     expect("the tree of a wide and deep folder", ours, snapshot(repository)["tree"])
     path = str(source)
     descriptor = os.open(source, os.O_RDONLY)
@@ -295,6 +317,7 @@ with tempfile.TemporaryDirectory() as parent:
     remove(check_beside_restic(parent, made_by_restic=True))
     repository = check_beside_restic(parent, made_by_restic=False)
     check_places(repository, parent)
+    check_names(repository, parent)
     check_shifted(repository, parent)
     check_long(repository, parent)
     check_refusals(repository, parent)
