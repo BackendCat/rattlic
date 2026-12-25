@@ -124,9 +124,14 @@ impl Repository {
             let text = open_file(&bytes, &self.keys).ok().and_then(|text| String::from_utf8(text).ok());
             let lock = text.as_deref().and_then(json::read).ok_or_else(|| Error::BrokenLock(path.clone()))?;
             if is_left_behind(&lock, maker, &now()) {
-                self.remove_lock(&id)?;
+                match self.remove_lock(&id) {
+                    // Another program that found it too was faster.
+                    Ok(()) | Err(Error::LockLost) => {}
+                    Err(error) => return Err(error),
+                }
             } else if sharing == Sharing::Alone || !matches!(lock.member(b"exclusive"), Some(Value::Bool(false)) | None) {
-                return Err(Error::Locked(owner(&lock), Some(path)));
+                let owner = owner(&lock);
+                return Err(if is_from_before(&lock, maker) { Error::LockedBefore(owner, path) } else { Error::Locked(owner, Some(path)) });
             }
         }
         Ok(())
@@ -179,7 +184,9 @@ impl<'a> Lock<'a> {
     /// follows, that can still happen. So a lock that others may soon take for left behind is renewed first, as after the machine slept.
     pub(crate) fn expect_held(&self) -> Result<(), Error> {
         self.renew_after(self.renewal * MISSED_RENEWALS)?;
-        let path = self.repository.folder.join("locks").join(hex(&self.file.lock().unwrap().name));
+        // Kept until the look is done, or the other thread could remove just this file and write another one.
+        let file = self.file.lock().unwrap();
+        let path = self.repository.folder.join("locks").join(hex(&file.name));
         path.symlink_metadata().map(|_| ()).map_err(|error| lost_or_failed(&path, error))
     }
 
@@ -209,11 +216,19 @@ fn lost_or_failed(path: &Path, error: io::Error) -> Error {
 
 /// Whether a program of this kind wrote the lock and has ended without removing it.
 fn is_left_behind(lock: &Value, maker: &Maker, now: &Time) -> bool {
-    let process = lock.member(b"pid").and_then(Value::as_u64).and_then(|process| u32::try_from(process).ok());
-    let life = lock.member(b"rattlic").zip(process).and_then(|(life, process)| Life::read(life, process));
     let written = lock.member(b"time").and_then(Value::as_text).and_then(read_time);
     let is_old = written.is_some_and(|written| now.seconds.saturating_sub(written.seconds) >= LEFT_BEHIND_SECONDS);
-    life.zip(maker.life.as_ref()).is_some_and(|(life, ours)| life.is_over(ours) || is_old && life.was_before_restart(ours))
+    life(lock).zip(maker.life.as_ref()).is_some_and(|(life, ours)| life.is_over(ours)) || is_old && is_from_before(lock, maker)
+}
+
+/// Whether a program of this kind wrote the lock before this machine was started anew.
+fn is_from_before(lock: &Value, maker: &Maker) -> bool {
+    life(lock).zip(maker.life.as_ref()).is_some_and(|(life, ours)| life.was_before_restart(ours))
+}
+
+fn life(lock: &Value) -> Option<Life> {
+    let process = lock.member(b"pid").and_then(Value::as_u64).and_then(|process| u32::try_from(process).ok())?;
+    Life::read(lock.member(b"rattlic")?, process)
 }
 
 fn owner(lock: &Value) -> String {

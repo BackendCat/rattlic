@@ -11,6 +11,7 @@ use crate::work::in_parallel;
 use repository::{Blob, Id, Pack, Snapshot, key, needs, read_index};
 use std::collections::{BTreeMap, BTreeSet};
 use std::mem::take;
+use std::path::Path;
 use std::time::Duration;
 use steps::{Cleaning, IndexFile};
 
@@ -136,18 +137,18 @@ impl Repository {
         }
         let snapshots: Vec<Snapshot> = found.into_iter().map(|found| found.snapshot).collect();
 
-        let files = self.index_files()?;
+        let files = self.index_files().map_err(with_way_out)?;
         let named: BTreeSet<Id> = files.iter().flat_map(|file| &file.packs).map(|pack| pack.id).collect();
         let named: Vec<Id> = named.into_iter().collect();
         let mut packs = Vec::new();
         for (id, header) in named.iter().zip(in_parallel(&named, || Packs::new(self), |reader, pack| reader.sound_header(pack))) {
-            packs.push(Pack { id: *id, blobs: header? });
+            packs.push(Pack { id: *id, blobs: header.map_err(with_way_out)? });
         }
         self.expect_agreement(&files, &packs)?;
         let mut faults = Vec::new();
         let index = self.index(&packs, &mut faults);
         first(faults)?;
-        let needed = needs(&snapshots, &index, &mut Packs::new(self))?;
+        let needed = needs(&snapshots, &index, &mut Packs::new(self)).map_err(|fault| with_way_out(fault.into()))?;
 
         let mut unnamed = self.present_packs()?;
         unnamed.retain(|pack| named.binary_search(pack).is_err());
@@ -249,6 +250,23 @@ impl Repository {
         let size = path.symlink_metadata().map(|metadata| metadata.len());
         size.map_err(|error| Error::File(path, error))
     }
+}
+
+/// What to do if a pack that an index file names, or such a file, is lost or damaged.
+fn with_way_out(error: Error) -> Error {
+    let is_index = |file: &Path| file.parent().is_some_and(|folder| folder.ends_with("index"));
+    let advice = match &error {
+        Error::Damaged(file, _) if is_index(file) => "`restic repair index` writes the index files anew".to_string(),
+        // To write the index files anew would lose the pieces in it that are whole: only an index file says where they are.
+        Error::Damaged(pack, _) => {
+            let pack = pack.file_name().unwrap_or_default().display();
+            format!("`restic repair packs {pack}` saves what is whole in it again, and leaves a copy of it in the current folder")
+        }
+        Error::Gone(file) if !is_index(file) => "If it is not there then either, `restic repair index` takes it out of the index files".to_string(),
+        Error::Unlisted(..) => "If an index file was lost, `restic repair index` makes it anew".to_string(),
+        _ => return error,
+    };
+    Error::Advised(Box::new(error), advice)
 }
 
 fn first(faults: Vec<Error>) -> Result<(), Error> {

@@ -79,7 +79,7 @@ impl From<Error> for Failure {
     fn from(error: Error) -> Failure {
         let status = match error {
             Error::NoRepository(_) => NO_REPOSITORY,
-            Error::Locked(..) => LOCKED,
+            Error::Locked(..) | Error::LockedBefore(..) => LOCKED,
             Error::WrongPassword => WRONG_PASSWORD,
             _ => NOT_DONE,
         };
@@ -95,6 +95,8 @@ impl From<Error> for Failure {
 /// The snapshot that was made last.
 const LATEST: &str = "latest";
 
+/// The options without a value.
+const FLAGS: [&[u8]; 5] = [b"--help", b"--full-ids", b"--read-data", b"--skip-space-check", b"--dry-run"];
 /// Of a snapshot's id.
 const ID_DIGITS: usize = 64;
 const LEAST_DIGITS: usize = 8;
@@ -148,6 +150,9 @@ fn run(arguments: &[OsString]) -> Result<bool, Failure> {
     if is_help || given.flags.contains(&&b"--help"[..]) {
         print(&[USAGE.to_string()])?;
         return Ok(false);
+    }
+    if let Some(option) = given.flags.iter().find(|flag| !FLAGS.contains(flag)) {
+        return Err(format!("there is no option {}: `rattlic --help` prints all", quoted(option)).into());
     }
     // A script may give a variable that has no value, and does not mean all by it.
     if given.path.is_some_and(is_empty) || command == "list" && given.places.get(2).copied().is_some_and(is_empty) {

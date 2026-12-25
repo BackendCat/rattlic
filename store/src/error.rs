@@ -72,6 +72,8 @@ pub enum Error {
     NotEmpty(PathBuf),
     /// Another program holds a lock that this one can't stand beside. The text says which one, and the path where the lock is.
     Locked(String, Option<PathBuf>),
+    /// The lock at this path is of a program of this machine that ran before the last start, and it is not old enough to be removed.
+    LockedBefore(String, PathBuf),
     /// This lock says nothing of its owner.
     BrokenLock(PathBuf),
     /// The lock was removed while it was needed, so files that a backup relied on may be gone, or a prune was not alone.
@@ -102,6 +104,8 @@ pub enum Error {
     MoreInIndex(PathBuf),
     /// The first index file describes the pack, which comes last, otherwise than the second one, or than the pack itself.
     Undecided(PathBuf, Option<PathBuf>, PathBuf),
+    /// The error, and what helps.
+    Advised(Box<Error>, String),
     /// A symbolic link in the repository.
     LinkInside(PathBuf),
     /// A file that may be a snapshot when it is whole, so nobody knows what it needs.
@@ -193,7 +197,7 @@ impl fmt::Display for Error {
                 write!(f, "piece {blob} in {} is damaged: {reason}", shown(pack))
             }
             Error::OddName(path) => {
-                write!(f, "{} was not read: its name is not one that restic gives, which has 64 digits and small letters", shown(path))
+                write!(f, "{} was not read: its name is not one that restic gives, which has 64 digits and small letters: move it away", shown(path))
             }
             Error::Unlisted(kind, blob) => write!(f, "{kind} {blob} is missing: no pack is known to hold it"),
             Error::Unseen(blob) => write!(f, "piece {blob} is missing: a file needs it, and no copy that an index file names is undamaged"),
@@ -260,6 +264,10 @@ impl fmt::Display for Error {
                 let way_out = "Only if you are sure that it does not run any more, on any machine, remove its lock";
                 write!(f, "the repository is locked by {owner}: try again when that has ended. {way_out} {}", shown(path))
             }
+            Error::LockedBefore(owner, path) => {
+                let way_out = "Try again when its lock is 30 minutes old: then it goes by itself";
+                write!(f, "the repository is locked by {owner}, before this machine was started anew. {way_out}. It is {}", shown(path))
+            }
             Error::BrokenLock(path) => {
                 let way_out = "If no other program uses the repository, `restic unlock --remove-all` removes it";
                 write!(f, "the lock {} is damaged, so nobody knows whose it is. {way_out}", shown(path))
@@ -294,10 +302,14 @@ impl fmt::Display for Error {
                 let cause = "as those of rustic do about packs that it will remove: let that finish its `prune`, or";
                 write!(f, "{} says more than an index file of restic, {cause} {INDEX_REPAIR}", shown(path))
             }
+            Error::Undecided(file, Some(other), pack) if other == file => {
+                write!(f, "{} says more than once what is in {}, and not the same: {INDEX_REPAIR}", shown(file), shown(pack))
+            }
             Error::Undecided(file, other, pack) => {
                 let other = other.as_ref().map_or("the pack itself".to_string(), |other| shown(other));
                 write!(f, "{} and {other} differ about what is in {}: {INDEX_REPAIR}", shown(file), shown(pack))
             }
+            Error::Advised(error, advice) => write!(f, "{error}. {advice}"),
             Error::LinkInside(path) => {
                 write!(f, "{} is a symbolic link, and what it leads to may belong to another repository too: put that itself in its place", shown(path))
             }

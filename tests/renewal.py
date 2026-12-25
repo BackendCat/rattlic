@@ -11,9 +11,9 @@ import time
 
 from forge import Forged
 from helpers import PASSWORD, PROGRAM, expect, restic
-from watched import watched, watched_calls
+from watched import text_at, watched, watched_calls
 
-POLL, UNLINKAT, RENAMEAT2 = 7, 263, 316
+POLL, UNLINKAT, RENAMEAT2, STATX = 7, 263, 316, 332
 
 
 def back_up(repository, source, renewals, meanwhile):
@@ -36,14 +36,19 @@ def files_in(folder):
     return {path.name for path in folder.rglob("*") if len(path.name) == 64}
 
 
-def prune(repository, meanwhile):
-    """One with three index files and three packs that go. `meanwhile` is called at the first removal, which waits for what that gives.
-    This gives each removal: its folder, and the locks at that moment."""
-    it = Forged(repository, PASSWORD)
+def make_repository(folder):
+    """One with three index files and three packs that a prune removes."""
+    it = Forged(folder, PASSWORD)
     for number in range(3):
         it.blob("data", b"%d" % number)
         it.index([it.close_pack()])
     it.finish(it.tree([]))
+
+
+def prune(repository, meanwhile):
+    """`meanwhile` is called at the first removal, which waits for what that gives. This gives each removal: its folder, and the
+    locks at that moment."""
+    make_repository(repository)
     removals = []
 
     def act(number, process, folder, *_):
@@ -53,6 +58,23 @@ def prune(repository, meanwhile):
                 return meanwhile(removals)
     # The thread that watches the lock waits by POLL, so it stands still while something else is done here.
     return watched_calls([PROGRAM, repository], [POLL, UNLINKAT], act), removals
+
+
+def prune_with_slow_look(repository):
+    """The first look at the lock takes three seconds, or until the other thread has written another one. This gives also how often
+    there was such a look."""
+    make_repository(repository)
+    looks = 0
+
+    def hold(process, _, name, *__):
+        nonlocal looks
+        lock = pathlib.Path(os.fsdecode(text_at(process, name)))
+        if lock.parent == repository / "locks" and len(lock.name) == 64:
+            looks += 1
+            end = time.monotonic() + 3
+            if looks == 1:
+                return lambda: not lock.exists() or time.monotonic() > end
+    return watched([PROGRAM, repository], STATX, hold), looks
 
 
 os.environ["RESTIC_PASSWORD"] = PASSWORD
@@ -85,6 +107,10 @@ with tempfile.TemporaryDirectory() as parent:
     expect(f"a prune whose lock is renewed: {run.stderr}", (run.returncode, run.stdout), (0, b"3 packs removed\n"))
     expect("the locks after it", files_in(parent / "long" / "locks"), set())
     restic(parent / "long", "check", "--read-data")
+
+    run, looks = prune_with_slow_look(parent / "slow")
+    expect(f"a prune whose look at its lock is slow: {run.stderr}", (run.returncode, run.stdout, looks > 1), (0, b"3 packs removed\n", True))
+    expect("the locks after it", files_in(parent / "slow" / "locks"), set())
 
     # As if the machine had slept: by now, another program could take the lock for left behind.
     run, removals = prune(parent / "asleep", lambda _: time.sleep(6))

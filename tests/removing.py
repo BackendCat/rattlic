@@ -81,6 +81,9 @@ def check_forget(parent):
     for arguments in (["forget", folder], ["forget", "--keep-last", 1, folder, ids[0]], ["snapshots", "--keep-last", 1, folder],
                       ["forget", "--keep-last", 1, "--keep-last", 1, folder], ["forget", "--host", "h", folder, ids[0]]):
         expect("a wrong call", program(*arguments).returncode, 2)
+    for arguments, option in ((["forget", "--keep-last=1", folder], "'--keep-last=1'"), (["forget", "--dryrun", folder, ids[0]], "--dryrun"),
+                              (["forget", "--prune", folder, ids[0]], "--prune")):
+        expect_refused("an unknown option", folder, f"there is no option {option}: `rattlic --help`", *arguments)
     run = program("forget", folder, ids[1][:8], ids[3], ids[1])
     expect("two ids", (run.returncode, names_in(folder / "snapshots")), (0, set(ids) - {ids[1], ids[3]}))
 

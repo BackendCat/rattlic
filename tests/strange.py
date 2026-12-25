@@ -5,6 +5,7 @@ Usage: tests/strange.py PROGRAM [CHECK]... It needs about 10 MB in TMPDIR.
 
 import datetime
 import errno
+import functools
 import json
 import os
 import pathlib
@@ -18,7 +19,7 @@ from forge import Forged, name_of, node, seal, unseal, write_named
 from helpers import PASSWORD, PROGRAM, contents, expect, expect_same, program, restic
 from watched import text_at, watched, watched_calls
 
-STAT, LSTAT, OPENAT, NEWFSTATAT, SYNCFS, STATX = 4, 6, 257, 262, 306, 332
+STAT, LSTAT, OPENAT, NEWFSTATAT, UNLINKAT, SYNCFS, STATX = 4, 6, 257, 262, 263, 306, 332
 
 
 class Repository(Forged):
@@ -106,7 +107,12 @@ def check_stray_files(parent):
         lines = run.stdout.decode().splitlines()
         named = [line for line in lines if line.startswith("fault: ") and stray in line]
         expect(f"a stray file {trial}: {lines} {run.stderr}", (run.returncode, len(named)), (1, 1))
+        expect(f"the way out: {named}", "`restic prune` removes" in named[0], True)
     expect("what stays", (stray in names_in(it.folder / "data"), it.pack_path(waste).exists()), (True, False))
+    restic(it.folder, "check", "--read-data")
+    restic(it.folder, "prune")
+    expect("a prune after restic's", program("prune", it.folder).returncode, 0)
+    expect_whole("a stray file", it)
 
 
 def check_links(parent):
@@ -223,7 +229,11 @@ def check_index_files(parent):
 
     def at_top(it):
         return [it.index_of({"packs": [it.trees, it.data], "packs_to_delete": []})]
-    for change in (partial, short, empty, other_length, in_blob, in_pack, at_top):
+
+    def halves(it):
+        blobs = it.data["blobs"]
+        return [it.index([it.trees, it.data | {"blobs": blobs[:1]}, it.data | {"blobs": blobs[1:]}]), "more than once"]
+    for change in (partial, short, empty, other_length, in_blob, in_pack, at_top, halves):
         it = Repository(parent / change.__name__, more=b"no snapshot needs this")
         it.index([it.waste()])
         named = change(it)
@@ -232,6 +242,49 @@ def check_index_files(parent):
         run = program("prune", it.folder)
         expect(f"a prune after the repair, {change.__name__}: {run.stderr}", run.returncode, 0)
         expect_whole(f"after the repair, {change.__name__}", it)
+
+
+def check_ways_out(parent):
+    """If a pack or an index file is lost or damaged, the message alone leads out, and that costs nothing that could still be restored."""
+    def damage(path):
+        content = bytearray(path.read_bytes())
+        content[-10] ^= 1
+        path.chmod(0o600)
+        path.write_bytes(content)
+
+    def cut(path):
+        path.chmod(0o600)
+        path.write_bytes(path.read_bytes()[:-9])
+    lose = pathlib.Path.unlink
+    packs, index = ["repair", "packs"], ["repair", "index"]
+    cases = [(change, which, packs) for change in (damage, cut) for which in ("unneeded", "data", "trees")]
+    for number, (change, which, way) in enumerate([*cases, (lose, "unneeded", index), *((change, "index", index) for change in (damage, cut, lose))]):
+        it = Repository(parent / str(number))
+        unneeded = it.waste()
+        it.index([unneeded])
+        name = it.index([it.data, it.trees])
+        what = f"{which}, {change.__name__}"
+        if which == "index":
+            change(it.folder / "index" / name)
+        else:
+            pack = {"unneeded": unneeded, "data": it.data, "trees": it.trees}[which]
+            change(it.pack_path(pack))
+            way = way + [pack["id"]] * (way == packs)
+        expect_refused(what, it, f"`restic {' '.join(way)}`")
+        # `repair packs` leaves a copy of the pack in the folder where it is started.
+        restic(it.folder, *way, cwd=parent)
+        run = program("prune", it.folder)
+        expect(f"a prune after the way out, {what}: {run.stderr}", run.returncode, 0)
+        expect(f"the packs after that, {what}", unneeded["id"] in names_in(it.folder / "data"), False)
+        expect_whole(what, it)
+
+    it = Repository(parent / "foreign")
+    it.index(it.packs)
+    foreign = it.folder / "index" / "@eaDir"
+    foreign.mkdir()
+    expect_refused("a foreign folder", it, str(foreign), "move it away")
+    foreign.rmdir()
+    expect("a prune without it", program("prune", it.folder).returncode, 0)
 
 
 def check_harmless_index_files(parent):
@@ -267,28 +320,54 @@ def check_left_snapshots(parent):
             expect(f"the unfinished snapshot {name}: {run.stderr}", (run.returncode, path.exists()), (status, True))
 
 
+def lock_from_before(locks, minutes, **changes):
+    """The lock of a program of this machine that ran before the last start, as old as that."""
+    machine = pathlib.Path("/etc/machine-id").read_text().strip()
+    life = {"boot": "0" * 36, "namespace": 1, "start": 1, "machine": name_of(f"the machine of a lock of rattlic: {machine}".encode())}
+    written = datetime.datetime.now(datetime.UTC) - datetime.timedelta(minutes=minutes)
+    value = {"time": written.isoformat(), "exclusive": False, "hostname": "h", "username": "u", "pid": 1, "rattlic": life | changes}
+    return locks / write_named(locks, seal(json.dumps(value).encode()))
+
+
+def check_lock_that_two_remove(parent):
+    """Two programs find one dead lock, and the other one is faster to remove it. That is no fault."""
+    source = parent / "source"
+    source.write_bytes(b"new")
+    for command, more, other in (("backup", [source], lambda it: program("backup", it.folder, source).returncode),
+                                 ("prune", [], lambda it: restic(it.folder, "unlock"))):
+        it = Repository(parent / command)
+        it.index(it.packs)
+        waste = it.waste()
+        dead = lock_from_before(it.folder / "locks", 40)
+        others = []
+
+        def be_faster(process, folder, name, *_):
+            if os.fsdecode(text_at(process, name)) == dead.name:
+                others.append(other(it))
+                expect(f"whether the dead lock is there after the other program, {command}", dead.exists(), False)
+        run = watched([PROGRAM, command, it.folder, *more], UNLINKAT, be_faster, PASSWORD.encode())
+        expect(f"{command} beside a dead lock that another program removes: {run.stderr}", (run.returncode, run.stderr, len(others)), (0, b"", 1))
+        expect("the locks after that", list((it.folder / "locks").iterdir()), [])
+        expect(f"whether the waste is there after {command}", it.pack_path(waste).exists(), command == "backup")
+        expect_whole(f"after {command}", it)
+
+
 def check_locks_after_restart(parent):
     """A lock from before the machine started anew goes when it is old enough. One that may be of another machine stays, and the
     message says which file that is."""
     it = Repository(parent / "locks")
     it.index(it.packs)
     locks = it.folder / "locks"
-    machine = pathlib.Path("/etc/machine-id").read_text().strip()
-    machine = name_of(f"the machine of a lock of rattlic: {machine}".encode())
-    life = {"boot": "0" * 36, "namespace": 1, "start": 1, "machine": machine}
-
-    def lock(minutes, **changes):
-        written = datetime.datetime.now(datetime.UTC) - datetime.timedelta(minutes=minutes)
-        value = {"time": written.isoformat(), "exclusive": False, "hostname": "h", "username": "u", "pid": 1, "rattlic": life | changes}
-        return locks / write_named(locks, seal(json.dumps(value).encode()))
-    for what, file, goes in (("old enough", lock(31), True), ("too new", lock(29), False), ("from the future", lock(-60), False),
-                             ("of another machine", lock(31, machine="0" * 64), False), ("without a machine", lock(31, machine=None), False)):
+    lock = functools.partial(lock_from_before, locks)
+    waits, of_another = "it goes by itself", "Only if you are sure"
+    for what, file, said in (("old enough", lock(31), None), ("too new", lock(29), waits), ("from the future", lock(-60), waits),
+                             ("of another machine", lock(31, machine="0" * 64), of_another), ("without a machine", lock(31, machine=None), of_another)):
         for other in locks.iterdir():
             if other != file:
                 other.rename(parent / other.name)
         run = program("prune", it.folder)
-        expect(f"a lock {what}: {run.stderr}", (run.returncode, file.exists()), (0, False) if goes else (11, True))
-        expect(f"the message for a lock {what}: {run.stderr}", goes or str(file).encode() in run.stderr, True)
+        expect(f"a lock {what}: {run.stderr}", (run.returncode, file.exists()), (11, True) if said else (0, False))
+        expect(f"the message for a lock {what}: {run.stderr}", [word in run.stderr.decode() for word in (str(file), said) if said], [True] * 2 if said else [])
         for other in parent.glob("?" * 64):
             other.rename(locks / other.name)
 
@@ -296,10 +375,12 @@ def check_locks_after_restart(parent):
 
     def look(number, process, *_):
         seen.extend(path.read_bytes() for path in locks.iterdir())
+    old = lock(0).read_bytes()
     for file in list(locks.iterdir()):
         file.unlink()
     watched_calls([PROGRAM, "prune", it.folder], [SYNCFS], look, PASSWORD.encode())
     texts = [unseal(content) for content in seen]
+    machine = json.loads(unseal(old))["rattlic"]["machine"]
     expect("the machine in a lock", [json.loads(text)["rattlic"].get("machine") for text in texts], [machine] * len(texts))
     expect("whether there was a lock", len(texts) > 0, True)
 
@@ -314,7 +395,7 @@ def check_signals(parent):
     it.index(it.packs)
     for command, more in (("prune", []), ("forget", [it.name]), ("backup", [it.folder.parent / "source"])):
         (parent / "source").mkdir(exist_ok=True)
-        for moment in (30, 500):
+        for moment, number in ((30, signal.SIGINT), (500, signal.SIGTERM)):
             opened, after = 0, 0
 
             def count(process, folder, name, *_):
@@ -325,7 +406,7 @@ def check_signals(parent):
                     return
                 opened += 1
                 if opened == moment:
-                    os.kill(run_of(process), signal.SIGTERM)
+                    os.kill(run_of(process), number)
                     time.sleep(0.5)
                 after += opened > moment
             run = watched([PROGRAM, command, it.folder, *more], OPENAT, count, PASSWORD.encode())
@@ -343,7 +424,8 @@ def run_of(thread):
 
 
 CHECKS = [check_unlisted_copies, check_stray_files, check_links, check_unclear_names, check_failing_looks, check_index_files,
-          check_harmless_index_files, check_left_snapshots, check_locks_after_restart, check_signals]
+          check_harmless_index_files, check_left_snapshots, check_lock_that_two_remove, check_locks_after_restart, check_ways_out,
+          check_signals]
 
 
 def main():

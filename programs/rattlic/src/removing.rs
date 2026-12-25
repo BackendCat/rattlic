@@ -55,7 +55,7 @@ pub fn prune(folder: &Path, is_trial: bool) -> Result<bool, Failure> {
         (None, false) => format!("and the repository grew by {} bytes", pruned.written - removed),
     };
     let end = format!("{went} {what}, {change}");
-    let mut lines: Vec<String> = as_faults(&pruned.faults).collect();
+    let mut lines: Vec<String> = as_faults(&pruned.faults).map(|line| format!("{line}. No index file names it. {WAY_OUT}")).collect();
     let Kept { files, bytes } = pruned.copies;
     if files > 0 {
         let what = "that no index file names, with copies of something needed, as a killed backup leaves them";
@@ -70,7 +70,7 @@ pub fn prune(folder: &Path, is_trial: bool) -> Result<bool, Failure> {
 }
 
 /// restic reads each pack that it relies on then, and knows which copies are good.
-const WAY_OUT: &str = "If `restic check --read-data` finds no fault, `restic prune` removes them";
+const WAY_OUT: &str = "If `restic check --read-data` finds no fault, `restic prune` removes such packs";
 
 fn stay(count: usize, what: &str) -> String {
     format!("{}: {}", if count == 1 { "this stays" } else { "these stay" }, counted(count, what))

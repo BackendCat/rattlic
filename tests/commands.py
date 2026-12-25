@@ -126,6 +126,10 @@ def check_commands(parent, version):
         restic(at, "backup", "--force", source)
         expect_same_listing(f"the listing after {what}", at, source)
         expect_sound(what, at)
+        for command in (["forget", "--keep-last", "4", at], ["prune", at]):
+            run = program(*command)
+            expect(f"{command[0]} after {what}: {run.stdout}", (run.returncode, run.stderr), (0, b""))
+        expect_sound(f"{what}, and our forget and prune", at)
 
     step("a first backup", "snapshots")
     step("another key", "key", "add", "--new-password-file", second)
@@ -145,7 +149,7 @@ def check_commands(parent, version):
     step("copy", "copy", "--from-repo", repository, "--from-password-file", password, at=other)
     pieces = [line for line in restic(other, "list", "blobs").splitlines() if line.startswith("data")]
     expect("pieces that are stored twice after a copy", len(pieces) - len(set(pieces)), 0)
-    print(f"{name}: both programs go on after each of restic's commands that write")
+    print(f"{name}: both programs go on after each of restic's commands that write, also our forget and prune")
 
 
 random.seed(1)
