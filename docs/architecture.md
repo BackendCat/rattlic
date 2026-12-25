@@ -1,5 +1,7 @@
 # How it is built
 
+What a user may rely on is in [the promises](guarantees.md). This page says how they are kept.
+
         password                 the repository's folder                      the target's folder
            |                (what writes and removes: see below)                      ^
            v                               |                                           |
@@ -129,7 +131,9 @@ exchange it. The program looks again afterwards, and says so.
 
 1. It takes a shared lock: a file in `locks/`, which restic knows, and Linux's `flock` on the repository's folder, which ends
    with the process. If a lock that excludes others is there, it refuses. A thread writes the lock file again every five
-   minutes, since restic takes one that is 30 minutes old for left behind.
+   minutes, since restic takes one that is 30 minutes old for left behind. Where the lock is needed, it is looked at, and first
+   written again if its last time is 25 minutes ago, by a clock that also runs while the machine sleeps.
+   A lock of rattlic's is dead if its process has ended on this machine, or if the machine started anew since and the lock is 30 minutes old.
 2. It reads all index files, and the header at the end of each pack that they name. If that can't be read, or doesn't agree
    with the index file and the pack's size, what is in the pack counts as not saved. What lies in the other packs is
    trusted. Then it syncs these files, their folders and the folders above them in the repository, since whoever made them
@@ -169,14 +173,15 @@ values a backup writes, so which name, time or right, is tested against restic's
 
 `forget` removes snapshots, and `prune` what no snapshot needs. The order of `prune` is what keeps the others whole:
 
-1. It takes a lock that excludes all others: the file that restic knows, and `flock`. Before each removal it looks whether
-   the lock is still there.
+1. It refuses a repository with a symbolic link in it. Then it takes a lock that excludes all others: the file that restic knows, and
+   `flock`. Before each removal it looks whether the lock is still there.
 2. It syncs the whole repository. Else a power cut could bring back a snapshot that another program has removed, after its
    packs went.
 3. Only now it lists the snapshots and index files, and reads all of them, all folder listings that the snapshots need, and the
-   headers of all packs. If anything is missing, damaged or unknown, it ends.
-4. Index files that only name packs without anything needed go, their folder is synced and listed again, and then the packs that no index
-   file names go. This writes nothing, so it makes room.
+   headers of all packs. If anything is missing, damaged or unknown, or an index file and a header differ, it ends. Only a pack that no index file
+   names may be unreadable: it stays. The new index files of step 5 are made and checked now, before anything goes, and in a dry run too.
+4. Index files that only name packs without anything needed go, their folder is synced and listed again, and then the packs go that no index
+   file names and whose headers have nothing needed. This writes nothing, so it makes room.
 5. For index files that name such packs and others, new ones are written, which say the same of the others. The folder is
    synced and listed, and only then the old ones go. After another sync and listing go the packs that nothing names now.
 6. A program that ignores the lock may still have made a snapshot. The names are compared again before 4 and 5, and if they
@@ -186,7 +191,9 @@ values a backup writes, so which name, time or right, is tested against restic's
 `forget.rt` those of snapshots. A `Removal` can be made nowhere else.
 
 - `forget` removes only the snapshots that were named (`only-named-ones-go`), or those with N later ones of the same host and paths
-  (`only-old-ones-go`), in `steps/lemmas/Forgotten.antt`.
+  (`only-old-ones-go`), and none whose group is not sure (`unclear-ones-stay`), in `steps/lemmas/Forgotten.antt`.
+- What each function of `Cleaning` lets go is all that was asked for and may go, each once (`exact`), and it refuses only for a reason
+  that its contract names (`reasons`, `refused`). So a program that does nothing would break the contracts too. That a prune as a whole comes to its end is only tested.
 - In any sequence of calls of `Cleaning`, every place that an index file gave for something needed is still given at the end, so
   all copies stay, and no pack that went had such a place (`steps/lemmas/Cleaned.antt`).
 - `steps/specs/Disk.antt` and `Protocol.antt` describe a disk on which each change of a name may be lost by a power cut until
@@ -194,14 +201,13 @@ values a backup writes, so which name, time or right, is tested against restic's
   among its removals, is a run of this model (`core_follows_model` and `prune_steps_allowed` in `steps/lemmas/Cleanup.antt`). It
   may start from what any program has left, if it passes the checks of step 3 (`foreign_store_is_good`). From then on, whatever backups,
   restores, prunes and power cuts follow by the rules of the model, each snapshot that is there finds all that it needs, and the prune
-  took none away (`snapshots_stay_whole` and `snapshots_stay` in `steps/lemmas/Foreign.antt`).
+  took none away (`snapshots_stay_whole` and `snapshots_stay` in `steps/lemmas/Foreign.antt`). The same holds between any two of its steps, also when
+  it refuses there (`snapshots_stay_whole_between`).
 
-**What it rests on**, and only tests cover:
+**What it rests on**, besides [what all promises rely on](guarantees.md#what-we-rely-on), and only tests cover:
 
 - `store` does what it tells `steps`: it holds the lock, syncs before it lists, reads and compares all that it listed (`HasRead` in
   `steps/specs/Cleanup.antt`), and removes just the given files. `Cleaning::new` takes that on trust.
-- The other programs keep the rules of the model. restic is taken to do so, and rustic does not.
-- The disk does what a sync promises, and no two folder listings have one SHA-256.
 - The index and snapshot files are read rightly: `read_index` promises nothing.
 
 `tests/stopping.py` checks this from outside. It compares the order of the system calls, kills the program at each call that

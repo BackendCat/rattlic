@@ -1,0 +1,94 @@
+# What rattlic promises
+
+*Proof* means that Rattle's checker accepted it for every input, of the values that `store` hands over. What reads and writes the disk is the
+crate `store`, which is only tested, so most rows need both. The names of tests are functions in `tests/`.
+No proof covers names, sizes and times, or how index files are read.
+[How the proofs fit together](architecture.md).
+
+## Promises
+
+**Get files back**
+
+| Promise | Held by | Where |
+|---|---|---|
+| A restored file has the bytes that were saved, or a line with `missing:` names it | proof for each piece, tests for the rest | `open_blob`; `check_damage` in `damage.py`, `check_with` in `restores.py` |
+| A damaged pack costs only the files that need it | tests | `try_damaged` in `damage.py` |
+| `TARGET` appears only when all is in it, and nothing that exists is replaced | tests | `check_stops` and `check_targets` in `trouble.py` |
+| No repository, however forged, makes `restore` write outside its target | proof for the names, tests for links | `HavePlainNames`; `check_hostile` in `damage.py` |
+| What `find` shows is in that snapshot, at that path | proof, and tests for what is printed | `HasAtPath`; `check_history` in `find.py` |
+| `find` misses nothing, or says what it could not search | tests | `check_history` and `check_damage` in `find.py` |
+
+**Make a backup**
+
+| Promise | Held by | Where |
+|---|---|---|
+| After "complete", a power cut takes nothing of the snapshot | proof of the order, tests for `store` | `backup_steps_allowed`, `sync_before_report`; `check_power_cuts` in `interrupted.py` |
+| What could not be read has a line with `missing:`, and the status is 1 | tests | `check_changing_files` in `interrupted.py` |
+| A new snapshot relies on no pack that is missing, cut short or has a damaged header | tests | `check_damaged_packs` and `check_copies` in `backups.py` |
+| restic restores our backups, and we restic's, with the same bytes | tests | `check_beside_restic` in `backups.py`, `check_with` in `restores.py` |
+
+**Check**
+
+| Promise | Held by | Where |
+|---|---|---|
+| Without a fault, each piece of each file has a place in the index. With `--read-data`, its bytes were read and are right | proof, and tests for what `store` lists and reads | `check` and `IsComplete`; `check_damage` in `damage.py` |
+
+**Remove old backups**
+
+| Promise | Held by | Where |
+|---|---|---|
+| `forget` removes just what you name, or just what has N later ones of the same host and paths | proof, and tests for how these are read | `these`, `all_but_last`, `only-old-ones-go`; `check_keep_last` in `removing.py` |
+| A snapshot whose host or paths are not UTF-8 goes only if it is named, since its group is not sure | proof, tests | `unclear-ones-stay`; `check_unclear_names` in `strange.py` |
+| If an id is unknown or a snapshot can't be read, none goes | tests | `check_forget` in `removing.py` |
+| After `prune`, each snapshot can still be restored whole | proof, and tests for `store` | `gone-had-nothing-needed`, `snapshots_stay_whole`; `check_random` in `pruning.py` |
+| `prune` removes no snapshot | proof, and tests for `store` | `snapshots_stay`; `check_kills` in `stopping.py` |
+| If `prune` can't read all that decides, or index files contradict each other, it removes nothing, and names the file | tests | `check_refusals` in `pruning.py`, `check_index_files` in `strange.py` |
+| A pack that no index file names goes only if nothing in it is needed. If it can't be read, it stays, and the rest goes on | proof of the choice, tests | `unnamed_packs`; `check_unlisted_copies` and `check_stray_files` in `strange.py` |
+| Each pack goes that has nothing needed | proof of the choice, tests | `unnamed_packs`; `check_random` in `pruning.py` |
+| `--dry-run` changes nothing, and tells what the real run does | tests | `check_random` in `pruning.py`, `check_keep_last` in `removing.py` |
+| Nothing behind a symbolic link in the repository is removed | tests | `check_links` in `strange.py` |
+
+## Together
+
+| Promise | Held by | Where |
+|---|---|---|
+| Wherever `prune` is stopped, also by a power cut, every snapshot stays whole | proof, and tests for `store` | `snapshots_stay_whole`, `snapshots_stay_whole_between`; `check_kills` and `check_power_cuts` in `stopping.py` |
+| After a `prune` or `forget` was killed, the next `prune` does the rest | tests | `check_kills` in `stopping.py` |
+| After a restart or a power cut too, if the lock that was left is of the same machine and 30 minutes old | tests | `check_power_cuts` in `stopping.py`, `check_locks_after_restart` in `strange.py` |
+| After a killed `backup`, the next `backup` and `prune` work | tests | `check_kills_at_each_step` in `interrupted.py`, `check_left_snapshots` in `strange.py` |
+| Ctrl+C soon ends `backup`, `prune` and `forget`, and gives the lock back | tests | `check_signals` in `strange.py` and in `interrupted.py` |
+| A backup beside a `prune`, also by restic or rattlic 0.3.0: one refuses, or both end well | proof of the rule, tests | `snapshots_stay_whole`; `check_others` in `stopping.py` |
+| Backups at the same time are all whole | tests | `check_together` in `interrupted.py` |
+| The lock of a `backup` or `prune` stays fresh, however long that takes | tests, with a shorter time | `main` in `renewal.py` |
+| Beside a `forget` and `prune`, no command that missed something ends with 0 | tests | `check_readers` in `stopping.py`, `check_prune` in `trouble.py` |
+| After each of restic's commands that write, both programs go on | tests | `check_commands` in `commands.py` |
+
+## What we rely on
+
+- **Rattle's checker and compiler.** If they are wrong, the proofs may be.
+- **SHA-256.** Two texts with one hash would be taken for the same.
+- **The disk keeps what it confirmed.** If not, a power cut may cost snapshots.
+- **Other programs heed the locks.** rustic does not, and data may be lost if it runs beside `prune`.
+- **Nobody removes the lock of a program that is alive**, also of one that is paused or on another machine. A lost lock is noticed
+  before the next removal, but not between that look and the removal. Then a snapshot may be damaged: run `check`.
+- **The clock.** `latest` and `--keep-last` believe the time in each snapshot. A lock from before a restart is judged by its age.
+- **One machine, one machine id.** Of two copies of a machine with one id, each may take a lock of the other that is 30 minutes old for dead.
+
+## What we do not promise
+
+- **That a forgotten secret is gone.** A pack stays whole if one piece in it is needed. Use `restic prune --max-unused 0`, and
+  change the secret.
+- **That a `prune` frees much.** Often it can't, for the same reason. Packs that a killed backup left, and that the next one saved
+  again, stay too: `prune` says so, and `restic prune` removes them.
+- **That the last N are good.** `--keep-last` counts a backup that was not complete, or of a disk that was not mounted, like any
+  other. Run `forget` only after a `backup` with status 0.
+- **The right order after a wrong clock.** Snapshots from the future push out new ones. Remove them by their ids.
+- **That `check` alone finds changed bytes.** Only `--read-data` does.
+- **One moment for all files.** Stop programs that write, or export a database first.
+- **Owners, attributes, devices and hard links** after `restore`. Use restic.
+- **That others can read what root wrote.** It is root's. Run all commands as one user.
+- **A good copy of the repository made while a command writes.** Copy when nothing runs.
+- **That tags protect** a snapshot from `--keep-last`. Name ids instead.
+- **`prune` on a full disk.** It needs room for its lock, and up to some megabytes for index files. Free some first.
+- **That packs on a bind mount are only yours.** A symbolic link in the repository is refused, but a mount can't be told from a folder.
+- **Repairs.** Use restic.

@@ -8,6 +8,11 @@
   [the architecture](docs/architecture.md#how-a-prune-ends-well-or-tells) says. A pack with one needed piece stays whole, so after small
   backups it may free little.
 - Both take a lock that excludes other programs, and both have `--dry-run`.
+- A lock that a restart or a power cut left no longer stops anything for ever: on the same machine it goes when it is 30 minutes old.
+- Ctrl+C ends `backup` soon also while it reads the repository, and a program that slept writes its lock again before it goes on.
+- An error while a folder of the repository is looked at is told, and no longer taken for a folder that isn't there.
+- `check` says that the data of the files was not read, if it was called without `--read-data`.
+- [The promises](docs/guarantees.md) are listed in one place, each with the proof or the test that holds it.
 - A file of the repository that goes while another command reads is named as such, with the advice to run it again.
 
 ## 0.3.0

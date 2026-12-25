@@ -97,16 +97,23 @@ not go unseen into the backup. On one laptop, 180 MB of new files took 3.2 secon
 as with restic. For photos, music and films there is hardly a difference.
 
 **When it is safe.** The last line comes after all was synced, also what the backup only found in the repository. If the
-program is killed or the power fails before, there may be no new snapshot. What was written already is used by the next
-backup or taken away by `prune`, ours or restic's.
+program is killed or the power fails before, there may be no new snapshot. The next backup goes on from what is in an index file
+already, and saves the rest again. Up to about 1 GB may then lie there twice: [`prune` says so](#prune).
 
 **Locks.** Several backups may run at the same time, also restic's. While one runs, `restic prune` and `restic check`
 refuse, and while they run, `backup` refuses with status 11 and says who holds the lock and since when. A backup that was
 killed leaves its lock file. The next backup goes on, but those commands of restic that need the repository for themselves
 refuse until you type `restic unlock`: `prune`, `check`, `forget`, `tag`, `repair index`, `repair snapshots`, `recover` and
 `migrate`. It takes away only the locks of programs that are gone. A lock file that is damaged stops every backup. If no
-other program uses the repository, `restic unlock --remove-all` removes it. If somebody removes the lock of a backup that still runs, the backup
-stops and writes no snapshot, since a `prune` may have removed what it relies on.
+other program uses the repository, `restic unlock --remove-all` removes it.
+
+A lock that a restart or a power cut left is removed by the next `backup`, `forget` or `prune` on the same machine, once it is 30 minutes old. The lock
+has a hash of `/etc/machine-id` for that, and never the id itself. Where there is no such id, or for the lock of another machine, the message
+names the file. Delete it only if you are sure that its program does not run any more, on any machine.
+
+**Never remove the lock of a program that may still be alive**, also not of one that is paused. If the lock of a backup is gone, the backup
+stops and writes no snapshot, since a `prune` may have removed what it relies on. But between its last look at the lock and what it
+does then, that can't be excluded. After such a loss, run `check`. If index files are wrong, `restic repair index --read-all-packs` writes them anew.
 
 ## `snapshots`
 
@@ -158,7 +165,7 @@ what is in it.
 
 Reads all snapshots, index files and folder listings, and looks for every piece of every file in the index and in the
 packs' own headers. `--read-data` also reads and hashes all the data. Only that finds a byte that has changed inside a
-file. restic calls a piece a data blob, and a folder listing a tree.
+file, and without it a line says that the data was not read. restic calls a piece a data blob, and a folder listing a tree.
 
 It can't know of a snapshot that somebody deleted. A pack whose header is longer than 16 MiB is a fault, since restic can't
 read it, though this program can.
@@ -172,7 +179,7 @@ an entry on the way to `PATH` can't be read, nothing is restored, and the status
 `--path PATH` restores one file or folder, with a path that `find` or `list` prints.
 
 `TARGET` must not exist. Until the restore is complete, its name is `TARGET.incomplete`, and it keeps that name if
-something is missing. Choose a place that only you can write to. If there is less room than the restore needs, it stops
+something is missing. A second try needs another `TARGET`, or the first one's folder removed. Choose a place that only you can write to. If there is less room than the restore needs, it stops
 before it writes. For a file system that compresses there is `--skip-space-check`. Links are restored as they were, also
 those that lead out of the target. Some file systems, such as NTFS, don't keep permissions or times. Then each file has a
 line with `missing:`, and the count at the end says that the files are whole apart from that. [More on this](architecture.md#where-a-restore-goes).
@@ -188,6 +195,15 @@ with `--dry-run` first, which says what would go and changes nothing.
   N of each. Those that were made at the same moment all stay or all go, so it may keep more than N. A host or folder that is no
   longer backed up keeps its last ones too.
 
+**`--keep-last` counts, and does not judge.** A backup that was not complete counts like any other, and so does that of an empty folder
+where a disk was not mounted. So a few bad nights can push out the last good backup: run `forget` only after a `backup` that ended with 0.
+A snapshot with a date in the future counts as the last one until that day: remove it by its id.
+
+If a host or a path of a snapshot is not UTF-8, several names may look the same in it. Nobody can tell its group then, so `--keep-last`
+keeps it, and says so.
+
+If `forget` is stopped, it names the snapshots that went.
+
 Rules like restic's `--keep-daily` are missing. Tags are not looked at: with `--keep-last`, a snapshot with a tag goes like any other.
 
 ## `prune`
@@ -197,29 +213,50 @@ Removes the packs that hold nothing that a snapshot needs, and the index files t
     18000512 bytes that no snapshot needs stay, in packs that also hold something needed
     2 packs and 2 index files removed, 10489 bytes are free
 
+New index files may need more room than what goes. Then the last line says by how much the repository grew.
+
 `--dry-run` says what would go. It takes no lock and works on a read-only disk.
 
 **What stays.** A pack goes only as a whole. If one piece in it is needed, all of it stays, and a line says how many bytes that no
 snapshot needs stay for that reason. **That can be nearly all.** Above, each of four backups had added 15 MB to one or two packs,
 together with a file that was still there later. Large backups whose files are all gone free the most. `restic prune` writes such
-packs anew and so frees more. Files with `-tmp-`
-in their names, which a killed backup leaves, stay too.
+packs anew and so frees more. These stay too:
+
+- **A pack that no index file names, with a copy of something needed.** A killed backup leaves such packs, and the next one saves
+  the same again. The copy might be the only good one, and `prune` doesn't open the data, so it keeps both, and says how many bytes that takes. If
+  `restic check --read-data` finds no fault, `restic prune` removes them.
+- **A pack that no index file names and whose header can't be read.** A line with `fault:` names it, the rest is done, and the status is 1.
+- **Files with `-tmp-` in their names**, which a killed program leaves. If 16 hexadecimal digits follow, they are rattlic's, and may be deleted
+  when no program uses the repository.
+
+**A secret is not gone** after `forget` and `prune`, since its pack may stay. Use `restic prune --max-unused 0`, and change the secret.
 
 **When it refuses.** It reads all snapshots, index files, folder listings and the headers of all packs first. If one of them is
 damaged, missing or not finished, it removes nothing, names it, and the status is 2. The same goes if there is no snapshot at
-all. It doesn't read the data of files: a byte that has changed there is found by `check --read-data`.
+all, and for a file that doesn't belong into `snapshots` or `index`, such as a `.DS_Store` or the "conflicted copy" of a cloud client: move that away.
+It doesn't read the data of files: a byte that has changed there is found by `check --read-data`.
 
-**If it is stopped**, by Ctrl+C, a crash, a full disk or a power cut, every snapshot is still whole. The next `prune` does the rest.
+It also refuses, and says the way out, if
 
-**On a full disk** it needs a few kilobytes, since its lock is a file, and so does `forget`. With no byte free it changes nothing
-and says `No space left on device`. Then remove or move something else on that disk first. It removes the index files and packs that it can
-without writing a new index file, and then writes that.
+- an index file describes a pack otherwise than another one or the pack itself, or says something that rattlic doesn't know:
+  `restic repair index --read-all-packs` writes the index files anew,
+- a symbolic link lies in the repository, as `forget` does too, since what is behind it may belong to another one. The repository's folder itself may
+  be a link. A bind mount can't be told from a folder: don't mount one repository's packs into another.
+
+**If it is stopped**, by Ctrl+C, a crash, a full disk or a power cut, every snapshot is still whole. The next `prune` does the rest. After a
+restart, the lock that was left [has to be 30 minutes old](#backup) for that.
+
+**On a full disk** it needs room for its lock, and `forget` does too. With no byte free they change nothing
+and say `No space left on device`. Then remove or move something else on that disk first. `prune` removes the index files and packs that it can
+without writing a new index file, and then writes that, which may take some megabytes in a large repository.
+
+**Run all commands as one user.** What root writes is root's, and others may not be able to read it. The group may read new files if it may read `config`.
 
 **Other programs.** `forget` and `prune` need the repository for themselves. While a backup of ours or a command of restic's holds a
 lock, they refuse with status 11, and while they run, those refuse. Two kinds of programs are not kept out:
 
 - `snapshots`, `find`, `list`, `check` and `restore` of rattlic take no lock, so that they work on a read-only disk. If a file goes
-  while they read, they say that it is not there. That is no damage: run them again.
+  while they read, they say that it is not there. That is no damage: run them again, a restore into another `TARGET`.
 - **rustic takes no lock and heeds none.** Never run it while `prune` runs. A `prune` of rustic's marks packs in an index file and
   removes them later. While there is such a mark, or anything else in an index file that rattlic doesn't know, `prune` refuses.
 
@@ -250,5 +287,5 @@ The same goes for copying: don't let `rsync` or a cloud client copy the reposito
 - Index files are held in memory: 60 MB of them take about 430 MB. If memory runs out for a file, that is told as a
   fault. Elsewhere it ends the program.
 - Zstandard windows over 8 MiB and dictionaries are refused. restic uses neither.
-- If a `prune` runs at the same time, a restore can miss data, and says what. [Run it again](#prune).
+- If a `prune` runs at the same time, a restore can miss data, and says what. [Run it again](#prune), into another `TARGET`.
 - Nobody measured whether timing tells something about the key. Keys are not wiped from memory.

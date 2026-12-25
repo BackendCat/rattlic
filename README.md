@@ -1,7 +1,7 @@
 # rattlic
 
 Gets files back from a [restic](https://restic.net) backup, checks whether a backup is whole, makes new ones that
-restic can read, and removes old ones, without restic. Proofs cover the check, so that no fault means that each piece of each
+restic can read, and removes old ones. It needs no restic for that, but restic frees more room. Proofs cover the check, so that no fault means that each piece of each
 file has a place in the index, and the removal: nothing goes that a remaining snapshot needs.
 
 [![proved build](https://github.com/BackendCat/rattlic/actions/workflows/proved.yml/badge.svg)](https://github.com/BackendCat/rattlic/actions/workflows/proved.yml)
@@ -99,7 +99,7 @@ again what the other has saved.
 - **A new copy relies on what the repository already has**, and looks only at headers and sizes there. So run
   `rattlic check --read-data` now and then, and before you delete originals.
 - "Complete" is printed when all is on the disk. What is not in the snapshot, or not as it was, has a line with `missing:`.
-- After a killed backup, the next one goes on, but `restic forget` and others ask for `restic unlock`.
+- After a killed backup, the next one goes on, but restic's `forget` and others ask for `restic unlock`.
 
 [More about `backup`](docs/commands.md#backup).
 
@@ -114,10 +114,12 @@ This keeps the last 2 snapshots of the same host and paths. With ids, `forget` r
 undone**: try `--dry-run` first. If something needed for the decision is unreadable, `prune` removes nothing.
 If it is stopped, the next one does the rest.
 
+- **`--keep-last` also counts incomplete backups**, and those of a disk that was not mounted. Run `forget` only after a `backup` with
+  status 0.
+- **A secret is not gone after that.** A pack, often 16 MB, stays if one piece is needed, so `prune` may free little, as here.
+  `restic prune --max-unused 0` leaves nothing.
 - **Never run rustic beside `prune`**: it takes no lock. rattlic's and restic's backups do.
-- **It may free little**, as here: a pack, often 16 MB, stays if one piece is needed. `restic prune` frees more.
-- With no byte free, neither can start, since a lock is a file. Free some room first.
-- If `restore` misses a file while `prune` runs, run it again.
+- **Never remove the lock of a program that may be alive.** The message about a lock says what to do.
 
 [More about `forget` and `prune`](docs/commands.md#forget).
 
@@ -156,27 +158,21 @@ part of a name.
 ## Guarantees
 
 Rattle's checker accepted these statements for every input. They speak of functions, not of your disk: the crate `store`
-reads, writes and removes, and is only tested.
+reads, writes and removes, and is only tested, by killing it and cutting it off at each step.
 
 - **`check`**, if it ends without faults: each folder listing that is reached from the given snapshots has a matching
-  text, each piece of a file has a place in the index, and with `--read-data` it is among the ids that `store` verified.
-- **`open_blob`** gives only bytes that have the hash, and the length if one is known, that was asked for.
-- **`--path` and `find`** give only entries that are reached by the printed names. That `find` misses nothing is
-  only tested.
-- **`backup`** writes a snapshot or says "complete" only if each piece that it named is in a synced index file, which, if
-  this run wrote it, lists only packs that were synced before. It cuts files as
-  [a short definition](chunking/specs/Lib.antt) says.
+  text, and each piece of a file has a place in the index.
+- **`open_blob`** gives only bytes that have the hash that was asked for.
+- **`--path` and `find`** give only entries that are reached by the printed names.
+- **`backup`** writes a snapshot or says "complete" only if each piece that it named is in a synced index file.
 - **`prune`** removes no pack that has a copy of anything that a snapshot needs. Wherever it is stopped, also by a power
   cut, each snapshot stays whole, whatever backups and prunes follow, if all heed the locks.
 - **The cryptography, hexadecimal, Base64 and JSON** do what the specifications beside them say.
 
-That `store` names each piece, reads all, and tells truly what it did, is only tested: `backup` and `prune` are killed
-and cut off at each step.
+No proof covers names, sizes and times, or how index files are read: only tests find a mistake there.
 
-[How it is built, and the exact scope of each promise](docs/architecture.md).
-
-No proof covers names, sizes and times, or how index files are read: only tests find a mistake there. You also trust
-Rattle's checker and compiler, and that nobody finds two texts with one SHA-256.
+**[All promises](docs/guarantees.md)**, with the proof or test that holds each, what they rely on, and what we do not promise.
+[How it is built](docs/architecture.md).
 
 ## Build it yourself
 
