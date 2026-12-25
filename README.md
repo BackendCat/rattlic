@@ -27,10 +27,10 @@ This is an independent project, not made or endorsed by the authors of restic. I
    /proc/cpuinfo` must not print 0. It needs no libraries, so a rescue system is enough.
 
    ```sh
-   curl -LO https://github.com/BackendCat/rattlic/releases/download/v0.2.0/rattlic-0.2.0-linux-x86_64.tar.gz
-   echo "97b7571fdb5d44392403ec088c29cc22b15d31855d64f50d759b5b171f08e4a5  rattlic-0.2.0-linux-x86_64.tar.gz" | sha256sum -c
-   tar -xf rattlic-0.2.0-linux-x86_64.tar.gz
-   cd rattlic-0.2.0-linux-x86_64
+   curl -LO https://github.com/BackendCat/rattlic/releases/download/v0.3.0/rattlic-0.3.0-linux-x86_64.tar.gz
+   echo "cc9afa685513a55a6d0caa084354dbb2c2026e7ad5555e374da81630a9b236a5  rattlic-0.3.0-linux-x86_64.tar.gz" | sha256sum -c
+   tar -xf rattlic-0.3.0-linux-x86_64.tar.gz
+   cd rattlic-0.3.0-linux-x86_64
    ```
 
 3. **Give the password** without leaving it in the shell's history. This line waits for it and shows nothing:
