@@ -9,6 +9,7 @@ import pathlib
 import random
 import sys
 import tempfile
+from compression import zstd
 
 from forge import Forged, name_of, node, seal, write_named
 from helpers import PASSWORD, contents, expect, expect_same, program, remove, restic
@@ -191,6 +192,12 @@ def check_refusals(parent):
             path = it.pack_path(getattr(it, pack))
             flip(path, place)
             expect_nothing_removed(f"{change} of {pack}", it.folder, path.name)
+    it = fresh("listed as empty")
+    it.blob("data", b"waste")
+    pack = it.close_pack()
+    it.index([pack | {"blobs": []}])
+    flip(it.pack_path(pack), -10)
+    expect_nothing_removed("a damaged pack that is listed as empty", it.folder, pack["id"])
     for tree in ("inner", "outer"):
         it = fresh(f"damaged {tree}")
         flip(it.pack_path(getattr(it, f"{tree}_pack")), 20)
@@ -244,6 +251,27 @@ def check_refusals(parent):
     print("whatever is wrong, nothing is removed, and the message names it")
 
 
+def check_growth(parent):
+    """One index file with much in it is compressed, and what is written anew is not. So the repository grows, and it is said how much."""
+    it = Forged(parent / "growth", PASSWORD)
+    it.blob("data", b"waste")
+    waste = it.close_pack()
+    pieces = [it.blob("data", b"%d" % i) for i in range(300)]
+    data = it.close_pack()
+    it.snapshot(it.tree([node("file", "file", content=pieces, size=790)]))
+    text = json.dumps({"packs": [waste, data, it.close_pack()]}).encode()
+    write_named(it.folder / "index", seal(b"\x02" + zstd.compress(text)))
+    size = lambda: sum(path.stat().st_size for path in it.folder.rglob("*") if path.is_file())
+    before = size()
+    trial, run = program("prune", "--dry-run", it.folder), program("prune", it.folder)
+    grown = size() - before
+    expect(f"whether it grew: {run.stdout + run.stderr}", grown > 0, True)
+    said = [f"and the repository {word} by {grown} bytes\n".encode() in output for word, output in (("would grow", trial.stdout), ("grew", run.stdout))]
+    expect(f"what it says: {run.stdout}", (trial.returncode, run.returncode, said), (0, 0, [True, True]))
+    check_whole("after a prune that grew it", it.folder)
+    print("a prune that makes the repository larger says so")
+
+
 def check_restic_repository(parent):
     """One that restic made, with compressed packs, whose snapshots go one by one."""
     folder, source, target = parent / "made by restic", parent / "source", parent / "target"
@@ -281,6 +309,7 @@ def main():
         parent = pathlib.Path(folder)
         check_refusals(parent)
         check_random(parent)
+        check_growth(parent)
         check_restic_repository(parent)
 
 
