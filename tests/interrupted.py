@@ -21,7 +21,7 @@ from forge import MASTER, Forged, seal, write_named
 from helpers import PASSWORD, PROGRAM, contents, expect, expect_ends_well, expect_same, program, remove, restic
 from watched import text_at, watched, watched_calls
 
-READ, WRITE, KILL, FSYNC, OPENAT, MKDIRAT, UNLINKAT, RENAMEAT2 = 0, 1, 62, 74, 257, 258, 263, 316
+READ, WRITE, KILL, FSYNC, OPENAT, MKDIRAT, UNLINKAT, RENAMEAT2, SYNCFS = 0, 1, 62, 74, 257, 258, 263, 316, 306
 AT_FDCWD = -100
 WRITING = 0o3
 
@@ -138,7 +138,7 @@ def check_kills_at_each_step(repository, source, parent):
 
 def check_failing_calls(repository, source, parent):
     """Each call that writes fails once. Then the backup doesn't say that it is done."""
-    for number, error in ((WRITE, errno.ENOSPC), (FSYNC, errno.EIO), (OPENAT, errno.EDQUOT), (UNLINKAT, errno.EIO), (RENAMEAT2, errno.EIO)):
+    for number, error in ((WRITE, errno.ENOSPC), (FSYNC, errno.EIO), (SYNCFS, errno.EIO), (OPENAT, errno.EDQUOT), (UNLINKAT, errno.EIO), (RENAMEAT2, errno.EIO)):
         for wanted in itertools.count(1):
             copy = parent / "copy"
             shutil.copytree(repository, copy)
@@ -207,6 +207,8 @@ def check_power_cuts(repository, source, parent):
             event = ("name", path_of(process, first, second), path_of(process, third, fourth))
         elif number == FSYNC:
             event = ("sync", path_of(process, first))
+        elif number == SYNCFS:
+            event = ("sync all",)
         elif number == UNLINKAT:
             event = ("remove", path_of(process, first, second))
         elif number == MKDIRAT:
@@ -217,7 +219,7 @@ def check_power_cuts(repository, source, parent):
             event = ("write", path_of(process, first))
         begun[process] = event
         done.append(("begin", *event))
-    run = watched_calls([PROGRAM, "backup", copy, source], [RENAMEAT2, FSYNC, UNLINKAT, MKDIRAT, WRITE], record, PASSWORD.encode())
+    run = watched_calls([PROGRAM, "backup", copy, source], [RENAMEAT2, FSYNC, SYNCFS, UNLINKAT, MKDIRAT, WRITE], record, PASSWORD.encode())
     expect("the recorded backup", run.returncode, 0)
     done += begun.values()
 
@@ -230,9 +232,10 @@ def check_power_cuts(repository, source, parent):
         ways = [[path, *(str(above) for above in pathlib.Path(path).parents if copy in above.parents)]
                 for path in present if not os.path.isdir(path) and os.path.basename(os.path.dirname(path)) not in ("locks", *others)]
         expect(f"names that are not safe when {when}", {part for way in ways for part in way if part not in safe}, set())
+        expect(f"whether what was found is on the disk when {when}", is_found_synced, True)
 
     synced, names, safe = set(), {}, set()
-    cuts, seen, reported = 0, set(), False
+    cuts, seen, reported, is_found_synced = 0, set(), False, False
     for event in done:
         kind, *paths = event
         if kind == "write":
@@ -240,6 +243,8 @@ def check_power_cuts(repository, source, parent):
         elif kind == "sync":
             synced.add(paths[0])
             safe |= {path for path in present if os.path.dirname(path) == paths[0]}
+        elif kind == "sync all":
+            is_found_synced = True
         elif kind == "begin" and paths[0] == "name":
             expect(f"{paths[1]} was synced before it got its name", paths[1] in synced, True)
             if os.path.dirname(paths[2]) == str(copy / "snapshots"):
