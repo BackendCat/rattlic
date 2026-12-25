@@ -4,7 +4,7 @@ mod password;
 mod removing;
 
 use password::{new_password, password};
-use removing::forget;
+use removing::{forget, prune};
 use std::collections::BTreeSet;
 use std::env;
 use std::ffi::OsString;
@@ -31,6 +31,7 @@ usage: rattlic init REPOSITORY
        rattlic restore [--host HOST] [--skip-space-check] [--path PATH] REPOSITORY SNAPSHOT TARGET
        rattlic forget [--dry-run] REPOSITORY SNAPSHOT...
        rattlic forget [--dry-run] --keep-last N REPOSITORY
+       rattlic prune [--dry-run] REPOSITORY
        rattlic --version
 
 NAME is the name of a file or a folder, or a part of it, in capitals or small letters. All snapshots are searched.
@@ -38,12 +39,13 @@ SNAPSHOT is the start of a snapshot's id, or `latest` for the last of all hosts 
 PATH is a file or a folder of the snapshot, as `list` prints it. Without it, all is meant. What follows `--` is no option.
 For `backup` it is one of this machine, and all that lies in it is saved.
 `forget` removes these snapshots, each named by 8 digits of its id or more, or for each group of the same host and paths all but the
-last N. That can't be undone. `--dry-run` only says what would be removed.
+last N. What they needed stays until `prune` removes all that no snapshot needs. Neither can be undone. `--dry-run` only says what
+would be removed.
 TARGET is a folder that does not exist yet. What is restored is put into it.
 The password comes from the file that RESTIC_PASSWORD_FILE names, from RESTIC_PASSWORD, or from the first line of the input.
 On a terminal, `init` asks for it once more. `rattlic.sh`, which lies beside the program, hides what is typed.
 Names and paths are printed as a shell takes them.
-Only `init`, `backup` and `forget` change the repository. `backup` changes and removes nothing that is in it.
+Only `init`, `backup`, `forget` and `prune` change the repository. `backup` changes and removes nothing that is in it.
 
 ends with 0  all is well, and all was done, also if `find` finds nothing
           1  it was done as far as possible, and lines that start with `fault:` or `missing:` say what is wrong
@@ -172,6 +174,7 @@ fn run(arguments: &[OsString]) -> Result<bool, Failure> {
         (b"forget", flags @ ([] | [b"--dry-run"]), None, [folder, ids @ ..]) if ids.is_empty() == given.keep_last.is_some() => {
             forget(folder, ids, given.keep_last, !flags.is_empty())
         }
+        (b"prune", flags @ ([] | [b"--dry-run"]), None, [folder]) => prune(folder, !flags.is_empty()),
         (b"--version", [], None, []) => {
             print(&[format!("rattlic {VERSION}")])?;
             Ok(false)

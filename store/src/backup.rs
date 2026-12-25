@@ -56,7 +56,7 @@ impl Repository {
         let ended = self.under_lock(Sharing::Shared, &maker, renewal, progress, |lock, watch| {
             let mut faults = Vec::new();
             let packs = self.usable_packs(&mut faults);
-            self.sync_found(&packs)?;
+            self.sync_found()?;
             let packer = Packer::new(self, watch, &packs);
             let source = Source::new(&packer, watch, Cutter::new(&polynomial), &maker.zone, repository, &requests);
             let started = now();
@@ -107,21 +107,5 @@ impl Repository {
             }
         }
         usable
-    }
-
-    /// Waits until these packs and the index files are on the disk, with their names and those of all folders on the way. Whoever
-    /// made them may have been stopped before it did so, and `cp` never does it.
-    fn sync_found(&self, packs: &[Pack]) -> Result<(), Error> {
-        OpenFolder::at(&self.folder).and_then(|folder| folder.sync()).map_err(|error| Error::File(self.folder.clone(), error))?;
-        // The call above does not reach the server behind a network file system, and stops at a link to another disk.
-        let mut folders = BTreeSet::from([self.folder.clone(), self.folder.join("keys")]);
-        for pack in packs {
-            folders.extend([self.folder.join("index"), self.folder.join("data")]);
-            folders.extend(self.pack_path(&pack.id).parent().map(Path::to_path_buf));
-        }
-        for path in folders {
-            OpenFolder::at(&path).and_then(|folder| folder.sync_names()).map_err(|error| Error::File(path, error))?;
-        }
-        Ok(())
     }
 }

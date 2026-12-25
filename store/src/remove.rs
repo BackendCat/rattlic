@@ -15,6 +15,13 @@ pub struct Removed {
     pub bytes: u64,
 }
 
+impl Removed {
+    pub(crate) fn add(&mut self, bytes: u64) {
+        self.files += 1;
+        self.bytes += bytes;
+    }
+}
+
 impl Repository {
     /// Removes these files, and waits until the disk has forgotten their names. No other function removes a file that a snapshot could
     /// need. `removed` counts what went also if this fails.
@@ -24,8 +31,7 @@ impl Repository {
             watch.go_on()?;
             lock.expect_held()?;
             let path = self.path_of(removal);
-            removed.bytes += remove_file(&path)?;
-            removed.files += 1;
+            removed.add(remove_file(&path)?);
             folders.extend(path.parent().map(Path::to_path_buf));
         }
         for folder in folders {

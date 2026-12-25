@@ -1,5 +1,5 @@
-//! Checks repositories of restic, restores from them, makes them, makes backups, and removes old ones. Only `create`, `backup` and
-//! `forget` change a repository, and the last two lock it.
+//! Checks repositories of restic, restores from them, makes them, makes backups, and removes old ones. Only `create`, `backup`,
+//! `forget` and `prune` change a repository, and all but the first lock it.
 //!
 //! This crate makes the system calls. What the bytes of a repository mean is decided in the crate `repository`, which has
 //! contracts and does no IO.
@@ -19,6 +19,7 @@ mod open_folder;
 mod packer;
 mod path_text;
 mod printable;
+mod prune;
 mod quoted;
 mod remove;
 mod requests;
@@ -39,6 +40,7 @@ pub use folder::{Found, Repository, Snapshots};
 pub use forget::Unwanted;
 pub use list::{Entry, EntryKind, in_words, in_words_exactly};
 pub use lock::LOCK_RENEWAL_SECONDS;
+pub use prune::Pruned;
 pub use quoted::quoted;
 pub use remove::Removed;
 pub use restore::{LeftOut, Missing, Restored};

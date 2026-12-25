@@ -34,6 +34,23 @@ pub fn forget(folder: &Path, ids: &[&Path], keep_last: Option<&[u8]>, is_trial: 
     Ok(false)
 }
 
+/// Says what went, and how much room that gives.
+pub fn prune(folder: &Path, is_trial: bool) -> Result<bool, Failure> {
+    let repository = open(folder)?;
+    let pruned = if is_trial { repository.prunable()? } else { repository.prune(Duration::from_secs(LOCK_RENEWAL_SECONDS))? };
+    let what = if is_trial { "would be removed" } else { "removed" };
+    let went = format!("{} and {}", counted(pruned.packs.files, "pack"), counted(pruned.index_files.files, "index file"));
+    let freed = (pruned.packs.bytes + pruned.index_files.bytes).saturating_sub(pruned.written);
+    let end = format!("{went} {what}, {freed} bytes {}", if is_trial { "would be free" } else { "are free" });
+    let mut lines = Vec::new();
+    if pruned.unneeded > 0 {
+        lines.push(format!("{} bytes that no snapshot needs stay, in packs that also hold something needed", pruned.unneeded));
+    }
+    lines.push(end.clone());
+    print(&lines).map_err(|error| format!("{error}\nthis is about the report. The end was: {end}"))?;
+    Ok(false)
+}
+
 fn count(text: &[u8]) -> Result<usize, String> {
     let count = str::from_utf8(text).ok().and_then(|text| text.parse().ok());
     count.filter(|count| *count > 0).ok_or_else(|| "`--keep-last` takes a number from 1 on".to_string())

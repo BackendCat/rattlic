@@ -209,12 +209,14 @@ pub(crate) fn lock(moment: &Time, sharing: Sharing, maker: &Maker) -> Vec<u8> {
 pub(crate) fn index(packs: &[Pack]) -> Vec<u8> {
     let blob = |blob: &Blob| {
         let kind: &[u8] = if blob.kind == Kind::Data { b"data" } else { b"tree" };
-        object([
+        let mut members = vec![
             ("id", id(&blob.id)),
             ("type", text(kind)),
             ("offset", number(blob.offset)),
             ("length", number(blob.length as u64)),
-        ])
+        ];
+        members.extend(blob.plain_length.map(|length| ("uncompressed_length", number(length as u64))));
+        object(members)
     };
     let pack = |pack: &Pack| object([("id", id(&pack.id)), ("blobs", Value::Array(pack.blobs.iter().map(blob).collect()))]);
     written(object([("packs", Value::Array(packs.iter().map(pack).collect()))]))

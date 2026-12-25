@@ -15,6 +15,7 @@ use std::ops::Range;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{FileExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
+use steps::IndexFile;
 use unpacking::open_file;
 
 /// The size of the number at a pack's end, which says how long its header is.
@@ -167,6 +168,15 @@ impl Repository {
                 Err(fault) => faults.push(fault),
             }
         }
+    }
+
+    /// Unlike `readable_packs`, this fails if one of them can't be read.
+    pub(crate) fn index_files(&self) -> Result<Vec<IndexFile>, Error> {
+        let names = names(&self.folder.join("index"))?;
+        if let Some(name) = names.others.into_iter().next() {
+            return Err(Error::OddName(name));
+        }
+        names.ids.into_iter().map(|id| Ok(IndexFile { id, packs: self.named_file("index", &id, read_index)? })).collect()
     }
 
     pub(crate) fn readable_packs(&self, faults: &mut Vec<Error>) -> Vec<Pack> {

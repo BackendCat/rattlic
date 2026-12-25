@@ -134,6 +134,6 @@ fn header(blobs: &[Blob]) -> Vec<u8> {
     header
 }
 
-fn are_same(read: &[Pack], packs: &[Pack]) -> bool {
+pub(crate) fn are_same(read: &[Pack], packs: &[Pack]) -> bool {
     read.len() == packs.len() && read.iter().zip(packs).all(|(one, other)| one.id == other.id && one.blobs == other.blobs)
 }
