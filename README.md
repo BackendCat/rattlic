@@ -29,10 +29,10 @@ language like Rust whose compiler checks proofs about the code.
    /proc/cpuinfo` must not print 0. It needs no libraries, so a rescue system is enough.
 
    ```sh
-   curl -LO https://github.com/BackendCat/rattlic/releases/download/v0.3.0/rattlic-0.3.0-linux-x86_64.tar.gz
-   echo "969f3a3e45f0a2e1ad669dcd768b7a1d8460dcf5700fd2b56c161f9bab91c9fe  rattlic-0.3.0-linux-x86_64.tar.gz" | sha256sum -c
-   tar -xf rattlic-0.3.0-linux-x86_64.tar.gz
-   cd rattlic-0.3.0-linux-x86_64
+   curl -LO https://github.com/BackendCat/rattlic/releases/download/v0.4.0/rattlic-0.4.0-linux-x86_64.tar.gz
+   echo "004e63b6fd0055079eb0c0f93d9341776f7d26ece27ad674fe9e60e84bbbeeeb  rattlic-0.4.0-linux-x86_64.tar.gz" | sha256sum -c
+   tar -xf rattlic-0.4.0-linux-x86_64.tar.gz
+   cd rattlic-0.4.0-linux-x86_64
    ```
 
 3. **Give the password** without leaving it in the shell's history. This line waits for it and shows nothing:
