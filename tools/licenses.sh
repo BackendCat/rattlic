@@ -19,6 +19,7 @@ print() {
 print "RustCrypto, from which the cryptography was ported: hmac" hashing/licenses/hmac-MIT
 for crate in pbkdf2 salsa20 scrypt sha2; do print "RustCrypto: $crate" "hashing/licenses/$crate-MIT"; done
 for crate in aes ctr poly1305; do print "RustCrypto: $crate" "sealing/licenses/$crate-MIT"; done
+print "restic/chunker, https://github.com/restic/chunker, from which the cutting of files was ported" chunking/licenses/restic-chunker-BSD-2-Clause
 print "zstd-decoder, https://github.com/olivetty/zstd-decoder" third_party/zstd_decoder/LICENSE
 print "zstd-decoder: the parts that follow libzstd" third_party/zstd_decoder/LICENSE-LIBZSTD
 print "Rattle, https://github.com/anthropics/rattle" $upstream/LICENSE

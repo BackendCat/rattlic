@@ -1,7 +1,7 @@
 # How it is built
 
         password                 the repository's folder                      the target's folder
-           |                    (only opened for reading)                              ^
+           |                (only a backup writes, and only new files)                 ^
            v                               |                                           |
     +------------------------------------------------------------------------------------------------+
     |  programs/rattlic            arguments, password, texts, exit status                           |
@@ -22,6 +22,10 @@
     |  PROVED: no    |   |  PROVED            |   |  PROVED    |   | Base64   |   |  PROVED            |
     |  overflow      |   |                    |   |            |   | PROVED   |   |                    |
     +----------------+   +--------------------+   +------------+   +----------+   +--------------------+
+
+Two more crates serve only a backup, and use the standard library, `steps` also `repository`: `chunking` cuts files into
+pieces, and `steps` knows which file may be written next. Both are PROVED, as far as "How a backup ends well or tells"
+says.
 
 TESTED inside a proved crate means that these functions compute, keep their arithmetic in range, and promise nothing of
 their result. In `repository` those are `read_index`, the reading of escaped names (`unquoted`), of times and of the
@@ -121,6 +125,34 @@ refused by `repository/src/fields.rt`, since other readers choose differently th
 Between the last look at `TARGET.incomplete` and that call, someone who may write to the folder around it can still
 exchange it. The program looks again afterwards, and says so.
 
+## How a backup ends well or tells
+
+1. It takes a shared lock: a file in `locks/`, which restic knows, and Linux's `flock` on the repository's folder, which ends
+   with the process. If a lock that excludes others is there, it refuses. A thread writes the lock file again every five
+   minutes, since restic takes one that is 30 minutes old for left behind.
+2. It reads all index files, and looks whether the packs that they name are there and long enough. What is in a pack that is
+   not counts as not saved.
+3. `chunking` cuts each file where restic cuts it. A piece that is in no index file goes into a pack. `store` encrypts it,
+   opens it again, and compares. A folder's listing is read again by the reader that a restore uses.
+4. Each file of the repository is first written under a name that restic passes over, then synced, then renamed in a call that
+   fails if the name is taken, and then its folder is synced. Packs come first, then the index files that name them, then
+   the snapshot.
+5. `steps` is told of each of these, and is asked before the snapshot is written and before "complete" is printed.
+6. The lock file is removed. If it was gone already, a `prune` may have run, and the backup is not reported as made.
+
+**`steps`** (`steps/src/lib.rt`) has the order as a theorem, `backup_steps_allowed` in `steps/lemmas/Order.antt`, over any
+sequence of calls: an index file lists only packs that were synced before, and a snapshot is allowed only if each piece
+that it needs is in an index file that was synced before. `sync_before_report` says that "complete" is allowed only after such
+a snapshot was synced. Both speak of what `store` tells. That it tells the truth is tested: the program is killed at each
+call that writes, each of these calls is made to fail, and the calls of one run are replayed up to each point, with all
+that was not synced lost.
+
+**`chunking`** (`chunks_join` in `chunking/lemmas/Joined.antt`): the pieces of a file, one after the other, are the bytes that
+were read. That they end where restic ends them is tested by comparing the ids of the listings.
+
+**The JSON writer** (`decode_encode` in `json/lemmas/WriteRead.antt`): what it writes is read back as the same value. Which
+values a backup writes, so which name, time or right, is tested against restic's restore.
+
 ## How `find` searches
 
 It reads each distinct folder listing once, however many snapshots have it, and keeps the folders and the entries whose
@@ -160,7 +192,7 @@ folders and links are still counted. If a path of the snapshot is too long for t
 **Rights.** If the folder around the target has a default access list, new files get it: look at the rights before you
 share them. Someone who may write to the folder around the target can move or replace it while the restore runs.
 
-**The repository** is never written to. The target must not lie in it. That is checked by device and inode, which some
+**The repository** is not written to by a restore. The target must not lie in it. That is checked by device and inode, which some
 network and overlay mounts hide. If `restic prune` runs at the same time, the restore says what is missing, and often,
 but not always, that the repository changed.
 
@@ -181,5 +213,6 @@ Poly1305 whose nonce is encrypted with AES-128, is put together in `repository/s
 | What does "no faults" mean? | `check` in `repository/src/check.rt`, `IsComplete` in `repository/specs/Lib.antt` |
 | Is what I get what I stored? | `restored-is-stored`, at the end of `repository/lemmas/Restored.antt` |
 | What does a piece's name guarantee? | `open_blob` in `unpacking/src/lib.rt`, `Named` in `repository/src/blob.rt` |
+| What may a backup do, and when? | `MayList`, `MayAppear` and `MayReport` in `steps/specs/Lib.antt`, and `steps/lemmas/Order.antt` |
 | What is JSON here? | `Writes` in `json/specs/Lib.antt`, and `one_reading` in `json/lemmas/OneReading.antt` |
 | What may each function do besides computing? | `specs/Allows.antt` in each crate |

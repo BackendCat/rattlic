@@ -1,15 +1,17 @@
 # The commands
 
+    rattlic init REPOSITORY
+    rattlic backup REPOSITORY PATH...
     rattlic snapshots [--full-ids] REPOSITORY
     rattlic find REPOSITORY NAME
     rattlic list [--host HOST] REPOSITORY SNAPSHOT [PATH]
     rattlic check [--read-data] REPOSITORY
     rattlic restore [--host HOST] [--skip-space-check] [--path PATH] REPOSITORY SNAPSHOT TARGET
 
-Options may stand in any place. What follows `--` is no option, for a name that starts with one. None of the commands
-writes into the repository.
+Options may stand in any place. What follows `--` is no option, for a name that starts with one. Only `init` and
+`backup` write into the repository, and nothing in it is ever changed or removed but a file that the same run has made.
 
-**`REPOSITORY`** is a folder that restic made. For a repository on a server or in a cloud, copy it to a disk first.
+**`REPOSITORY`** is a folder that restic or `init` made. For a repository on a server or in a cloud, copy it to a disk first.
 
 **`SNAPSHOT`** is the start of a snapshot's id, as long as no other id starts so, or `latest`: the last one of all hosts
 and paths, or with `--host HOST` the last one of this host. `latest` is refused while a snapshot can't be read, since
@@ -21,6 +23,43 @@ line of the standard input. So a file that is still set wins over what you type.
 are left out, as restic does. In a variable or a line they count.
 
 **Names and paths** are printed as bash and zsh read them, so you can paste them.
+
+## `init`
+
+Makes a repository of format version 2, in a folder that is new or empty. On a terminal it asks twice for the password.
+An empty one is refused. Without the password nobody can read the backups, so keep it in another place than they are.
+
+## `backup`
+
+Saves each `PATH`, a file or a folder of this machine with all that lies in it, as one snapshot. The path inside is always
+the full one: after `rattlic backup R photos` it is `/home/ada/photos`, where restic would write `/photos`.
+
+It saves the names and contents, times, rights, owners, extended attributes with access lists, links, devices, pipes, and
+which files are hard links of each other. **Not saved** are the time when a file was made, what `chattr` sets, and that a
+file has holes: these are saved as zeros. `rattlic restore` puts back less than `restic restore` does, as
+[the limits](../README.md#limits) say.
+
+| Line starts with | Means |
+|---|---|
+| `missing:` | this could not be read, so it is not in the snapshot. Or the file changed while it was read: then the snapshot has what was read, which may be a mix of old and new. The status is 1 |
+| `fault:` | something in the repository is damaged or lost. What was needed of it was saved again. The status is 1 |
+| `left out:` | a socket, the content of `/proc` and `/sys`, or the repository itself, if it lies in a `PATH`. That is no fault |
+
+If a `PATH` itself can't be read, or is a link, nothing is saved, and the status is 2. For a link the message says where
+it leads: name that place. A `PATH` with `..` in it is refused.
+
+Each file is read whole each time, also if it did not change. What the repository has already is not written again. All
+that is encrypted is opened again and compared before it is written, so that a mistake of the memory or the processor does
+not go unseen into the backup. Nothing is compressed.
+
+**When it is safe.** The last line comes after all was synced. If the program is killed or the power fails before, there
+is no new snapshot, and what was written already is used by the next backup or taken away by `restic prune`.
+
+**Locks.** Several backups may run at the same time, also restic's. While one runs, `restic prune` and `restic check`
+refuse, and while they run, `backup` refuses with status 11 and says who holds the lock and since when. A backup that was
+killed leaves its lock file. The next backup goes on, but `prune` and `check` refuse until you type `restic unlock`, which
+takes away only the locks of programs that are gone. If somebody removes the lock of a backup that still runs, the backup
+stops and writes no snapshot, since a `prune` may have removed what it relies on.
 
 ## `snapshots`
 
@@ -94,8 +133,8 @@ those that lead out of the target. [More on this](architecture.md#where-a-restor
 | Line starts with | Means | Status |
 |---|---|---|
 | `fault:` | something in the repository is damaged or can't be read | 1 |
-| `missing:` | this was in the snapshot, and is not in the target, or not whole | 1 |
-| `left out:` | a restore never makes this, such as owners or devices | |
+| `missing:` | this was in the snapshot, and is not in the target, or not whole. For `backup`: it could not be read | 1 |
+| `left out:` | a restore never makes this, such as owners or devices. For `backup`: there is nothing to save | |
 | `not finished:` | a file whose copy or backup was cut off. It is not looked at, and may be the last snapshot | |
 
 ## The status
@@ -106,4 +145,5 @@ those that lead out of the target. [More on this](architecture.md#where-a-restor
 | 1 | it was done as far as possible. Lines that start with `fault:` or `missing:` say what is wrong. A restore is whole if `TARGET` is there |
 | 2 | it was not done, or not all of it. The standard error says why. Also if the output can't be written, as on a full disk |
 | 10 | there is no repository, as for restic |
+| 11 | another program has locked the repository, as for restic |
 | 12 | the password is wrong, as for restic |

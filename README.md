@@ -1,24 +1,26 @@
 # rattlic
 
-Gets files back from a [restic](https://restic.net) backup, and checks whether a backup is whole, without restic.
-A proof covers the check: if it finds no fault, then each piece of each file has a place in the index.
+Gets files back from a [restic](https://restic.net) backup, checks whether a backup is whole, and makes new ones that
+restic can read, without restic. A proof covers the check: if it finds no fault, then each piece of each file has a
+place in the index.
 
 [![proved build](https://github.com/BackendCat/rattlic/actions/workflows/proved.yml/badge.svg)](https://github.com/BackendCat/rattlic/actions/workflows/proved.yml)
 [![release](https://img.shields.io/github/v/release/BackendCat/rattlic)](https://github.com/BackendCat/rattlic/releases/latest)
 [![Rattle at commit 3237c14](https://img.shields.io/badge/Rattle-3237c14-5cc8b8)](https://github.com/anthropics/rattle/tree/3237c1496bb7566637d2bacf51c67d8c984d4e56)
 [![platform: x86-64 Linux](https://img.shields.io/badge/platform-x86--64%20Linux-e9a93c)](#limits)
 
-[If you lost files](#if-you-have-just-lost-your-files) | [Commands](#commands) | [Limits](#limits) |
-[Guarantees](#guarantees) | [Build](#build-it-yourself)
+[If you lost files](#if-you-have-just-lost-your-files) | [Make a backup](#make-a-backup) | [Commands](#commands) |
+[Limits](#limits) | [Guarantees](#guarantees) | [Build](#build-it-yourself)
 
 This is an independent project, not made or endorsed by the authors of restic. It owes them the format and its public
-description. Make your backups with restic: this only reads them.
+description.
 
 Trying it costs one download. It is written in [Rattle](https://github.com/anthropics/rattle), a language like Rust
 whose compiler checks proofs about the code.
 
 > [!WARNING]
-> This is an early version, and nobody has audited it. Keep the backup until you have opened your files.
+> This is an early version, and nobody has audited it. Keep the backup until you have opened your files, and don't let
+> `rattlic backup` make the only copy that you have.
 
 ## If you have just lost your files
 
@@ -89,15 +91,37 @@ shortened):
     1 file with 35 bytes, 3 folders and 0 links restored whole
     NOT COMPLETE, as the lines say that start with `missing:`: /mnt/new/all.incomplete
 
+## Make a backup
+
+These two commands are newer than version 0.2.0, so [build the program](#build-it-yourself) for them.
+
+    $ rattlic init /mnt/backup
+    made: repository 5513db7c in /mnt/backup
+    without the password, nobody can read it
+    $ rattlic backup /mnt/backup ~/photos
+    2 files with 3000035 bytes, 1 folder, 0 links saved, and the repository grew by 3004146 bytes
+    complete: snapshot 2907bb5c
+
+restic opens, checks and restores the result, and both programs can save into one repository. They cut files at the same
+places, so what one has saved, the other does not save again.
+
+- "Complete" is printed when all is on the disk, so that a power cut after it takes nothing away. After one before it,
+  the earlier snapshots are as they were.
+- What could not be read is named in a line with `missing:`, and the status is 1. The rest is saved.
+- It never changes or removes a file that was in the repository. To remove old snapshots, use `restic forget --prune`.
+- If a backup was killed, the next one goes on. Only `restic prune` and `restic check` then ask for a `restic unlock`.
+
 ## Limits
 
 - x86-64 Linux with AVX2, and repositories in a folder, of format versions 1 and 2. For one on a server or in a cloud,
-  copy it to a disk first, or use restic. It writes no backups and repairs nothing: restic does both, and so does
+  copy it to a disk first, or use restic. It repairs nothing and removes no snapshots: restic does both, and so does
   [rustic](https://github.com/rustic-rs/rustic), in Rust.
+- **`backup` does not compress**, so a copy of texts takes more room than one by restic. It reads every file each time,
+  also those that did not change, and it has no way to leave files out.
 - **Not restored**, but listed: owners, extended attributes, access lists, devices, sockets, pipes, the setuid, setgid
   and sticky bits, and which files were hard links of each other.
 - `check` can't know of a snapshot that somebody deleted.
-- No lock is taken. If `restic prune` runs at the same time, a restore can miss data, and says what.
+- Only `backup` takes a lock. If `restic prune` runs at the same time, a restore can miss data, and says what.
 - Index files are held in memory: 60 MB of them take about **430 MB**. If memory runs out for a file, that is told as a
   fault. Elsewhere it ends the program.
 - `find` holds all entries that fit: [270 MB](docs/commands.md#find) for a name in 20,000 files of a folder with 32
@@ -107,6 +131,8 @@ shortened):
 
 ## Commands
 
+    rattlic init REPOSITORY
+    rattlic backup REPOSITORY PATH...
     rattlic snapshots [--full-ids] REPOSITORY
     rattlic find REPOSITORY NAME
     rattlic list [--host HOST] REPOSITORY SNAPSHOT [PATH]
@@ -119,8 +145,8 @@ name, in capitals or small letters. Paths are printed as bash and zsh read them,
 - `check` finds a byte that has changed inside a file only with `--read-data`, which reads and hashes all the data.
 - `restore` goes on if something is damaged, and lists it. Zeros stand for a lost piece of a file. While something is
   missing, the target is called `TARGET.incomplete`.
-- The status is 0 if all was done without a fault, 1 if lines with `fault:` or `missing:` say what is wrong, and 2, 10
-  or 12 if it was not done.
+- The status is 0 if all was done without a fault, 1 if lines with `fault:` or `missing:` say what is wrong, and 2 or
+  10 to 12 if it was not done.
 
 [Every option, each part of a line, and the statuses](docs/commands.md).
 
@@ -137,6 +163,9 @@ disk: the crate `store` fetches the bytes, and is only tested.
 - **`open_blob`** gives only bytes that have the hash, and the length if one is known, that was asked for.
 - **`--path` and `find`** give only entries that are reached by the printed names, one in the other, `find` from the
   snapshot that it names. That it misses nothing, and its numbers, are only tested.
+- **`backup`** asks before it writes a snapshot or says "complete". The answer is yes only if each piece that the
+  snapshot needs is in an index file that was synced, and that file lists only packs that were synced before. That
+  `store` tells truly what it wrote and synced is only tested. The pieces of a file, one after the other, are the file.
 - **Entry names** cannot themselves introduce a parent or an absolute path.
 - **The cryptography, and the parts of hexadecimal, Base64 and JSON that are used,** do what the specifications beside
   them say.
@@ -148,7 +177,8 @@ A proof compares code with a written description. For `check` that is `IsComplet
 and times, or of how index files are read: a wrong time would pass the proofs, and only a test finds it. You also trust
 Rattle's checker and compiler, and that nobody finds two texts with one SHA-256.
 
-The tests compare with restic, damage and forge repositories, let system calls fail, fill disks, and kill the program.
+The tests compare with restic, damage and forge repositories, let system calls fail, fill disks, and kill the program,
+a backup at each call that writes.
 
 ## Build it yourself
 
@@ -170,7 +200,8 @@ Don't restore your files with it.
 
 ## License
 
-[MIT](LICENSE). The cryptography is ported from [RustCrypto](https://github.com/RustCrypto). The decoder is
+[MIT](LICENSE). The cryptography is ported from [RustCrypto](https://github.com/RustCrypto), and the cutting of files
+from [restic/chunker](https://github.com/restic/chunker) by Alexander Neumann. The decoder is
 [zstd-decoder](https://github.com/olivetty/zstd-decoder) by olivetty, which follows
 [libzstd](https://github.com/facebook/zstd) in part. The statement of AES is from
 [rattle-tls](https://github.com/mikekelly/rattle-tls) by Mike Kelly. `LICENSES-OF-OTHERS.txt` in a release has their
