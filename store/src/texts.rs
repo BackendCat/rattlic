@@ -132,7 +132,11 @@ fn go_mode(mode: u32) -> u32 {
     mode & 0o777 | kind | special
 }
 
-/// A name with Go's escapes for bytes that are not UTF-8 or can't be seen.
+/// The control characters that Go writes as a letter.
+const LETTERS: [(u8, u8); 7] = [(7, b'a'), (8, b'b'), (9, b't'), (10, b'n'), (11, b'v'), (12, b'f'), (13, b'r')];
+
+/// A name with Go's escapes. Go has more of them, for characters beyond ASCII that can't be seen. Those stand for themselves here,
+/// which every reader takes for the same.
 fn escaped(name: &[u8]) -> Vec<u8> {
     let mut escaped = Vec::new();
     let mut push_bytes = |escaped: &mut Vec<u8>, bytes: &[u8]| {
@@ -142,9 +146,10 @@ fn escaped(name: &[u8]) -> Vec<u8> {
     };
     for chunk in name.utf8_chunks() {
         for byte in chunk.valid().bytes() {
-            match byte {
-                b'"' | b'\\' => escaped.extend_from_slice(&[b'\\', byte]),
-                0..0x20 | 0x7f => push_bytes(&mut escaped, &[byte]),
+            match (byte, LETTERS.iter().find(|(control, _)| byte == *control)) {
+                (_, Some((_, letter))) => escaped.extend_from_slice(&[b'\\', *letter]),
+                (b'"' | b'\\', _) => escaped.extend_from_slice(&[b'\\', byte]),
+                (0..0x20 | 0x7f, _) => push_bytes(&mut escaped, &[byte]),
                 _ => escaped.push(byte),
             }
         }
