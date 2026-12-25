@@ -52,7 +52,7 @@ with tempfile.TemporaryDirectory() as parent:
 
     source.write_bytes(random.randbytes(100_000))
     run, _ = back_up(repository, source, 1, unlock_and_prune)
-    said = [word in run.stderr for word in (b"removed this backup's lock", b"don't rely on that")]
+    said = [word in run.stderr for word in (b"removed this program's lock", b"don't rely on that")]
     expect("a lock that is lost and written again before the end", (run.returncode, run.stdout, said), (2, b"", [True, True]))
     expect("the locks after that", list((repository / "locks").iterdir()), [])
     print("a lock is written again while a backup runs, and one that was lost before is told")

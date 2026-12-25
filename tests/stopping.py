@@ -315,7 +315,21 @@ def check_ignored_lock(it, forgotten, parent):
         expect(f"a snapshot comes, {run.stderr}", (run.returncode, b"the repository was changed" in run.stderr), (2, True))
         expect("the packs that are gone", len(packs_in(forgotten) - packs_in(copy)), going)
         remove(copy)
-    print("a snapshot that comes in spite of the lock ends the prune")
+    copy, gone = parent / "copy", []
+    shutil.copytree(forgotten, copy)
+
+    def unlock(process, first, *_):
+        gone.append(os.readlink(f"/proc/{process}/fd/{first}"))
+        if len(gone) == 1:
+            for lock in (copy / "locks").iterdir():
+                lock.unlink()
+    run = watched([PROGRAM, "prune", copy], UNLINKAT, unlock, PASSWORD.encode())
+    expect("a lock that is taken away", (run.returncode, run.stdout, b"removed this program's lock" in run.stderr), (2, b"", True))
+    # The first call had begun when the lock went, and the last one is about the lock itself.
+    expect("what was removed after that", gone[1:], [str(copy / "locks")])
+    expect_whole("a lock that is taken away", copy, {it.kept})
+    remove(copy)
+    print("a snapshot that comes in spite of the lock ends the prune, and so does the loss of the lock")
 
 
 def check_full_disk(it, forgotten, parent):
