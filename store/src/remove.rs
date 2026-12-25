@@ -64,14 +64,13 @@ fn remove_file(path: &Path) -> Result<u64, Error> {
 }
 
 impl<T> Ended<T> {
-    /// How a work ended that removed so much.
-    pub(crate) fn after_removing(self, removed: Removed) -> Result<T, Error> {
-        let error = match (self.done, self.reason, self.released) {
+    /// How a work ended that removes something.
+    pub(crate) fn after_removing(self) -> Result<T, Error> {
+        match (self.done, self.reason, self.released) {
             // A signal that came when all was done changes nothing.
-            (Ok(done), None | Some(Error::Interrupted), Ok(())) => return Ok(done),
-            (Ok(_), _, Err(error)) | (Ok(_), Some(error), Ok(())) => error,
-            (Err(error), reason, _) => reason.unwrap_or(error),
-        };
-        Err(Error::RemovalStopped(removed, Box::new(error)))
+            (Ok(done), None | Some(Error::Interrupted), Ok(())) => Ok(done),
+            (Ok(_), _, Err(error)) | (Ok(_), Some(error), Ok(())) => Err(error),
+            (Err(error), reason, _) => Err(reason.unwrap_or(error)),
+        }
     }
 }

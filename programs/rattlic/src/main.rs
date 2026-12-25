@@ -39,9 +39,10 @@ SNAPSHOT is the start of a snapshot's id, or `latest` for the last of all hosts 
 PATH is a file or a folder of the snapshot, as `list` prints it. Without it, all is meant. What follows `--` is no option.
 For `backup` it is one of this machine, and all that lies in it is saved.
 `forget` removes these snapshots, each named by 8 digits of its id or more, or for each group of the same host and paths all but the
-last N. What they needed stays until `prune` removes all that no snapshot needs. Neither can be undone. `--dry-run` only says what
-would be removed. Never run them beside rustic, which has no lock. The other commands take none either: if one says that a file is
-not there, and `prune` ran at the same time, run it again.
+last N, which may be incomplete ones. What they needed is still there. `prune` removes the packs that hold nothing needed, and leaves
+unneeded data in the others, so to get rid of a secret use `restic prune --max-unused 0`. Neither can be undone. `--dry-run` only says
+what would be removed. Never run them beside rustic, which has no lock. `backup` has one, and the other commands have none: if one of
+those says that a file is not there, and `prune` ran at the same time, run it again.
 TARGET is a folder that does not exist yet. What is restored is put into it.
 The password comes from the file that RESTIC_PASSWORD_FILE names, from RESTIC_PASSWORD, or from the first line of the input.
 On a terminal, `init` asks for it once more. `rattlic.sh`, which lies beside the program, hides what is typed.
@@ -166,8 +167,8 @@ fn run(arguments: &[OsString]) -> Result<bool, Failure> {
         (b"find", [], None, [folder, name]) => find(folder, name.as_os_str().as_bytes()),
         (b"list", [], None, [folder, snapshot]) => list(folder, snapshot, given.host, Path::new("/")),
         (b"list", [], None, [folder, snapshot, path]) => list(folder, snapshot, given.host, path),
-        (b"check", [], None, [folder]) => print_report(&open(folder)?.check(Depth::Structure)),
-        (b"check", [b"--read-data"], None, [folder]) => print_report(&open(folder)?.check(Depth::Everything)),
+        (b"check", [], None, [folder]) => print_report(&open(folder)?.check(Depth::Structure), false),
+        (b"check", [b"--read-data"], None, [folder]) => print_report(&open(folder)?.check(Depth::Everything), true),
         (b"restore", flags @ ([] | [b"--skip-space-check"]), path, [folder, snapshot, target]) => {
             let room = if flags.is_empty() { Room::Checked } else { Room::BytesUnchecked };
             restore(folder, snapshot, given.host, path.unwrap_or(Path::new("/")), target, room)
@@ -462,13 +463,16 @@ fn shown(path: &Path) -> String {
     quoted(path.as_os_str().as_bytes())
 }
 
-fn print_report(report: &Report) -> Result<bool, Failure> {
+fn print_report(report: &Report, is_deep: bool) -> Result<bool, Failure> {
     let mut lines: Vec<String> = as_unfinished(&report.unfinished).chain(as_faults(&report.faults)).collect();
     let snapshots = counted(report.snapshots, "snapshot");
     let listings = counted(report.trees, "folder listing");
     lines.push(format!("{snapshots}, {listings} and {} checked", counted(report.packs, "pack")));
     if report.unlisted_packs > 0 {
         lines.push(format!("{} in no index file, and so not counted", counted(report.unlisted_packs, "pack")));
+    }
+    if !is_deep {
+        lines.push("the data of the files was not read: `--read-data` does that".to_string());
     }
     let is_sound = report.faults.is_empty();
     lines.push(if is_sound { "no faults".to_string() } else { counted(report.faults.len(), "fault") });

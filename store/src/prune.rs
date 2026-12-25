@@ -113,9 +113,12 @@ impl Repository {
             }
             Ok(())
         })?;
-        ended.after_removing(Removed {
-            files: pruned.packs.files + pruned.index_files.files,
-            bytes: pruned.packs.bytes + pruned.index_files.bytes,
+        ended.after_removing().map_err(|error| {
+            let removed = Removed {
+                files: pruned.packs.files + pruned.index_files.files,
+                bytes: pruned.packs.bytes + pruned.index_files.bytes,
+            };
+            Error::PruneStopped(removed, Box::new(error))
         })?;
         Ok(pruned)
     }

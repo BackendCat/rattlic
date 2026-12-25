@@ -39,13 +39,16 @@ impl Repository {
     pub fn forget(&self, unwanted: &Unwanted, renewal: Duration) -> Result<Chosen, Error> {
         self.refuse_links()?;
         let maker = Maker::here().map_err(Error::NoMachine)?;
-        let mut removed = Removed::default();
+        let (mut removed, mut names) = (Removed::default(), Vec::new());
         let ended = self.under_lock(Sharing::Alone, &maker, renewal, |_, _| {}, |lock, watch| {
             let (chosen, removals) = self.chosen(unwanted)?;
+            names.extend(removals.iter().map(|removal| *removal.id()));
             self.remove(&removals, lock, watch, &mut removed)?;
             Ok(chosen)
         })?;
-        ended.after_removing(removed)
+        // They go in this order.
+        names.truncate(removed.files);
+        ended.after_removing().map_err(|error| Error::ForgetStopped(names, Box::new(error)))
     }
 
     /// Fails if any snapshot can't be read, since that one might be among the last.

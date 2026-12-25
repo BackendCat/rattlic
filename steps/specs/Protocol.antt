@@ -20,7 +20,7 @@ pub record World : Type 1 where
   -- `needs s b`: restoring snapshot `s` reads blob `b`, whether of a file or of a folder.
   pub needs : Name → Key → Type 0
 
--- Three rules of the protocol. Dropping any one breaks the promise, as `Counterexamples` shows.
+-- Three rules of the protocol. The promises are proved for programs that keep all of them.
 pub record Rules : Type 0 where
   -- A new file relies only on files whose directory was synced since they were found.
   pub syncs_before_relying : Bool

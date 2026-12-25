@@ -33,7 +33,7 @@ pub fn forget(folder: &Path, ids: &[&Path], keep_last: Option<&[u8]>, is_trial: 
     let end = format!("{} {what}", counted(found.len(), "snapshot"));
     lines.push(end.clone());
     if !is_trial && !found.is_empty() {
-        lines.push("what only they needed is still there, and `rattlic prune` removes it".to_string());
+        lines.push("what only they needed is still there: `rattlic prune` removes the packs that hold nothing else".to_string());
     }
     // They are gone by now, so whoever reads only the error must learn how it ended.
     print(&lines).map_err(|error| format!("{error}\nthis is about the report. The end was: {end}"))?;

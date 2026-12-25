@@ -113,7 +113,9 @@ pub enum Error {
     /// No snapshot has this id.
     NoSuchSnapshot(String),
     /// What removes files ended because of the error, when so much was gone.
-    RemovalStopped(Removed, Box<Error>),
+    PruneStopped(Removed, Box<Error>),
+    /// The snapshots that are gone.
+    ForgetStopped(Vec<Id>, Box<Error>),
 }
 
 impl Error {
@@ -286,7 +288,7 @@ impl fmt::Display for Error {
                 write!(f, "the backup failed at its end. If it left a snapshot, don't rely on that, and make another backup: {error}")
             }
             Error::Gone(path) => {
-                write!(f, "{} is not there. If another program removed old backups in the meantime, run this again", shown(path))
+                write!(f, "{} is not there. If another program removed old backups in the meantime, run this again, and a restore into another target", shown(path))
             }
             Error::MoreInIndex(path) => {
                 let cause = "as those of rustic do about packs that it will remove: let that finish its `prune`, or";
@@ -307,8 +309,13 @@ impl fmt::Display for Error {
             }
             Error::Unsaid => write!(f, "the new index files would not say what the old ones do: this is a mistake in rattlic"),
             Error::NoSuchSnapshot(id) => write!(f, "there is no snapshot {id}"),
-            Error::RemovalStopped(Removed { files: 0, .. }, error) => write!(f, "nothing was removed: {error}"),
-            Error::RemovalStopped(Removed { files, bytes }, error) => {
+            Error::ForgetStopped(gone, error) if gone.is_empty() => write!(f, "nothing was removed: {error}"),
+            Error::ForgetStopped(gone, error) => {
+                let gone: Vec<String> = gone.iter().map(|id| hex(&id[..4])).collect();
+                write!(f, "it stopped when these snapshots were removed: {}. {error}", gone.join(", "))
+            }
+            Error::PruneStopped(Removed { files: 0, .. }, error) => write!(f, "nothing was removed: {error}"),
+            Error::PruneStopped(Removed { files, bytes }, error) => {
                 write!(f, "it stopped when {files} files with {bytes} bytes were removed, and it can be started again: {error}")
             }
         }
