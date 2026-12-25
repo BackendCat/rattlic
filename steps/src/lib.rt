@@ -18,7 +18,6 @@ use repository::{Id, Key, Kind, Pack, key};
 use std::collections::BTreeSet;
 use std::mem::replace;
 
-
 #[derive(Drop)]
 pub struct Steps {
     /// The blobs that the snapshot needs.

@@ -1,0 +1,279 @@
+-- What every reachable state keeps, and that each step keeps it. It needs all three rules.
+
+from Prim.Native.Nat use ℕ
+from Rattle.repository.specs use Key
+from Rattle.steps.specs.Disk use
+    Folders, Kind, Name, firm_settled_if, index, is_at, is_at_id, may, may_settled_if, other-name,
+    pack, put, put_all, same-name, same_kind, same_kind_is, same_name, seen, seen_settled_if,
+    settled_if, snapshot, sure
+from Rattle.steps.specs.Protocol use Notes, Process, State, World, busy, idle, no_notes, set_process
+from native.Bool use eqb, eqb-eq-true_iff
+from std.Bool use Bool, cond, false, true
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- Tables with a change
+
+-- An entry of a changed table is the new one, at the place that changed, or the old one.
+pub put_split {ℓ} :
+    {A : Type ℓ} (kind : Kind) (id : Name) (value : A) (table : Kind → Name → A) (k : Kind)
+    (i : Name)
+    → ((k ≡ kind) × (i ≡ id) × (put kind id value table k i ≡ value))
+      ⊎ (put kind id value table k i ≡ table k i)
+put_split kind id value table k i = go (is_at kind id k i) refl
+  where
+    go : (at : Bool)
+        → is_at kind id k i ≡ at
+        → ((k ≡ kind) × (i ≡ id) × (put kind id value table k i ≡ value))
+          ⊎ (put kind id value table k i ≡ table k i)
+    go true e =
+        let place = is_at_id kind id k i e in
+        inl (place.0, place.1, ap (λ at. cond at value (table k i)) e)
+    go false e = inr (ap (λ at. cond at value (table k i)) e)
+
+pub put_all_split {ℓ} :
+    {A : Type ℓ} (kind : Kind) (column : Name → A) (table : Kind → Name → A) (k : Kind) (i : Name)
+    → ((k ≡ kind) × (put_all kind column table k i ≡ column i))
+      ⊎ (put_all kind column table k i ≡ table k i)
+put_all_split kind column table k i = go (same_kind k kind) refl
+  where
+    go : (same : Bool)
+        → same_kind k kind ≡ same
+        → ((k ≡ kind) × (put_all kind column table k i ≡ column i))
+          ⊎ (put_all kind column table k i ≡ table k i)
+    go true e = inl (same_kind_is k kind e, ap (λ same. cond same (column i) (table k i)) e)
+    go false e = inr (ap (λ same. cond same (column i) (table k i)) e)
+
+pub process_split : (who : ℕ) (process : Process) (processes : ℕ → Process) (other : ℕ)
+    → ((other ≡ who) × (set_process who process processes other ≡ process))
+      ⊎ ((other ≢ who) × (set_process who process processes other ≡ processes other))
+process_split who process processes other = go (eqb other who) refl
+  where
+    go : (same : Bool)
+        → eqb other who ≡ same
+        → ((other ≡ who) × (set_process who process processes other ≡ process))
+          ⊎ ((other ≢ who) × (set_process who process processes other ≡ processes other))
+    go true e =
+        inl ((eqb-eq-true_iff other who).0 e, ap (λ same. cond same process (processes other)) e)
+    go false e = inr (grind_qf e, ap (λ same. cond same process (processes other)) e)
+
+-- ---- The invariant
+
+abbrev pub Holds : Bool → Type 0
+Holds b = b ≡ true
+
+mod _ (w : World) where
+  -- What the disk keeps, whatever the processes believe.
+  pub record Sound (folders : Folders) (owed : Name → Bool) : Type 0 where
+    pub indexes : (x : Name) (b : Key) (p : Name)
+        → Holds (may (folders index x))
+        → w.lists x b p
+        → Holds (sure (folders pack p)) × w.holds p b
+    pub snapshots : (s : Name) (b : Key)
+        → Holds (may (folders snapshot s))
+        → w.needs s b
+        → (x : Name) × (p : Name) × Holds (sure (folders index x)) × w.lists x b p
+    pub owed_are_sure : (s : Name) → Holds (owed s) → Holds (sure (folders snapshot s))
+
+-- What a process remembers is still true.
+pub record IsTrue (folders : Folders) (notes : Notes) : Type 0 where
+  pub found : (k : Kind) (i : Name) → Holds (notes.found k i) → Holds (seen (folders k i))
+  pub safe : (k : Kind) (i : Name) → Holds (notes.safe k i) → Holds (sure (folders k i))
+  pub safe_found : (k : Kind) (i : Name) → Holds (notes.safe k i) → Holds (notes.found k i)
+
+abbrev pub IsWhole : Folders → Notes → Type 0
+IsWhole folders notes =
+    (k : Kind) (i : Name)
+    → Holds (notes.is_whole k)
+    → Holds (may (folders k i))
+    → Holds (notes.safe k i)
+
+pub record Good (w : World) (s : State) : Type 0 where
+  pub sound : Sound w s.folders s.owed
+  pub is_alone : (who : ℕ) (notes : Notes) (other : ℕ)
+      → s.processes who ≡ busy true notes
+      → other ≢ who
+      → s.processes other ≡ idle
+  pub notes_true : (who : ℕ) (alone : Bool) (notes : Notes)
+      → s.processes who ≡ busy alone notes
+      → IsTrue s.folders notes
+  pub notes_whole :
+      (who : ℕ) (notes : Notes) → s.processes who ≡ busy true notes → IsWhole s.folders notes
+
+-- ---- Changes of the disk that keep it
+
+-- Nothing that is sure is lost, and nothing new may appear.
+pub record Firmer (before after : Folders) : Type 0 where
+  pub sure_stays : (k : Kind) (i : Name) → Holds (sure (before k i)) → Holds (sure (after k i))
+  pub may_stays : (k : Kind) (i : Name) → Holds (may (after k i)) → Holds (may (before k i))
+
+pub sound_firmer : (w : World) {before after : Folders} {owed : Name → Bool}
+    → Firmer before after
+    → Sound w before owed
+    → Sound w after owed
+sound_firmer w firmer sound = record {
+  indexes = λ x b p is_there it.
+      let old = sound.indexes x b p (firmer.may_stays index x is_there) it in
+      (firmer.sure_stays pack p old.0, old.1);
+  snapshots = λ s b is_there it.
+      let old = sound.snapshots s b (firmer.may_stays snapshot s is_there) it in
+      (old.0, old.1, firmer.sure_stays index old.0 old.2, old.3);
+  owed_are_sure = λ s it. firmer.sure_stays snapshot s (sound.owed_are_sure s it);
+}
+
+pub settling_is_firmer : (kind : Kind) (part : Name → Bool) (folders : Folders)
+    → Firmer folders (put_all kind (λ id. settled_if (part id) (folders kind id)) folders)
+settling_is_firmer kind part folders = record {
+  sure_stays = λ k i is_sure.
+      elim (put_all_split kind (λ id. settled_if (part id) (folders kind id)) folders k i) [
+        | inl (e, new) ↦
+            subst (λ it. Holds (sure it)) (sym new)
+              (firm_settled_if (part i) (folders kind i)
+                (subst (λ k. Holds (sure (folders k i))) e is_sure))
+        | inr old ↦ subst (λ it. Holds (sure it)) (sym old) is_sure
+      ];
+  may_stays = λ k i may_be.
+      elim (put_all_split kind (λ id. settled_if (part id) (folders kind id)) folders k i) [
+        | inl (e, new) ↦
+            subst (λ k. Holds (may (folders k i))) (sym e)
+              (may_settled_if (part i) (folders kind i) (subst (λ it. Holds (may it)) new may_be))
+        | inr old ↦ subst (λ it. Holds (may it)) old may_be
+      ];
+}
+
+pub settling_seen : (kind : Kind) (part : Name → Bool) (folders : Folders) (k : Kind) (i : Name)
+    → Holds (seen (folders k i))
+    → Holds (seen (put_all kind (λ id. settled_if (part id) (folders kind id)) folders k i))
+settling_seen kind part folders k i is_seen =
+    elim (put_all_split kind (λ id. settled_if (part id) (folders kind id)) folders k i) [
+      | inl (e, new) ↦
+          subst (λ it. Holds (seen it)) (sym new)
+            (seen_settled_if (part i) (folders kind i)
+              (subst (λ k. Holds (seen (folders k i))) e is_seen))
+      | inr old ↦ subst (λ it. Holds (seen it)) (sym old) is_seen
+    ]
+
+-- ---- The processes
+
+pub idle_kept : (who other : ℕ) (processes : ℕ → Process) (process : Process)
+    → processes other ≡ idle
+    → other ≢ who
+    → set_process who process processes other ≡ idle
+idle_kept who other processes process is_idle differs =
+    elim (process_split who process processes other) [
+      | inl (e, _) ↦ absurd (differs e)
+      | inr (_, old) ↦ old ∙ is_idle
+    ]
+
+pub same_role : {a b : Bool} {m n : Notes} → busy a m ≡ busy b n → a ≡ b
+same_role e = cc only e
+
+pub same_notes : {a b : Bool} {m n : Notes} → busy a m ≡ busy b n → m ≡ n
+same_notes e = cc only e
+
+pub not_both : {A : Type 0} {process : Process} {a : Bool} {n : Notes}
+    → process ≡ idle
+    → process ≡ busy a n
+    → A
+not_both is_idle is_busy = absurd (cc only (is_idle, is_busy))
+
+-- One process goes on with other notes, over another disk.
+pub good_after : (w : World) (s : State) (who : ℕ) (alone : Bool) (notes : Notes)
+    → Good w s
+    → s.processes who ≡ busy alone notes
+    → (folders : Folders) (new : Notes) (owed : Name → Bool)
+    → ((others : Notes) → IsTrue s.folders others → IsTrue folders others) ⊎ (alone ≡ true)
+    → IsTrue folders new
+    → (alone ≡ true → IsWhole folders new)
+    → Sound w folders owed
+    → Good w (record {
+      folders = folders;
+      processes = set_process who (busy alone new) s.processes;
+      owed = owed;
+    })
+good_after w s who alone notes good is_who folders new owed others is_true is_whole sound = record {
+  sound = sound;
+  is_alone = λ i m j is_i differs. elim (process_split who (busy alone new) s.processes i) [
+    | inl (e, now) ↦
+        let role : alone ≡ true = same_role (sym now ∙ is_i) in
+        let apart : j ≢ who = λ same. differs (same ∙ sym e) in
+        idle_kept who j s.processes (busy alone new)
+          (good.is_alone who notes j (is_who ∙ ap (λ a. busy a notes) role) apart) apart
+    | inr (apart, old) ↦
+        not_both (good.is_alone i m who (sym old ∙ is_i) λ same. apart (sym same)) is_who
+  ];
+  notes_true = λ i a m is_i. elim (process_split who (busy alone new) s.processes i) [
+    | inl (_, now) ↦ subst (IsTrue folders) (same_notes (sym now ∙ is_i)) is_true
+    | inr (apart, old) ↦ elim others [
+      | inl kept ↦ kept m (good.notes_true i a m (sym old ∙ is_i))
+      | inr role ↦
+          not_both (good.is_alone who notes i (is_who ∙ ap (λ a. busy a notes) role) apart)
+            (sym old ∙ is_i)
+    ]
+  ];
+  notes_whole = λ i m is_i. elim (process_split who (busy alone new) s.processes i) [
+    | inl (_, now) ↦
+        subst (IsWhole folders) (same_notes (sym now ∙ is_i))
+          (is_whole (same_role (sym now ∙ is_i)))
+    | inr (apart, old) ↦
+        not_both (good.is_alone i m who (sym old ∙ is_i) λ same. apart (sym same)) is_who
+  ];
+}
+
+pub nothing_true : (folders : Folders) → IsTrue folders no_notes
+nothing_true folders = record {
+  found = λ _ _ h. absurd (cc only h);
+  safe = λ _ _ h. absurd (cc only h);
+  safe_found = λ _ _ h. h;
+}
+
+pub nothing_whole : (folders : Folders) → IsWhole folders no_notes
+nothing_whole folders = λ _ _ h _. absurd (cc only h)
+
+-- A process takes a lock.
+pub good_start : (w : World) (s : State) (who : ℕ) (alone : Bool)
+    → Good w s
+    → s.processes who ≡ idle
+    → ((other : ℕ) (notes : Notes) → s.processes other ≢ busy true notes)
+    → (alone ≡ true → (other : ℕ) → s.processes other ≡ idle)
+    → Good w (record s { processes = set_process who (busy alone no_notes) s.processes })
+good_start w s who alone good was_idle none_alone all_idle = record {
+  sound = good.sound;
+  is_alone = λ i m j is_i differs. elim (process_split who (busy alone no_notes) s.processes i) [
+    | inl (e, now) ↦
+        idle_kept who j s.processes (busy alone no_notes) (all_idle (same_role (sym now ∙ is_i)) j)
+          λ same. differs (same ∙ sym e)
+    | inr (_, old) ↦ absurd (none_alone i m (sym old ∙ is_i))
+  ];
+  notes_true = λ i a m is_i. elim (process_split who (busy alone no_notes) s.processes i) [
+    | inl (_, now) ↦ subst (IsTrue s.folders) (same_notes (sym now ∙ is_i)) (nothing_true s.folders)
+    | inr (_, old) ↦ good.notes_true i a m (sym old ∙ is_i)
+  ];
+  notes_whole = λ i m is_i. elim (process_split who (busy alone no_notes) s.processes i) [
+    | inl (_, now) ↦
+        subst (IsWhole s.folders) (same_notes (sym now ∙ is_i)) (nothing_whole s.folders)
+    | inr (_, old) ↦ good.notes_whole i m (sym old ∙ is_i)
+  ];
+}
+
+pub good_stop : (w : World) (s : State) (who : ℕ)
+    → Good w s
+    → Good w (record s { processes = set_process who idle s.processes })
+good_stop w s who good = record {
+  sound = good.sound;
+  is_alone = λ i m j is_i differs. elim (process_split who idle s.processes i) [
+    | inl (_, now) ↦ not_both now is_i
+    | inr (_, old) ↦ elim (process_split who idle s.processes j) [
+      | inl (_, stopped) ↦ stopped
+      | inr (_, other_old) ↦ other_old ∙ good.is_alone i m j (sym old ∙ is_i) differs
+    ]
+  ];
+  notes_true = λ i a m is_i. elim (process_split who idle s.processes i) [
+    | inl (_, now) ↦ not_both now is_i
+    | inr (_, old) ↦ good.notes_true i a m (sym old ∙ is_i)
+  ];
+  notes_whole = λ i m is_i. elim (process_split who idle s.processes i) [
+    | inl (_, now) ↦ not_both now is_i
+    | inr (_, old) ↦ good.notes_whole i m (sym old ∙ is_i)
+  ];
+}

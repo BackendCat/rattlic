@@ -1,0 +1,571 @@
+-- Each step keeps the invariant, so every reachable state has it.
+
+from Prim.Native.Nat use ℕ
+from Rattle.steps.specs.Disk use
+    Folders, Kind, Name, Status, Survives, coming, created, created_seen, going, gone, here, index,
+    is_at, is_at_id, may, other-name, pack, put, put_all, removed, removed_may, same-name,
+    same_kind, same_kind_is, same_name, seen, seen_may, settled, settled_if, settled_of_seen,
+    snapshot, sure, sure_created, survives_may, survives_sure
+from Rattle.steps.specs.Lemmas.Model.Invariant use
+    Good, Holds, IsTrue, IsWhole, Sound, good_after, good_start, good_stop, not_both,
+    settling_is_firmer, settling_seen, sound_firmer
+use Rattle.steps.specs.Protocol as Protocol
+from Rattle.steps.specs.Protocol use
+    MayCreate, MayRemove, Notes, Reachable, State, Step, World, all_rules, begins, busy, create,
+    find, goes_on, idle, note_created, note_found, note_listed, note_removed, note_synced,
+    owed_without, power_cut, remove, report, seize, set_owed, share, start, stop, survey, sync
+from native.Bool use eqb, eqb-eq-false_iff, eqb-eq-true_iff
+from std.Bool use Bool, cond, false, true, ◌&&◌, ◌||◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- One entry of a changed table
+
+pub place_split : (kind : Kind) (id : Name) (k : Kind) (i : Name)
+    → ((k ≡ kind) × (i ≡ id)) ⊎ (is_at kind id k i ≡ false)
+place_split kind id k i = go (is_at kind id k i) refl
+  where
+    go :
+        (at : Bool) → is_at kind id k i ≡ at → ((k ≡ kind) × (i ≡ id)) ⊎ (is_at kind id k i ≡ false)
+    go true e = inl (is_at_id kind id k i e)
+    go false e = inr e
+
+pub kind_split : (kind k : Kind) → (k ≡ kind) ⊎ (same_kind k kind ≡ false)
+kind_split kind k = go (same_kind k kind) refl
+  where
+    go : (same : Bool) → same_kind k kind ≡ same → (k ≡ kind) ⊎ (same_kind k kind ≡ false)
+    go true e = inl (same_kind_is k kind e)
+    go false e = inr e
+
+pub kind_is_same : (kind : Kind) → same_kind kind kind ≡ true
+kind_is_same pack = refl
+kind_is_same index = refl
+kind_is_same snapshot = refl
+
+pub put_here {ℓ} : {A : Type ℓ} (kind : Kind) (id : Name) (value : A) (table : Kind → Name → A)
+    → put kind id value table kind id ≡ value
+put_here kind id value table = ap (λ at. cond at value (table kind id)) is_here
+  where
+    is_here : is_at kind id kind id ≡ true
+    is_here = rw (kind_is_same kind) ((same-name id id).1 refl)
+
+pub put_away {ℓ} :
+    {A : Type ℓ} (kind : Kind) (id : Name) (value : A) (table : Kind → Name → A) (k : Kind)
+    (i : Name)
+    → is_at kind id k i ≡ false
+    → put kind id value table k i ≡ table k i
+put_away kind id value table k i e = ap (λ at. cond at value (table k i)) e
+
+pub all_here {ℓ} :
+    {A : Type ℓ} (kind : Kind) (column : Name → A) (table : Kind → Name → A) (i : Name)
+    → put_all kind column table kind i ≡ column i
+all_here kind column table i = ap (λ same. cond same (column i) (table kind i)) (kind_is_same kind)
+
+pub all_away {ℓ} :
+    {A : Type ℓ} (kind : Kind) (column : Name → A) (table : Kind → Name → A) (k : Kind) (i : Name)
+    → same_kind k kind ≡ false
+    → put_all kind column table k i ≡ table k i
+all_away kind column table k i e = ap (λ same. cond same (column i) (table k i)) e
+
+-- A changed table's entry has a property if the new value has it at that place, and the old table elsewhere.
+pub put_has :
+    {A : Type 0} (P : Kind → Name → A → Type 0) (kind : Kind) (id : Name) (value : A)
+    (table : Kind → Name → A)
+    → P kind id value
+    → (k : Kind) (i : Name) → (is_at kind id k i ≡ false → P k i (table k i))
+    → P k i (put kind id value table k i)
+put_has P kind id value table new k i old = elim (place_split kind id k i) [
+  | inl (same, at) ↦
+      subst (λ k. P k i (put kind id value table k i)) (sym same)
+        (subst (λ i. P kind i (put kind id value table kind i)) (sym at)
+          (subst (P kind id) (sym (put_here kind id value table)) new))
+  | inr away ↦ subst (P k i) (sym (put_away kind id value table k i away)) (old away)
+]
+
+pub all_has :
+    {A : Type 0} (P : Kind → Name → A → Type 0) (kind : Kind) (column : Name → A)
+    (table : Kind → Name → A)
+    → ((i : Name) → P kind i (column i))
+    → (k : Kind) (i : Name) → (same_kind k kind ≡ false → P k i (table k i))
+    → P k i (put_all kind column table k i)
+all_has P kind column table new k i old = elim (kind_split kind k) [
+  | inl same ↦
+      subst (λ k. P k i (put_all kind column table k i)) (sym same)
+        (subst (P kind i) (sym (all_here kind column table i)) (new i))
+  | inr away ↦ subst (P k i) (sym (all_away kind column table k i away)) (old away)
+]
+
+pub is_never : {A : Type 0} → Holds false → A
+is_never h = absurd (cc only h)
+
+pub settled_firm : (it : Status) → Holds (may (settled it)) → Holds (sure (settled it))
+settled_firm here _ = refl
+settled_firm gone h = h
+settled_firm coming _ = refl
+settled_firm going h = h
+
+pub sure_is_seen : (it : Status) → Holds (sure it) → Holds (seen it)
+sure_is_seen here _ = refl
+sure_is_seen gone h = h
+sure_is_seen coming _ = refl
+sure_is_seen going h = h
+
+-- ---- The steps that change no file, or only settle a directory
+
+mod _ (w : World) (s : State) (who : ℕ) (alone : Bool) (notes : Notes) (good : Good w s)
+    (is_who : s.processes who ≡ busy alone notes) where
+  abbrev own : IsTrue s.folders notes
+  own = good.notes_true who alone notes is_who
+
+  abbrev own_whole : alone ≡ true → IsWhole s.folders notes
+  own_whole role = good.notes_whole who notes (is_who ∙ ap (λ a. busy a notes) role)
+
+  pub good_find : (kind : Kind) (id : Name)
+      → Holds (seen (s.folders kind id))
+      → Good w (record s {
+        processes = Protocol.set_process who (busy alone (note_found kind id notes)) s.processes;
+      })
+  good_find kind id is_seen =
+      good_after w s who alone notes good is_who s.folders (note_found kind id notes) s.owed
+        (inl λ _ kept. kept)
+        (record {
+          found = λ k i.
+              put_has (λ k i it. Holds it → Holds (seen (s.folders k i))) kind id true notes.found
+                (λ _. is_seen) k i λ _. own.found k i;
+          safe = own.safe;
+          safe_found = λ k i is_safe.
+              put_has (λ _ _ it. Holds it) kind id true notes.found refl k i
+                λ _. own.safe_found k i is_safe;
+        })
+        own_whole good.sound
+
+  abbrev all : Name → Bool
+  all _ = true
+
+  abbrev after_sync : Kind → (part : Name → Bool) → Folders
+  after_sync kind part = put_all kind (λ id. settled_if (part id) (s.folders kind id)) s.folders
+
+  true_after_sync : (kind : Kind) (part : Name → Bool) (others : Notes)
+      → IsTrue s.folders others
+      → IsTrue (after_sync kind part) others
+  true_after_sync kind part others is_true = record {
+    found = λ k i it. settling_seen kind part s.folders k i (is_true.found k i it);
+    safe = λ k i it. (settling_is_firmer kind part s.folders).sure_stays k i (is_true.safe k i it);
+    safe_found = is_true.safe_found;
+  }
+
+  pub good_sync : (kind : Kind) (part : Name → Bool)
+      → Good w (record s {
+        folders = after_sync kind part;
+        processes = Protocol.set_process who (busy alone (note_synced kind part notes)) s.processes;
+      })
+  good_sync kind part =
+      good_after w s who alone notes good is_who (after_sync kind part)
+        (note_synced kind part notes) s.owed (inl (true_after_sync kind part))
+        (record {
+          found = λ k i it. settling_seen kind part s.folders k i (own.found k i it);
+          safe = λ k i.
+              all_has (λ k i it. Holds it → Holds (sure (after_sync kind part k i))) kind now_safe
+                notes.safe
+                (λ i it.
+                  subst (λ st. Holds (sure st))
+                    (sym
+                      (all_here kind (λ id. settled_if (part id) (s.folders kind id)) s.folders i))
+                    (safe_here i (part i) it))
+                k i
+                λ _ it. (settling_is_firmer kind part s.folders).sure_stays k i (own.safe k i it);
+          safe_found = λ k i.
+              all_has (λ k i it. Holds it → Holds (notes.found k i)) kind now_safe notes.safe
+                (λ i it. found_here i (part i) it) k i λ _. own.safe_found k i;
+        })
+        (λ role k i is_whole may_be.
+          let was_safe =
+            own_whole role k i is_whole
+              ((settling_is_firmer kind part s.folders).may_stays k i may_be) in
+          all_has (λ k i it. Holds (notes.safe k i) → Holds it) kind now_safe notes.safe
+            (λ i it. still_safe i (part i) it) k i (λ _ it. it) was_safe)
+        (sound_firmer w (settling_is_firmer kind part s.folders) good.sound)
+    where
+      now_safe : Name → Bool
+      now_safe id = cond (part id) (notes.found kind id) (notes.safe kind id)
+
+      safe_here : (i : Name) (is_synced : Bool)
+          → Holds (cond is_synced (notes.found kind i) (notes.safe kind i))
+          → Holds (sure (settled_if is_synced (s.folders kind i)))
+      safe_here i true it = settled_of_seen (s.folders kind i) (own.found kind i it)
+      safe_here i false it = own.safe kind i it
+
+      found_here : (i : Name) (is_synced : Bool)
+          → Holds (cond is_synced (notes.found kind i) (notes.safe kind i))
+          → Holds (notes.found kind i)
+      found_here i true it = it
+      found_here i false it = own.safe_found kind i it
+
+      still_safe : (i : Name) (is_synced : Bool)
+          → Holds (notes.safe kind i)
+          → Holds (cond is_synced (notes.found kind i) (notes.safe kind i))
+      still_safe i true it = own.safe_found kind i it
+      still_safe i false it = it
+
+  pub good_survey : (kind : Kind)
+      → alone ≡ true
+      → Good w (record s {
+        folders = after_sync kind all;
+        processes =
+            Protocol.set_process who
+              (busy alone (note_listed kind (λ id. seen (after_sync kind all kind id)) notes))
+              s.processes;
+      })
+  good_survey kind role =
+      good_after w s who alone notes good is_who (after_sync kind all)
+        (note_listed kind (λ id. seen (after_sync kind all kind id)) notes) s.owed (inr role)
+        (record {
+          found = λ k i.
+              all_has (λ k i it. Holds it → Holds (seen (after_sync kind all k i))) kind listing
+                notes.found (λ _ it. it) k i
+                λ _ it. settling_seen kind all s.folders k i (own.found k i it);
+          safe = λ k i.
+              all_has (λ k i it. Holds it → Holds (sure (after_sync kind all k i))) kind listing
+                notes.safe (λ i it. is_firm i (seen_may (after_sync kind all kind i) it)) k i
+                λ _ it. (settling_is_firmer kind all s.folders).sure_stays k i (own.safe k i it);
+          safe_found = λ k i. elim (kind_split kind k) [
+            | inl same ↦ λ it.
+                subst (λ k. Holds (put_all kind listing notes.found k i)) (sym same)
+                  (subst Holds
+                    (all_here kind listing notes.safe i ∙ sym (all_here kind listing notes.found i))
+                    (subst (λ k. Holds (put_all kind listing notes.safe k i)) same it))
+            | inr away ↦ λ it.
+                subst Holds (sym (all_away kind listing notes.found k i away))
+                  (own.safe_found k i (subst Holds (all_away kind listing notes.safe k i away) it))
+          ];
+        })
+        (λ _ k i is_whole may_be. elim (kind_split kind k) [
+          | inl same ↦
+              subst (λ k. Holds (put_all kind listing notes.safe k i)) (sym same)
+                (subst Holds (sym (all_here kind listing notes.safe i)) (
+                  sure_is_seen (after_sync kind all kind i)
+                    (is_firm i (subst (λ k. Holds (may (after_sync kind all k i))) same may_be))))
+          | inr away ↦ subst Holds (sym (all_away kind listing notes.safe k i away)) (
+              own_whole role k i (subst (λ same. Holds (same || notes.is_whole k)) away is_whole)
+                ((settling_is_firmer kind all s.folders).may_stays k i may_be))
+        ])
+        (sound_firmer w (settling_is_firmer kind all s.folders) good.sound)
+    where
+      listing : Name → Bool
+      listing id = seen (after_sync kind all kind id)
+
+      is_firm : (i : Name)
+          → Holds (may (after_sync kind all kind i))
+          → Holds (sure (after_sync kind all kind i))
+      is_firm i =
+          subst (λ st. Holds (may st) → Holds (sure st))
+            (sym (all_here kind (λ id. settled (s.folders kind id)) s.folders i))
+            (settled_firm (s.folders kind i))
+
+  -- ---- The steps that change one file
+
+  abbrev with_created : Kind → Name → Folders
+  with_created kind id = put kind id (created (s.folders kind id)) s.folders
+
+  still_sure : (kind : Kind) (id : Name) (k : Kind) (i : Name)
+      → Holds (sure (s.folders k i))
+      → Holds (sure (with_created kind id k i))
+  still_sure kind id k i =
+      put_has (λ k i st. Holds (sure (s.folders k i)) → Holds (sure st)) kind id
+        (created (s.folders kind id)) s.folders (sure_created (s.folders kind id)) k i λ _ it. it
+
+  -- This is where the order of writes is needed: a file may only point at what is sure already.
+  sound_created : (kind : Kind) (id : Name)
+      → MayCreate w all_rules notes kind id
+      → Sound w (with_created kind id) s.owed
+  sound_created pack id _ = record {
+    indexes = λ x b p may_be it.
+        let old = good.sound.indexes x b p may_be it in (still_sure pack id pack p old.0, old.1);
+    snapshots = good.sound.snapshots;
+    owed_are_sure = good.sound.owed_are_sure;
+  }
+  sound_created index id allowed = record {
+    indexes = λ x b p may_be it. elim (place_split index id index x) [
+      | inl (_, same) ↦
+          let entry = allowed b p (subst (λ x. w.lists x b p) same it) in
+          (elim entry.1 [
+            | inl is_safe ↦ own.safe pack p is_safe
+            | inr (y, c, found, listed) ↦
+                (good.sound.indexes y c p (seen_may (s.folders index y) (own.found index y found))
+                  listed).0
+          ],
+            entry.0)
+      | inr away ↦
+          good.sound.indexes x b p
+            (subst (λ st. Holds (may st))
+              (put_away index id (created (s.folders index id)) s.folders index x away) may_be)
+            it
+    ];
+    snapshots = λ z b may_be it.
+        let old = good.sound.snapshots z b may_be it in
+        (old.0, old.1, still_sure index id index old.0 old.2, old.3);
+    owed_are_sure = good.sound.owed_are_sure;
+  }
+  sound_created snapshot id allowed = record {
+    indexes = good.sound.indexes;
+    snapshots = λ z b may_be it. elim (place_split snapshot id snapshot z) [
+      | inl (_, same) ↦
+          let found = allowed b (subst (λ z. w.needs z b) same it) in
+          (found.0, found.1, own.safe index found.0 found.2, found.3)
+      | inr away ↦
+          good.sound.snapshots z b
+            (subst (λ st. Holds (may st))
+              (put_away snapshot id (created (s.folders snapshot id)) s.folders snapshot z away)
+              may_be)
+            it
+    ];
+    owed_are_sure = λ z it. still_sure snapshot id snapshot z (good.sound.owed_are_sure z it);
+  }
+
+  pub good_create : (kind : Kind) (id : Name)
+      → MayCreate w all_rules notes kind id
+      → Good w (record s {
+        folders = put kind id (created (s.folders kind id)) s.folders;
+        processes = Protocol.set_process who (busy alone (note_created kind id notes)) s.processes;
+      })
+  good_create kind id allowed =
+      good_after w s who alone notes good is_who after (note_created kind id notes) s.owed
+        (inl λ others is_true. record {
+          found = λ k i it. seen_stays k i (is_true.found k i it);
+          safe = λ k i it. sure_stays k i (is_true.safe k i it);
+          safe_found = is_true.safe_found;
+        })
+        (record {
+          found = λ k i.
+              put_has (λ k i it. Holds it → Holds (seen (after k i))) kind id true notes.found
+                (λ _.
+                  subst (λ st. Holds (seen st))
+                    (sym (put_here kind id (created (s.folders kind id)) s.folders))
+                    (created_seen (s.folders kind id)))
+                k i λ _ it. seen_stays k i (own.found k i it);
+          safe = λ k i it. sure_stays k i (own.safe k i it);
+          safe_found = λ k i is_safe.
+              put_has (λ _ _ it. Holds it) kind id true notes.found refl k i
+                λ _. own.safe_found k i is_safe;
+        })
+        (λ role k i is_whole may_be. elim (kind_split kind k) [
+          | inl same ↦ is_never (
+              sym (
+                ap (λ same. cond same false (notes.is_whole k))
+                  (ap (λ k. same_kind k kind) same ∙ kind_is_same kind))
+              ∙ is_whole)
+          | inr away ↦
+              own_whole role k i
+                (sym (ap (λ same. cond same false (notes.is_whole k)) away) ∙ is_whole)
+                (subst (λ st. Holds (may st))
+                  (put_away kind id (created (s.folders kind id)) s.folders k i
+                    (ap (λ same. same && same_name i id) away))
+                  may_be)
+        ])
+        (sound_created kind id allowed)
+    where
+      after : Folders
+      after = put kind id (created (s.folders kind id)) s.folders
+
+      seen_stays : (k : Kind) (i : Name) → Holds (seen (s.folders k i)) → Holds (seen (after k i))
+      seen_stays k i it =
+          put_has (λ _ _ st. Holds (seen st)) kind id (created (s.folders kind id)) s.folders
+            (created_seen (s.folders kind id)) k i λ _. it
+
+      sure_stays : (k : Kind) (i : Name) → Holds (sure (s.folders k i)) → Holds (sure (after k i))
+      sure_stays k i =
+          put_has (λ k i st. Holds (sure (s.folders k i)) → Holds (sure st)) kind id
+            (created (s.folders kind id)) s.folders (sure_created (s.folders kind id)) k i
+            λ _ it. it
+
+  abbrev with_removed : Kind → Name → Folders
+  with_removed kind id = put kind id (removed (s.folders kind id)) s.folders
+
+  removed_may_be : (kind : Kind) (id : Name) (k : Kind) (i : Name)
+      → Holds (may (with_removed kind id k i))
+      → Holds (may (s.folders k i))
+  removed_may_be kind id k i =
+      put_has (λ k i st. Holds (may st) → Holds (may (s.folders k i))) kind id
+        (removed (s.folders kind id)) s.folders (removed_may (s.folders kind id)) k i λ _ it. it
+
+  apart_sure : (kind : Kind) (id i : Name)
+      → i ≢ id
+      → Holds (sure (s.folders kind i))
+      → Holds (sure (with_removed kind id kind i))
+  apart_sure kind id i differs it = elim (place_split kind id kind i) [
+    | inl (_, same) ↦ absurd (differs same)
+    | inr away ↦
+        subst (λ st. Holds (sure st))
+          (sym (put_away kind id (removed (s.folders kind id)) s.folders kind i away)) it
+  ]
+
+  -- And this is where a removal has to know the whole of the directory above: what it doesn't know of, it would break.
+  sound_removed : (kind : Kind) (id : Name)
+      → alone ≡ true
+      → MayRemove w all_rules notes kind id
+      → Sound w (with_removed kind id) (owed_without w all_rules kind id s.owed)
+  sound_removed pack id role allowed = record {
+    indexes = λ x b p may_be it.
+        let old = good.sound.indexes x b p may_be it in
+        let differs : p ≢ id = λ same.
+          allowed.1 x b (own_whole role index x allowed.0 may_be) (subst (w.lists x b) same it) in
+        (apart_sure pack id p differs old.0, old.1);
+    snapshots = good.sound.snapshots;
+    owed_are_sure = good.sound.owed_are_sure;
+  }
+  sound_removed index id role allowed = record {
+    indexes = λ x b p may_be. good.sound.indexes x b p (removed_may_be index id index x may_be);
+    snapshots = λ z b may_be it.
+        let other = allowed.1 z b (own_whole role snapshot z allowed.0 may_be) it in
+        (other.0, other.1, apart_sure index id other.0 other.2 (own.safe index other.0 other.3),
+          other.4);
+    owed_are_sure = good.sound.owed_are_sure;
+  }
+  sound_removed snapshot id _ _ = record {
+    indexes = good.sound.indexes;
+    snapshots =
+        λ z b may_be. good.sound.snapshots z b (removed_may_be snapshot id snapshot z may_be);
+    owed_are_sure = λ z it.
+        let differs : z ≢ id = λ same.
+          is_never (sym (ap (λ at. cond at false (s.owed z)) ((same-name z id).1 same)) ∙ it) in
+        apart_sure snapshot id z differs (
+          good.sound.owed_are_sure z
+            (sym (ap (λ at. cond at false (s.owed z)) (other-name z id differs)) ∙ it));
+  }
+
+  pub good_remove : (kind : Kind) (id : Name)
+      → alone ≡ true
+      → MayRemove w all_rules notes kind id
+      → Good w (record {
+        folders = with_removed kind id;
+        processes = Protocol.set_process who (busy alone (note_removed kind id notes)) s.processes;
+        owed = owed_without w all_rules kind id s.owed;
+      })
+  good_remove kind id role allowed =
+      good_after w s who alone notes good is_who (with_removed kind id) (note_removed kind id notes)
+        (owed_without w all_rules kind id s.owed) (inr role)
+        (record {
+          found = λ k i. away_only seen k i (notes.found k i) (own.found k i) notes.found refl;
+          safe = λ k i. away_only sure k i (notes.safe k i) (own.safe k i) notes.safe refl;
+          safe_found = λ k i. elim (place_split kind id k i) [
+            | inl (same, at) ↦ λ it. is_never (
+                sym (put_here kind id false notes.safe)
+                ∙ subst (λ i. Holds (put kind id false notes.safe kind i)) at
+                    (subst (λ k. Holds (put kind id false notes.safe k i)) same it))
+            | inr away ↦ λ it.
+                put_away kind id false notes.found k i away
+                ∙ own.safe_found k i (sym (put_away kind id false notes.safe k i away) ∙ it)
+          ];
+        })
+        (λ role k i is_whole may_be. elim (kind_split kind k) [
+          | inl same ↦ is_never (
+              sym (
+                ap (λ same. cond same false (notes.is_whole k))
+                  (ap (λ k. same_kind k kind) same ∙ kind_is_same kind))
+              ∙ is_whole)
+          | inr away ↦
+              put_away kind id false notes.safe k i (ap (λ same. same && same_name i id) away)
+              ∙ own_whole role k i
+                  (sym (ap (λ same. cond same false (notes.is_whole k)) away) ∙ is_whole)
+                  (removed_may_be kind id k i may_be)
+        ])
+        (sound_removed kind id role allowed)
+    where
+      away_only : (P : Status → Bool) (k : Kind) (i : Name) (b : Bool)
+          → (Holds b → Holds (P (s.folders k i)))
+          → (table : Kind → Name → Bool) → table k i ≡ b
+          → Holds (put kind id false table k i)
+          → Holds (P (with_removed kind id k i))
+      away_only P k i b old table is_b it = elim (place_split kind id k i) [
+        | inl (same, at) ↦ is_never (
+            sym (put_here kind id false table)
+            ∙ subst (λ i. Holds (put kind id false table kind i)) at
+                (subst (λ k. Holds (put kind id false table k i)) same it))
+        | inr away ↦
+            subst (λ st. Holds (P st))
+              (sym (put_away kind id (removed (s.folders kind id)) s.folders k i away))
+              (old (sym is_b ∙ sym (put_away kind id false table k i away) ∙ it))
+      ]
+
+  pub good_report : (id : Name)
+      → Holds (notes.safe snapshot id)
+      → Good w (record s { owed = set_owed id true s.owed })
+  good_report id is_safe = record {
+    sound = record {
+      indexes = good.sound.indexes;
+      snapshots = good.sound.snapshots;
+      owed_are_sure = λ z it. elim (is_reported z) [
+        | inl same ↦
+            subst (λ z. Holds (sure (s.folders snapshot z))) (sym same)
+              (own.safe snapshot id is_safe)
+        | inr old ↦ good.sound.owed_are_sure z (sym old ∙ it)
+      ];
+    };
+    is_alone = good.is_alone;
+    notes_true = good.notes_true;
+    notes_whole = good.notes_whole;
+  }
+    where
+      is_reported : (z : Name) → (z ≡ id) ⊎ (set_owed id true s.owed z ≡ s.owed z)
+      is_reported z = go (same_name z id) refl
+        where
+          go : (at : Bool) → same_name z id ≡ at → (z ≡ id) ⊎ (set_owed id true s.owed z ≡ s.owed z)
+          go true e = inl ((same-name z id).0 e)
+          go false e = inr (ap (λ at. cond at true (s.owed z)) e)
+
+pub good_power_cut : (w : World) (s : State) (after : Folders)
+    → Good w s
+    → ((k : Kind) (i : Name) → Survives (s.folders k i) (after k i))
+    → Good w (record s { folders = after; processes = λ _. idle })
+good_power_cut w s after good survives = record {
+  sound =
+      sound_firmer w
+        (record {
+          sure_stays = λ k i. survives_sure (survives k i);
+          may_stays = λ k i. survives_may (survives k i);
+        })
+        good.sound;
+  is_alone = λ _ _ _ is_busy _. not_both refl is_busy;
+  notes_true = λ _ _ _ is_busy. not_both refl is_busy;
+  notes_whole = λ _ _ is_busy. not_both refl is_busy;
+}
+
+-- ---- All of them
+
+pub good_step : (w : World) {s t : State} → Good w s → Step w all_rules s t → Good w t
+good_step w good (share who was_idle none_alone) =
+    good_start w _ who false good was_idle none_alone λ h. is_never h
+good_step w good (seize who was_idle all_idle) =
+    good_start w _ who true good was_idle (λ other _. not_both (all_idle refl other))
+      λ _. all_idle refl
+good_step w good (stop who) = good_stop w _ who good
+good_step w good (find who alone notes kind id is_who is_seen) =
+    good_find w _ who alone notes good is_who kind id is_seen
+good_step w good (sync who alone notes kind part is_who) =
+    good_sync w _ who alone notes good is_who kind part
+good_step w good (survey who notes kind is_who) =
+    good_survey w _ who true notes good is_who kind refl
+good_step w good (create who alone notes kind id is_who allowed) =
+    good_create w _ who alone notes good is_who kind id allowed
+good_step w good (remove who notes kind id is_who allowed) =
+    good_remove w _ who true notes good is_who kind id refl allowed
+good_step w good (report who alone notes id is_who is_safe) =
+    good_report w _ who alone notes good is_who id is_safe
+good_step w good (power_cut after survives) = good_power_cut w _ after good survives
+
+pub good_from_start : (w : World) → Good w start
+good_from_start w = record {
+  sound = record {
+    indexes = λ _ _ _ h _. is_never h;
+    snapshots = λ _ _ h _. is_never h;
+    owed_are_sure = λ _ h. is_never h;
+  };
+  is_alone = λ _ _ _ is_busy _. not_both refl is_busy;
+  notes_true = λ _ _ _ is_busy. not_both refl is_busy;
+  notes_whole = λ _ _ is_busy. not_both refl is_busy;
+}
+
+pub always_good :
+    (w : World) {from s : State} → Good w from → Reachable w all_rules from s → Good w s
+always_good w good begins = good
+always_good w good (goes_on earlier step) = good_step w (always_good w good earlier) step

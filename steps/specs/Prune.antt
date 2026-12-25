@@ -69,13 +69,26 @@ StillLists files gone pack blob =
 
 -- ---- What the functions do
 
--- An index file with these packs may be written: where it says that a blob lies, a known one says it too.
+-- An index file with these packs may be written: none is empty, and where it says that a blob lies, a known one says it too.
 abbrev pub MayWrite : (state : prune-Cleaning) (packs : List index-Pack) → Type 0
 MayWrite state packs =
-    (pack : index-Pack) (blob : pack-Blob)
-    → IsAmong pack packs
-    → IsAmong blob pack.blobs
-    → Lists state.files pack.id blob
+    ((pack : index-Pack) → IsAmong pack packs → (blob : pack-Blob) × IsAmong blob pack.blobs)
+    × ((pack : index-Pack) (blob : pack-Blob)
+        → IsAmong pack packs
+        → IsAmong blob pack.blobs
+        → Lists state.files pack.id blob)
+
+-- They are packs that no index file names.
+abbrev pub MayGo : (state : prune-Cleaning) (removals : List removal-Removal) → Type 0
+MayGo state removals =
+    (state.is_whole ≡ true)
+    × ((removal : removal-Removal)
+        → IsAmong removal removals
+        → (removal.stored ≡ Pack)
+          × ((file : prune-IndexFile) (pack : index-Pack)
+              → IsAmong file state.files
+              → IsAmong pack file.packs
+              → pack.id ≢ removal.id))
 
 pub data CleaningEvent : Type 0 where
   written : (file : prune-IndexFile) → CleaningEvent
@@ -83,6 +96,8 @@ pub data CleaningEvent : Type 0 where
   listed : (ids : List (List ℕ)) → CleaningEvent
   -- These index files were allowed to go.
   indexes_gone : (removals : List removal-Removal) → CleaningEvent
+  -- And these packs.
+  packs_gone : (removals : List removal-Removal) → CleaningEvent
 
 abbrev pub Cleans : (event : CleaningEvent) (old new : prune-Cleaning) → Type 0
 Cleans (written file) old new = new ≡ record old { files = old.files ++ [ file ]; is_whole = false }
@@ -104,15 +119,18 @@ Cleans (indexes_gone removals) old new =
         → IsNeeded old.needed blob
         → Lists new.files pack blob)
     × (new ≡ record old { files = new.files; is_whole = false })
+Cleans (packs_gone removals) old new = MayGo old removals × (new ≡ old)
 
--- They are packs that no index file names.
-abbrev pub MayGo : (state : prune-Cleaning) (removals : List removal-Removal) → Type 0
-MayGo state removals =
-    (state.is_whole ≡ true)
-    × ((removal : removal-Removal)
-        → IsAmong removal removals
-        → (removal.stored ≡ Pack)
-          × ((file : prune-IndexFile) (pack : index-Pack)
-              → IsAmong file state.files
-              → IsAmong pack file.packs
-              → pack.id ≢ removal.id))
+-- ---- A whole prune
+
+-- What the store asks before an event, where the function that is told of it does not ask.
+abbrev pub WasAsked : (event : CleaningEvent) (old : prune-Cleaning) → Type 0
+WasAsked (written file) old = MayWrite old file.packs
+WasAsked _ _ = Unit {0}
+
+-- Any run, from what is known at its start up to `now`. The latest event is the first in the list.
+abbrev pub Cleaned :
+    (start : prune-Cleaning) (events : List CleaningEvent) (now : prune-Cleaning) → Type 0
+Cleaned start [] now = now ≡ start
+Cleaned start (event ∷ before) now =
+    (old : prune-Cleaning) × Cleaned start before old × WasAsked event old × Cleans event old now

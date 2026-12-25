@@ -28,6 +28,8 @@ from Rattle.steps.specs.Lemmas.Sets use
     with_name
 from Rattle.steps.specs.Prune use HasEntry, IsFile, IsSet, Lists, entry, has_name
 from Rattle.steps.types use Pack, prune-Cleaning, prune-IndexFile, removal-Removal
+from native.Bool use eqb
+from native.List use length
 from std.Bool use false, true
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Logic use inl, inr, ◌⊎◌
@@ -226,14 +228,21 @@ prune-are_known-loop-blob-preserved known blob has =
       ]
     ]
 
+has-first : (blobs : List pack-Blob)
+    → eqb (length blobs) 0 ≡ false
+    → (blob : pack-Blob) × IsAmong blob blobs
+has-first [] none = absurd (grind only none)
+has-first (blob ∷ more) _ = (blob, first-among blob more)
+
 pub prune-are_known-loop-pack-preserved {𝓁} : prune-are_known-loop-pack-preserved-goal {𝓁}
-prune-are_known-loop-pack-preserved known pack blob there has =
+prune-are_known-loop-pack-preserved known =
     let this = known.in-Some.field-0.now in
+    let (all, full) = known.loop-pack.invariant in
     let head : known.loop-pack.pack-iterator ≡ this ∷ known.borrow-next.new =
       grind (known.next.ensures.value, known.in-Some.is) in
     let none_left : known.loop-blob.blob-iterator ≡ [] =
       grind (known.next-2.ensures.value, known.in-None.is) in
-    elim (known.loop-pack.invariant pack blob there has) [
+    (λ pack blob there has. elim (all pack blob there has) [
       | inl done ↦ inl done
       | inr left ↦ elim (is-left head pack left) [
         | inr behind ↦ inr behind
@@ -247,7 +256,16 @@ prune-are_known-loop-pack-preserved known pack blob there has =
                 | inr never ↦ absurd (among-none blob (subst (IsAmong blob) none_left never))
               ]
       ]
-    ]
+    ],
+      λ pack there. elim (full pack there) [
+        | inl done ↦ inl done
+        | inr left ↦ elim (is-left head pack left) [
+          | inr behind ↦ inr behind
+          | inl is_this ↦ inl (
+              subst (λ (it : index-Pack). (blob : pack-Blob) × IsAmong blob it.blobs) (sym is_this)
+                (has-first this.blobs (sym known.is_empty.ensures.value ∙ known.if-is_empty.is)))
+        ]
+      ])
 
 pub prune-impl-Cleaning-may_write-loop-file-preserved {𝓁} :
     prune-impl-Cleaning-may_write-loop-file-preserved-goal {𝓁}
@@ -275,15 +293,21 @@ prune-impl-Cleaning-may_write-loop-packs-preserved known =
         | inl done ↦ inl done
         | inr left ↦ elim (is-left head packs left) [
           | inr behind ↦ inr behind
-          | inl is_this ↦ inl λ one blob among in_pack.
-              let (file, is_file, _, (other, another, in_file, in_other, same_entry)) =
-                from (entry one.id blob) (
-                  known.are_known.ensures.value known.if-not-are_known.is one blob
-                    (subst (IsAmong one) (is_this ∙ sym known.deref-2.ensures.value) among)
-                    in_pack) in
-              let (same_pack, same_blob) = entry-tells one.id other.id blob another same_entry in
-              (file, other, is_file, in_file, sym same_pack,
-                subst (λ it. IsAmong it other.blobs) (sym same_blob) in_other)
+          | inl is_this ↦
+              inl
+                (λ one among.
+                    known.are_known.ensures.full known.if-not-are_known.is one
+                      (subst (IsAmong one) (is_this ∙ sym known.deref-2.ensures.value) among),
+                  λ one blob among in_pack.
+                    let (file, is_file, _, (other, another, in_file, in_other, same_entry)) =
+                      from (entry one.id blob) (
+                        known.are_known.ensures.value known.if-not-are_known.is one blob
+                          (subst (IsAmong one) (is_this ∙ sym known.deref-2.ensures.value) among)
+                          in_pack) in
+                    let (same_pack, same_blob) =
+                      entry-tells one.id other.id blob another same_entry in
+                    (file, other, is_file, in_file, sym same_pack,
+                      subst (λ it. IsAmong it other.blobs) (sym same_blob) in_other))
         ]
       ])
 

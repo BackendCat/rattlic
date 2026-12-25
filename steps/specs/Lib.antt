@@ -12,14 +12,17 @@ from std.Path use ◌≡◌
 pub mod Allows
 -- Theorems about the definitions. AnTT checks them, so a reader can skip their proofs.
 pub mod Lemmas
+-- A disk that many programs use, and that may lose its power.
+pub mod Disk
+pub mod Protocol
 -- Which snapshots may be forgotten.
 pub mod Forget
 pub from Rattle.steps.specs.Forget use all_but_last, is_later, later_ones, these
 -- When index files and packs may go.
 pub mod Prune
 pub from Rattle.steps.specs.Prune use
-    Cleans, HasEntry, IsFile, IsNeeded, IsSet, Lists, MayGo, MayWrite, StillLists, entry, indexes_gone,
-    listed, written
+    Cleaned, Cleans, HasEntry, IsFile, IsNeeded, IsSet, Lists, MayGo, MayWrite, StillLists, entry,
+    indexes_gone, listed, packs_gone, written
 
 abbrev pub HasBlob : (packs : List index-Pack) (it : Key) → Type 0
 HasBlob packs it =

@@ -1,0 +1,127 @@
+-- Whatever a prune does, what the snapshots need stays where it is.
+
+from Prim.Native.Nat use ℕ
+from Rattle.repository.specs.Lemmas.Among use
+    among-behind, among-cons, among-front, among-none, among-pushed, first-among
+from Rattle.repository.types use index-Pack, pack-Blob
+from Rattle.steps.specs use IsAmong
+from Rattle.steps.specs.Prune use
+    Cleaned, CleaningEvent, Cleans, IsNeeded, Lists, WasAsked, indexes_gone, listed, packs_gone,
+    written
+from Rattle.steps.types use prune-Cleaning, prune-IndexFile, removal-Removal
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- An index file names this pack.
+abbrev pub IsNamed : (files : List prune-IndexFile) (pack : List ℕ) → Type 0
+IsNamed files pack =
+    (file : prune-IndexFile) × (one : index-Pack) × IsAmong file files
+    × IsAmong one file.packs
+    × (one.id ≡ pack)
+
+mod _ (start : prune-Cleaning) where
+  -- What is needed is what was needed at the start.
+  same_needs : (events : List CleaningEvent) (now : prune-Cleaning)
+      → Cleaned start events now
+      → now.needed ≡ start.needed
+  same_needs [] now is = ap (λ (it : prune-Cleaning). it.needed) is
+  same_needs (written _ ∷ before) now (old, run, _, is) =
+      ap (λ (it : prune-Cleaning). it.needed) is ∙ same_needs before old run
+  same_needs (listed _ ∷ before) now (old, run, _, (_, is)) =
+      ap (λ (it : prune-Cleaning). it.needed) is ∙ same_needs before old run
+  same_needs (indexes_gone _ ∷ before) now (old, run, _, (_, _, _, _, is)) =
+      ap (λ (it : prune-Cleaning). it.needed) is ∙ same_needs before old run
+  same_needs (packs_gone _ ∷ before) now (old, run, _, (_, is)) =
+      ap (λ (it : prune-Cleaning). it.needed) is ∙ same_needs before old run
+
+  same_files : (one another : prune-Cleaning) (pack : List ℕ) (blob : pack-Blob)
+      → another.files ≡ one.files
+      → Lists one.files pack blob
+      → Lists another.files pack blob
+  same_files one another pack blob same = subst (λ files. Lists files pack blob) (sym same)
+
+  -- Each place of something needed that the index files named at the start is still named at the end. So of a blob that lies in
+  -- several packs, all copies stay.
+  pub needed-stays-listed : (events : List CleaningEvent) (now : prune-Cleaning)
+      → Cleaned start events now
+      → (pack : List ℕ) (blob : pack-Blob) → Lists start.files pack blob
+      → IsNeeded start.needed blob
+      → Lists now.files pack blob
+  needed-stays-listed [] now is pack blob at_start _ =
+      same_files start now pack blob (ap (λ (it : prune-Cleaning). it.files) is) at_start
+  needed-stays-listed (written file ∷ before) now (old, run, _, is) pack blob at_start is_needed =
+      let (one, it, among, in_file, same, in_pack) =
+        needed-stays-listed before old run pack blob at_start is_needed in
+      subst (λ files. Lists files pack blob) (sym (ap (λ (it : prune-Cleaning). it.files) is))
+        (one, it, among-front one old.files [ file ] among, in_file, same, in_pack)
+  needed-stays-listed (listed _ ∷ before) now (old, run, _, (_, is)) pack blob at_start is_needed =
+      same_files old now pack blob (ap (λ (it : prune-Cleaning). it.files) is)
+        (needed-stays-listed before old run pack blob at_start is_needed)
+  needed-stays-listed (indexes_gone _ ∷ before) now (old, run, _, (_, _, _, stays, _)) pack blob
+        at_start is_needed =
+      stays pack blob (needed-stays-listed before old run pack blob at_start is_needed)
+        (subst (λ needed. IsNeeded needed blob) (sym (same_needs before old run)) is_needed)
+  needed-stays-listed (packs_gone _ ∷ before) now (old, run, _, (_, is)) pack blob at_start
+        is_needed =
+      same_files old now pack blob (ap (λ (it : prune-Cleaning). it.files) is)
+        (needed-stays-listed before old run pack blob at_start is_needed)
+
+  named_before : (event : CleaningEvent) (old now : prune-Cleaning)
+      → WasAsked event old
+      → Cleans event old now
+      → (pack : List ℕ) → IsNamed now.files pack
+      → IsNamed old.files pack
+  named_before (written new) old now (has_blobs, are_known) is pack
+        (file, one, among, in_file, same) =
+      let in_new = subst (IsAmong file) (ap (λ (it : prune-Cleaning). it.files) is) among in
+      elim (among-pushed file new old.files in_new) [
+        | inl was ↦ (file, one, was, in_file, same)
+        | inr is_new ↦
+            let one_there : IsAmong one new.packs =
+              subst (λ (it : prune-IndexFile). IsAmong one it.packs) is_new in_file in
+            let (blob, there) = has_blobs one one_there in
+            let (known, other, is_file, in_known, same_pack, _) =
+              are_known one blob one_there there in
+            (known, other, is_file, in_known, same_pack ∙ same)
+      ]
+  named_before (listed _) old now _ (_, is) pack named =
+      subst (λ files. IsNamed files pack) (ap (λ (it : prune-Cleaning). it.files) is) named
+  named_before (indexes_gone _) old now _ (_, _, were_there, _, _) pack
+        (file, one, among, in_file, same) =
+      (file, one, were_there file among, in_file, same)
+  named_before (packs_gone _) old now _ (_, is) pack named =
+      subst (λ files. IsNamed files pack) (ap (λ (it : prune-Cleaning). it.files) is) named
+
+  -- No index file names a pack that was removed, and none that is written later does.
+  pub gone-stays-unnamed : (events : List CleaningEvent) (now : prune-Cleaning)
+      → Cleaned start events now
+      → (removals : List removal-Removal) (removal : removal-Removal)
+      → IsAmong (packs_gone removals) events
+      → IsAmong removal removals
+      → ¬ IsNamed now.files removal.id
+  gone-stays-unnamed [] now _ removals removal there _ _ =
+      absurd (among-none (packs_gone removals) there)
+  gone-stays-unnamed (event ∷ before) now (old, run, asked, is) removals removal there among named =
+      let was_named = named_before event old now asked is removal.id named in
+      elim (among-cons (packs_gone removals) event before there) [
+        | inr earlier ↦ gone-stays-unnamed before old run removals removal earlier among was_named
+        | inl this ↦
+            let (file, one, is_file, in_file, same) = was_named in
+            let (may_go, _) = subst (λ it. Cleans it old now) (sym this) is in
+            (may_go.1 removal among).1 file one is_file in_file same
+      ]
+
+  -- So no copy of anything that was needed at the start lay in it.
+  pub gone-had-nothing-needed : (events : List CleaningEvent) (now : prune-Cleaning)
+      → Cleaned start events now
+      → (removals : List removal-Removal) (removal : removal-Removal)
+      → IsAmong (packs_gone removals) events
+      → IsAmong removal removals
+      → (blob : pack-Blob) → Lists start.files removal.id blob
+      → ¬ IsNeeded start.needed blob
+  gone-had-nothing-needed events now run removals removal there among blob at_start is_needed =
+      let (file, one, is_file, in_file, same, _) =
+        needed-stays-listed events now run removal.id blob at_start is_needed in
+      gone-stays-unnamed events now run removals removal there among
+        (file, one, is_file, in_file, same)

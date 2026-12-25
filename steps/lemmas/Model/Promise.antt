@@ -1,0 +1,158 @@
+-- What the store promises of removing old snapshots. Each statement is about any reachable state, so about backups,
+-- restores and prunes that run at the same time, processes that are killed, and power cuts, in any order. The first
+-- state may be any good one: an empty store is (`good_from_start`), and one that another program made has to be checked.
+
+from Prim.Native.Nat use ℕ
+from Rattle.repository.specs use Key
+from Rattle.steps.specs.Disk use
+    Kind, Name, index, may, may_settled_seen, other-name, pack, same-name, same_name, seen,
+    seen_may, settled, settled_of_seen, snapshot, sure, sure_seen
+from Rattle.steps.specs.Lemmas.Model.Invariant use Good, Holds, not_both
+from Rattle.steps.specs.Lemmas.Model.Steps use always_good, is_never
+from Rattle.steps.specs.Protocol use
+    Notes, Reachable, Rules, State, Step, World, all_rules, busy, create, find, idle, power_cut,
+    remove, report, seize, set_owed, share, stop, survey, sync
+from native.Bool use eqb
+from std.Bool use Bool, false, true
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Path use refl, subst, sym, ◌∙◌, ◌≡◌
+
+mod _ (w : World) where
+  -- Restoring `z` finds `b`: an index file that is there leads to a pack that is there and has it.
+  abbrev pub Finds : State → Key → Type 0
+  Finds s b =
+      (x : Name) × (p : Name) × Holds (seen (s.folders index x))
+      × w.lists x b p
+      × Holds (seen (s.folders pack p))
+      × w.holds p b
+
+  -- Every snapshot that is listed can be restored in full.
+  pub listed_snapshots_are_whole : {from s : State}
+      → Good w from
+      → Reachable w all_rules from s
+      → (z : Name) (b : Key) → Holds (seen (s.folders snapshot z))
+      → w.needs z b
+      → Finds s b
+  listed_snapshots_are_whole {s = s} good run z b is_seen it =
+      let now = always_good w good run in
+      let (x, p, is_sure, listed) =
+        now.sound.snapshots z b (seen_may (s.folders snapshot z) is_seen) it in
+      let entry =
+        now.sound.indexes x b p
+          (seen_may (s.folders index x) (sure_seen (s.folders index x) is_sure)) listed in
+      (x, p, sure_seen (s.folders index x) is_sure, listed, sure_seen (s.folders pack p) entry.0,
+        entry.1)
+
+  -- No index entry leads nowhere, so it doesn't matter which one a restore follows.
+  pub no_entry_dangles : {from s : State}
+      → Good w from
+      → Reachable w all_rules from s
+      → (x : Name) (b : Key) (p : Name) → Holds (seen (s.folders index x))
+      → w.lists x b p
+      → Holds (seen (s.folders pack p)) × w.holds p b
+  no_entry_dangles {s = s} good run x b p is_seen listed =
+      let entry =
+        (always_good w good run).sound.indexes x b p (seen_may (s.folders index x) is_seen)
+          listed in
+      (sure_seen (s.folders pack p) entry.0, entry.1)
+
+  -- A snapshot whose backup reported success is there, also after a power cut, until someone asks to forget it.
+  pub reported_snapshots_stay : {from s : State}
+      → Good w from
+      → Reachable w all_rules from s
+      → (z : Name) → Holds (s.owed z)
+      → Holds (sure (s.folders snapshot z))
+  reported_snapshots_stay good run z = (always_good w good run).sound.owed_are_sure z
+
+  -- While a restore holds its lock, what it has found stays.
+  pub restores_are_undisturbed : {from s : State}
+      → Good w from
+      → Reachable w all_rules from s
+      → (who : ℕ) (alone : Bool) (notes : Notes) → s.processes who ≡ busy alone notes
+      → (kind : Kind) (id : Name) → Holds (notes.found kind id)
+      → Holds (seen (s.folders kind id))
+  restores_are_undisturbed good run who alone notes is_who =
+      ((always_good w good run).notes_true who alone notes is_who).found
+
+  pub only_one_removes : {from s : State}
+      → Good w from
+      → Reachable w all_rules from s
+      → (who other : ℕ) (notes : Notes) → s.processes who ≡ busy true notes
+      → other ≢ who
+      → s.processes other ≡ idle
+  only_one_removes good run who other notes = (always_good w good run).is_alone who notes other
+
+  -- A store that another program made may be taken over once nobody uses it, every directory was synced, and each
+  -- entry and each snapshot that is listed was checked.
+  pub checked_store_is_good : (s : State)
+      → ((who : ℕ) → s.processes who ≡ idle)
+      → ((z : Name) → s.owed z ≡ false)
+      → ((kind : Kind) (id : Name) → settled (s.folders kind id) ≡ s.folders kind id)
+      → ((x : Name) (b : Key) (p : Name)
+          → Holds (seen (s.folders index x))
+          → w.lists x b p
+          → Holds (seen (s.folders pack p)) × w.holds p b)
+      → ((z : Name) (b : Key)
+          → Holds (seen (s.folders snapshot z))
+          → w.needs z b
+          → (x : Name) × (p : Name) × Holds (seen (s.folders index x)) × w.lists x b p)
+      → Good w s
+  checked_store_is_good s idle_all none_owed is_settled entries snapshots = record {
+    sound = record {
+      indexes = λ x b p may_be it.
+          let entry = entries x b p (is_seen index x may_be) it in
+          (is_sure pack p entry.0, entry.1);
+      snapshots = λ z b may_be it.
+          let place = snapshots z b (is_seen snapshot z may_be) it in
+          (place.0, place.1, is_sure index place.0 place.2, place.3);
+      owed_are_sure = λ z it. is_never (sym (none_owed z) ∙ it);
+    };
+    is_alone = λ who _ _ is_busy _. not_both (idle_all who) is_busy;
+    notes_true = λ who _ _ is_busy. not_both (idle_all who) is_busy;
+    notes_whole = λ who _ is_busy. not_both (idle_all who) is_busy;
+  }
+    where
+      is_seen : (kind : Kind) (id : Name)
+          → Holds (may (s.folders kind id))
+          → Holds (seen (s.folders kind id))
+      is_seen kind id it =
+          may_settled_seen (s.folders kind id)
+            (subst (λ st. Holds (may st)) (sym (is_settled kind id)) it)
+
+      is_sure : (kind : Kind) (id : Name)
+          → Holds (seen (s.folders kind id))
+          → Holds (sure (s.folders kind id))
+      is_sure kind id it =
+          subst (λ st. Holds (sure st)) (is_settled kind id)
+            (settled_of_seen (s.folders kind id) it)
+
+mod _ (w : World) (r : Rules) where
+  -- The step is a request to forget this snapshot.
+  abbrev pub Forgets : {s t : State} → Step w r s t → Name → Type 0
+  Forgets (remove _ _ snapshot id _ _) z = z ≡ id
+  Forgets _ _ = ⊥
+
+  -- So `owed` means what its name says, whatever the rules are.
+  pub owed_until_forgotten : {s t : State} (step : Step w r s t) (z : Name)
+      → Holds (s.owed z)
+      → Holds (t.owed z) ⊎ Forgets step z
+  owed_until_forgotten (share _ _ _) z it = inl it
+  owed_until_forgotten (seize _ _ _) z it = inl it
+  owed_until_forgotten (stop _) z it = inl it
+  owed_until_forgotten (find _ _ _ _ _ _ _) z it = inl it
+  owed_until_forgotten (sync _ _ _ _ _ _) z it = inl it
+  owed_until_forgotten (survey _ _ _ _) z it = inl it
+  owed_until_forgotten (create _ _ _ _ _ _ _) z it = inl it
+  owed_until_forgotten (remove _ _ pack _ _ _) z it = inl it
+  owed_until_forgotten (remove _ _ index _ _ _) z it = inl it
+  owed_until_forgotten {s} (remove _ _ snapshot id _ _) z it = go (same_name z id) refl
+    where
+      go : (at : Bool) → same_name z id ≡ at → Holds (set_owed id false s.owed z) ⊎ (z ≡ id)
+      go true e = inr ((same-name z id).0 e)
+      go false e = inl (rw e it)
+  owed_until_forgotten {s} (report _ _ _ id _ _) z it = inl (go (same_name z id) refl)
+    where
+      go : (at : Bool) → same_name z id ≡ at → Holds (set_owed id true s.owed z)
+      go true e = rw e refl
+      go false e = rw e it
+  owed_until_forgotten (power_cut _ _) z it = inl it

@@ -1,0 +1,236 @@
+-- One file name on a disk, as programs see it and as a power cut may leave it.
+--
+-- A file's bytes are written and synced under a temporary name before the rename, and its final name is the hash of
+-- its bytes. So a name is either absent or stands for whole, known content, and only its presence is modelled.
+
+from Prim.Native.Nat use ℕ
+from native.Bool use eqb, eqb-eq-true_iff
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.List use List, [], ◌∷◌
+from std.Logic use ◌↔◌, ◌≢◌
+from std.Path use refl, ◌≡◌
+
+-- The hash of the file's bytes.
+abbrev pub Name : Type 0
+Name = List ℕ
+
+abbrev pub same_name : (x y : Name) → Bool
+same_name [] [] = true
+same_name (a ∷ x) (b ∷ y) = eqb a b && same_name x y
+same_name _ _ = false
+
+pub data Kind : Type 0 where
+  pack index snapshot : Kind
+
+pub data Status : Type 0 where
+  gone here : Status
+  -- Renamed into place, but its directory isn't synced since: programs see it, and a power cut may undo it.
+  coming : Status
+  -- Unlinked, but its directory isn't synced since: programs don't see it, and a power cut may bring it back.
+  going : Status
+
+-- What a listing shows.
+abbrev pub seen : Status → Bool
+seen gone = false
+seen here = true
+seen coming = true
+seen going = false
+
+-- Present now, and after any power cut.
+abbrev pub sure : Status → Bool
+sure here = true
+sure gone = false
+sure coming = false
+sure going = false
+
+-- Present now, or perhaps after a power cut.
+abbrev pub may : Status → Bool
+may gone = false
+may here = true
+may coming = true
+may going = true
+
+abbrev pub created : Status → Status
+created here = here
+created gone = coming
+created coming = coming
+created going = coming
+
+abbrev pub removed : Status → Status
+removed gone = gone
+removed here = going
+removed coming = going
+removed going = going
+
+-- What a sync of the directory makes of it.
+abbrev pub settled : Status → Status
+settled gone = gone
+settled here = here
+settled coming = here
+settled going = gone
+
+-- The same if that directory is among the synced ones. The packs lie in many directories.
+abbrev pub settled_if : Bool → Status → Status
+settled_if is_synced it = cond is_synced (settled it) it
+
+-- What a power cut may make of it. Each unsynced change is kept or lost on its own, in no order.
+pub data Survives : Status → Status → Type 0 where
+  still_gone : Survives gone gone
+  still_here : Survives here here
+  coming_kept : Survives coming here
+  coming_lost : Survives coming gone
+  going_kept : Survives going gone
+  going_lost : Survives going here
+
+abbrev pub Folders : Type 0
+Folders = Kind → Name → Status
+
+abbrev pub same_kind : Kind → Kind → Bool
+same_kind pack pack = true
+same_kind index index = true
+same_kind snapshot snapshot = true
+same_kind _ _ = false
+
+abbrev pub is_at : Kind → Name → Kind → Name → Bool
+is_at kind id other_kind other = same_kind other_kind kind && same_name other id
+
+-- A table with one entry changed, and one with a whole directory changed.
+abbrev pub put {ℓ} : {A : Type ℓ} → Kind → Name → A → (Kind → Name → A) → Kind → Name → A
+put kind id value table other_kind other =
+    cond (is_at kind id other_kind other) value (table other_kind other)
+
+abbrev pub put_all {ℓ} : {A : Type ℓ} → Kind → (Name → A) → (Kind → Name → A) → Kind → Name → A
+put_all kind column table other_kind other =
+    cond (same_kind other_kind kind) (column other) (table other_kind other)
+
+pub same_kind_is : (a b : Kind) → same_kind a b ≡ true → a ≡ b
+same_kind_is pack pack _ = refl
+same_kind_is index index _ = refl
+same_kind_is snapshot snapshot _ = refl
+same_kind_is pack index h = absurd (grind_qf h)
+same_kind_is pack snapshot h = absurd (grind_qf h)
+same_kind_is index pack h = absurd (grind_qf h)
+same_kind_is index snapshot h = absurd (grind_qf h)
+same_kind_is snapshot pack h = absurd (grind_qf h)
+same_kind_is snapshot index h = absurd (grind_qf h)
+
+pub same-name : (x y : Name) → (same_name x y ≡ true) ↔ (x ≡ y)
+same-name [] [] = (λ _. refl, λ _. refl)
+same-name [] (b ∷ y) = (λ h. absurd (cc only h), λ h. absurd (cc only h))
+same-name (a ∷ x) [] = (λ h. absurd (cc only h), λ h. absurd (cc only h))
+same-name (a ∷ x) (b ∷ y) =
+    (λ h.
+        let both : (eqb a b ≡ true) × (same_name x y ≡ true) = grind_qf h in
+        let first = (eqb-eq-true_iff a b).0 both.0 in
+        let rest = (same-name x y).0 both.1 in cc only (first, rest),
+      λ h.
+        let first = (eqb-eq-true_iff a b).1 (cc only h) in
+        let rest = (same-name x y).1 (cc only h) in grind_qf only (first, rest))
+
+pub other-name : (x y : Name) → x ≢ y → same_name x y ≡ false
+other-name x y differs = go (same_name x y) refl
+  where
+    go : (same : Bool) → same_name x y ≡ same → same_name x y ≡ false
+    go true e = absurd (differs ((same-name x y).0 e))
+    go false e = e
+
+pub is_at_id : (kind : Kind) (id : Name) (other_kind : Kind) (other : Name)
+    → is_at kind id other_kind other ≡ true
+    → (other_kind ≡ kind) × (other ≡ id)
+is_at_id kind id other_kind other h =
+    let both : (same_kind other_kind kind ≡ true) × (same_name other id ≡ true) = grind_qf h in
+    (same_kind_is other_kind kind both.0, (same-name other id).0 both.1)
+
+-- Statuses only ever move in these directions.
+pub created_seen : (it : Status) → seen (created it) ≡ true
+created_seen gone = refl
+created_seen here = refl
+created_seen coming = refl
+created_seen going = refl
+
+pub sure_created : (it : Status) → sure it ≡ true → sure (created it) ≡ true
+sure_created here _ = refl
+sure_created gone h = h
+sure_created coming h = h
+sure_created going h = h
+
+pub sure_settled : (it : Status) → sure it ≡ true → sure (settled it) ≡ true
+sure_settled here _ = refl
+sure_settled gone h = h
+sure_settled coming _ = refl
+sure_settled going h = h
+
+pub settled_of_seen : (it : Status) → seen it ≡ true → sure (settled it) ≡ true
+settled_of_seen here _ = refl
+settled_of_seen gone h = h
+settled_of_seen coming _ = refl
+settled_of_seen going h = h
+
+pub settled_seen : (it : Status) → seen it ≡ true → seen (settled it) ≡ true
+settled_seen here _ = refl
+settled_seen gone h = h
+settled_seen coming _ = refl
+settled_seen going h = h
+
+pub settled_may : (it : Status) → may (settled it) ≡ true → may it ≡ true
+settled_may here _ = refl
+settled_may gone h = h
+settled_may coming _ = refl
+settled_may going _ = refl
+
+pub may_settled_seen : (it : Status) → may (settled it) ≡ true → seen it ≡ true
+may_settled_seen here _ = refl
+may_settled_seen gone h = h
+may_settled_seen coming _ = refl
+may_settled_seen going h = h
+
+pub removed_may : (it : Status) → may (removed it) ≡ true → may it ≡ true
+removed_may here _ = refl
+removed_may gone h = h
+removed_may coming _ = refl
+removed_may going _ = refl
+
+pub sure_seen : (it : Status) → sure it ≡ true → seen it ≡ true
+sure_seen here _ = refl
+sure_seen gone h = h
+sure_seen coming _ = refl
+sure_seen going h = h
+
+pub seen_may : (it : Status) → seen it ≡ true → may it ≡ true
+seen_may here _ = refl
+seen_may gone h = h
+seen_may coming _ = refl
+seen_may going _ = refl
+
+pub survives_sure :
+    {before after : Status} → Survives before after → sure before ≡ true → sure after ≡ true
+survives_sure still_here _ = refl
+survives_sure still_gone h = h
+survives_sure coming_kept _ = refl
+survives_sure coming_lost h = h
+survives_sure going_kept h = h
+survives_sure going_lost _ = refl
+
+pub survives_may :
+    {before after : Status} → Survives before after → may after ≡ true → may before ≡ true
+survives_may still_here _ = refl
+survives_may still_gone h = h
+survives_may coming_kept _ = refl
+survives_may coming_lost _ = refl
+survives_may going_kept _ = refl
+survives_may going_lost _ = refl
+
+pub firm_settled_if :
+    (is_synced : Bool) (it : Status) → sure it ≡ true → sure (settled_if is_synced it) ≡ true
+firm_settled_if true = sure_settled
+firm_settled_if false = λ _ h. h
+
+pub may_settled_if :
+    (is_synced : Bool) (it : Status) → may (settled_if is_synced it) ≡ true → may it ≡ true
+may_settled_if true = settled_may
+may_settled_if false = λ _ h. h
+
+pub seen_settled_if :
+    (is_synced : Bool) (it : Status) → seen it ≡ true → seen (settled_if is_synced it) ≡ true
+seen_settled_if true = settled_seen
+seen_settled_if false = λ _ h. h

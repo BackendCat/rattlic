@@ -26,7 +26,9 @@ pub struct Cleaning {
 }
 
 impl Cleaning {
-    /// `files` are all index files that were there when their folder was listed after a sync, and `needed` is what all snapshots need.
+    /// The caller answers for this: nobody else uses the repository, all of it was synced, and then the snapshots and the index files
+    /// were listed. `files` are all those index files as they were read, `needed` is what all those snapshots need, and each pack that
+    /// `files` name is there and has what they say. Without the sync, a power cut could bring back a snapshot that nobody saw.
     pub fn new(needed: BTreeSet<Key>, files: Vec<IndexFile>) -> Cleaning
         ensures { result ≡ record { needed = needed; files = files; is_whole = true } }
     {
@@ -71,6 +73,7 @@ impl Cleaning {
     /// The folder of the index files was synced, and then it had these files. False if they are not the ones that should be there.
     pub fn index_is_listed(&mut self, ids: &[Id]) -> bool
         ensures { specs.Cleans (specs.listed ids.now) self.old self.new }
+        ensures tells { result ≡ self.new.is_whole }
     {
         self.is_whole = are_files(ids, &self.files) && are_listed(&self.files, ids);
         self.is_whole
@@ -211,14 +214,19 @@ fn has_needed(packs: &[Pack], needed: &BTreeSet<Key>, entries: &BTreeSet<Entry>)
     true
 }
 
+/// Whether each of these packs has blobs, and each blob its entry among these.
 fn are_known(packs: &[Pack], entries: &BTreeSet<Entry>) -> bool
     ensures {
         result ≡ true
         → (pack blob : _) → specs.IsAmong pack packs.now → specs.IsAmong blob pack.blobs
         → specs.IsAmong (specs.entry pack.id blob, tt) entries.now
     }
+    ensures full { result ≡ true → (pack : _) → specs.IsAmong pack packs.now → (blob : _) × specs.IsAmong blob pack.blobs }
 {
     for pack in packs {
+        if pack.blobs.is_empty() {
+            return false;
+        }
         for blob in &pack.blobs {
             if !entries.contains(&entry(&pack.id, blob)) {
                 return false;

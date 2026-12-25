@@ -1,0 +1,61 @@
+-- Only snapshots are forgotten, and only those that were asked for.
+
+from Prim.Native.Nat use ℕ
+from Rattle.repository.specs.Lemmas.Among use among-behind, among-cons, among-none, first-among
+from Rattle.steps.specs use IsAmong
+from Rattle.steps.specs.Forget use all_but_last, later_ones, snapshot, these
+from Rattle.steps.types use Snapshot, forget-Taken, removal-Removal
+from native.Bool use leb
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub only-named-ones-go : (ids : List (List ℕ)) (removal : removal-Removal)
+    → IsAmong removal (these ids)
+    → (removal.stored ≡ Snapshot) × IsAmong removal.id ids
+only-named-ones-go [] removal there = absurd (among-none removal there)
+only-named-ones-go (id ∷ more) removal there =
+    elim (among-cons removal (snapshot id) (these more) there) [
+      | inl this ↦ (ap (λ (it : removal-Removal). it.stored) this,
+          subst (λ it. IsAmong it (id ∷ more)) (sym (ap (λ (it : removal-Removal). it.id) this))
+            (first-among id more))
+      | inr behind ↦
+          let (is, among) = only-named-ones-go more removal behind in
+          (is, among-behind removal.id id more among)
+    ]
+
+-- What goes has `count` others of its host and paths that are later.
+pub only-old-ones-go : (count : ℕ) (all some : List forget-Taken) (removal : removal-Removal)
+    → IsAmong removal (all_but_last count all some)
+    → (one : forget-Taken) × IsAmong one some
+      × (removal ≡ snapshot one.id)
+      × (leb count (later_ones one all) ≡ true)
+only-old-ones-go count all [] removal there = absurd (among-none removal there)
+only-old-ones-go count all (this ∷ more) removal there =
+    go (leb count (later_ones this all)) refl λ among.
+      let (one, is_there, is, late) = only-old-ones-go count all more removal among in
+      (one, among-behind one this more is_there, is, late)
+  where
+    rest : List removal-Removal
+    rest = all_but_last count all more
+
+    IsOld : Type 0
+    IsOld =
+        (one : forget-Taken) × IsAmong one (this ∷ more)
+        × (removal ≡ snapshot one.id)
+        × (leb count (later_ones one all) ≡ true)
+
+    go : (is_old : Bool)
+        → leb count (later_ones this all) ≡ is_old
+        → (IsAmong removal rest → IsOld)
+        → IsOld
+    go true is_old behind =
+        elim (among-cons removal (snapshot this.id) rest
+          (subst (λ old. IsAmong removal (cond old (snapshot this.id ∷ rest) rest)) is_old there)) [
+            | inl is ↦ (this, first-among this more, is, is_old)
+            | inr among ↦ behind among
+          ]
+    go false is_new behind =
+        behind
+          (subst (λ old. IsAmong removal (cond old (snapshot this.id ∷ rest) rest)) is_new there)

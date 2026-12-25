@@ -116,10 +116,13 @@ prune-has_needed = record {
 abbrev pub prune-are_known {𝓁} : prune-are_known-given {𝓁, _}
 prune-are_known = record {
   loop-pack = λ now.
-      (pack : index-Pack) (blob : pack-Blob)
-      → IsAmong pack now.packs.now
-      → IsAmong blob pack.blobs
-      → IsAmong (entry pack.id blob, tt) now.entries.now ⊎ IsAmong pack now.pack-iterator;
+      ((pack : index-Pack) (blob : pack-Blob)
+        → IsAmong pack now.packs.now
+        → IsAmong blob pack.blobs
+        → IsAmong (entry pack.id blob, tt) now.entries.now ⊎ IsAmong pack now.pack-iterator)
+      × ((pack : index-Pack)
+          → IsAmong pack now.packs.now
+          → ((blob : pack-Blob) × IsAmong blob pack.blobs) ⊎ IsAmong pack now.pack-iterator);
   loop-blob = λ now.
       (blob : pack-Blob)
       → IsAmong blob now.pack.now.blobs

@@ -1,0 +1,205 @@
+-- What a process may do, in terms of what it remembers, never of what is on the disk: a guard that a program could
+-- not evaluate would make the promise hold of the model only.
+
+from Prim.Native.Nat use ℕ
+from Rattle.repository.specs use Key
+from Rattle.steps.specs.Disk use
+    Folders, Kind, Name, Survives, created, gone, index, other-name, pack, put, put_all, removed,
+    same-name, same_kind, same_name, seen, settled, settled_if, snapshot
+from native.Bool use eqb
+from std.Bool use Bool, cond, false, true, ◌||◌
+from std.Logic use ◌≢◌, ◌⊎◌
+from std.Path use ◌≡◌
+
+-- What the names stand for. A name is the hash of the file's bytes, so this never changes.
+pub record World : Type 1 where
+  -- `holds p b`: pack `p` has blob `b`.
+  pub holds : Name → Key → Type 0
+  -- `lists x b p`: index `x` says that blob `b` is in pack `p`.
+  pub lists : Name → Key → Name → Type 0
+  -- `needs s b`: restoring snapshot `s` reads blob `b`, whether of a file or of a folder.
+  pub needs : Name → Key → Type 0
+
+-- Three rules of the protocol. Dropping any one breaks the promise, as `Counterexamples` shows.
+pub record Rules : Type 0 where
+  -- A new file relies only on files whose directory was synced since they were found.
+  pub syncs_before_relying : Bool
+  -- Before anything is removed, the directory that the decision rests on is synced and then listed.
+  pub syncs_before_listing : Bool
+  -- Nobody takes the lock of a process that still runs.
+  pub respects_locks : Bool
+
+abbrev pub all_rules : Rules
+all_rules = record {
+  syncs_before_relying = true;
+  syncs_before_listing = true;
+  respects_locks = true;
+}
+
+-- What a process has learnt since it took its lock.
+pub record Notes : Type 0 where
+  -- It saw the file, or made it.
+  pub found : Kind → Name → Bool
+  -- And then it synced that directory.
+  pub safe : Kind → Name → Bool
+  -- `safe` is the directory's whole content, also after a power cut.
+  pub is_whole : Kind → Bool
+
+abbrev pub no_notes : Notes
+no_notes = record { found = λ _ _. false; safe = λ _ _. false; is_whole = λ _. false }
+
+-- A lock ends with its process. It is shared by backups and restores, and held alone to remove anything.
+pub data Process : Type 0 where
+  idle : Process
+  busy : (is_alone : Bool) → Notes → Process
+
+pub record State : Type 0 where
+  pub folders : Folders
+  pub processes : ℕ → Process
+  -- The snapshots that a finished backup reported, and that nobody has asked to forget since.
+  pub owed : Name → Bool
+
+abbrev pub start : State
+start = record { folders = λ _ _. gone; processes = λ _. idle; owed = λ _. false }
+
+abbrev pub set_process : ℕ → Process → (ℕ → Process) → ℕ → Process
+set_process who process processes other = cond (eqb other who) process (processes other)
+
+abbrev pub set_owed : Name → Bool → (Name → Bool) → Name → Bool
+set_owed id value owed other = cond (same_name other id) value (owed other)
+
+abbrev pub note_found : Kind → Name → Notes → Notes
+note_found kind id notes = record notes { found = put kind id true notes.found }
+
+-- What it found in the directories that it synced is safe. The rest is as it was.
+abbrev pub note_synced : Kind → (part : Name → Bool) → Notes → Notes
+note_synced kind part notes = record notes {
+  safe = put_all kind (λ id. cond (part id) (notes.found kind id) (notes.safe kind id)) notes.safe;
+}
+
+abbrev pub is_kind : Kind → Kind → Bool
+is_kind kind other = same_kind other kind
+
+abbrev pub note_listed : Kind → (Name → Bool) → Notes → Notes
+note_listed kind listing notes = record {
+  found = put_all kind listing notes.found;
+  safe = put_all kind listing notes.safe;
+  is_whole = λ other. is_kind kind other || notes.is_whole other;
+}
+
+abbrev pub note_created : Kind → Name → Notes → Notes
+note_created kind id notes = record {
+  found = put kind id true notes.found;
+  safe = notes.safe;
+  is_whole = λ other. cond (is_kind kind other) false (notes.is_whole other);
+}
+
+abbrev pub note_removed : Kind → Name → Notes → Notes
+note_removed kind id notes = record {
+  found = put kind id false notes.found;
+  safe = put kind id false notes.safe;
+  is_whole = λ other. cond (is_kind kind other) false (notes.is_whole other);
+}
+
+mod _ (w : World) (r : Rules) where
+  abbrev pub may_rely_on : Notes → Kind → Name → Bool
+  may_rely_on notes kind id = cond r.syncs_before_relying (notes.safe kind id) (notes.found kind id)
+
+  -- When a file may appear under its final name.
+  abbrev pub MayCreate : Notes → Kind → Name → Type 0
+  MayCreate _ pack _ = Unit {0}
+  MayCreate notes index x =
+      (b : Key) (p : Name)
+      → w.lists x b p
+      → w.holds p b
+        × ((may_rely_on notes pack p ≡ true)
+            ⊎ ((y : Name) × (c : Key) × (notes.found index y ≡ true) × w.lists y c p))
+  MayCreate notes snapshot s =
+      (b : Key)
+      → w.needs s b
+      → (x : Name) × (p : Name) × (may_rely_on notes index x ≡ true) × w.lists x b p
+
+  -- When a file may be removed. Only the owner's wish removes a snapshot.
+  abbrev pub MayRemove : Notes → Kind → Name → Type 0
+  MayRemove notes pack p =
+      (notes.is_whole index ≡ true)
+      × ((x : Name) (b : Key) → notes.safe index x ≡ true → ¬ w.lists x b p)
+  MayRemove notes index x =
+      (notes.is_whole snapshot ≡ true)
+      × ((s : Name) (b : Key)
+          → notes.safe snapshot s ≡ true
+          → w.needs s b
+          → (y : Name) × (p : Name) × (y ≢ x) × (notes.safe index y ≡ true) × w.lists y b p)
+  MayRemove _ snapshot _ = Unit {0}
+
+  abbrev pub owed_without : Kind → Name → (Name → Bool) → Name → Bool
+  owed_without snapshot s owed = set_owed s false owed
+  owed_without _ _ owed = owed
+
+  abbrev pub listed_folders : Kind → Folders → Folders
+  listed_folders kind folders =
+      cond r.syncs_before_listing (put_all kind (λ id. settled (folders kind id)) folders) folders
+
+  pub data Step (s : State) : State → Type 0 where
+    share : (who : ℕ)
+        → s.processes who ≡ idle
+        → ((other : ℕ) (notes : Notes) → s.processes other ≢ busy true notes)
+        → Step s (record s { processes = set_process who (busy false no_notes) s.processes })
+    seize : (who : ℕ)
+        → s.processes who ≡ idle
+        → (r.respects_locks ≡ true → (other : ℕ) → s.processes other ≡ idle)
+        → Step s (record s { processes = set_process who (busy true no_notes) s.processes })
+    -- It finished, or it was killed at any point. Its unsynced changes stay as they are.
+    stop : (who : ℕ) → Step s (record s { processes = set_process who idle s.processes })
+    find : (who : ℕ) (is_alone : Bool) (notes : Notes) (kind : Kind) (id : Name)
+        → s.processes who ≡ busy is_alone notes
+        → seen (s.folders kind id) ≡ true
+        → Step s (record s {
+          processes = set_process who (busy is_alone (note_found kind id notes)) s.processes;
+        })
+    -- It syncs some of the directories of a kind.
+    sync : (who : ℕ) (is_alone : Bool) (notes : Notes) (kind : Kind) (part : Name → Bool)
+        → s.processes who ≡ busy is_alone notes
+        → Step s (record s {
+          folders = put_all kind (λ id. settled_if (part id) (s.folders kind id)) s.folders;
+          processes = set_process who (busy is_alone (note_synced kind part notes)) s.processes;
+        })
+    -- Syncs a directory and then lists all of it. Only a process that is alone can trust a listing to be whole.
+    survey : (who : ℕ) (notes : Notes) (kind : Kind)
+        → s.processes who ≡ busy true notes
+        → Step s (record s {
+          folders = listed_folders kind s.folders;
+          processes =
+              set_process who
+                (busy true
+                  (note_listed kind (λ id. seen (listed_folders kind s.folders kind id)) notes))
+                s.processes;
+        })
+    create : (who : ℕ) (is_alone : Bool) (notes : Notes) (kind : Kind) (id : Name)
+        → s.processes who ≡ busy is_alone notes
+        → MayCreate notes kind id
+        → Step s (record s {
+          folders = put kind id (created (s.folders kind id)) s.folders;
+          processes = set_process who (busy is_alone (note_created kind id notes)) s.processes;
+        })
+    remove : (who : ℕ) (notes : Notes) (kind : Kind) (id : Name)
+        → s.processes who ≡ busy true notes
+        → MayRemove notes kind id
+        → Step s (record {
+          folders = put kind id (removed (s.folders kind id)) s.folders;
+          processes = set_process who (busy true (note_removed kind id notes)) s.processes;
+          owed = owed_without kind id s.owed;
+        })
+    -- The backup tells its user that it is done.
+    report : (who : ℕ) (is_alone : Bool) (notes : Notes) (id : Name)
+        → s.processes who ≡ busy is_alone notes
+        → notes.safe snapshot id ≡ true
+        → Step s (record s { owed = set_owed id true s.owed })
+    power_cut : (after : Folders)
+        → ((kind : Kind) (id : Name) → Survives (s.folders kind id) (after kind id))
+        → Step s (record s { folders = after; processes = λ _. idle })
+
+  -- Any interleaving, of any length.
+  pub data Reachable (from : State) : State → Type 0 where
+    begins : Reachable from from
+    goes_on : {s t : State} → Reachable from s → Step s t → Reachable from t
