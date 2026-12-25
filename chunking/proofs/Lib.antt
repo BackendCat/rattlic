@@ -1,0 +1,41 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+from Rattle.chunking.crate.needs use
+    uncut-impl-Uncut-next_piece-returns-clause-joined-goal, uncut-impl-Uncut-push-returns-goal
+from Rattle.core.specs.Lemmas.Auto use with_elements
+from Rattle.core.specs.Lemmas.Traits.Clone use equal_appends, equal_clones
+from native.List use drop, drop-drop, drop_of_length-le, elements, length, take, take-append-drop
+from std.List use append-nil, append_assoc, ◌++◌
+from std.Logic use inl, inr
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+pub ruleset default_tactic = (with_elements, append-nil, append_assoc)
+
+pub uncut-impl-Uncut-push-returns {𝓁} : uncut-impl-Uncut-push-returns-goal {𝓁}
+uncut-impl-Uncut-push-returns known =
+    let old = known.args.self.old in
+    let from_zero : known.if-start-gt0.self-start ≡ 0 = elim known.if-start-gt0.branch [
+      | inl way ↦ way.self-start-is
+      | inr way ↦ grind
+    ] in
+    let kept : known.if-start-gt0.self-bytes ≡ drop old.start old.bytes =
+      elim known.if-start-gt0.branch [
+        | inl way ↦ grind (elements, drop_of_length-le)
+        | inr way ↦ grind
+      ] in
+    let added =
+      equal_appends {originals = known.args.read.now} known.extend_from_slice.ensures.value in
+    grind only (known.end-self, from_zero, kept, added)
+
+pub uncut-impl-Uncut-next_piece-returns-clause-joined {𝓁} :
+    uncut-impl-Uncut-next_piece-returns-clause-joined-goal {𝓁}
+uncut-impl-Uncut-next_piece-returns-clause-joined known piece is =
+    let length = known.first_piece-length.result in
+    let before = drop known.args.self.old.start known.args.self.old.bytes in
+    let cut : piece ≡ take length before = grind (
+      equal_clones known.index.result.now known.to_vec-piece.result
+        known.to_vec-piece.ensures.value) in
+    let after : drop known.args.self.new.start known.args.self.new.bytes ≡ drop length before =
+      grind only
+        (known.end-self, drop-drop length known.args.self.old.start known.args.self.old.bytes) in
+    grind only (cut, after, take-append-drop length before)

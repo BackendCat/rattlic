@@ -27,7 +27,7 @@ impl Uncut {
         ensures { specs.left self.new ≡ specs.left self.old ++ read.now }
     {
         if self.start > 0 {
-            self.bytes.drain(..self.start);
+            self.bytes.drain(..self.start.min(self.bytes.len()));
             self.start = 0;
         }
         self.bytes.extend_from_slice(read);
@@ -39,7 +39,7 @@ impl Uncut {
         ensures some { (piece : _) → result ≡ Some piece → piece ≢ [] }
         ensures none { result ≡ None → specs.left self.old ≡ [] × specs.left self.new ≡ [] }
     {
-        let left = &self.bytes[self.start..];
+        let left = self.bytes.get(self.start..)?;
         let length = cutter.first_piece(left);
         if length == 0 {
             return None;

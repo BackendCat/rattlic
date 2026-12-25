@@ -52,7 +52,7 @@ impl Cutter {
 
     /// The fingerprint with one more byte.
     fn pushed(&self, print: u64, byte: u8) -> u64 {
-        (print << 8 | byte as u64) ^ self.above[(print >> (DEGREE - 8)) as u8 as usize]
+        (print << 8 | byte as u64) ^ self.above[(print >> (DEGREE - 8) & 0xff) as usize]
     }
 }
 

@@ -1,0 +1,22 @@
+-- The pieces of a file, one after the other, are the file.
+
+from Prim.Native.Nat use ℕ
+from Rattle.chunking.specs use Goes, Step, all_pieces, all_read, cut, pushed
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+goes_on : (before : List ℕ) (steps : List Step) (after : List ℕ)
+    → Goes before steps after
+    → before ++ all_read steps ≡ all_pieces steps ++ after
+goes_on before [] after goes = append-nil before ∙ goes
+goes_on before (pushed read ∷ more) after goes =
+    sym (append_assoc before read (all_read more)) ∙ goes_on (before ++ read) more after goes
+goes_on before (cut piece ∷ more) after (rest, split, goes) =
+    ap (λ bytes. bytes ++ all_read more) split
+    ∙ append_assoc piece rest (all_read more)
+    ∙ ap (λ bytes. piece ++ bytes) (goes_on rest more after goes)
+    ∙ sym (append_assoc piece (all_pieces more) after)
+
+-- It starts with nothing, and ends when nothing is left, which `next_piece` says by `None`.
+pub chunks_join : (steps : List Step) → Goes [] steps [] → all_pieces steps ≡ all_read steps
+chunks_join steps goes = sym (goes_on [] steps [] goes ∙ append-nil (all_pieces steps))

@@ -1,0 +1,35 @@
+-- What each function may do besides computing: also to be read and trusted.
+pub mod Allows
+-- Theorems about the definitions. AnTT checks them, so a reader can skip their proofs.
+pub mod Lemmas
+from Prim.Native.Nat use ℕ
+from Rattle.chunking.types use uncut-Uncut
+from native.List use drop
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ◌≡◌
+
+-- The bytes that are in no piece yet.
+abbrev pub left : uncut-Uncut → List ℕ
+left uncut = drop uncut.start uncut.bytes
+
+-- ---- A file on its way: what `push` and `next_piece` do to the bytes that are left, by their contracts
+
+pub data Step : Type 0 where
+  pushed : (read : List ℕ) → Step
+  cut : (piece : List ℕ) → Step
+
+abbrev pub Goes : (before : List ℕ) (steps : List Step) (after : List ℕ) → Type 0
+Goes before [] after = before ≡ after
+Goes before (pushed read ∷ more) after = Goes (before ++ read) more after
+Goes before (cut piece ∷ more) after =
+    (rest : List ℕ) × (before ≡ piece ++ rest) × Goes rest more after
+
+abbrev pub all_read : List Step → List ℕ
+all_read [] = []
+all_read (pushed read ∷ more) = read ++ all_read more
+all_read (cut _ ∷ more) = all_read more
+
+abbrev pub all_pieces : List Step → List ℕ
+all_pieces [] = []
+all_pieces (pushed _ ∷ more) = all_pieces more
+all_pieces (cut piece ∷ more) = piece ++ all_pieces more
