@@ -11,7 +11,7 @@ const MASK: u64 = (1 << 20) - 1;
 /// What is known beforehand of a fingerprint, which is the rest that bytes leave as a polynomial.
 #[derive(Clone, Copy)]
 pub struct Cutter {
-    /// For each byte, the rest that it leaves when a window of zeros follows it.
+    /// For each byte, the rest that it leaves as the oldest one of a window, so with `WINDOW - 1` zeros after it.
     leaving: [u64; 256],
     /// For each value of the 8 bits above the degree, those bits and their rest.
     above: [u64; 256],
@@ -23,7 +23,7 @@ impl Cutter {
         let mut leaving = [0; 256];
         for byte in 0..256 {
             above[byte] = shifted(byte as u64, DEGREE, polynomial) | (byte as u64) << DEGREE;
-            leaving[byte] = shifted(byte as u64, 8 * WINDOW as u32, polynomial);
+            leaving[byte] = shifted(byte as u64, 8 * (WINDOW as u32 - 1), polynomial);
         }
         Cutter { leaving, above }
     }

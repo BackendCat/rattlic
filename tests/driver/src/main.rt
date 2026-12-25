@@ -2,6 +2,7 @@
 //! with another implementation. Bytes are written in hexadecimal, with `-` for none.
 
 use aes::{aes128_block, aes256_ctr};
+use chunking::{Cutter, Polynomial, Uncut};
 use encoding::{from_base64, from_hex, to_hex};
 use json::Value;
 use kdf::{ScryptParams, hmac_sha256, pbkdf2_hmac_sha256, scrypt};
@@ -73,6 +74,16 @@ fn answer(words: &[&str]) -> Option<String> {
         }
         ("unzstd", [limit, input]) => decompress(&bytes(input), number(limit) as usize).ok()?,
         ("from_base64", [text]) => from_base64(&bytes(text))?,
+        ("pieces", [polynomial, text]) => {
+            let cutter = Cutter::new(&Polynomial::new(number(polynomial))?);
+            let mut uncut = Uncut::new();
+            uncut.push(&bytes(text));
+            let mut lengths = String::new();
+            while let Some(piece) = uncut.next_piece(&cutter) {
+                lengths.push_str(&format!("{},", piece.len()));
+            }
+            return Some(lengths);
+        }
         ("without_case", [text]) => without_case(&bytes(text)),
         ("from_hex", [text]) => from_hex(&bytes(text))?,
         _ => return Some(format!("unknown: {}", words[0])),

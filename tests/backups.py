@@ -31,6 +31,12 @@ def snapshot(repository):
     return json.loads(restic(repository, "snapshots", "--json"))[-1]
 
 
+def pieces_of(repository, name, folder):
+    """The pieces of each file in this folder of the snapshot."""
+    nodes = json.loads(restic(repository, "cat", "tree", f"{name}:{folder}"))["nodes"]
+    return {node["name"]: node["content"] for node in nodes if node["type"] == "file"}
+
+
 def expect_sound(repository):
     restic(repository, "check", "--read-data")
     run = program("check", "--read-data", repository)
@@ -70,7 +76,7 @@ def check_beside_restic(parent, made_by_restic):
     names = []
     for i in range(2):
         before = contents(repository)
-        first, second = [lambda: back_up("a backup", repository, source), lambda: os.environ.update(UTC) or restic(repository, "backup", source)][:: 1 if i == 0 else -1]
+        first, second = [lambda: back_up("a backup", repository, source), lambda: os.environ.update(UTC) or restic(repository, "backup", "--force", source)][:: 1 if i == 0 else -1]
         first()
         packs = {path.name for path in (repository / "data").glob("*/*")}
         second()
@@ -78,6 +84,9 @@ def check_beside_restic(parent, made_by_restic):
         if i == 0:
             expect("the tree of both", ours["tree"], theirs["tree"])
             expect("packs that the second one added", {path.name for path in (repository / "data").glob("*/*")} - packs, set())
+        else:
+            pieces = [pieces_of(repository, snapshot["id"], source) for snapshot in (ours, theirs)]
+            expect("the pieces of both", pieces[0], pieces[1])
         after = contents(repository)
         expect("files that were there before", {path: after.get(path) for path in before if before[path][0] == "file"}, {path: entry for path, entry in before.items() if entry[0] == "file"})
         expect("what they say of the machine", [ours[key] for key in ("hostname", "username", "uid", "gid", "paths")], [theirs[key] for key in ("hostname", "username", "uid", "gid", "paths")])
@@ -125,6 +134,23 @@ def check_places(repository, parent):
     expect("a repository in what is saved", (run.returncode, left_out in run.stdout), (0, True))
     remove(top)
     print("paths: several, nested, relative and behind links, and a repository among them")
+
+
+def check_shifted(repository, parent):
+    """A byte in front of a large file moves all that follows, and most of its pieces are found again."""
+    file = parent / "large"
+    file.write_bytes(random.randbytes(LARGE_BYTES))
+    size = lambda: sum(path.stat().st_size for path in (repository / "data").glob("*/*"))
+    back_up("a large file", repository, file)
+    before = size()
+    file.write_bytes(b"!" + file.read_bytes())
+    back_up("a large file with one byte more", repository, file)
+    expect(f"whether most of it was found again, of {LARGE_BYTES} bytes {size() - before} were not", size() - before < LARGE_BYTES / 4, True)
+    before = size()
+    restic(repository, "backup", "--force", file)
+    expect("whether restic finds all of it", size() - before < 100_000, True)
+    file.unlink()
+    print("a large file that shifts by one byte: its pieces are found again")
 
 
 def check_long(repository, parent):
@@ -269,6 +295,7 @@ with tempfile.TemporaryDirectory() as parent:
     remove(check_beside_restic(parent, made_by_restic=True))
     repository = check_beside_restic(parent, made_by_restic=False)
     check_places(repository, parent)
+    check_shifted(repository, parent)
     check_long(repository, parent)
     check_refusals(repository, parent)
     check_copies(repository, parent)

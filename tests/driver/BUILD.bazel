@@ -4,6 +4,7 @@ rattle_binary(
     name = "driver",
     proved = False,
     deps = [
+        "//chunking",
         "//encoding",
         "//hashing/kdf",
         "//hashing/sha256",

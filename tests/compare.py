@@ -58,6 +58,17 @@ def vectors():
     return cases
 
 
+def pieces_cases():
+    """The lengths are those of restic 0.20.0, `backup --force`, into a repository with this polynomial."""
+    file = b"".join(hashlib.sha256(i.to_bytes(4, "big")).digest() for i in range(300_000))
+    yield f"pieces {0x25B468838DCB75} {file.hex()}", "991522,2936648,3048159,2623671,"
+    yield f"pieces {0x25B468838DCB75} {file[991_522:].hex()}", "2936648,3048159,2623671,"
+    # No end is sought in the first 512 KiB.
+    yield f"pieces {0x25B468838DCB75} {file[: 512 << 10].hex()}", f"{512 << 10},"
+    yield f"pieces {0x25B468838DCB75} -", ""
+    yield f"pieces {0x25B468838DCB77} 00", "none"
+
+
 def sha256_cases():
     for size in sizes(5000, 300):
         message = draw.randbytes(size)
@@ -313,6 +324,7 @@ def check_every_letter():
 
 check("the standards' vectors", vectors())
 check_every_letter()
+check("pieces", list(pieces_cases()))
 check("SHA-256", list(sha256_cases()))
 check("HMAC", list(hmac_cases()))
 check("PBKDF2", list(pbkdf2_cases()))
