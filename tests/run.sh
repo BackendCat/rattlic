@@ -1,15 +1,17 @@
 #!/bin/bash
 # Builds the program without proofs, runs its tests, and removes all that they wrote, also when one fails or is interrupted.
-# Usage: tests/run.sh [TEST]..., where a test is readings, find, trouble, damage, repositories, backups, interrupted, compare or restores. Without one, all are run.
+# Usage: tests/run.sh [TEST]..., where a test is readings, find, trouble, damage, repositories, backups, interrupted, renewal, compare or restores. Without one, all are run.
 # They need Python 3.14, restic, and 2 GB in TMPDIR, or 500 MB without `restores`.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
-[ $# -gt 0 ] || set -- readings find trouble damage repositories backups interrupted compare restores
+[ $# -gt 0 ] || set -- readings find trouble damage repositories backups interrupted renewal compare restores
 tools/unproved.sh programs/rattlic
 tools/unproved.sh tests/driver
+tools/unproved.sh tests/renewing
 program=$PWD/.scratch/unproved/rattlic
 driver=$PWD/.scratch/unproved/driver
+renewing=$PWD/.scratch/unproved/renewing
 
 TMPDIR=$(mktemp -d "${TMPDIR:-/tmp}/rattlic.XXXXXX")
 export TMPDIR
@@ -20,6 +22,7 @@ trap 'exit 130' INT TERM HUP
 for name; do
   case $name in
     compare) python3 tests/compare.py "$driver" ;;
+    renewal) python3 tests/renewal.py "$renewing" ;;
     repositories) python3 tests/repositories.py "$driver" "$program" ;;
     readings | find | trouble | damage | backups | interrupted | restores) python3 "tests/$name.py" "$program" ;;
     *) echo "there is no test $name" >&2; exit 2 ;;

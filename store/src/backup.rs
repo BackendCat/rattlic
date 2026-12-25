@@ -18,6 +18,7 @@ use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::signal::{Signal, Signals};
 use std::thread;
+use std::time::Duration;
 
 /// A snapshot that is on the disk with all that it needs.
 pub struct Backup {
@@ -39,8 +40,9 @@ impl Drop for Watched<'_> {
 }
 
 impl Repository {
-    /// Saves these files and folders. No other thread may run yet, since the signals that end a program are taken from here on.
-    pub fn backup(&self, paths: &[PathBuf]) -> Result<Backup, Error> {
+    /// Saves these files and folders, and writes the lock again after each `renewal`, which should be `LOCK_RENEWAL`. No other
+    /// thread may run yet, since the signals that end a program are taken from here on.
+    pub fn backup(&self, paths: &[PathBuf], renewal: Duration) -> Result<Backup, Error> {
         let requests = requests(paths)?;
         let from_top = names_from_top(&requests)?;
         let repository = self.folders()?;
@@ -59,7 +61,7 @@ impl Repository {
         let watch = Watch::new();
         let written = thread::scope(|scope| {
             let _watched = Watched(&watch);
-            scope.spawn(|| watch.keep(&lock, &signals));
+            scope.spawn(|| watch.keep(&lock, renewal, &signals));
             let mut faults = Vec::new();
             let packs = self.usable_packs(&mut faults);
             self.sync_found(&packs)?;
@@ -89,11 +91,12 @@ impl Repository {
             Ok(Backup { id: hex(&id), saved, added, faults })
         });
         let released = lock.release();
-        match (written, released) {
-            (Ok(backup), Ok(())) => Ok(backup),
-            (Ok(_), Err(error)) => Err(Error::UnsureSnapshot(Box::new(error))),
-            (Err(error @ Error::UnsureSnapshot(_)), _) => Err(error),
-            (Err(error), _) => Err(Error::NoSnapshot(Box::new(watch.reason().unwrap_or(error)))),
+        match (written, watch.reason(), released) {
+            // A signal that came when the snapshot was there already changes nothing.
+            (Ok(backup), None | Some(Error::Interrupted), Ok(())) => Ok(backup),
+            (Ok(_), _, Err(error)) | (Ok(_), Some(error), Ok(())) => Err(Error::UnsureSnapshot(Box::new(error))),
+            (Err(error @ Error::UnsureSnapshot(_)), _, _) => Err(error),
+            (Err(error), reason, _) => Err(Error::NoSnapshot(Box::new(reason.unwrap_or(error)))),
         }
     }
 

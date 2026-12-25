@@ -25,8 +25,8 @@ const EWOULDBLOCK: i32 = 11;
 
 /// Two programs that lock at the same moment see each other's file after this time. restic waits as long.
 const SETTLING_MILLISECONDS: u64 = 200;
-/// restic takes a lock for left behind when it is 30 minutes old, and writes its own again as often as this.
-const RENEWAL_SECONDS: u64 = 5 * 60;
+/// How often a backup writes its lock again. restic takes one for left behind when it is 30 minutes old, and does the same.
+pub const LOCK_RENEWAL: Duration = Duration::from_secs(5 * 60);
 /// How long the watching thread sleeps before it looks whether the work is done.
 const GLANCE: u32 = 50;
 const POLLIN: u8 = 1;
@@ -60,12 +60,18 @@ impl<'a> Lock<'a> {
         }
     }
 
-    /// Writes the lock again with the time of now, and removes the old one.
+    /// Writes the lock again with the time of now, and removes the old one. If that is gone, the new one is no proof that the
+    /// repository was locked all the time, so it goes too, and `release` finds nothing.
     fn renew(&self) -> Result<(), Error> {
         let mut file = self.file.lock().unwrap();
-        let old = *file;
-        *file = self.repository.save_sealed("locks", &texts::lock(&now(), &self.maker))?;
-        self.remove(&old)
+        let new = self.repository.save_sealed("locks", &texts::lock(&now(), &self.maker))?;
+        if let Err(error) = self.remove(&file) {
+            // The first error says more, and restic takes such a lock away.
+            let _ = self.remove(&new);
+            return Err(error);
+        }
+        *file = new;
+        Ok(())
     }
 
     /// Fails if the lock is not there any more. Then another program could remove files that this one relied on.
@@ -159,7 +165,7 @@ impl Watch {
     /// Renews the lock and waits for signals until `end` is called. After one that asks the program to end, the threads get to
     /// know it, so that the lock is removed. SIGHUP is taken and means nothing, since `restic unlock` sends it to see whether
     /// the lock's process is there.
-    pub(crate) fn keep(&self, lock: &Lock, signals: &Signals) {
+    pub(crate) fn keep(&self, lock: &Lock, renewal: Duration, signals: &Signals) {
         let mut renewed = Instant::now();
         while !self.is_done.load(Ordering::Relaxed) {
             match next_signal(signals) {
@@ -167,7 +173,7 @@ impl Watch {
                 Ok(Some(_)) => self.stop(Error::Interrupted),
                 Err(error) => return self.stop(Error::NoMachine(error)),
             }
-            if renewed.elapsed().as_secs() >= RENEWAL_SECONDS {
+            if renewed.elapsed() >= renewal {
                 if let Err(error) = lock.renew() {
                     return self.stop(error);
                 }

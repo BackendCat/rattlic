@@ -39,7 +39,8 @@ def text_at(process, address):
 
 def watched(command, number, action, given=b""):
     """`action` gets the process and the call's six arguments. It gives the number of the error that the call shall end with, or
-    None if it shall go on. The answer is that of `subprocess.run`."""
+    None if it shall go on, or a function: then the call waits until that is true after another thread's call. The answer is that
+    of `subprocess.run`."""
     return watched_calls(command, [number], lambda number, *call: action(*call), given)
 
 
@@ -61,13 +62,24 @@ def watched_calls(command, numbers, action, given=b""):
         run.stdin.close()
         poll = select.poll()
         poll.register(listener, select.POLLIN)
+        waiting = {}
+
+        def answer(notice, error):
+            fcntl.ioctl(listener, ANSWER, struct.pack("QqiI", notice, 0, -(error or 0), GO_ON if error is None else 0))
+
         while poll.poll()[0][1] & select.POLLIN:
             call = bytearray(80)
             try:
                 fcntl.ioctl(listener, RECEIVE, call)
                 notice, process = struct.unpack_from("QI", call)
                 error = action(*struct.unpack_from("i", call, 16), process, *struct.unpack_from("6Q", call, 32))
-                fcntl.ioctl(listener, ANSWER, struct.pack("QqiI", notice, 0, -(error or 0), GO_ON if error is None else 0))
+                if callable(error):
+                    waiting[notice] = error
+                else:
+                    answer(notice, error)
+                for notice in [notice for notice, may_go_on in waiting.items() if may_go_on()]:
+                    del waiting[notice]
+                    answer(notice, None)
             except FileNotFoundError:
                 pass  # The process was killed meanwhile.
         os.close(listener)

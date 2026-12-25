@@ -12,7 +12,7 @@ use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use store::{
-    Backup, Depth, Entry, EntryKind, Error, Found, Hit, LeftOut, Missing, ODD_ENTRY, Report, Repository, Restored, Room, Skipped,
+    Backup, Depth, Entry, EntryKind, Error, Found, Hit, LOCK_RENEWAL, LeftOut, Missing, ODD_ENTRY, Report, Repository, Restored, Room, Skipped,
     Snapshots, Unsaved, in_words, in_words_exactly, quoted,
 };
 
@@ -169,7 +169,7 @@ fn init(folder: &Path) -> Result<bool, Failure> {
 /// Says of each thing that is not in the snapshot what it is, and at the end which snapshot it is.
 fn backup(folder: &Path, paths: &[&Path]) -> Result<bool, Failure> {
     let paths: Vec<PathBuf> = paths.iter().map(|path| path.to_path_buf()).collect();
-    let Backup { id, saved, added, faults } = open(folder)?.backup(&paths)?;
+    let Backup { id, saved, added, faults } = open(folder)?.backup(&paths, LOCK_RENEWAL)?;
     let mut lines = Vec::new();
     for (path, what) in &saved.left_out {
         let what = match what {

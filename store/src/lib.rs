@@ -32,6 +32,7 @@ pub use check::{Depth, Report};
 pub use error::{Error, ODD_ENTRY};
 pub use folder::{Found, Repository, Snapshots};
 pub use list::{Entry, EntryKind, in_words, in_words_exactly};
+pub use lock::LOCK_RENEWAL;
 pub use quoted::quoted;
 pub use restore::{LeftOut, Missing, Restored};
 pub use room::Room;
