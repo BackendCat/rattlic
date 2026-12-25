@@ -235,7 +235,8 @@ impl fmt::Display for Error {
                 write!(f, "the repository is locked by {owner}: try again when that has ended. If it was killed, `restic unlock` removes its lock")
             }
             Error::BrokenLock(path) => {
-                write!(f, "the lock {} is damaged, so nobody knows whose it is. If no other program uses the repository, `restic unlock --remove-all` removes it", shown(path))
+                let way_out = "If no other program uses the repository, `restic unlock --remove-all` removes it";
+                write!(f, "the lock {} is damaged, so nobody knows whose it is. {way_out}", shown(path))
             }
             Error::LockLost => {
                 write!(f, "another program removed this backup's lock, so it may have removed files too that this backup needs")

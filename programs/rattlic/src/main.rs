@@ -11,9 +11,10 @@ use std::ops::ControlFlow;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::time::Duration;
 use store::{
-    Backup, Depth, Entry, EntryKind, Error, Found, Hit, LOCK_RENEWAL, LeftOut, Missing, ODD_ENTRY, Report, Repository, Restored, Room, Skipped,
-    Snapshots, Unsaved, in_words, in_words_exactly, quoted,
+    {     Backup, Depth, Entry, EntryKind, Error, Found, Hit, LOCK_RENEWAL_SECONDS, LeftOut, Missing, ODD_ENTRY, Report,
+    Repository, Restored, Room, Skipped, Snapshots, Unsaved, in_words, in_words_exactly, quoted,
 };
 
 const VERSION: &str = "0.3.0";
@@ -171,7 +172,8 @@ fn is_empty(path: &Path) -> bool {
 
 fn init(folder: &Path) -> Result<bool, Failure> {
     let id = Repository::create(folder, &new_password()?)?;
-    print(&[format!("made: repository {} in {}", &id[..LEAST_DIGITS], shown(folder)), "without this password nobody can open the backup, so keep it somewhere else too".to_string()])?;
+    let made = format!("made: repository {} in {}", &id[..LEAST_DIGITS], shown(folder));
+    print(&[made, "without this password nobody can open the backup, so keep it somewhere else too".to_string()])?;
     Ok(false)
 }
 
@@ -186,7 +188,8 @@ fn backup(folder: &Path, paths: &[&Path]) -> Result<bool, Failure> {
             let _ = write!(io::stderr(), "\r{text}\x1b[K");
         }
     };
-    let backup = repository.backup(&paths, LOCK_RENEWAL, |files, bytes| on_line(&format!("{} with {bytes} bytes read so far", counted(files, "file"))));
+    let progress = |files, bytes| on_line(&format!("{} with {bytes} bytes read so far", counted(files, "file")));
+    let backup = repository.backup(&paths, Duration::from_secs(LOCK_RENEWAL_SECONDS), progress);
     on_line("");
     let Backup { id, saved, added, faults, zone_fault } = backup?;
     let mut lines: Vec<String> = zone_fault.iter().map(Error::to_string).collect();

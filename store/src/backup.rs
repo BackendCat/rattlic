@@ -42,7 +42,7 @@ impl Drop for Watched<'_> {
 }
 
 impl Repository {
-    /// Saves these files and folders, and writes the lock again after each `renewal`, which should be `LOCK_RENEWAL`. No other
+    /// Saves these files and folders, and writes the lock again after each `renewal`, which should be `LOCK_RENEWAL_SECONDS`. No other
     /// thread may run yet, since the signals that end a program are taken from here on. Every few seconds, `progress` gets the
     /// number of files that were read so far, and that of the bytes.
     pub fn backup(&self, paths: &[PathBuf], renewal: Duration, progress: impl Fn(usize, u64) + Sync) -> Result<Backup, Error> {

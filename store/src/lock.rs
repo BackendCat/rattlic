@@ -26,11 +26,11 @@ const EWOULDBLOCK: i32 = 11;
 /// Two programs that lock at the same moment see each other's file after this time. restic waits as long.
 const SETTLING_MILLISECONDS: u64 = 200;
 /// How often a backup writes its lock again. restic takes one for left behind when it is 30 minutes old, and does the same.
-pub const LOCK_RENEWAL: Duration = Duration::from_secs(5 * 60);
+pub const LOCK_RENEWAL_SECONDS: u64 = 5 * 60;
 /// How long the watching thread sleeps before it looks whether the work is done.
 const GLANCE: u32 = 50;
 /// How often a backup says how far it is.
-const PROGRESS: Duration = Duration::from_secs(3);
+const PROGRESS_SECONDS: u64 = 3;
 const POLLIN: u8 = 1;
 
 /// Both locks: the file that restic knows, and Linux's own on the repository's folder, which ends with the process.
@@ -184,7 +184,7 @@ impl Watch {
                 }
                 renewed = Instant::now();
             }
-            if told.elapsed() >= PROGRESS {
+            if told.elapsed().as_secs() >= PROGRESS_SECONDS {
                 progress(self.files.load(Ordering::Relaxed), self.bytes.load(Ordering::Relaxed));
                 told = Instant::now();
             }
