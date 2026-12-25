@@ -1,7 +1,8 @@
 //! Making a backup.
 
+use crate::check::merged;
 use crate::error::{Error, hex};
-use crate::folder::Repository;
+use crate::folder::{Packs, Repository};
 use crate::lock::{Lock, Watch};
 use crate::maker::now;
 use crate::open_folder::OpenFolder;
@@ -11,11 +12,11 @@ use crate::texts::{self, Maker};
 use crate::work::in_parallel;
 use chunking::Cutter;
 use repository::{Id, Pack, read_snapshot};
+use std::collections::BTreeSet;
 use std::env;
 use std::fs;
 use std::io;
 use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::MetadataExt;
 use std::path::{Component, Path, PathBuf};
 use std::signal::{Signal, Signals};
 use std::thread;
@@ -62,6 +63,7 @@ impl Repository {
             scope.spawn(|| watch.keep(&lock, &signals));
             let mut faults = Vec::new();
             let packs = self.usable_packs(&mut faults);
+            self.sync_found(&packs)?;
             let packer = Packer::new(self, &watch, &packs);
             let source = Source::new(&packer, &watch, Cutter::new(&polynomial), repository);
             let started = now();
@@ -96,26 +98,33 @@ impl Repository {
         }
     }
 
-    /// The packs that the index files list and that are there, as long as they should be. A blob in any other is stored again.
+    /// The packs that the index files list, if their own headers can be read and give the same blobs and size. What lies in them is
+    /// not read. A blob in any other pack is stored again.
     fn usable_packs(&self, faults: &mut Vec<Error>) -> Vec<Pack> {
-        let packs = self.readable_packs(faults);
-        let is_there = in_parallel(&packs, || (), |(), pack| {
-            let path = self.pack_path(&pack.id);
-            let end = pack.blobs.iter().map(|blob| blob.offset.saturating_add(blob.length as u64)).max().unwrap_or(0);
-            match fs::metadata(&path) {
-                Ok(metadata) if metadata.is_file() && metadata.size() > end => Ok(()),
-                Ok(_) => Err(Error::Damaged(path, "it is shorter than its index file says")),
-                Err(error) => Err(Error::File(path, error)),
-            }
-        });
+        let packs = merged(self.readable_packs(faults));
+        let checked = in_parallel(&packs, || Packs::new(self), |reader, pack| reader.check_header(pack));
         let mut usable = Vec::new();
-        for (pack, is_there) in packs.into_iter().zip(is_there) {
-            match is_there {
+        for (pack, checked) in packs.into_iter().zip(checked) {
+            match checked {
                 Ok(()) => usable.push(pack),
                 Err(fault) => faults.push(fault),
             }
         }
         usable
+    }
+
+    /// Waits until the names of these packs and of the index files are on the disk, and those of all folders on the way. Whoever
+    /// made them may have been stopped before it did so.
+    fn sync_found(&self, packs: &[Pack]) -> Result<(), Error> {
+        let mut folders = BTreeSet::from([self.folder.clone(), self.folder.join("keys")]);
+        for pack in packs {
+            folders.extend([self.folder.join("index"), self.folder.join("data")]);
+            folders.extend(self.pack_path(&pack.id).parent().map(Path::to_path_buf));
+        }
+        for path in folders {
+            OpenFolder::at(&path).and_then(|folder| folder.sync_names()).map_err(|error| Error::File(path, error))?;
+        }
+        Ok(())
     }
 }
 

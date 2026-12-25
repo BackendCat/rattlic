@@ -221,7 +221,17 @@ def check_power_cuts(repository, source, parent):
     expect("the recorded backup", run.returncode, 0)
     done += begun.values()
 
-    synced, whole, names, safe = set(), {}, {}, set()
+    # What was there before may be the work of a program that was stopped before it synced anything.
+    present = {os.path.join(folder, name) for folder, folders, files in os.walk(repository) for name in folders + files}
+    present = {os.path.join(copy, os.path.relpath(path, repository)) for path in present}
+
+    def expect_safe(when, *others):
+        """No file is lost with its name or with that of a folder on the way, but for those in the other folders."""
+        ways = [[path, *(str(above) for above in pathlib.Path(path).parents if copy in above.parents)]
+                for path in present if not os.path.isdir(path) and os.path.basename(os.path.dirname(path)) not in ("locks", *others)]
+        expect(f"names that are not safe when {when}", {part for way in ways for part in way if part not in safe}, set())
+
+    synced, names, safe = set(), {}, set()
     cuts, seen, reported = 0, set(), False
     for event in done:
         kind, *paths = event
@@ -229,15 +239,20 @@ def check_power_cuts(repository, source, parent):
             synced.discard(paths[0])
         elif kind == "sync":
             synced.add(paths[0])
-            safe |= {path for path in names if os.path.dirname(path) == paths[0]}
+            safe |= {path for path in present if os.path.dirname(path) == paths[0]}
         elif kind == "begin" and paths[0] == "name":
             expect(f"{paths[1]} was synced before it got its name", paths[1] in synced, True)
+            if os.path.dirname(paths[2]) == str(copy / "snapshots"):
+                expect_safe("the snapshot appears", "snapshots")
             names[paths[2]] = paths[1]
+            present.add(paths[2])
+        elif kind == "begin" and paths[0] == "folder":
+            present.add(paths[1])
         elif kind == "begin" and paths[0] == "remove":
             expect("what is removed", [os.path.dirname(paths[1]), paths[1] in names], [str(copy / "locks"), True])
         elif kind == "begin" and paths[0] == "report":
             reported = True
-            expect("names that are not safe when the backup reports", [path for path in names if path not in safe and "/locks/" not in path], [])
+            expect_safe("the backup reports")
         unsure = [path for path in names if path not in safe and "/locks/" not in path]
         for there in itertools.product([False, True], repeat=len(unsure)):
             state = frozenset(path for path in names if path in safe) | {path for path, is_there in zip(unsure, there) if is_there}

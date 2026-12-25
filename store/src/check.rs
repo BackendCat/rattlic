@@ -86,7 +86,7 @@ impl Repository {
 }
 
 /// Two index files may describe the same pack.
-fn merged(packs: Vec<Pack>) -> Vec<Pack> {
+pub(crate) fn merged(packs: Vec<Pack>) -> Vec<Pack> {
     let mut merged: BTreeMap<Id, Vec<Blob>> = BTreeMap::new();
     for pack in packs {
         merged.entry(pack.id).or_default().extend(pack.blobs);
@@ -121,7 +121,7 @@ impl Packs<'_> {
     }
 
     /// Compares the pack's own header with what the index files say of it.
-    fn check_header(&mut self, pack: &Pack) -> Result<(), Error> {
+    pub(crate) fn check_header(&mut self, pack: &Pack) -> Result<(), Error> {
         let (blobs, end) = self.header(&pack.id)?;
         let fault = |reason| Err(Error::Damaged(self.repository.pack_path(&pack.id), reason));
         if blobs.last().map_or(0, |last| last.offset + last.length as u64) != end {

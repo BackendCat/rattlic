@@ -224,6 +224,38 @@ def check_copies(repository, parent):
     print("copies: without empty folders, for a group, and with lost packs")
 
 
+def check_damaged_packs(parent):
+    """A pack whose size or header is not right, or that can't be opened, is not relied on."""
+    repository, file = parent / "repository", parent / "file"
+    program("init", repository)
+    file.write_bytes(random.randbytes(3_000_000))
+    back_up("a backup", repository, file)
+    pack = max((repository / "data").glob("*/*"), key=lambda path: path.stat().st_size)
+    good = pack.read_bytes()
+    cases = [("one byte less", good[:-1]), ("one byte more", good + b"x"), ("without its header", good[:-60]),
+             ("a changed header", good[:-20] + bytes([good[-20] ^ 1]) + good[-19:]), ("empty", b""), ("closed to us", None)]
+    for what, damaged in cases:
+        copy = parent / "copy"
+        subprocess.run(["cp", "-r", repository, copy], check=True)
+        victim = copy / pack.relative_to(repository)
+        victim.chmod(0o600)
+        if damaged is None:
+            victim.chmod(0)
+        else:
+            victim.write_bytes(damaged)
+        run = program("backup", copy, file)
+        faults = [line for line in run.stdout.splitlines() if line.startswith(b"fault: ")]
+        found = (run.returncode, [victim.name.encode() in line for line in faults], b"\ncomplete: " in run.stdout)
+        expect(f"a pack: {what}", found, (1, [True], True))
+        run = program("restore", copy, "latest", "--path", file, parent / "ours")
+        expect(f"a pack: {what}, the restore", (run.returncode, (parent / "ours" / "file").read_bytes() == file.read_bytes()), (0, True))
+        remove(parent / "ours")
+        remove(copy)
+    remove(repository)
+    file.unlink()
+    print("packs with a wrong size or header, or that can't be opened, are named, and what they had is saved again")
+
+
 random.seed(int(sys.argv[1]) if len(sys.argv) > 2 else 1)
 os.environ |= UTC
 with tempfile.TemporaryDirectory() as parent:
@@ -235,3 +267,4 @@ with tempfile.TemporaryDirectory() as parent:
     check_refusals(repository, parent)
     check_copies(repository, parent)
     remove(repository)
+    check_damaged_packs(parent)

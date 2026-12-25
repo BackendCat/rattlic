@@ -51,18 +51,12 @@ impl Repository {
     fn folder_to_fill(&self, path: &Path) -> io::Result<(OpenFolder, u32)> {
         let group_reads = fs::metadata(self.folder.join("config"))?.mode() & GROUP_READS != 0;
         let (file_mode, folder_mode) = if group_reads { (FILE_MODE | GROUP_READS, FOLDER_MODE | GROUP_USES) } else { (FILE_MODE, FOLDER_MODE) };
-        match OpenFolder::at(path) {
-            Ok(folder) => Ok((folder, file_mode)),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                let above = OpenFolder::at(path.parent().unwrap_or(path))?;
-                match above.make_folder(Path::new(path.file_name().unwrap_or_default()), folder_mode) {
-                    // Another thread was faster.
-                    Err(error) if error.kind() != io::ErrorKind::AlreadyExists => return Err(error),
-                    _ => above.sync_names()?,
-                }
-                Ok((OpenFolder::at(path)?, file_mode))
-            }
-            Err(error) => Err(error),
+        let above = OpenFolder::at(path.parent().unwrap_or(path))?;
+        match above.make_folder(Path::new(path.file_name().unwrap_or_default()), folder_mode) {
+            Err(error) if error.kind() != io::ErrorKind::AlreadyExists => return Err(error),
+            // Also if it was there: whoever made it may have been stopped before it did this, or is about to do it.
+            _ => above.sync_names()?,
         }
+        Ok((OpenFolder::at(path)?, file_mode))
     }
 }

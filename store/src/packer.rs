@@ -3,7 +3,6 @@
 use crate::error::{Error, hex};
 use crate::folder::Repository;
 use crate::lock::Watch;
-use crate::open_folder::OpenFolder;
 use crate::seal::seal;
 use crate::texts;
 use repository::{Blob, Id, Kind, Pack, open_header};
@@ -39,7 +38,7 @@ struct NewPack {
 }
 
 impl<'a> Packer<'a> {
-    /// `packs` are those that the index files list and that are there.
+    /// `packs` are those that the index files list and that can be relied on. All their names are on the disk.
     pub(crate) fn new(repository: &'a Repository, watch: &'a Watch, packs: &[Pack]) -> Packer<'a> {
         let state = State { steps: Steps::new(packs), files: NewPack::default(), trees: NewPack::default(), added: 0 };
         Packer { repository, watch, state: Mutex::new(state) }
@@ -116,9 +115,6 @@ impl<'a> Packer<'a> {
         self.store(trees)?;
         let mut state = self.state.lock().unwrap();
         self.list(&mut state.steps)?;
-        // Also if this backup wrote none: another one that still runs may have written what is relied on here.
-        let index = self.repository.folder.join("index");
-        OpenFolder::at(&index).and_then(|folder| folder.sync_names()).map_err(|error| Error::File(index, error))?;
         state.steps.index_is_safe();
         drop(state);
         let State { steps, added, .. } = self.state.into_inner().unwrap();
