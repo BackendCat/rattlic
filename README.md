@@ -1,8 +1,9 @@
 # rattlic
 
 Gets files back from a [restic](https://restic.net) backup, checks whether a backup is whole, makes new ones that
-restic can read, and removes old ones. It needs no restic for that, but restic frees more room. Proofs cover the check, so that no fault means that each piece of each
-file has a place in the index, and the removal: nothing goes that a remaining snapshot needs.
+restic can read, and removes old ones. It needs no restic for that, though restic frees more room. Proofs cover the
+check, so that no fault means that each piece of each file has a place in the index, and the removal: nothing goes that
+a remaining snapshot needs.
 
 [![proved build](https://github.com/BackendCat/rattlic/actions/workflows/proved.yml/badge.svg)](https://github.com/BackendCat/rattlic/actions/workflows/proved.yml)
 [![release](https://img.shields.io/github/v/release/BackendCat/rattlic)](https://github.com/BackendCat/rattlic/releases/latest)
