@@ -219,3 +219,10 @@ first_four (a ∷ b ∷ c ∷ d ∷ rest) w x y z is_w is_x is_y is_z = grind on
 pub empty : (items : List ℕ) → length items ≡ 0 → items ≡ []
 empty [] none = refl
 empty (_ ∷ _) none = absurd (grind only none)
+
+pub first_three : (text : List ℕ) (a b c : ℕ)
+    → get_elem? text 0 ≡ some a
+    → get_elem? text 1 ≡ some b
+    → get_elem? text 2 ≡ some c
+    → text ≡ a ∷ b ∷ c ∷ drop 3 text
+first_three text a b c is_a is_b is_c = grind elements

@@ -65,7 +65,8 @@ pub fn to_base64(bytes: &[u8]) -> Vec<u8>
         [a] => {
             text.push(base64_symbol(a / 4));
             text.push(base64_symbol(a % 4 * 16));
-            text.extend_from_slice(b"==");
+            text.push(b'=');
+            text.push(b'=');
         }
         [a, b, ..] => {
             text.push(base64_symbol(a / 4));

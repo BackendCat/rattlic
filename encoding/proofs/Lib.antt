@@ -1,6 +1,6 @@
 from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
-from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌
 from Rattle.core.specs.Lemmas.Auto use with_elements
 from Rattle.encoding.crate.needs use
     from_base64-loop-rest-init-goal, from_base64-loop-rest-preserved-goal,
@@ -12,20 +12,22 @@ from Rattle.encoding.crate.needs use
     from_base64-returns-then-z-eq61-clause-read-goal,
     from_base64-returns-then-z-eq61-clause-refused-goal, from_hex-returns-clause-refused-goal,
     from_hex-returns-in_err-hex_value-2-clause-refused-goal,
-    from_hex-returns-in_err-hex_value-clause-refused-goal, with_last_group-returns-clause-read-goal,
+    from_hex-returns-in_err-hex_value-clause-refused-goal, to_base64-loop-rest-preserved-goal,
+    to_base64-returns-goal, with_last_group-returns-clause-read-goal,
     with_last_group-returns-clause-refused-goal,
     with_last_group-returns-in_err-base64_value-2-clause-refused-goal,
     with_last_group-returns-in_err-base64_value-clause-refused-goal,
     with_last_group-returns-in_err-y-clause-refused-goal,
     with_last_group-returns-then-y-eq61-clause-read-goal,
     with_last_group-returns-then-y-eq61-clause-refused-goal
-from Rattle.encoding.specs use to_base64
+from Rattle.encoding.specs use base64_symbol, to_base64
 from Rattle.encoding.specs.Lemmas.Groups use
-    base64_rest, empty, first_four, joined_group, joined_one, joined_two, last_group, last_symbols,
-    no_pad, no_part, refuses_group, symbol_injective, to_base64-append, to_base64-nil
+    base64_rest, empty, first_four, first_three, group, joined_group, joined_one, joined_two,
+    last_group, last_symbols, no_pad, no_part, one_left, refuses_group, symbol_injective,
+    to_base64-append, to_base64-nil, two_left
 from Rattle.encoding.specs.Lemmas.Steps use
     no_hex, no_odd_hex, to_hex-append, to_hex-cons, to_hex-nil, to_hex-one
-from native.List use drop, elements, lengths
+from native.List use drop, elements, length, lengths
 from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
 from std.Logic use inl, inr
 from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
@@ -55,6 +57,72 @@ from_hex-returns-clause-refused known none bytes all same =
       known.loop-rest.invariant (grind elements)
 
 -- ---- Base64
+
+pub to_base64-loop-rest-preserved {𝓁} : to_base64-loop-rest-preserved-goal {𝓁}
+to_base64-loop-rest-preserved known =
+    let a = known.element-value-field-0-field-0.value in
+    let b = known.element-value-field-0-field-0-2.value in
+    let c = known.element-value-field-0-field-0-3.value in
+    let split = first_three known.loop-rest.rest.now a b c grind grind grind in
+    let after : known.in-Some.field-0.1.now ≡ drop 3 known.loop-rest.rest.now = grind in
+    let pushed : known.borrow-push-in-Some-3.new ≡ known.loop-rest.text ++ [ base64_symbol (a / 4),
+          base64_symbol (a % 4 * 16 + b / 16), base64_symbol (b % 16 * 4 + c / 64),
+          base64_symbol (c % 64) ] =
+      grind only (known.push.ensures.value, known.push-in-Some.ensures.value,
+        known.push-in-Some-2.ensures.value, known.push-in-Some-3.ensures.value,
+        known.base64_symbol.ensures.value, known.base64_symbol-in-Some.ensures.value,
+        known.base64_symbol-in-Some-2.ensures.value, known.base64_symbol-in-Some-3.ensures.value,
+        append_assoc) in
+    grind only (pushed, split, after, group a b c (drop 3 known.loop-rest.rest.now),
+      known.loop-rest.invariant, append_assoc)
+
+pub to_base64-returns {𝓁} : to_base64-returns-goal {𝓁}
+to_base64-returns known =
+    let rest = known.loop-rest.rest.now in
+    let short : length rest < 3 = grind in
+    let whole : known.loop-rest.text ++ to_base64 rest ≡ to_base64 known.args.bytes.now =
+      known.loop-rest.invariant in
+    elim known.if-len-ge1.branch [
+      | inl some ↦ elim some.if-len-ge2.branch [
+        | inl two ↦
+            let a = two.element-rest.value in
+            let b = two.element-rest-2.value in
+            let nothing : drop 2 rest ≡ [] = empty (drop 2 rest) (grind lengths) in
+            let is : rest ≡ [ a, b ] =
+              two.element-rest.starts
+              ∙ ap (λ more. a ∷ more) (two.element-rest-2.starts ∙ ap (λ more. b ∷ more) nothing) in
+            let pushed : two.borrow-push-then-len-ge2-4.new ≡ known.loop-rest.text
+                  ++ to_base64 [ a, b ] =
+              grind only (two.push-then-len-ge2.ensures.value,
+                two.push-then-len-ge2-2.ensures.value, two.push-then-len-ge2-3.ensures.value,
+                two.push-then-len-ge2-4.ensures.value, two.base64_symbol-then-len-ge2.ensures.value,
+                two.base64_symbol-then-len-ge2-2.ensures.value,
+                two.base64_symbol-then-len-ge2-3.ensures.value, two_left a b, append_assoc) in
+            some.text-is
+            ∙ two.text-is
+            ∙ pushed
+            ∙ ap (λ last. known.loop-rest.text ++ to_base64 last) (sym is)
+            ∙ whole
+        | inr one ↦
+            let a = one.element-rest.value in
+            let nothing : drop 1 rest ≡ [] = empty (drop 1 rest) (grind lengths) in
+            let is : rest ≡ [ a ] = one.element-rest.starts ∙ ap (λ more. a ∷ more) nothing in
+            let pushed : one.borrow-push-else-len-ge2-4.new ≡ known.loop-rest.text
+                  ++ to_base64 [ a ] =
+              grind only (one.push-else-len-ge2.ensures.value,
+                one.push-else-len-ge2-2.ensures.value, one.push-else-len-ge2-3.ensures.value,
+                one.push-else-len-ge2-4.ensures.value, one.base64_symbol-else-len-ge2.ensures.value,
+                one.base64_symbol-else-len-ge2-2.ensures.value, one_left a, append_assoc) in
+            some.text-is
+            ∙ one.text-is
+            ∙ pushed
+            ∙ ap (λ last. known.loop-rest.text ++ to_base64 last) (sym is)
+            ∙ whole
+      ]
+      | inr none ↦
+          let is : rest ≡ [] = empty rest (grind lengths) in
+          none.text-is ∙ grind only (whole, is, to_base64-nil, append-nil)
+    ]
 
 pub from_base64-loop-rest-init {𝓁} : from_base64-loop-rest-init-goal {𝓁}
 from_base64-loop-rest-init known = rw (known.new-bytes.ensures.value, to_base64-nil) (refl, refl)
