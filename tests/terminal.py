@@ -23,6 +23,9 @@ def on_terminal(command, typed, **variables):
     environment = {name: value for name, value in os.environ.items() if not name.startswith("RESTIC_")}
     process, terminal = pty.fork()
     if process == 0:
+        # Whoever starts this script in the background has them ignored, and Ctrl+C would do nothing.
+        for number in (signal.SIGINT, signal.SIGHUP):
+            signal.signal(number, signal.SIG_DFL)
         signal.alarm(100)
         os.execvpe(command[0], [str(part) for part in command], environment | {"RATTLIC": PROGRAM} | variables)
     shown, seen = b"", 0
