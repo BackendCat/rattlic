@@ -200,7 +200,9 @@ pub(crate) fn lock(moment: &Time, sharing: Sharing, maker: &Maker) -> Vec<u8> {
     members.extend(unless_zero("uid", maker.user as u64));
     members.extend(unless_zero("gid", maker.group as u64));
     if let Some(life) = &maker.life {
-        let life = [("boot", text(life.boot.as_bytes())), ("namespace", number(life.namespace)), ("start", number(life.start))];
+        let machine = life.machine.as_ref().map(|machine| ("machine", text(machine.as_bytes())));
+        let known = [("boot", text(life.boot.as_bytes())), ("namespace", number(life.namespace)), ("start", number(life.start))];
+        let life = known.into_iter().chain(machine);
         members.push(("rattlic", object(life)));
     }
     written(object(members))

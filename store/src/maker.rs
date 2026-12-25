@@ -8,12 +8,13 @@ use repository::Time;
 use std::collections::BTreeMap;
 use std::os::linux;
 use std::path::Path;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use std::{fs, io};
 
 /// The parts of a `struct utsname`, of which the second is the host's name.
 const UNAME_PART: usize = 65;
 const UNAME_PARTS: usize = 6;
+const CLOCK_BOOTTIME: u32 = 7;
 
 impl Maker {
     pub(crate) fn here() -> io::Result<Maker> {
@@ -48,6 +49,14 @@ pub(crate) fn names_in(file: &str) -> BTreeMap<u32, Vec<u8>> {
         }
     }
     names
+}
+
+/// The time since the machine started, in which it may also have slept.
+pub(crate) fn since_boot() -> io::Result<Duration> {
+    let mut time = [0; 16];
+    done(linux::clock_gettime(CLOCK_BOOTTIME, &mut time))?;
+    let number = |place: usize| u64::from_le_bytes(time[place..place + 8].try_into().unwrap());
+    Ok(Duration::new(number(0), number(8) as u32))
 }
 
 pub(crate) fn now() -> Time {

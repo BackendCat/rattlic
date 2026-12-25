@@ -3,18 +3,18 @@
 use crate::error::{Error, hex};
 use crate::folder::{Repository, names, read};
 use crate::life::Life;
-use crate::maker::now;
+use crate::maker::{now, since_boot};
 use crate::open_folder::{OpenFolder, done};
 use crate::quoted::quoted;
 use crate::texts::{self, Maker};
 use json::Value;
-use repository::Id;
+use repository::{Id, Time, read_time};
 use std::io;
 use std::os::fd::AsRawFd;
 use std::os::linux;
 use std::path::Path;
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use std::signal::{Signal, Signals};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -29,6 +29,9 @@ const EWOULDBLOCK: i32 = 11;
 const SETTLING_MILLISECONDS: u64 = 200;
 /// How often the lock is written again. restic takes one for left behind when it is 30 minutes old, and does the same.
 pub const LOCK_RENEWAL_SECONDS: u64 = 5 * 60;
+const LEFT_BEHIND_SECONDS: i64 = 30 * 60;
+/// A program doesn't rely on its own lock when that has missed so many renewals, which is after 25 minutes.
+const MISSED_RENEWALS: u32 = 5;
 /// How long the watching thread sleeps before it looks whether the work is done.
 const GLANCE: u32 = 50;
 /// How often a backup says how far it is.
@@ -48,9 +51,15 @@ pub(crate) struct Lock<'a> {
     repository: &'a Repository,
     maker: &'a Maker,
     sharing: Sharing,
-    /// The name of the lock's file.
-    file: Mutex<Id>,
+    renewal: Duration,
+    file: Mutex<LockFile>,
     _folder: OpenFolder,
+}
+
+struct LockFile {
+    name: Id,
+    /// When its time was taken, by the clock of `since_boot`.
+    written: Duration,
 }
 
 /// What was done under a lock, and how the lock ended.
@@ -82,11 +91,11 @@ impl Repository {
         work: impl FnOnce(&Lock, &Watch) -> Result<T, Error>,
     ) -> Result<Ended<T>, Error> {
         let signals = Signals::new(&[Signal::Hangup, Signal::Interrupt, Signal::Terminate]).map_err(Error::NoMachine)?;
-        let lock = Lock::take(self, sharing, maker)?;
-        let watch = Watch::new();
+        let lock = Lock::take(self, sharing, maker, renewal)?;
+        let watch = Watch::new(self);
         let done = thread::scope(|scope| {
             let _watched = Watched(&watch);
-            scope.spawn(|| watch.keep(&lock, renewal, &signals, &progress));
+            scope.spawn(|| watch.keep(&lock, &signals, &progress));
             work(&lock, &watch)
         });
         let released = lock.release();
@@ -114,7 +123,7 @@ impl Repository {
             };
             let text = open_file(&bytes, &self.keys).ok().and_then(|text| String::from_utf8(text).ok());
             let lock = text.as_deref().and_then(json::read).ok_or_else(|| Error::BrokenLock(path.clone()))?;
-            if is_left_behind(&lock, maker) {
+            if is_left_behind(&lock, maker, &now()) {
                 self.remove_lock(&id)?;
             } else if sharing == Sharing::Alone || !matches!(lock.member(b"exclusive"), Some(Value::Bool(false)) | None) {
                 return Err(Error::Locked(owner(&lock), Some(path)));
@@ -132,7 +141,7 @@ impl Repository {
 }
 
 impl<'a> Lock<'a> {
-    fn take(repository: &'a Repository, sharing: Sharing, maker: &'a Maker) -> Result<Lock<'a>, Error> {
+    fn take(repository: &'a Repository, sharing: Sharing, maker: &'a Maker, renewal: Duration) -> Result<Lock<'a>, Error> {
         let failed = |error| Error::File(repository.folder.clone(), error);
         let folder = OpenFolder::at(&repository.folder).map_err(failed)?;
         let operation = if sharing == Sharing::Alone { LOCK_EX } else { LOCK_SH };
@@ -140,10 +149,11 @@ impl<'a> Lock<'a> {
             if error.raw_os_error() == Some(EWOULDBLOCK) { Error::Locked("another program".to_string(), None) } else { failed(error) }
         })?;
         repository.refuse_others(sharing, maker, None)?;
-        let file = repository.save_sealed("locks", &texts::lock(&now(), sharing, maker))?;
-        let lock = Lock { repository, maker, sharing, file: Mutex::new(file), _folder: folder };
+        let file = LockFile::write(repository, sharing, maker)?;
+        let name = file.name;
+        let lock = Lock { repository, maker, sharing, renewal, file: Mutex::new(file), _folder: folder };
         thread::sleep(Duration::from_millis(SETTLING_MILLISECONDS));
-        match repository.refuse_others(sharing, maker, Some(file)) {
+        match repository.refuse_others(sharing, maker, Some(name)) {
             Ok(()) => Ok(lock),
             Err(error) => {
                 lock.release()?;
@@ -154,27 +164,42 @@ impl<'a> Lock<'a> {
 
     /// Writes the lock again with the time of now, and removes the old one. If that is gone, the new one is no proof that the
     /// repository was locked all the time, so it goes too, and `release` finds nothing.
-    fn renew(&self) -> Result<(), Error> {
-        let mut file = self.file.lock().unwrap();
-        let new = self.repository.save_sealed("locks", &texts::lock(&now(), self.sharing, self.maker))?;
-        if let Err(error) = self.repository.remove_lock(&file) {
+    fn renew(&self, file: &mut LockFile) -> Result<(), Error> {
+        let new = LockFile::write(self.repository, self.sharing, self.maker)?;
+        if let Err(error) = self.repository.remove_lock(&file.name) {
             // The first error says more, and restic takes such a lock away.
-            let _ = self.repository.remove_lock(&new);
+            let _ = self.repository.remove_lock(&new.name);
             return Err(error);
         }
         *file = new;
         Ok(())
     }
 
-    /// Fails if the lock is not there any more. Then another program could remove files that this one relied on.
+    /// Fails if the lock is not there any more. Then others could remove files that this one relied on. Between this look and what
+    /// follows, that can still happen. So a lock that others may soon take for left behind is renewed first, as after the machine slept.
     pub(crate) fn expect_held(&self) -> Result<(), Error> {
-        let path = self.repository.folder.join("locks").join(hex(&*self.file.lock().unwrap()));
+        self.renew_after(self.renewal * MISSED_RENEWALS)?;
+        let path = self.repository.folder.join("locks").join(hex(&self.file.lock().unwrap().name));
         path.symlink_metadata().map(|_| ()).map_err(|error| lost_or_failed(&path, error))
+    }
+
+    /// Renews the lock if it is as old as that.
+    fn renew_after(&self, age: Duration) -> Result<(), Error> {
+        let mut file = self.file.lock().unwrap();
+        let now = since_boot().map_err(Error::NoMachine)?;
+        if now.saturating_sub(file.written) >= age { self.renew(&mut file) } else { Ok(()) }
     }
 
     /// Fails like `expect_held`: whoever took the lock away may have done so at any moment before.
     fn release(self) -> Result<(), Error> {
-        self.repository.remove_lock(&self.file.lock().unwrap())
+        self.repository.remove_lock(&self.file.lock().unwrap().name)
+    }
+}
+
+impl LockFile {
+    fn write(repository: &Repository, sharing: Sharing, maker: &Maker) -> Result<LockFile, Error> {
+        let written = since_boot().map_err(Error::NoMachine)?;
+        Ok(LockFile { name: repository.save_sealed("locks", &texts::lock(&now(), sharing, maker))?, written })
     }
 }
 
@@ -182,11 +207,13 @@ fn lost_or_failed(path: &Path, error: io::Error) -> Error {
     if error.kind() == io::ErrorKind::NotFound { Error::LockLost } else { Error::File(path.to_path_buf(), error) }
 }
 
-/// Whether a program of this kind wrote the lock and has ended without removing it. After a restart of the machine nobody can tell.
-fn is_left_behind(lock: &Value, maker: &Maker) -> bool {
+/// Whether a program of this kind wrote the lock and has ended without removing it.
+fn is_left_behind(lock: &Value, maker: &Maker, now: &Time) -> bool {
     let process = lock.member(b"pid").and_then(Value::as_u64).and_then(|process| u32::try_from(process).ok());
     let life = lock.member(b"rattlic").zip(process).and_then(|(life, process)| Life::read(life, process));
-    life.zip(maker.life.as_ref()).is_some_and(|(life, ours)| life.is_over(ours))
+    let written = lock.member(b"time").and_then(Value::as_text).and_then(read_time);
+    let is_old = written.is_some_and(|written| now.seconds.saturating_sub(written.seconds) >= LEFT_BEHIND_SECONDS);
+    life.zip(maker.life.as_ref()).is_some_and(|(life, ours)| life.is_over(ours) || is_old && life.was_before_restart(ours))
 }
 
 fn owner(lock: &Value) -> String {
@@ -202,13 +229,13 @@ pub(crate) struct Watch {
     pub(crate) files: AtomicUsize,
     pub(crate) bytes: AtomicU64,
     is_done: AtomicBool,
-    should_stop: AtomicBool,
+    should_stop: Arc<AtomicBool>,
     reason: Mutex<Option<Error>>,
 }
 
 impl Watch {
-    pub(crate) fn new() -> Watch {
-        let (is_done, should_stop) = (AtomicBool::new(false), AtomicBool::new(false));
+    fn new(repository: &Repository) -> Watch {
+        let (is_done, should_stop) = (AtomicBool::new(false), repository.should_stop.clone());
         Watch { files: AtomicUsize::new(0), bytes: AtomicU64::new(0), is_done, should_stop, reason: Mutex::new(None) }
     }
 
@@ -233,19 +260,16 @@ impl Watch {
     /// Renews the lock and waits for signals until `end` is called. After one that asks the program to end, the threads get to
     /// know it, so that the lock is removed. SIGHUP is taken and means nothing, since `restic unlock` sends it to see whether
     /// the lock's process is there. `progress` gets the counts from time to time.
-    pub(crate) fn keep(&self, lock: &Lock, renewal: Duration, signals: &Signals, progress: impl Fn(usize, u64)) {
-        let (mut renewed, mut told) = (Instant::now(), Instant::now());
+    pub(crate) fn keep(&self, lock: &Lock, signals: &Signals, progress: impl Fn(usize, u64)) {
+        let mut told = Instant::now();
         while !self.is_done.load(Ordering::Relaxed) {
             match next_signal(signals) {
                 Ok(None | Some(Signal::Hangup)) => {}
                 Ok(Some(_)) => self.stop(Error::Interrupted),
                 Err(error) => return self.stop(Error::NoMachine(error)),
             }
-            if renewed.elapsed() >= renewal {
-                if let Err(error) = lock.renew() {
-                    return self.stop(error);
-                }
-                renewed = Instant::now();
+            if let Err(error) = lock.renew_after(lock.renewal) {
+                return self.stop(error);
             }
             if told.elapsed().as_secs() >= PROGRESS_SECONDS {
                 progress(self.files.load(Ordering::Relaxed), self.bytes.load(Ordering::Relaxed));

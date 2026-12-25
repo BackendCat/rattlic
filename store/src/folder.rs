@@ -16,6 +16,8 @@ use std::ops::Range;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{FileExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use steps::IndexFile;
 use unpacking::open_file;
 
@@ -27,6 +29,8 @@ const O_NONBLOCK: i32 = 0o4000;
 pub struct Repository {
     pub(crate) folder: PathBuf,
     pub(crate) keys: Keys,
+    /// Set by `Watch`. Whatever reads much looks here, so that a signal need not wait until all is read.
+    pub(crate) should_stop: Arc<AtomicBool>,
 }
 
 /// A snapshot and the name of its file.
@@ -69,7 +73,7 @@ impl Repository {
         for name in keys.ids {
             match open_key(&folder.join("keys").join(hex(&name)), password) {
                 Ok(Some(keys)) => {
-                    let repository = Repository { folder: folder.to_path_buf(), keys };
+                    let repository = Repository { folder: folder.to_path_buf(), keys, should_stop: Arc::default() };
                     repository.check_version()?;
                     return Ok(repository);
                 }
@@ -117,7 +121,10 @@ impl Repository {
             }
         }
         found.sort_by_key(|found| (found.snapshot.time.seconds, found.snapshot.time.nanoseconds));
-        Snapshots { found, ids, unfinished: names.unfinished, faults }
+        let mut unfinished = names.unfinished;
+        unfinished.extend(names.left_behind);
+        unfinished.sort();
+        Snapshots { found, ids, unfinished, faults }
     }
 
     /// What this path of the snapshot leads to. An empty one, or `/`, is that of all.
@@ -171,6 +178,10 @@ impl Repository {
         }
     }
 
+    pub(crate) fn go_on(&self) -> Result<(), Error> {
+        if self.should_stop.load(Ordering::Relaxed) { Err(Error::Interrupted) } else { Ok(()) }
+    }
+
     /// Unlike `readable_packs`, this fails if one of them can't be read, or says something that would be lost if it were written anew.
     pub(crate) fn index_files(&self) -> Result<Vec<IndexFile>, Error> {
         let names = names(&self.folder.join("index"))?;
@@ -206,6 +217,7 @@ impl Repository {
     }
 
     fn named_file<T>(&self, folder: &str, name: &Id, read_text: fn(&[u8]) -> Option<T>) -> Result<T, Error> {
+        self.go_on()?;
         let path = self.folder.join(folder).join(hex(name));
         let file = read_listed(&path)?;
         if !is_named(name, &file) {
@@ -224,8 +236,22 @@ impl Repository {
 /// The packs, and whether that is all it says. rustic adds which packs it is about to remove. `supersedes` is of old and means nothing.
 fn read_whole_index(text: &[u8]) -> Option<(Vec<Pack>, bool)> {
     let packs = read_index(text)?;
-    let Value::Object(members) = json::read(str::from_utf8(text).ok()?)? else { return None };
-    Some((packs, members.iter().filter(|member| member.name != b"supersedes").count() == 1))
+    let file = json::read(str::from_utf8(text).ok()?)?;
+    let has_known = |blob| has_only(blob, &[b"id", b"type", b"offset", b"length", b"uncompressed_length"]);
+    let is_known = |pack| has_only(pack, &[b"id", b"blobs"]) && items(pack, b"blobs").iter().all(has_known);
+    let is_all = has_only(&file, &[b"packs", b"supersedes"]) && items(&file, b"packs").iter().all(is_known);
+    Some((packs, is_all))
+}
+
+fn has_only(object: &Value, names: &[&[u8]]) -> bool {
+    matches!(object, Value::Object(members) if members.iter().all(|member| names.contains(&member.name.as_slice())))
+}
+
+fn items<'a>(object: &'a Value, name: &[u8]) -> &'a [Value] {
+    match object.member(name) {
+        Some(Value::Array(items)) => items,
+        _ => &[],
+    }
 }
 
 /// The keys that the password gets from this key file. `None` if it is not the file's password. The file may not have the
@@ -305,6 +331,7 @@ impl<'a> Packs<'a> {
     }
 
     fn open_pack(&mut self, pack: &Id) -> Result<&OpenPack, Error> {
+        self.repository.go_on()?;
         let is_open = match &self.open {
             Some(open) => open.id == *pack,
             None => false,
@@ -335,11 +362,18 @@ pub(crate) struct Names {
     pub(crate) ids: Vec<Id>,
     /// An id and what stands behind it until the file is whole. A backup or a copy that was cut off leaves them.
     pub(crate) unfinished: Vec<PathBuf>,
+    /// The same from a program of this kind. It has not said "complete" before the file got its name, so it is no snapshot.
+    pub(crate) left_behind: Vec<PathBuf>,
     pub(crate) others: Vec<PathBuf>,
 }
 
 /// What restic, its server and rclone put behind an id until a file is whole.
 const TEMPORARY: [&[u8]; 4] = [b"-tmp-", b"-restic-temp-", b".rest-server-temp", b".partial"];
+
+/// Behind an id and `-tmp-`, `save` puts 16 hexadecimal digits, and restic a decimal number with at most 10.
+fn is_from_here(end: &[u8]) -> bool {
+    end.strip_prefix(b"-tmp-").is_some_and(|random| random.len() == 16 && from_hex(random).is_some())
+}
 
 pub(crate) fn names(folder: &Path) -> Result<Names, Error> {
     let read = || -> io::Result<Names> {
@@ -350,12 +384,14 @@ pub(crate) fn names(folder: &Path) -> Result<Names, Error> {
             let (start, end) = name.as_encoded_bytes().split_at_checked(ID_DIGITS).unwrap_or_default();
             match from_hex(start).and_then(|bytes| <Id>::try_from(bytes.as_slice()).ok()) {
                 Some(id) if end.is_empty() => names.ids.push(id),
+                Some(_) if is_from_here(end) => names.left_behind.push(entry.path()),
                 Some(_) if TEMPORARY.iter().any(|temporary| end.starts_with(temporary)) => names.unfinished.push(entry.path()),
                 _ => names.others.push(entry.path()),
             }
         }
         names.ids.sort();
         names.unfinished.sort();
+        names.left_behind.sort();
         names.others.sort();
         Ok(names)
     };

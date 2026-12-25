@@ -100,6 +100,10 @@ pub enum Error {
     Gone(PathBuf),
     /// An index file that says more than which packs there are.
     MoreInIndex(PathBuf),
+    /// The first index file describes the pack, which comes last, otherwise than the second one, or than the pack itself.
+    Undecided(PathBuf, Option<PathBuf>, PathBuf),
+    /// A symbolic link in the repository.
+    LinkInside(PathBuf),
     /// A file that may be a snapshot when it is whole, so nobody knows what it needs.
     UnfinishedSnapshot(PathBuf),
     /// So nothing is needed, and all would be removed.
@@ -160,6 +164,9 @@ fn reason(damage: Damage) -> &'static str {
 pub(crate) fn hex(id: &[u8]) -> String {
     String::from_utf8(to_hex(id)).unwrap()
 }
+
+/// The way out if index files are wrong. Without the option, restic only looks at the packs' sizes.
+const INDEX_REPAIR: &str = "`restic repair index --read-all-packs` writes the index files anew from what the packs say themselves";
 
 /// What is wrong with an entry that can't be read.
 pub const ODD_ENTRY: &str = "not in restic's format, or has a name that is no single part of a path";
@@ -248,7 +255,7 @@ impl fmt::Display for Error {
             }
             Error::Locked(owner, None) => write!(f, "the repository is locked by {owner}: try again when that has ended"),
             Error::Locked(owner, Some(path)) => {
-                let way_out = "If it was killed, `restic unlock` removes its lock, which is";
+                let way_out = "Only if you are sure that it does not run any more, on any machine, remove its lock";
                 write!(f, "the repository is locked by {owner}: try again when that has ended. {way_out} {}", shown(path))
             }
             Error::BrokenLock(path) => {
@@ -256,7 +263,8 @@ impl fmt::Display for Error {
                 write!(f, "the lock {} is damaged, so nobody knows whose it is. {way_out}", shown(path))
             }
             Error::LockLost => {
-                write!(f, "another program removed this program's lock, so the two may have worked at the same time, and files that are needed may be gone")
+                let danger = "so the two may have worked at the same time, and files that are needed may be gone";
+                write!(f, "another program removed this program's lock, {danger}: run `check`. If it has faults, {INDEX_REPAIR}, and run it again")
             }
             Error::Interrupted => write!(f, "a signal asked the program to end"),
             Error::NoRandom(error) => write!(f, "the system gives no random bytes: {error}"),
@@ -281,7 +289,15 @@ impl fmt::Display for Error {
                 write!(f, "{} is not there. If another program removed old backups in the meantime, run this again", shown(path))
             }
             Error::MoreInIndex(path) => {
-                write!(f, "{} names packs that another program, such as rustic, is about to remove: let that one finish its `prune` first", shown(path))
+                let cause = "as those of rustic do about packs that it will remove: let that finish its `prune`, or";
+                write!(f, "{} says more than an index file of restic, {cause} {INDEX_REPAIR}", shown(path))
+            }
+            Error::Undecided(file, other, pack) => {
+                let other = other.as_ref().map_or("the pack itself".to_string(), |other| shown(other));
+                write!(f, "{} and {other} differ about what is in {}: {INDEX_REPAIR}", shown(file), shown(pack))
+            }
+            Error::LinkInside(path) => {
+                write!(f, "{} is a symbolic link, and what it leads to may belong to another repository too: put that itself in its place", shown(path))
             }
             Error::UnfinishedSnapshot(path) => {
                 write!(f, "{} may become a snapshot when it is whole: wait until it is copied, or remove it if nobody writes it any more", shown(path))
