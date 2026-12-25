@@ -101,6 +101,10 @@ note_removed kind id notes = record {
   is_whole = λ other. cond (is_kind kind other) false (notes.is_whole other);
 }
 
+abbrev pub owed_without : Kind → Name → (Name → Bool) → Name → Bool
+owed_without snapshot s owed = set_owed s false owed
+owed_without _ _ owed = owed
+
 mod _ (w : World) (r : Rules) where
   abbrev pub may_rely_on : Notes → Kind → Name → Bool
   may_rely_on notes kind id = cond r.syncs_before_relying (notes.safe kind id) (notes.found kind id)
@@ -131,10 +135,6 @@ mod _ (w : World) (r : Rules) where
           → w.needs s b
           → (y : Name) × (p : Name) × (y ≢ x) × (notes.safe index y ≡ true) × w.lists y b p)
   MayRemove _ snapshot _ = Unit {0}
-
-  abbrev pub owed_without : Kind → Name → (Name → Bool) → Name → Bool
-  owed_without snapshot s owed = set_owed s false owed
-  owed_without _ _ owed = owed
 
   abbrev pub listed_folders : Kind → Folders → Folders
   listed_folders kind folders =

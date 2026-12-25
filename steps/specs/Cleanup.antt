@@ -1,0 +1,180 @@
+-- A prune as a whole: what it reads first, and what it does to the disk then. `store/src/prune.rs` does this in this order, and
+-- the rest is what the functions of `prune.rt` promise.
+
+from Prim.Native.Nat use ℕ
+from Rattle.repository.specs use HasBlob, HasFolder, IsAmong, Key, WritesTree, key, sha256
+from Rattle.repository.types use index-Index, index-Pack, pack-Blob, snapshot-Snapshot, tree-Node
+from Rattle.steps.specs.Disk use
+    Folders, Kind, Name, created, index, pack, put, put_all, removed, same_kind, seen, settled,
+    snapshot
+from Rattle.steps.specs.Protocol use
+    Notes, Process, State, World, busy, idle, note_created, note_listed, note_removed, owed_without,
+    set_process
+from Rattle.steps.specs.Prune use
+    CleaningEvent, Cleans, Lists, WasAsked, indexes_gone, listed, packs_gone, written
+from Rattle.steps.types use
+    Index, Pack, Snapshot, prune-Cleaning, prune-IndexFile, removal-Removal, removal-Stored
+from std.Bool use Bool, cond, false, not, true
+from std.List use List, [], ◌∷◌
+from std.Logic use ◌↔◌
+from std.Path use ◌≡◌
+
+-- ---- What the names stand for
+
+-- What is in the file, or the blob, of each name. A name is a hash, so this never changes.
+pub record Contents : Type 0 where
+  -- The root of a snapshot.
+  pub tree_of : Name → Name
+  -- What an index file says.
+  pub packs_of : Name → List index-Pack
+  -- What a pack has, as its header says.
+  pub blobs_of : Name → List pack-Blob
+  -- The text of a tree.
+  pub text_of : Name → List ℕ
+
+-- What a restore of this tree reads.
+pub data Needs (contents : Contents) : (tree : Name) (blob : Key) → Type 0 where
+  itself : {tree : Name} → Needs contents tree (true, tree)
+  of_file : {tree : Name} (nodes : List tree-Node) (blob : Name)
+      → sha256 (contents.text_of tree) ≡ tree
+      → WritesTree nodes (contents.text_of tree)
+      → HasBlob blob nodes
+      → Needs contents tree (false, blob)
+  of_folder : {tree : Name} (nodes : List tree-Node) (below : Name) (blob : Key)
+      → sha256 (contents.text_of tree) ≡ tree
+      → WritesTree nodes (contents.text_of tree)
+      → HasFolder below nodes
+      → Needs contents below blob
+      → Needs contents tree blob
+
+abbrev pub world : Contents → World
+world contents = record {
+  holds =
+      λ p b. (blob : pack-Blob) × IsAmong blob (contents.blobs_of p) × (key blob.kind blob.id ≡ b);
+  lists = λ x b p.
+      (one : index-Pack) × (blob : pack-Blob) × IsAmong one (contents.packs_of x)
+      × (one.id ≡ p)
+      × IsAmong blob one.blobs
+      × (key blob.kind blob.id ≡ b);
+  needs = λ s b. Needs contents (contents.tree_of s) b;
+}
+
+-- ---- The start
+
+-- What it knows once all is synced, and then the snapshots and the index files are listed.
+abbrev pub first_notes : Folders → Notes
+first_notes folders = record {
+  found = λ kind id. cond (same_kind kind pack) false (seen (settled (folders kind id)));
+  safe = λ kind id. cond (same_kind kind pack) false (seen (settled (folders kind id)));
+  is_whole = λ kind. not (same_kind kind pack);
+}
+
+-- `folders` may be left by any program, and by any power cut. The lock is held alone.
+abbrev pub begun : (folders : Folders) (who : ℕ) → State
+begun folders who = record {
+  folders = λ kind id. settled (folders kind id);
+  processes = set_process who (busy true (first_notes folders)) λ _. idle;
+  owed = λ _. false;
+}
+
+-- What the program reads and compares before it changes anything. If one of these fails, it stops.
+pub record HasRead (contents : Contents) (folders : Folders) (files : List prune-IndexFile)
+    (snapshots : List snapshot-Snapshot) (packs : List index-Pack) : Type 0 where
+  -- Each index file that was listed was read, and no other.
+  pub each_index : (x : Name)
+      → seen (settled (folders index x)) ≡ true
+      → (file : prune-IndexFile) × IsAmong file files × (file.id ≡ x)
+  pub are_index : (file : prune-IndexFile)
+      → IsAmong file files
+      → (seen (settled (folders index file.id)) ≡ true) × (file.packs ≡ contents.packs_of file.id)
+  -- Each pack that they name is there, and its header has what they say.
+  pub are_packs : (file : prune-IndexFile) (one : index-Pack)
+      → IsAmong file files
+      → IsAmong one file.packs
+      → (seen (settled (folders pack one.id)) ≡ true)
+        × ((blob : pack-Blob) → IsAmong blob one.blobs → IsAmong blob (contents.blobs_of one.id))
+  -- Each snapshot that was listed was read.
+  pub each_snapshot : (z : Name)
+      → seen (settled (folders snapshot z)) ≡ true
+      → (one : snapshot-Snapshot) × IsAmong one snapshots × (one.tree ≡ contents.tree_of z)
+  -- The trees are looked up in what the index files say.
+  pub are_merged : (one : index-Pack) (blob : pack-Blob)
+      → IsAmong one packs
+      → IsAmong blob one.blobs
+      → Lists files one.id blob
+
+-- ---- What it does
+
+abbrev pub learns : (Notes → Notes) → Process → Process
+learns learn idle = idle
+learns learn (busy is_alone notes) = busy is_alone (learn notes)
+
+abbrev pub kind_of : removal-Stored → Kind
+kind_of Snapshot = snapshot
+kind_of Index = index
+kind_of Pack = pack
+
+abbrev pub synced_index : Folders → Folders
+synced_index folders = put_all index (λ id. settled (folders index id)) folders
+
+mod _ (who : ℕ) where
+  abbrev pub note : (Notes → Notes) → State → ℕ → Process
+  note learn s = set_process who (learns learn (s.processes who)) s.processes
+
+  abbrev pub after_writing : Name → State → State
+  after_writing id s = record s {
+    folders = put index id (created (s.folders index id)) s.folders;
+    processes = note (note_created index id) s;
+  }
+
+  -- A sync of the folder of the index files, and then a listing.
+  abbrev pub after_listing : State → State
+  after_listing s = record s {
+    folders = synced_index s.folders;
+    processes = note (note_listed index λ id. seen (synced_index s.folders index id)) s;
+  }
+
+  abbrev pub removed_one : Kind → Name → State → State
+  removed_one kind id s = record {
+    folders = put kind id (removed (s.folders kind id)) s.folders;
+    processes = note (note_removed kind id) s;
+    owed = owed_without kind id s.owed;
+  }
+
+  -- After these files were removed, one after the other.
+  abbrev pub without : List removal-Removal → State → State
+  without [] s = s
+  without (removal ∷ more) s = without more (removed_one (kind_of removal.stored) removal.id s)
+
+  abbrev pub after_one : CleaningEvent → State → State
+  after_one (written file) s = after_writing file.id s
+  after_one (listed _) s = after_listing s
+  after_one (indexes_gone removals) s = without removals s
+  after_one (packs_gone removals) s = without removals s
+
+  abbrev pub after : List CleaningEvent → State → State
+  after [] s = s
+  after (event ∷ before) s = after_one event (after before s)
+
+  -- How what the program is told fits what is on the disk, which is in the state `s` before the event.
+  abbrev pub WasSeen :
+      (contents : Contents) (event : CleaningEvent) (s : State) (new : prune-Cleaning) → Type 0
+  -- The file was read back, and its name is its hash.
+  WasSeen contents (written file) _ _ = file.packs ≡ contents.packs_of file.id
+  -- If something else is there, nothing more is done.
+  WasSeen contents (listed ids) s new =
+      ((id : Name) → IsAmong id ids ↔ (seen (synced_index s.folders index id) ≡ true))
+      × (new.is_whole ≡ true)
+  WasSeen _ _ _ _ = Unit {0}
+
+  -- Any run of a prune from a state `from` of the disk and the processes. The latest event is the first in the list.
+  abbrev pub Runs :
+      (contents : Contents) (from : State) (start : prune-Cleaning) (events : List CleaningEvent)
+      (now : prune-Cleaning)
+      → Type 0
+  Runs contents from start [] now = now ≡ start
+  Runs contents from start (event ∷ before) now =
+      (old : prune-Cleaning) × Runs contents from start before old
+      × WasAsked event old
+      × Cleans event old now
+      × WasSeen contents event (after before from) now

@@ -1,0 +1,302 @@
+-- A prune may start on a repository that any program left: what it reads first is enough for all that follows.
+
+from Prim.Native.Nat use suc, zero, ℕ
+from Rattle.repository.specs use
+    AreNeeds, HasBlob, HasFolder, IsAmong, IsIndexOf, Key, Pairwise, WritesTree, key, sha256
+from Rattle.repository.specs.Lemmas.Among use among-behind, among-front, first-among
+from Rattle.repository.specs.Lemmas.Readings use SameContent, SameNode, one_tree
+from Rattle.repository.types use
+    File, Folder, Link, Special, index-Index, index-Pack, pack-Blob, snapshot-Snapshot,
+    tree-Content, tree-Node
+from Rattle.steps.specs.Cleanup use
+    Contents, HasRead, Needs, Runs, after, after_one, begun, first_notes, itself, kind_of, of_file,
+    of_folder, removed_one, without, world
+from Rattle.steps.specs.Disk use
+    Folders, Kind, Name, index, may, may_settled_seen, pack, seen, seen_may, settled,
+    settled_of_seen, settled_seen, snapshot, sure, sure_seen
+from Rattle.steps.specs.Lemmas.Cleanup use Follows, prune_steps_allowed
+from Rattle.steps.specs.Lemmas.Model.Invariant use Good, Holds, IsTrue, not_both, process_split
+from Rattle.steps.specs.Lemmas.Model.Promise use Finds, listed_snapshots_are_whole
+from Rattle.steps.specs.Lemmas.Model.Steps use always_good
+from Rattle.steps.specs.Protocol use
+    Notes, Process, Reachable, State, all_rules, busy, idle, set_process
+from Rattle.steps.specs.Prune use
+    CleaningEvent, Cleans, Lists, indexes_gone, listed, packs_gone, written
+from Rattle.steps.types use Index, Pack, prune-Cleaning, prune-IndexFile, removal-Removal
+from native.Bool use eqb, eqb-eq-true_iff
+from native.Decide use ℕ_discrete
+from native.List use get_elem?
+from std.Bool use Bool, cond, false, true
+from std.List use List, List-discrete, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Option use some, some_inj
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- Trees that are read alike need the same
+
+folder_alike : (one another : tree-Content) (tree : Name)
+    → SameContent one another
+    → one ≡ Folder tree
+    → another ≡ Folder tree
+folder_alike one (Folder other) tree same is =
+    ap Folder (sym (subst (λ it. SameContent it (Folder other)) is same))
+folder_alike one (File _) tree same is = absurd (subst (λ it. SameContent it (File _)) is same)
+folder_alike one (Link _) tree same is = absurd (subst (λ it. SameContent it (Link _)) is same)
+folder_alike one Special tree same is = absurd (subst (λ it. SameContent it Special) is same)
+
+file_alike : (one another : tree-Content) (blobs : List Name)
+    → SameContent one another
+    → one ≡ File blobs
+    → another ≡ File blobs
+file_alike one (File others) blobs same is =
+    ap File (sym (subst (λ it. SameContent it (File others)) is same))
+file_alike one (Folder _) blobs same is = absurd (subst (λ it. SameContent it (Folder _)) is same)
+file_alike one (Link _) blobs same is = absurd (subst (λ it. SameContent it (Link _)) is same)
+file_alike one Special blobs same is = absurd (subst (λ it. SameContent it Special) is same)
+
+node_alike : (one another : List tree-Node) (node : tree-Node)
+    → Pairwise SameNode one another
+    → IsAmong node one
+    → (other : tree-Node) × IsAmong other another × SameNode node other
+node_alike [] [] node _ (i, is) = absurd (grind only is)
+node_alike (first ∷ more) (other ∷ others) node (same, _) (zero, is) =
+    let is_first : first ≡ node = some_inj.0 is in
+    (other, (0, refl), subst (λ it. SameNode it other) is_first same)
+node_alike (first ∷ more) (other ∷ others) node (_, alike) (suc i, is) =
+    let (it, (at, there), same) = node_alike more others node alike (i, is) in
+    (it, (suc at, there), same)
+node_alike [] (_ ∷ _) node never _ = absurd never
+node_alike (_ ∷ _) [] node never _ = absurd never
+
+-- ---- What was read is all that is needed
+
+mod _ (contents : Contents) (idx : index-Index) (snapshots : List snapshot-Snapshot)
+    (needed : List (Key × Unit {0})) (reads : AreNeeds idx snapshots needed) where
+  -- The program read a text of a tree's name, and another text of that name is the one that is meant. So these two have the same
+  -- SHA-256.
+  abbrev pub HasReadAnother : Type 0
+  HasReadAnother =
+      (tree : Name) × (there : IsAmong ((true, tree), tt) needed) × ((reads.1 tree there).0
+        ≢ contents.text_of tree)
+      × (sha256 (reads.1 tree there).0 ≡ sha256 (contents.text_of tree))
+
+  mod _ (no_clash : ¬ HasReadAnother) where
+    same_nodes : (tree : Name) (there : IsAmong ((true, tree), tt) needed) (nodes : List tree-Node)
+        → sha256 (contents.text_of tree) ≡ tree
+        → WritesTree nodes (contents.text_of tree)
+        → Pairwise SameNode nodes (reads.1 tree there).1
+    same_nodes tree there nodes named writes =
+        let (text, read_nodes, is_named, are_written, _, _, _) = reads.1 tree there in
+        elim (List-discrete ℕ_discrete text (contents.text_of tree)) [
+          | yes same ↦
+              one_tree (contents.text_of tree) nodes read_nodes writes
+                (subst (WritesTree read_nodes) same are_written)
+          | no differ ↦ absurd (no_clash (tree, there, differ, is_named ∙ sym named))
+        ]
+
+    pub needs-were-read : (tree : Name) (b : Key)
+        → Needs contents tree b
+        → IsAmong ((true, tree), tt) needed
+        → IsAmong (b, tt) needed
+    needs-were-read tree _ itself there = there
+    needs-were-read tree _ (of_file nodes blob named writes (node, blobs, among, is_file, has))
+          there =
+        let (other, is_there, alike) =
+          node_alike nodes _ node (same_nodes tree there nodes named writes) among in
+        let (_, _, _, _, _, _, has_data) = reads.1 tree there in
+        has_data blob
+          (other, blobs, is_there, file_alike node.content other.content blobs alike is_file, has)
+    needs-were-read tree b (of_folder nodes below _ named writes (node, among, is_folder) more)
+          there =
+        let (other, is_there, alike) =
+          node_alike nodes _ node (same_nodes tree there nodes named writes) among in
+        let (_, _, _, _, are_read, _, _) = reads.1 tree there in
+        needs-were-read below b more (
+          are_read below
+            (other, is_there, folder_alike node.content other.content below alike is_folder))
+
+-- ---- No snapshot goes
+
+mod _ (who : ℕ) (z : Name) where
+  is_kept : (removal : removal-Removal) (s : State)
+      → (removal.stored ≡ Index) ⊎ (removal.stored ≡ Pack)
+      → (removed_one who (kind_of removal.stored) removal.id s).folders snapshot z
+        ≡ s.folders snapshot z
+  is_kept removal s (inl is) =
+      ap (λ stored. (removed_one who (kind_of stored) removal.id s).folders snapshot z) is
+  is_kept removal s (inr is) =
+      ap (λ stored. (removed_one who (kind_of stored) removal.id s).folders snapshot z) is
+
+  all_are_kept : (removals : List removal-Removal) (s : State)
+      → ((removal : removal-Removal)
+          → IsAmong removal removals
+          → (removal.stored ≡ Index) ⊎ (removal.stored ≡ Pack))
+      → (without who removals s).folders snapshot z ≡ s.folders snapshot z
+  all_are_kept [] s _ = refl
+  all_are_kept (removal ∷ more) s are =
+      all_are_kept more (removed_one who (kind_of removal.stored) removal.id s)
+        (λ other among. are other (among-behind other removal more among))
+      ∙ is_kept removal s (are removal (first-among removal more))
+
+  runs_keep :
+      (contents : Contents) (from : State) (start now : prune-Cleaning)
+      (events : List CleaningEvent)
+      → Runs who contents from start events now
+      → (after who events from).folders snapshot z ≡ from.folders snapshot z
+  runs_keep contents from start now [] _ = refl
+  runs_keep contents from start now (written _ ∷ before) (old, run, _, _, _) =
+      runs_keep contents from start old before run
+  runs_keep contents from start now (listed _ ∷ before) (old, run, _, _, _) =
+      runs_keep contents from start old before run
+  runs_keep contents from start now (indexes_gone removals ∷ before)
+        (old, run, _, (_, are, _, _, _), _) =
+      all_are_kept removals (after who before from) (λ removal among. inl (are removal among).0)
+      ∙ runs_keep contents from start old before run
+  runs_keep contents from start now (packs_gone removals ∷ before) (old, run, _, ((_, are), _), _) =
+      all_are_kept removals (after who before from) (λ removal among. inr (are removal among).0)
+      ∙ runs_keep contents from start old before run
+
+settled_is_seen : (it : _) → Holds (may (settled it)) → Holds (seen (settled it))
+settled_is_seen it is = settled_seen it (may_settled_seen it is)
+
+settled_is_sure : (it : _) → Holds (seen (settled it)) → Holds (sure (settled it))
+settled_is_sure it is = settled_of_seen it (may_settled_seen it (seen_may (settled it) is))
+
+mod _ (contents : Contents) (folders : Folders) (who : ℕ) (files : List prune-IndexFile)
+    (snapshots : List snapshot-Snapshot) (packs : List index-Pack) (idx : index-Index)
+    (needed : List (Key × Unit {0})) (is_index : IsIndexOf packs idx)
+    (reads : AreNeeds idx snapshots needed) (read : HasRead contents folders files snapshots packs)
+    (no_clash : ¬ HasReadAnother contents idx snapshots needed reads) where
+  abbrev pub known_at_start : prune-Cleaning
+  known_at_start = record { needed = needed; files = files; is_whole = true }
+
+  needs_are_known : (z : Name) (b : Key)
+      → Holds (seen (settled (folders snapshot z)))
+      → Needs contents (contents.tree_of z) b
+      → IsAmong (b, tt) needed
+  needs_are_known z b is_seen need =
+      let (one, among, is_root) = read.each_snapshot z is_seen in
+      needs-were-read contents idx snapshots needed reads no_clash (contents.tree_of z) b need
+        (subst (λ it. IsAmong ((true, it), tt) needed) is_root (reads.0 one among))
+
+  needs_are_listed : (b : Key)
+      → IsAmong (b, tt) needed
+      → (p : Name) × (blob : pack-Blob) × Lists files p blob × (key blob.kind blob.id ≡ b)
+  needs_are_listed b there =
+      let (place, among, is_b) = reads.2 b there in
+      let (one, is_pack, _, in_pack) = (is_index place).0 among in
+      (one.id, place.blob, read.are_merged one place.blob is_pack in_pack, is_b)
+
+  only_who : (one : ℕ) (alone : Bool) (notes : Notes)
+      → (begun folders who).processes one ≡ busy alone notes
+      → (one ≡ who) × (first_notes folders ≡ notes)
+  only_who one alone notes is_busy =
+      elim (process_split who (busy true (first_notes folders)) (λ _. idle) one) [
+        | inl (is_who, is) ↦ (is_who, cc only (is, is_busy))
+        | inr (_, is) ↦ absurd (cc only (is, is_busy))
+      ]
+
+  is_seen_there : (k : Kind) (i : Name)
+      → Holds ((first_notes folders).found k i)
+      → Holds (seen (settled (folders k i)))
+  is_seen_there pack _ is = absurd (cc only is)
+  is_seen_there index _ is = is
+  is_seen_there snapshot _ is = is
+
+  is_noted : (k : Kind) (i : Name)
+      → Holds ((first_notes folders).is_whole k)
+      → Holds (seen (settled (folders k i)))
+      → Holds ((first_notes folders).safe k i)
+  is_noted pack _ is _ = absurd (cc only is)
+  is_noted index _ _ is = is
+  is_noted snapshot _ _ is = is
+
+  -- The state has all that the model's promises ask for.
+  pub foreign_store_is_good : Good (world contents) (begun folders who)
+  foreign_store_is_good = record {
+    sound = record {
+      indexes = λ x b p may_be (one, blob, among, is_p, in_pack, is_b).
+          let is_there = settled_is_seen (folders index x) may_be in
+          let (file, is_file, is_x) = read.each_index x is_there in
+          let in_file : IsAmong one file.packs =
+            subst (IsAmong one)
+              (ap contents.packs_of (sym is_x) ∙ sym (read.are_index file is_file).1) among in
+          let (pack_there, has) = read.are_packs file one is_file in_file in
+          (subst (λ it. Holds (sure (settled (folders pack it)))) is_p
+              (settled_is_sure (folders pack one.id) pack_there),
+            (blob, subst (λ it. IsAmong blob (contents.blobs_of it)) is_p (has blob in_pack),
+            is_b));
+      snapshots = λ z b may_be need.
+          let there = needs_are_known z b (settled_is_seen (folders snapshot z) may_be) need in
+          let (p, blob, (file, one, among, in_file, same, in_pack), is_b) =
+            needs_are_listed b there in
+          let (is_there, is_said) = read.are_index file among in
+          (file.id, p, settled_is_sure (folders index file.id) is_there, (one, blob,
+            subst (IsAmong one) is_said in_file, same, in_pack, is_b));
+      owed_are_sure = λ _ is. absurd (cc only is);
+    };
+    is_alone = λ one notes other is_busy differs.
+        elim (process_split who (busy true (first_notes folders)) (λ _. idle) other) [
+          | inl (is_who, _) ↦ absurd (differs (is_who ∙ sym (only_who one true notes is_busy).0))
+          | inr (_, is_idle) ↦ is_idle
+        ];
+    notes_true = λ one alone notes is_busy.
+        subst (IsTrue λ kind id. settled (folders kind id)) (only_who one alone notes is_busy).1
+          (record {
+            found = λ k i. is_seen_there k i;
+            safe = λ k i is. settled_is_sure (folders k i) (is_seen_there k i is);
+            safe_found = λ _ _ is. is;
+          });
+    notes_whole = λ one notes is_busy k i is_whole may_be.
+        let known : first_notes folders ≡ notes = (only_who one true notes is_busy).1 in
+        subst (λ (it : Notes). Holds (it.safe k i)) known
+          (is_noted k i (subst (λ (it : Notes). Holds (it.is_whole k)) (sym known) is_whole)
+            (settled_is_seen (folders k i) may_be));
+  }
+
+  start_is_known : Follows contents who (begun folders who) known_at_start (first_notes folders)
+  start_is_known = record {
+    is_busy =
+        ap (λ same. cond same (busy true (first_notes folders)) idle)
+          ((eqb-eq-true_iff who who).1 refl);
+    all_snapshots = refl;
+    needs_known = needs_are_known;
+    needs_listed = needs_are_listed;
+    are_files = read.are_index;
+    all_files = λ _. (refl, λ file among. (read.are_index file among).0, read.each_index);
+  }
+
+  mod _ (events : List CleaningEvent) (now : prune-Cleaning)
+      (run : Runs who contents (begun folders who) known_at_start events now)
+      (done rest : List removal-Removal) (next : prune-Cleaning)
+      (allowed : Cleans (packs_gone (done ++ rest)) now next
+        ⊎ Cleans (indexes_gone (done ++ rest)) now next) where
+    -- The disk when a prune is stopped: any number of events have happened, and of the removals that were allowed last, `done` were made.
+    abbrev pub stopped : State
+    stopped = without who done (after who events (begun folders who))
+
+    pub stopped_is_reachable : Reachable (world contents) all_rules (begun folders who) stopped
+    stopped_is_reachable =
+        prune_steps_allowed contents who (begun folders who) known_at_start now events
+          (first_notes folders) foreign_store_is_good start_is_known run done rest next allowed
+
+    -- From then on, whatever backups, restores, prunes and power cuts follow: each snapshot that is there has all that it needs.
+    pub snapshots_stay_whole : (later : State)
+        → Reachable (world contents) all_rules stopped later
+        → (z : Name) (b : Key) → Holds (seen (later.folders snapshot z))
+        → Needs contents (contents.tree_of z) b
+        → Finds (world contents) later b
+    snapshots_stay_whole later path =
+        listed_snapshots_are_whole (world contents)
+          (always_good (world contents) foreign_store_is_good stopped_is_reachable) path
+
+    -- And no snapshot went.
+    pub snapshots_stay : (z : Name) → stopped.folders snapshot z ≡ settled (folders snapshot z)
+    snapshots_stay z =
+        all_are_kept who z done (after who events (begun folders who)) (λ removal among.
+          let there = among-front removal done rest among in
+          elim allowed [
+            | inl ((_, are), _) ↦ inr (are removal there).0
+            | inr (_, are, _, _, _) ↦ inl (are removal there).0
+          ])
+        ∙ runs_keep who z contents (begun folders who) known_at_start now events run

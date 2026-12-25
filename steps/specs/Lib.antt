@@ -23,6 +23,8 @@ pub mod Prune
 pub from Rattle.steps.specs.Prune use
     Cleaned, Cleans, HasEntry, IsFile, IsNeeded, IsSet, Lists, MayGo, MayWrite, StillLists, entry,
     indexes_gone, listed, packs_gone, written
+-- What a prune does with a disk.
+pub mod Cleanup
 
 abbrev pub HasBlob : (packs : List index-Pack) (it : Key) → Type 0
 HasBlob packs it =

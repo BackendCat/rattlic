@@ -403,7 +403,7 @@ mod _ (w : World) (s : State) (who : ℕ) (alone : Bool) (notes : Notes) (good :
   sound_removed : (kind : Kind) (id : Name)
       → alone ≡ true
       → MayRemove w all_rules notes kind id
-      → Sound w (with_removed kind id) (owed_without w all_rules kind id s.owed)
+      → Sound w (with_removed kind id) (owed_without kind id s.owed)
   sound_removed pack id role allowed = record {
     indexes = λ x b p may_be it.
         let old = good.sound.indexes x b p may_be it in
@@ -439,11 +439,11 @@ mod _ (w : World) (s : State) (who : ℕ) (alone : Bool) (notes : Notes) (good :
       → Good w (record {
         folders = with_removed kind id;
         processes = Protocol.set_process who (busy alone (note_removed kind id notes)) s.processes;
-        owed = owed_without w all_rules kind id s.owed;
+        owed = owed_without kind id s.owed;
       })
   good_remove kind id role allowed =
       good_after w s who alone notes good is_who (with_removed kind id) (note_removed kind id notes)
-        (owed_without w all_rules kind id s.owed) (inr role)
+        (owed_without kind id s.owed) (inr role)
         (record {
           found = λ k i. away_only seen k i (notes.found k i) (own.found k i) notes.found refl;
           safe = λ k i. away_only sure k i (notes.safe k i) (own.safe k i) notes.safe refl;

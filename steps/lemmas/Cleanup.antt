@@ -1,0 +1,404 @@
+-- A prune takes only steps of the model, and starts well on a disk that any program left. So all that `Model.Promise` says is true of
+-- it, also when it is stopped at any point or the power goes.
+
+from Prim.Native.Nat use ℕ
+from Rattle.repository.specs use
+    AreNeeds, HasBlob, HasFolder, HasKey, IsComplete, IsIndexOf, Key, WritesTree, key, sha256
+from Rattle.repository.specs.Lemmas.Among use
+    among-behind, among-cons, among-front, among-none, among-pushed, first-among
+from Rattle.repository.types use index-Index, index-Pack, pack-Blob, snapshot-Snapshot, tree-Node
+from Rattle.steps.specs use IsAmong
+from Rattle.steps.specs.Cleanup use
+    Contents, HasRead, Needs, Runs, WasSeen, after, after_listing, after_one, after_writing, begun,
+    first_notes, itself, kind_of, learns, note, of_file, of_folder, removed_one, synced_index,
+    without, world
+from Rattle.steps.specs.Disk use
+    Folders, Kind, Name, created, index, may, may_settled_seen, other-name, pack, put, put_all,
+    removed, same-name, same_name, seen, seen_may, settled, snapshot, sure, sure_seen
+from Rattle.steps.specs.Lemmas.Model.Invariant use Good, Holds, not_both
+from Rattle.steps.specs.Lemmas.Model.Steps use always_good, good_step
+from Rattle.steps.specs.Protocol use
+    MayCreate, MayRemove, Notes, Process, Reachable, State, Step, all_rules, begins, busy, create,
+    goes_on, idle, note_created, note_listed, note_removed, owed_without, remove, set_process,
+    survey
+from Rattle.steps.specs.Prune use
+    CleaningEvent, Cleans, IsFile, Lists, MayGo, MayWrite, WasAsked, indexes_gone, listed,
+    packs_gone, written
+from Rattle.steps.types use Index, Pack, Snapshot, prune-Cleaning, prune-IndexFile, removal-Removal
+from native.Bool use eqb, eqb-eq-true_iff
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+stays_true : (same old : Bool) → old ≡ true → cond same true old ≡ true
+stays_true true _ _ = refl
+stays_true false _ is = is
+
+now_true : (same old : Bool) → same ≡ true → cond same true old ≡ true
+now_true true _ _ = refl
+now_true false _ is = absurd (cc only is)
+
+mod _ (contents : Contents) (who : ℕ) where
+  -- What the program knows is so in the model: its notes there say as much as `now` does.
+  pub record Follows (s : State) (now : prune-Cleaning) (notes : Notes) : Type 0 where
+    pub is_busy : s.processes who ≡ busy true notes
+    pub all_snapshots : notes.is_whole snapshot ≡ true
+    pub needs_known : (z : Name) (b : Key)
+        → notes.safe snapshot z ≡ true
+        → Needs contents (contents.tree_of z) b
+        → IsAmong (b, tt) now.needed
+    pub needs_listed : (b : Key)
+        → IsAmong (b, tt) now.needed
+        → (p : Name) × (blob : pack-Blob) × Lists now.files p blob × (key blob.kind blob.id ≡ b)
+    pub are_files : (file : prune-IndexFile)
+        → IsAmong file now.files
+        → (notes.found index file.id ≡ true) × (file.packs ≡ contents.packs_of file.id)
+    pub all_files :
+        now.is_whole ≡ true
+        → (notes.is_whole index ≡ true)
+          × ((file : prune-IndexFile) → IsAmong file now.files → notes.safe index file.id ≡ true)
+          × ((x : Name) → notes.safe index x ≡ true → IsFile now.files x)
+
+  at_who : (process : Process) (processes : ℕ → Process)
+      → set_process who process processes who ≡ process
+  at_who process processes =
+      ap (λ same. cond same process (processes who)) ((eqb-eq-true_iff who who).1 refl)
+
+  mod _ (s : State) (now : prune-Cleaning) (notes : Notes) (known : Follows s now notes) where
+    -- The model's step has the process of the notes.
+    learnt : (learn : Notes → Notes)
+        → note who learn s ≡ set_process who (busy true (learn notes)) s.processes
+    learnt learn = ap (λ process. set_process who (learns learn process) s.processes) known.is_busy
+
+    still_busy : (learn : Notes → Notes) → note who learn s who ≡ busy true (learn notes)
+    still_busy learn =
+        at_who (learns learn (s.processes who)) s.processes ∙ ap (learns learn) known.is_busy
+
+    lists_so : (file : prune-IndexFile) (one : index-Pack) (blob : pack-Blob)
+        → file.packs ≡ contents.packs_of file.id
+        → IsAmong one file.packs
+        → IsAmong blob one.blobs
+        → (world contents).lists file.id (key blob.kind blob.id) one.id
+    lists_so file one blob is in_file in_pack =
+        (one, blob, subst (IsAmong one) is in_file, refl, in_pack, refl)
+
+    pub follows_writing : (file : prune-IndexFile) (next : prune-Cleaning)
+        → Good (world contents) s
+        → MayWrite now file.packs
+        → file.packs ≡ contents.packs_of file.id
+        → Cleans (written file) now next
+        → Step (world contents) all_rules s (after_writing who file.id s)
+          × Follows (after_writing who file.id s) next (note_created index file.id notes)
+    follows_writing file next good (_, are_known) is_said is =
+        (subst
+            (λ processes. Step (world contents) all_rules s (record s {
+              folders = put index file.id (created (s.folders index file.id)) s.folders;
+              processes = processes;
+            }))
+            (sym (learnt (note_created index file.id)))
+            (create who true notes index file.id known.is_busy may_create),
+          record {
+            is_busy = still_busy (note_created index file.id);
+            all_snapshots = known.all_snapshots;
+            needs_known = λ z b is_safe need.
+                subst (λ (it : prune-Cleaning). IsAmong (b, tt) it.needed) (sym is)
+                  (known.needs_known z b is_safe need);
+            needs_listed = λ b there.
+                let (p, blob, (one, it, among, in_file, same, in_pack), is_b) =
+                  known.needs_listed b
+                    (subst (λ (it : prune-Cleaning). IsAmong (b, tt) it.needed) is there) in
+                (p, blob, (one, it,
+                    subst (IsAmong one) (sym files_are) (among-front one now.files [ file ] among),
+                    in_file, same, in_pack),
+                  is_b);
+            are_files = λ one among.
+                elim (among-pushed one file now.files (subst (IsAmong one) files_are among)) [
+                  | inl was ↦
+                      let (is_found, reads) = known.are_files one was in
+                      (stays_true (same_name one.id file.id) (notes.found index one.id) is_found,
+                        reads)
+                  | inr is_new ↦
+                      (now_true (same_name one.id file.id) (notes.found index one.id) (
+                          (same-name one.id file.id).1
+                            (ap (λ (it : prune-IndexFile). it.id) is_new)),
+                        ap (λ (it : prune-IndexFile). it.packs) is_new
+                          ∙ is_said
+                          ∙ ap (λ (it : prune-IndexFile). contents.packs_of it.id) (sym is_new))
+                ];
+            all_files = λ is_whole.
+                absurd (cc only (ap (λ (it : prune-Cleaning). it.is_whole) is, is_whole));
+          })
+      where
+        files_are : next.files ≡ now.files ++ [ file ]
+        files_are = ap (λ (it : prune-Cleaning). it.files) is
+
+        may_create : MayCreate (world contents) all_rules notes index file.id
+        may_create b p (one, blob, in_index, is_p, in_pack, is_b) =
+            let (from, other, among, in_from, same, in_other) =
+              are_known one blob (subst (IsAmong one) (sym is_said) in_index) in_pack in
+            let (is_found, reads) = known.are_files from among in
+            let lists : (world contents).lists from.id b p =
+              (other, blob, subst (IsAmong other) reads in_from, same ∙ is_p, in_other, is_b) in
+            let is_there =
+              (good.notes_true who true notes known.is_busy).found index from.id is_found in
+            let (_, holds) =
+              good.sound.indexes from.id b p (seen_may (s.folders index from.id) is_there) lists in
+            (holds, inr (from.id, b, is_found, lists))
+
+    pub follows_listing : (ids : List Name) (next : prune-Cleaning)
+        → Cleans (listed ids) now next
+        → WasSeen who contents (listed ids) s next
+        → Step (world contents) all_rules s (after_listing who s)
+          × Follows
+              (after_listing who s)
+              next
+              (note_listed index (λ id. seen (synced_index s.folders index id)) notes)
+    follows_listing ids next is are_seen =
+        let listing : Name → Bool = λ id. seen (synced_index s.folders index id) in
+        let (is_same, whole) = are_seen in
+        let (all_known, all_there) = is.0 whole in
+        let files_are : next.files ≡ now.files = ap (λ (it : prune-Cleaning). it.files) is.1 in
+        let needed_are : next.needed ≡ now.needed = ap (λ (it : prune-Cleaning). it.needed) is.1 in
+        let is_there : (file : prune-IndexFile) → IsAmong file next.files → listing file.id ≡ true =
+          λ file among.
+            (is_same file.id).0 (all_there file (subst (IsAmong file) files_are among)) in
+        (subst
+            (λ processes.
+              Step (world contents) all_rules s
+                (record s { folders = synced_index s.folders; processes = processes }))
+            (sym (learnt (note_listed index listing))) (survey who notes index known.is_busy),
+          record {
+            is_busy = still_busy (note_listed index listing);
+            all_snapshots = known.all_snapshots;
+            needs_known = λ z b is_safe need.
+                subst (IsAmong (b, tt)) (sym needed_are) (known.needs_known z b is_safe need);
+            needs_listed = λ b there.
+                let (p, blob, lists, is_b) =
+                  known.needs_listed b (subst (IsAmong (b, tt)) needed_are there) in
+                (p, blob, subst (λ files. Lists files p blob) (sym files_are) lists, is_b);
+            are_files = λ file among. (is_there file among,
+                (known.are_files file (subst (IsAmong file) files_are among)).1);
+            all_files = λ _. (refl, is_there,
+                λ x is_safe.
+                  subst (λ files. IsFile files x) (sym files_are)
+                    (all_known x ((is_same x).1 is_safe)));
+          })
+
+    stays_apart :
+        (x id : Name) (old : Bool) → x ≢ id → old ≡ true → cond (same_name x id) false old ≡ true
+    stays_apart x id old differs is =
+        ap (λ same. cond same false old) (other-name x id differs) ∙ is
+
+    removes : (kind : Kind) (id : Name)
+        → MayRemove (world contents) all_rules notes kind id
+        → Step (world contents) all_rules s (removed_one who kind id s)
+    removes kind id may =
+        subst
+          (λ processes. Step (world contents) all_rules s (record {
+            folders = put kind id (removed (s.folders kind id)) s.folders;
+            processes = processes;
+            owed = owed_without kind id s.owed;
+          }))
+          (sym (learnt (note_removed kind id))) (remove who notes kind id known.is_busy may)
+
+    pub follows_pack : (id : Name)
+        → now.is_whole ≡ true
+        → ((file : prune-IndexFile) (one : index-Pack)
+            → IsAmong file now.files
+            → IsAmong one file.packs
+            → one.id ≢ id)
+        → Step (world contents) all_rules s (removed_one who pack id s)
+          × Follows (removed_one who pack id s) now (note_removed pack id notes)
+    follows_pack id whole unnamed =
+        let (index_whole, _, all_known) = known.all_files whole in
+        (removes pack id (index_whole,
+            λ x b is_safe lists.
+              let (one, blob, among, is_p, _, _) = lists in
+              let (file, is_file, is_x) = all_known x is_safe in
+              let in_file : IsAmong one file.packs =
+                subst (IsAmong one)
+                  (sym ((known.are_files file is_file).1 ∙ ap contents.packs_of is_x)) among in
+              unnamed file one is_file in_file is_p),
+          record {
+            is_busy = still_busy (note_removed pack id);
+            all_snapshots = known.all_snapshots;
+            needs_known = known.needs_known;
+            needs_listed = known.needs_listed;
+            are_files = known.are_files;
+            all_files = known.all_files;
+          })
+
+    pub follows_index : (id : Name)
+        → ¬ IsFile now.files id
+        → now.is_whole ≡ false
+        → ((file : prune-IndexFile) → IsAmong file now.files → notes.safe index file.id ≡ true)
+        → Step (world contents) all_rules s (removed_one who index id s)
+          × Follows (removed_one who index id s) now (note_removed index id notes)
+          × ((file : prune-IndexFile)
+              → IsAmong file now.files
+              → (note_removed index id notes).safe index file.id ≡ true)
+    follows_index id is_gone not_whole are_safe =
+        let differs : (file : prune-IndexFile) → IsAmong file now.files → file.id ≢ id =
+          λ file among same. is_gone (file, among, same) in
+        (removes index id (known.all_snapshots,
+            λ z b is_safe need.
+              let (p, blob, (file, one, among, in_file, is_p, in_pack), is_b) =
+                known.needs_listed b (known.needs_known z b is_safe need) in
+              (file.id, p, differs file among, are_safe file among, (one, blob,
+                subst (IsAmong one) (known.are_files file among).1 in_file, is_p, in_pack, is_b))),
+          record {
+            is_busy = still_busy (note_removed index id);
+            all_snapshots = known.all_snapshots;
+            needs_known = known.needs_known;
+            needs_listed = known.needs_listed;
+            are_files = λ file among.
+                let (is_found, reads) = known.are_files file among in
+                (stays_apart file.id id (notes.found index file.id) (differs file among) is_found,
+                  reads);
+            all_files = λ whole. absurd (cc only (not_whole, whole));
+          },
+          λ file among.
+            stays_apart file.id id (notes.safe index file.id) (differs file among)
+              (are_safe file among))
+
+    -- Before the first of the index files is removed.
+    pub follows_dropping : (removals : List removal-Removal) (next : prune-Cleaning)
+        → Cleans (indexes_gone removals) now next
+        → Follows s next notes
+          × ((file : prune-IndexFile) → IsAmong file next.files → notes.safe index file.id ≡ true)
+    follows_dropping removals next (whole, _, were_there, stays, is) =
+        let needed_are : next.needed ≡ now.needed = ap (λ (it : prune-Cleaning). it.needed) is in
+        (record {
+          is_busy = known.is_busy;
+          all_snapshots = known.all_snapshots;
+          needs_known = λ z b is_safe need.
+              subst (IsAmong (b, tt)) (sym needed_are) (known.needs_known z b is_safe need);
+          needs_listed = λ b there.
+              let is_needed = subst (IsAmong (b, tt)) needed_are there in
+              let (p, blob, lists, is_b) = known.needs_listed b is_needed in
+              (p, blob,
+                stays p blob lists (subst (λ it. IsAmong (it, tt) now.needed) (sym is_b) is_needed),
+                is_b);
+          are_files = λ file among. known.are_files file (were_there file among);
+          all_files = λ whole_next.
+              absurd (cc only (ap (λ (it : prune-Cleaning). it.is_whole) is, whole_next));
+        },
+          λ file among. (known.all_files whole).1 file (were_there file among))
+
+  joined : {a b c : State}
+      → Reachable (world contents) all_rules a b
+      → Reachable (world contents) all_rules b c
+      → Reachable (world contents) all_rules a c
+  joined first begins = first
+  joined first (goes_on more step) = goes_on (joined first more) step
+
+  -- What is known after some steps from `s`.
+  abbrev pub Leads : (s t : State) (now : prune-Cleaning) → Type 0
+  Leads s t now = Reachable (world contents) all_rules s t × ((notes : Notes) × Follows t now notes)
+
+  pub packs_follow : (now : prune-Cleaning) (removals : List removal-Removal)
+      → MayGo now removals
+      → (s : State) (notes : Notes) → Follows s now notes
+      → Leads s (without who removals s) now
+  packs_follow now [] _ s notes known = (begins, (notes, known))
+  packs_follow now (removal ∷ more) (whole, unnamed) s notes known =
+      let (is_pack, apart) = unnamed removal (first-among removal more) in
+      let t = removed_one who (kind_of removal.stored) removal.id s in
+      let same : removed_one who pack removal.id s ≡ t =
+        ap (λ stored. removed_one who (kind_of stored) removal.id s) (sym is_pack) in
+      let (step, then) = follows_pack s now notes known removal.id whole apart in
+      let (run, rest) =
+        packs_follow now more
+          (whole, λ other among. unnamed other (among-behind other removal more among)) t
+          (note_removed pack removal.id notes)
+          (subst (λ t. Follows t now (note_removed pack removal.id notes)) same then) in
+      (joined (goes_on begins (subst (Step (world contents) all_rules s) same step)) run, rest)
+
+  pub indexes_follow : (now : prune-Cleaning) (removals : List removal-Removal)
+      → now.is_whole ≡ false
+      → ((removal : removal-Removal)
+          → IsAmong removal removals
+          → (removal.stored ≡ Index) × ¬ IsFile now.files removal.id)
+      → (s : State) (notes : Notes) → Follows s now notes
+      → ((file : prune-IndexFile) → IsAmong file now.files → notes.safe index file.id ≡ true)
+      → Leads s (without who removals s) now
+  indexes_follow now [] _ _ s notes known _ = (begins, (notes, known))
+  indexes_follow now (removal ∷ more) not_whole are_gone s notes known are_safe =
+      let (is_index, is_gone) = are_gone removal (first-among removal more) in
+      let t = removed_one who (kind_of removal.stored) removal.id s in
+      let same : removed_one who index removal.id s ≡ t =
+        ap (λ stored. removed_one who (kind_of stored) removal.id s) (sym is_index) in
+      let (step, then, still_safe) =
+        follows_index s now notes known removal.id is_gone not_whole are_safe in
+      let (run, rest) =
+        indexes_follow now more not_whole
+          (λ other among. are_gone other (among-behind other removal more among)) t
+          (note_removed index removal.id notes)
+          (subst (λ t. Follows t now (note_removed index removal.id notes)) same then) still_safe in
+      (joined (goes_on begins (subst (Step (world contents) all_rules s) same step)) run, rest)
+
+  -- Any run of a prune is one of the model.
+  pub core_follows_model :
+      (from : State) (start now : prune-Cleaning) (events : List CleaningEvent) (notes : Notes)
+      → Good (world contents) from
+      → Follows from start notes
+      → Runs who contents from start events now
+      → Leads from (after who events from) now
+  core_follows_model from start now [] notes good known is =
+      (begins, (notes, subst (λ it. Follows from it notes) (sym is) known))
+  core_follows_model from start now (event ∷ before) notes good known
+        (old, run, asked, is, seen_so) =
+      let (path, then) = core_follows_model from start old before notes good known run in
+      let (path_on, at_last) =
+        one event (after who before from) old now (always_good (world contents) good path) then
+          asked is seen_so in
+      (joined path path_on, at_last)
+    where
+      one : (event : CleaningEvent) (s : State) (old now : prune-Cleaning)
+          → Good (world contents) s
+          → ((notes : Notes) × Follows s old notes)
+          → WasAsked event old
+          → Cleans event old now
+          → WasSeen who contents event s now
+          → Leads s (after_one who event s) now
+      one (written file) s old now good (notes, known) asked is seen_so =
+          let (step, then) = follows_writing s old notes known file now good asked seen_so is in
+          (goes_on begins step, (_, then))
+      one (listed ids) s old now good (notes, known) _ is seen_so =
+          let (step, then) = follows_listing s old notes known ids now is seen_so in
+          (goes_on begins step, (_, then))
+      one (indexes_gone removals) s old now good (notes, known) _ is _ =
+          let (then, are_safe) = follows_dropping s old notes known removals now is in
+          let (_, are_gone, _, _, is_now) = is in
+          indexes_follow now removals (ap (λ (it : prune-Cleaning). it.is_whole) is_now) are_gone s
+            notes then are_safe
+      one (packs_gone removals) s old now good (notes, known) _ (may_go, is) _ =
+          subst (Leads s (without who removals s)) (sym is)
+            (packs_follow old removals may_go s notes known)
+
+  -- And so is any run that is stopped among the removals: `done` are those that were made.
+  pub prune_steps_allowed :
+      (from : State) (start now : prune-Cleaning) (events : List CleaningEvent) (notes : Notes)
+      → Good (world contents) from
+      → Follows from start notes
+      → Runs who contents from start events now
+      → (done rest : List removal-Removal) (next : prune-Cleaning)
+      → Cleans (packs_gone (done ++ rest)) now next ⊎ Cleans (indexes_gone (done ++ rest)) now next
+      → Reachable (world contents) all_rules from (without who done (after who events from))
+  prune_steps_allowed from start now events notes good known run done rest next is =
+      let (path, (latest, then)) = core_follows_model from start now events notes good known run in
+      let s = after who events from in
+      joined path (elim is [
+        | inl ((whole, unnamed), _) ↦
+            (packs_follow now done
+              (whole, λ removal among. unnamed removal (among-front removal done rest among)) s
+              latest then).0
+        | inr dropped ↦
+            let (known_next, are_safe) =
+              follows_dropping s now latest then (done ++ rest) next dropped in
+            let (_, are_gone, _, _, is_next) = dropped in
+            (indexes_follow next done (ap (λ (it : prune-Cleaning). it.is_whole) is_next)
+              (λ removal among. are_gone removal (among-front removal done rest among)) s latest
+              known_next are_safe).0
+      ])
