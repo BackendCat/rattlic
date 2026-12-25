@@ -9,16 +9,22 @@ import os
 import pathlib
 import random
 import re
+import signal
 import subprocess
 import sys
 import tempfile
+import time
 
+from forge import Forged
 from helpers import PASSWORD, PROGRAM, contents, described, expect, expect_same, program, remove, restic
 from sources import change_source, make_source
+from watched import watched
+
+RENAMEAT2 = 316
 
 LARGE_BYTES = 40_000_000
-# With these, both programs write the same times.
-UTC = {"TZ": "UTC"}
+# Far from UTC, and the same in all years: `zones.py` has zones whose clocks change.
+os.environ["TZ"] = "Etc/GMT+9"
 
 
 def back_up(what, repository, *paths, status=0, end=b"complete: snapshot "):
@@ -32,13 +38,14 @@ def snapshot(repository):
     return json.loads(restic(repository, "snapshots", "--json"))[-1]
 
 
+def pieces_in(repository):
+    """All pieces of files that the index files list. Each is there as often as it is stored."""
+    return sorted(line for line in restic(repository, "list", "blobs").splitlines() if line.startswith("data"))
+
+
 def nodes_of(repository, name, folder):
     """The entries of this folder in the snapshot."""
     return json.loads(restic(repository, "cat", "tree", f"{name}:{folder}"))["nodes"]
-
-
-def pieces_of(repository, name, folder):
-    return {node["name"]: node["content"] for node in nodes_of(repository, name, folder) if node["type"] == "file"}
 
 
 def tree_of(repository, name, folder):
@@ -83,17 +90,15 @@ def check_beside_restic(parent, made_by_restic):
     names = []
     for i in range(2):
         before = contents(repository)
-        first, second = [lambda: back_up("a backup", repository, source), lambda: os.environ.update(UTC) or restic(repository, "backup", "--force", source)][:: 1 if i == 0 else -1]
+        first, second = [lambda: back_up("a backup", repository, source), lambda: restic(repository, "backup", "--force", source)][:: 1 if i == 0 else -1]
         first()
-        packs = {path.name for path in (repository / "data").glob("*/*")}
+        pieces = pieces_in(repository)
         second()
         [ours, theirs] = json.loads(restic(repository, "snapshots", "--json"))[-2:][:: 1 if i == 0 else -1]
+        trees = [tree_of(repository, snapshot["id"], source) for snapshot in (ours, theirs)]
+        expect("the tree of both", trees[0], trees[1])
         if i == 0:
-            expect("the tree of both", ours["tree"], theirs["tree"])
-            expect("packs that the second one added", {path.name for path in (repository / "data").glob("*/*")} - packs, set())
-        else:
-            pieces = [pieces_of(repository, snapshot["id"], source) for snapshot in (ours, theirs)]
-            expect("the pieces of both", pieces[0], pieces[1])
+            expect("the pieces after the second one", pieces_in(repository), pieces)
         after = contents(repository)
         expect("files that were there before", {path: after.get(path) for path in before if before[path][0] == "file"}, {path: entry for path, entry in before.items() if entry[0] == "file"})
         expect("what they say of the machine", [ours[key] for key in ("hostname", "username", "uid", "gid", "paths")], [theirs[key] for key in ("hostname", "username", "uid", "gid", "paths")])
@@ -201,6 +206,49 @@ def check_long(repository, parent):
     expect_sound(repository)
     remove(source)
     print("a folder with 20,000 files, 300 folders in each other, and more folders than are open at once")
+
+
+def check_many_pieces(parent):
+    """So many tiny files that one pack can't have them all, and that they are listed before the backup ends."""
+    repository, folder = parent / "tiny", parent / "folder"
+    expect("init", program("init", repository).returncode, 0)
+    for i in range(60_000):
+        if i % 1000 == 0:
+            (folder / str(i)).mkdir(parents=True)
+        (folder / str(i // 1000 * 1000) / str(i)).write_bytes(i.to_bytes(3))
+    calls = 0
+
+    def kill_at_second_index(process, descriptor, *_):
+        nonlocal calls
+        calls += os.readlink(f"/proc/{process}/fd/{descriptor}").endswith("/index")
+        if calls == 2:
+            os.kill(process, signal.SIGKILL)
+            time.sleep(0.1)
+    run = watched([PROGRAM, "backup", repository, folder], RENAMEAT2, kill_at_second_index, PASSWORD.encode())
+    indexes = [path.name for path in (repository / "index").iterdir() if len(path.name) == 64]
+    expect("a backup that is killed", (run.returncode, len(indexes)), (-signal.SIGKILL, 1))
+    restic(repository, "unlock", "--remove-all")
+    back_up("many pieces", repository, folder)
+    pieces = pieces_in(repository)
+    expect("pieces, and those that are stored twice", (len(pieces), len(pieces) - len(set(pieces))), (60_000, 0))
+    headers = [int.from_bytes(path.read_bytes()[-4:], "little") for path in (repository / "data").glob("*/*")]
+    expect("the longest header", max(headers), 50_000 * 37 + 32)
+    expect_sound(repository)
+    remove(repository)
+    remove(folder)
+
+    # An entry takes 37 bytes, and the seal 32.
+    for count, status in ((453_437, 0), (453_438, 1)):
+        it = Forged(repository, PASSWORD)
+        tree = it.tree([])
+        tiny = it.blobs[0]["length"]
+        it.blobs += [{"id": "0" * 64, "type": "data", "offset": tiny + 32 * i, "length": 32} for i in range(count - 1)]
+        it.pack += bytes(32 * (count - 1))
+        it.finish(tree, change=lambda blobs: blobs[:1])
+        run = program("check", repository)
+        expect(f"a pack of {count} pieces", (run.returncode, b"longer than 16 MiB" in run.stdout), (status, status == 1))
+        remove(repository)
+    print("60000 tiny files are in packs that restic can read, and a header that is too long for it is named")
 
 
 def check_refusals(repository, parent):
@@ -311,7 +359,6 @@ def check_damaged_packs(parent):
 
 
 random.seed(int(sys.argv[1]) if len(sys.argv) > 2 else 1)
-os.environ |= UTC
 with tempfile.TemporaryDirectory() as parent:
     parent = pathlib.Path(parent)
     remove(check_beside_restic(parent, made_by_restic=True))
@@ -323,4 +370,5 @@ with tempfile.TemporaryDirectory() as parent:
     check_refusals(repository, parent)
     check_copies(repository, parent)
     remove(repository)
+    check_many_pieces(parent)
     check_damaged_packs(parent)

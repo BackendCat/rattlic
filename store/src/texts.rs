@@ -1,8 +1,10 @@
 //! The texts of the files that this program adds to a repository: restic's JSON, with its names in its order. So a folder that did
 //! not change has the same listing from both programs.
 
+use crate::error::Error;
 use crate::list::in_words_exactly;
 use crate::printable::is_printed;
+use crate::zone::Zone;
 use encoding::{to_base64, to_hex};
 use json::{Member, Value};
 use repository::{Blob, Id, Keys, Kind, Pack, Time};
@@ -27,6 +29,10 @@ pub(crate) const S_IFBLK: u32 = 0o060000;
 pub(crate) const S_IFDIR: u32 = 0o040000;
 pub(crate) const S_IFCHR: u32 = 0o020000;
 pub(crate) const S_IFIFO: u32 = 0o010000;
+
+/// The first and the last second of the years 0 to 9999, which are those that Go can write.
+pub(crate) const FIRST_SECOND: i64 = -62_167_219_200;
+pub(crate) const LAST_SECOND: i64 = 253_402_300_799;
 
 /// An entry of a folder as it goes into the folder's listing.
 pub(crate) struct NewNode {
@@ -61,6 +67,8 @@ pub(crate) struct Maker {
     pub(crate) user: u32,
     pub(crate) group: u32,
     pub(crate) process: u32,
+    pub(crate) zone: Zone,
+    pub(crate) zone_fault: Option<Error>,
 }
 
 /// How scrypt makes keys of a password.
@@ -71,13 +79,13 @@ pub(crate) struct Stretching {
     pub(crate) salt: [u8; 64],
 }
 
-pub(crate) fn tree(nodes: &[NewNode]) -> Vec<u8> {
-    let mut text = written(object([("nodes", Value::Array(nodes.iter().map(node).collect()))]));
+pub(crate) fn tree(nodes: &[NewNode], zone: &Zone) -> Vec<u8> {
+    let mut text = written(object([("nodes", Value::Array(nodes.iter().map(|it| node(it, zone)).collect()))]));
     text.push(b'\n');
     text
 }
 
-fn node(node: &NewNode) -> Value {
+fn node(node: &NewNode, zone: &Zone) -> Value {
     let kind = match (&node.content, node.mode & S_IFMT) {
         (NewContent::File(..), _) => "file",
         (NewContent::Folder(_), _) => "dir",
@@ -90,9 +98,9 @@ fn node(node: &NewNode) -> Value {
     let mut members = vec![("name", text(&escaped(&node.name))), ("type", text(kind.as_bytes()))];
     members.extend(unless_zero("mode", go_mode(node.mode) as u64));
     members.extend([
-        ("mtime", time(&node.modified)),
-        ("atime", time(&node.modified)),
-        ("ctime", time(&node.changed)),
+        ("mtime", time(&node.modified, zone)),
+        ("atime", time(&node.modified, zone)),
+        ("ctime", time(&node.changed, zone)),
         ("uid", number(node.user.0 as u64)),
         ("gid", number(node.group.0 as u64)),
     ]);
@@ -164,7 +172,7 @@ fn escaped(name: &[u8]) -> Vec<u8> {
 
 pub(crate) fn snapshot(moment: &Time, top: &Id, paths: &[Vec<u8>], maker: &Maker) -> Vec<u8> {
     let mut members = vec![
-        ("time", time(moment)),
+        ("time", time(moment, &maker.zone)),
         ("tree", id(top)),
         ("paths", Value::Array(paths.iter().map(|path| text(path)).collect())),
     ];
@@ -179,7 +187,7 @@ pub(crate) fn snapshot(moment: &Time, top: &Id, paths: &[Vec<u8>], maker: &Maker
 /// A lock that others may share.
 pub(crate) fn lock(moment: &Time, maker: &Maker) -> Vec<u8> {
     let mut members = vec![
-        ("time", time(moment)),
+        ("time", time(moment, &maker.zone)),
         ("exclusive", Value::Bool(false)),
         ("hostname", text(&maker.hostname)),
         ("username", text(&maker.username)),
@@ -217,7 +225,7 @@ pub(crate) fn keys(keys: &Keys) -> Vec<u8> {
 
 pub(crate) fn key_file(moment: &Time, maker: &Maker, stretching: &Stretching, sealed: &[u8]) -> Vec<u8> {
     written(object([
-        ("created", time(moment)),
+        ("created", time(moment, &maker.zone)),
         ("username", text(&maker.username)),
         ("hostname", text(&maker.hostname)),
         ("kdf", text(b"scrypt")),
@@ -254,8 +262,19 @@ fn base64(bytes: &[u8]) -> Value {
     Value::Text(to_base64(bytes))
 }
 
-fn time(time: &Time) -> Value {
-    Value::Text(in_words_exactly(time).into_bytes())
+/// With the offset that the zone had then. Go cuts off the seconds that an offset had in old times, so that it stands for another
+/// moment. Here the clock is moved instead.
+fn time(time: &Time, zone: &Zone) -> Value {
+    let minutes = zone.offset(time.seconds) / 60;
+    let there = Time { seconds: time.seconds + minutes * 60, ..*time };
+    let is_writable = (FIRST_SECOND..=LAST_SECOND).contains(&there.seconds);
+    if minutes == 0 || !is_writable {
+        return Value::Text(in_words_exactly(time).into_bytes());
+    }
+    let sign = if minutes < 0 { '-' } else { '+' };
+    let words = in_words_exactly(&there);
+    let ahead = minutes.abs();
+    Value::Text(format!("{}{sign}{:02}:{:02}", words.trim_end_matches('Z'), ahead / 60, ahead % 60).into_bytes())
 }
 
 fn unless_zero(name: &str, value: u64) -> Option<(&str, Value)> {

@@ -107,6 +107,12 @@ pub fn in_words_exactly(time: &Time) -> String {
 pub fn in_words(time: &Time) -> String {
     let seconds = time.seconds;
     let (days, second) = (seconds.div_euclid(86400), seconds.rem_euclid(86400));
+    let (year, month, day) = date(days);
+    format!("{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}Z", second / 3600, second / 60 % 60, second % 60)
+}
+
+/// Year, month and day of the Gregorian calendar, by the days since the start of 1970.
+pub(crate) fn date(days: i64) -> (i64, i64, i64) {
     // Years are counted from March, so that a leap day comes last, and in rounds of 400, after which the calendar repeats.
     let days = days + 719468;
     let (round, day) = (days.div_euclid(146097), days.rem_euclid(146097));
@@ -115,6 +121,5 @@ pub fn in_words(time: &Time) -> String {
     let month = (5 * day + 2) / 153;
     let day = day - (153 * month + 2) / 5 + 1;
     let (year, month) = if month < 10 { (year, month + 3) } else { (year + 1, month - 9) };
-    let year = round * 400 + year;
-    format!("{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}Z", second / 3600, second / 60 % 60, second % 60)
+    (round * 400 + year, month, day)
 }

@@ -7,8 +7,9 @@ use crate::open_folder::{Identity, OpenFolder, done};
 use crate::packer::Packer;
 use crate::path_text::path_text;
 use crate::requests::{Requests, Thing};
-use crate::texts::{self, NewContent, NewNode, S_IFBLK, S_IFCHR, S_IFDIR, S_IFIFO, S_IFLNK, S_IFMT, S_IFREG, S_IFSOCK};
+use crate::texts::{self, FIRST_SECOND, LAST_SECOND, NewContent, NewNode, S_IFBLK, S_IFCHR, S_IFDIR, S_IFIFO, S_IFLNK, S_IFMT, S_IFREG, S_IFSOCK};
 use crate::work::in_parallel;
+use crate::zone::Zone;
 use chunking::{Cutter, LARGEST, Uncut};
 use repository::{Content, Id, Kind, Time, read_tree};
 use std::collections::{BTreeMap, BTreeSet};
@@ -21,6 +22,7 @@ use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+use std::sync::atomic::Ordering;
 
 /// So many bytes are read at once.
 const READ_BYTES: u64 = 1 << 20;
@@ -36,10 +38,6 @@ const DEEPEST: usize = 900;
 const STATFS_BYTES: usize = 120;
 const PROC: u64 = 0x9fa0;
 const SYSFS: u64 = 0x62656572;
-
-/// The first and the last second of the years 0 to 9999, which are those that Go can write.
-const FIRST_SECOND: i64 = -62_167_219_200;
-const LAST_SECOND: i64 = 253_402_300_799;
 
 /// What was read of the machine.
 #[derive(Default)]
@@ -82,6 +80,7 @@ pub(crate) struct Source<'a> {
     pub(crate) packer: &'a Packer<'a>,
     pub(crate) watch: &'a Watch,
     cutter: Cutter,
+    zone: &'a Zone,
     users: BTreeMap<u32, Vec<u8>>,
     groups: BTreeMap<u32, Vec<u8>>,
     /// The folders of the repository, which are not saved into itself.
@@ -132,12 +131,13 @@ impl<'a> Source<'a> {
         packer: &'a Packer<'a>,
         watch: &'a Watch,
         cutter: Cutter,
+        zone: &'a Zone,
         repository: BTreeSet<Identity>,
         requests: &'a Requests,
     ) -> Source<'a> {
         let (users, groups) = (names_in("/etc/passwd"), names_in("/etc/group"));
         let (requested, linked, saved) = (Mutex::default(), Mutex::default(), Mutex::default());
-        Source { packer, watch, cutter, users, groups, repository, requests, requested, linked, saved }
+        Source { packer, watch, cutter, zone, users, groups, repository, requests, requested, linked, saved }
     }
 
     pub(crate) fn finish(self) -> Saved {
@@ -189,7 +189,7 @@ impl<'a> Source<'a> {
             let path = above.join(OsStr::from_bytes(name));
             let failed = |error| Error::File(path.clone(), error);
             if group[0].len() == 1 {
-                let folder = OpenFolder::at(above).map_err(failed)?;
+                let folder = OpenFolder::on_the_way(above).map_err(failed)?;
                 nodes.extend(self.entries(&folder, above, vec![name.clone()], 0)?);
                 continue;
             }
@@ -293,6 +293,7 @@ impl<'a> Source<'a> {
                     };
                     uncut.push(&buffer[..count]);
                     size += count as u64;
+                    self.watch.bytes.fetch_add(count as u64, Ordering::Relaxed);
                     is_whole = count == 0;
                 }
             }
@@ -309,6 +310,7 @@ impl<'a> Source<'a> {
             saved.files += 1;
             saved.bytes += size;
         }
+        self.watch.files.fetch_add(1, Ordering::Relaxed);
         if before.nlink() > 1 {
             let content = (pieces.clone(), size);
             let mut linked = self.linked.lock().unwrap();
@@ -359,7 +361,7 @@ impl<'a> Source<'a> {
 
     /// Saves a listing, after the reader that a restore uses found each entry in it.
     fn save_tree(&self, nodes: &[NewNode]) -> Result<Id, Error> {
-        let text = texts::tree(nodes);
+        let text = texts::tree(nodes, self.zone);
         let read = read_tree(&text).filter(|tree| tree.odd.is_empty() && tree.nodes.len() == nodes.len());
         let is_same = |(read, node): (&repository::Node, &NewNode)| {
             let is_content = match (&read.content, &node.content) {

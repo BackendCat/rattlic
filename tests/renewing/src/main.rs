@@ -26,6 +26,6 @@ fn main() -> ExitCode {
 
 fn back_up(places: &[PathBuf]) -> Result<String, Error> {
     let password = env::var_os("RESTIC_PASSWORD").unwrap_or_default().into_vec();
-    let backup = Repository::open(&places[0], &password)?.backup(&places[1..], RENEWAL)?;
+    let backup = Repository::open(&places[0], &password)?.backup(&places[1..], RENEWAL, |_, _| {})?;
     Ok(backup.id)
 }

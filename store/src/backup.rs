@@ -28,6 +28,8 @@ pub struct Backup {
     pub added: u64,
     /// Files of the repository that can't be read. Nothing in this snapshot relies on them.
     pub faults: Vec<Error>,
+    /// Why the times in the snapshot are in UTC, if the time zone can't be read.
+    pub zone_fault: Option<Error>,
 }
 
 /// Stops the watching thread also when this one ends early.
@@ -41,14 +43,20 @@ impl Drop for Watched<'_> {
 
 impl Repository {
     /// Saves these files and folders, and writes the lock again after each `renewal`, which should be `LOCK_RENEWAL`. No other
-    /// thread may run yet, since the signals that end a program are taken from here on.
-    pub fn backup(&self, paths: &[PathBuf], renewal: Duration) -> Result<Backup, Error> {
+    /// thread may run yet, since the signals that end a program are taken from here on. Every few seconds, `progress` gets the
+    /// number of files that were read so far, and that of the bytes.
+    pub fn backup(&self, paths: &[PathBuf], renewal: Duration, progress: impl Fn(usize, u64) + Sync) -> Result<Backup, Error> {
         let requests = requests(paths)?;
         let from_top = names_from_top(&requests)?;
         let repository = self.folders()?;
         for place in requests.keys() {
-            let folder = if place.is_dir() { place.as_path() } else { place.parent().unwrap_or(place) };
-            let open = OpenFolder::at(folder).map_err(|error| Error::File(folder.to_path_buf(), error))?;
+            let (folder, open) = if place.is_dir() {
+                (place.as_path(), OpenFolder::at(place))
+            } else {
+                let above = place.parent().unwrap_or(place);
+                (above, OpenFolder::on_the_way(above))
+            };
+            let open = open.map_err(|error| Error::File(folder.to_path_buf(), error))?;
             if open.lies_in(|above| repository.contains(&above)).map_err(|error| Error::File(folder.to_path_buf(), error))? {
                 return Err(Error::InsideRepository(place.clone()));
             }
@@ -56,17 +64,17 @@ impl Repository {
         let signals = Signals::new(&[Signal::Hangup, Signal::Interrupt, Signal::Terminate]).map_err(Error::NoMachine)?;
         let polynomial = self.polynomial()?;
         let maker = Maker::here().map_err(Error::NoMachine)?;
-        let lock = Lock::take(self, Maker::here().map_err(Error::NoMachine)?)?;
+        let lock = Lock::take(self, &maker)?;
 
         let watch = Watch::new();
         let written = thread::scope(|scope| {
             let _watched = Watched(&watch);
-            scope.spawn(|| watch.keep(&lock, renewal, &signals));
+            scope.spawn(|| watch.keep(&lock, renewal, &signals, &progress));
             let mut faults = Vec::new();
             let packs = self.usable_packs(&mut faults);
             self.sync_found(&packs)?;
             let packer = Packer::new(self, &watch, &packs);
-            let source = Source::new(&packer, &watch, Cutter::new(&polynomial), repository, &requests);
+            let source = Source::new(&packer, &watch, Cutter::new(&polynomial), &maker.zone, repository, &requests);
             let started = now();
             let top = source.top(&from_top)?;
             let saved = source.finish();
@@ -88,12 +96,14 @@ impl Repository {
             if !steps.may_report() {
                 return Err(Error::Unreadable("the snapshot"));
             }
-            Ok(Backup { id: hex(&id), saved, added, faults })
+            Ok((hex(&id), saved, added, faults))
         });
         let released = lock.release();
         match (written, watch.reason(), released) {
             // A signal that came when the snapshot was there already changes nothing.
-            (Ok(backup), None | Some(Error::Interrupted), Ok(())) => Ok(backup),
+            (Ok((id, saved, added, faults)), None | Some(Error::Interrupted), Ok(())) => {
+                Ok(Backup { id, saved, added, faults, zone_fault: maker.zone_fault })
+            }
             (Ok(_), _, Err(error)) | (Ok(_), Some(error), Ok(())) => Err(Error::UnsureSnapshot(Box::new(error))),
             (Err(error @ Error::UnsureSnapshot(_)), _, _) => Err(error),
             (Err(error), reason, _) => Err(Error::NoSnapshot(Box::new(reason.unwrap_or(error)))),

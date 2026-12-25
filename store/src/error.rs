@@ -71,6 +71,8 @@ pub enum Error {
     NotEmpty(PathBuf),
     /// Another program holds a lock that it does not share. The text says which one.
     Locked(String),
+    /// This lock says nothing of its owner.
+    BrokenLock(PathBuf),
     /// The lock was removed while it was needed, so files that the backup relied on may be gone.
     LockLost,
     /// A signal asked the program to end.
@@ -79,6 +81,8 @@ pub enum Error {
     NoRandom(io::Error),
     /// The system does not say who runs the program, or refuses to wait for signals.
     NoMachine(io::Error),
+    /// The time zone of this name, or the file that says it, can't be read.
+    NoZone(PathBuf),
     /// What the program made can't be read back. The text says what.
     Unreadable(&'static str),
     /// This path is a symbolic link to the other one.
@@ -230,12 +234,16 @@ impl fmt::Display for Error {
             Error::Locked(owner) => {
                 write!(f, "the repository is locked by {owner}: try again when that has ended. If it was killed, `restic unlock` removes its lock")
             }
+            Error::BrokenLock(path) => {
+                write!(f, "the lock {} is damaged, so nobody knows whose it is. If no other program uses the repository, `restic unlock --remove-all` removes it", shown(path))
+            }
             Error::LockLost => {
                 write!(f, "another program removed this backup's lock, so it may have removed files too that this backup needs")
             }
             Error::Interrupted => write!(f, "a signal asked the program to end"),
             Error::NoRandom(error) => write!(f, "the system gives no random bytes: {error}"),
             Error::NoMachine(error) => write!(f, "the system does not answer: {error}"),
+            Error::NoZone(name) => write!(f, "the time zone {} can't be read, so times are written in UTC", shown(name)),
             Error::Unreadable(what) => {
                 write!(f, "{what} can't be read back, so it was not saved: the machine's memory may be broken, or this is a mistake in rattlic")
             }

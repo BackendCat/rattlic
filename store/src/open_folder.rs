@@ -51,6 +51,12 @@ impl OpenFolder {
         Ok(OpenFolder { file })
     }
 
+    /// A folder that need not be readable, since only one name in it is looked up.
+    pub(crate) fn on_the_way(path: &Path) -> io::Result<OpenFolder> {
+        let file = OpenOptions::new().read(true).custom_flags((O_PATH | O_DIRECTORY) as i32).open(path)?;
+        Ok(OpenFolder { file })
+    }
+
     pub(crate) fn folder(&self, path: &Path) -> io::Result<OpenFolder> {
         let answer = linux::openat(self.descriptor(), &path_text(path.as_os_str().as_bytes())?, O_DIRECTORY | O_NOFOLLOW | O_NOCTTY | O_CLOEXEC, 0);
         Ok(OpenFolder { file: opened(answer)? })

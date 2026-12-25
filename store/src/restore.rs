@@ -42,7 +42,7 @@ const EOPNOTSUPP: i32 = 95;
 pub struct Restored {
     /// Where it is: the target, or if something is missing the folder beside it whose name ends in `.incomplete`.
     pub folder: PathBuf,
-    /// Those that are whole.
+    /// Those whose content is whole, even if their permissions or their time could not be set.
     pub files: usize,
     pub folders: usize,
     pub links: usize,
@@ -460,7 +460,7 @@ impl Restored {
         let written = size_of(&file.pieces);
         let size = file.size.unwrap_or(written);
         let is_filled = end.first.is_none() && end.unwritten.is_none() && file.unplaced.is_none() && size == written;
-        if is_filled && end.unmarked.is_none() {
+        if is_filled {
             self.files += 1;
             self.bytes += written;
         }

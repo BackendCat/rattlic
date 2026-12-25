@@ -13,7 +13,7 @@ use std::os::fd::AsRawFd;
 use std::os::linux;
 use std::path::Path;
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::signal::{Signal, Signals};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -29,26 +29,28 @@ const SETTLING_MILLISECONDS: u64 = 200;
 pub const LOCK_RENEWAL: Duration = Duration::from_secs(5 * 60);
 /// How long the watching thread sleeps before it looks whether the work is done.
 const GLANCE: u32 = 50;
+/// How often a backup says how far it is.
+const PROGRESS: Duration = Duration::from_secs(3);
 const POLLIN: u8 = 1;
 
 /// Both locks: the file that restic knows, and Linux's own on the repository's folder, which ends with the process.
 pub(crate) struct Lock<'a> {
     repository: &'a Repository,
-    maker: Maker,
+    maker: &'a Maker,
     /// The name of the lock's file.
     file: Mutex<Id>,
     _folder: OpenFolder,
 }
 
 impl<'a> Lock<'a> {
-    pub(crate) fn take(repository: &'a Repository, maker: Maker) -> Result<Lock<'a>, Error> {
+    pub(crate) fn take(repository: &'a Repository, maker: &'a Maker) -> Result<Lock<'a>, Error> {
         let failed = |error| Error::File(repository.folder.clone(), error);
         let folder = OpenFolder::at(&repository.folder).map_err(failed)?;
         done(linux::flock(folder.as_file().as_raw_fd() as u32, LOCK_SH | LOCK_NB)).map_err(|error| {
             if error.raw_os_error() == Some(EWOULDBLOCK) { Error::Locked("another program".to_string()) } else { failed(error) }
         })?;
         refuse_exclusive(repository)?;
-        let file = repository.save_sealed("locks", &texts::lock(&now(), &maker))?;
+        let file = repository.save_sealed("locks", &texts::lock(&now(), maker))?;
         let lock = Lock { repository, maker, file: Mutex::new(file), _folder: folder };
         thread::sleep(Duration::from_millis(SETTLING_MILLISECONDS));
         match refuse_exclusive(repository) {
@@ -64,7 +66,7 @@ impl<'a> Lock<'a> {
     /// repository was locked all the time, so it goes too, and `release` finds nothing.
     fn renew(&self) -> Result<(), Error> {
         let mut file = self.file.lock().unwrap();
-        let new = self.repository.save_sealed("locks", &texts::lock(&now(), &self.maker))?;
+        let new = self.repository.save_sealed("locks", &texts::lock(&now(), self.maker))?;
         if let Err(error) = self.remove(&file) {
             // The first error says more, and restic takes such a lock away.
             let _ = self.remove(&new);
@@ -97,7 +99,7 @@ fn lost_or_failed(path: &Path, error: io::Error) -> Error {
     if error.kind() == io::ErrorKind::NotFound { Error::LockLost } else { Error::File(path.to_path_buf(), error) }
 }
 
-/// Fails if a lock is there that its owner does not share, or one that can't be read. An empty one is what a power cut leaves of
+/// Fails if a lock is there that its owner does not share, or one that says nothing. An empty one is what a power cut leaves of
 /// restic's, and restic passes over it too.
 fn refuse_exclusive(repository: &Repository) -> Result<(), Error> {
     let folder = repository.folder.join("locks");
@@ -115,8 +117,8 @@ fn refuse_exclusive(repository: &Repository) -> Result<(), Error> {
             Err(Error::File(_, error)) if error.kind() == io::ErrorKind::NotFound => continue,
             Err(error) => return Err(error),
         };
-        let text = open_file(&bytes, &repository.keys).map_err(|damage| Error::damaged(path.clone(), damage))?;
-        let lock = str::from_utf8(&text).ok().and_then(json::read).ok_or(Error::Damaged(path, "it is no lock of restic"))?;
+        let text = open_file(&bytes, &repository.keys).ok().and_then(|text| String::from_utf8(text).ok());
+        let lock = text.as_deref().and_then(json::read).ok_or(Error::BrokenLock(path))?;
         if !matches!(lock.member(b"exclusive"), Some(Value::Bool(false)) | None) {
             return Err(Error::Locked(owner(&lock)));
         }
@@ -132,8 +134,10 @@ fn owner(lock: &Value) -> String {
     format!("process {} of {} on {}, since {}", word("pid"), word("username"), word("hostname"), word("time"))
 }
 
-/// Says to all threads of a backup whether they should stop.
+/// Says to all threads of a backup whether they should stop, and counts what they have read.
 pub(crate) struct Watch {
+    pub(crate) files: AtomicUsize,
+    pub(crate) bytes: AtomicU64,
     is_done: AtomicBool,
     should_stop: AtomicBool,
     reason: Mutex<Option<Error>>,
@@ -141,7 +145,8 @@ pub(crate) struct Watch {
 
 impl Watch {
     pub(crate) fn new() -> Watch {
-        Watch { is_done: AtomicBool::new(false), should_stop: AtomicBool::new(false), reason: Mutex::new(None) }
+        let (is_done, should_stop) = (AtomicBool::new(false), AtomicBool::new(false));
+        Watch { files: AtomicUsize::new(0), bytes: AtomicU64::new(0), is_done, should_stop, reason: Mutex::new(None) }
     }
 
     pub(crate) fn go_on(&self) -> Result<(), Error> {
@@ -164,9 +169,9 @@ impl Watch {
 
     /// Renews the lock and waits for signals until `end` is called. After one that asks the program to end, the threads get to
     /// know it, so that the lock is removed. SIGHUP is taken and means nothing, since `restic unlock` sends it to see whether
-    /// the lock's process is there.
-    pub(crate) fn keep(&self, lock: &Lock, renewal: Duration, signals: &Signals) {
-        let mut renewed = Instant::now();
+    /// the lock's process is there. `progress` gets the counts from time to time.
+    pub(crate) fn keep(&self, lock: &Lock, renewal: Duration, signals: &Signals, progress: impl Fn(usize, u64)) {
+        let (mut renewed, mut told) = (Instant::now(), Instant::now());
         while !self.is_done.load(Ordering::Relaxed) {
             match next_signal(signals) {
                 Ok(None | Some(Signal::Hangup)) => {}
@@ -178,6 +183,10 @@ impl Watch {
                     return self.stop(error);
                 }
                 renewed = Instant::now();
+            }
+            if told.elapsed() >= PROGRESS {
+                progress(self.files.load(Ordering::Relaxed), self.bytes.load(Ordering::Relaxed));
+                told = Instant::now();
             }
         }
     }

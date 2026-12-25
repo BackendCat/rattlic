@@ -21,6 +21,10 @@ if [[ $(file -bL "$program") != *static* ]]; then
   echo "$program needs libraries of the system" >&2
   exit 1
 fi
+if [[ $("$program" --version) != "rattlic $version" ]]; then
+  echo "$program says that it is $("$program" --version)" >&2
+  exit 1
+fi
 
 name=rattlic-$version-linux-x86_64
 out=.scratch/release

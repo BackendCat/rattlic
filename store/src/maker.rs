@@ -2,6 +2,7 @@
 
 use crate::open_folder::done;
 use crate::texts::Maker;
+use crate::zone::Zone;
 use repository::Time;
 use std::collections::BTreeMap;
 use std::os::linux;
@@ -19,12 +20,15 @@ impl Maker {
         done(linux::uname(&mut uname))?;
         let hostname = uname[UNAME_PART..2 * UNAME_PART].split(|byte| *byte == 0).next().unwrap_or_default();
         let user = linux::getuid() as u32;
+        let (zone, zone_fault) = Zone::here();
         Ok(Maker {
             hostname: hostname.to_vec(),
             username: names_in("/etc/passwd").remove(&user).unwrap_or_default(),
             user,
             group: linux::getgid() as u32,
             process: linux::getpid() as u32,
+            zone,
+            zone_fault,
         })
     }
 }

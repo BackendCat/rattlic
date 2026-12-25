@@ -6,7 +6,7 @@ use password::{new_password, password};
 use std::collections::BTreeSet;
 use std::env;
 use std::ffi::OsString;
-use std::io::{self, BufWriter, Write};
+use std::io::{self, BufWriter, IsTerminal, Write};
 use std::ops::ControlFlow;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
@@ -16,6 +16,8 @@ use store::{
     Snapshots, Unsaved, in_words, in_words_exactly, quoted,
 };
 
+const VERSION: &str = "0.3.0";
+
 const USAGE: &str = "\
 usage: rattlic init REPOSITORY
        rattlic backup REPOSITORY PATH...
@@ -24,6 +26,7 @@ usage: rattlic init REPOSITORY
        rattlic list [--host HOST] REPOSITORY SNAPSHOT [PATH]
        rattlic check [--read-data] REPOSITORY
        rattlic restore [--host HOST] [--skip-space-check] [--path PATH] REPOSITORY SNAPSHOT TARGET
+       rattlic --version
 
 NAME is the name of a file or a folder, or a part of it, in capitals or small letters. All snapshots are searched.
 SNAPSHOT is the start of a snapshot's id, or `latest` for the last of all hosts and paths, or of HOST.
@@ -128,6 +131,11 @@ fn run(arguments: &[OsString]) -> Result<bool, Failure> {
     let usage = || Failure::from(USAGE.to_string());
     let (command, others) = arguments.split_first().ok_or_else(usage)?;
     let given = Given::read(others).ok_or_else(usage)?;
+    let is_help = matches!(command.as_bytes(), b"help" | b"--help" | b"-h") && others.is_empty();
+    if is_help || given.flags.contains(&&b"--help"[..]) {
+        print(&[USAGE.to_string()])?;
+        return Ok(false);
+    }
     // A script may give a variable that has no value, and does not mean all by it.
     if given.path.is_some_and(is_empty) || command == "list" && given.places.get(2).copied().is_some_and(is_empty) {
         return Err("PATH is empty: name something, or give `/` for all".to_string().into());
@@ -149,8 +157,8 @@ fn run(arguments: &[OsString]) -> Result<bool, Failure> {
             let room = if flags.is_empty() { Room::Checked } else { Room::BytesUnchecked };
             restore(folder, snapshot, given.host, path.unwrap_or(Path::new("/")), target, room)
         }
-        (b"help" | b"--help" | b"-h", [], None, []) => {
-            print(&USAGE.lines().map(str::to_string).collect::<Vec<_>>())?;
+        (b"--version", [], None, []) => {
+            print(&[format!("rattlic {VERSION}")])?;
             Ok(false)
         }
         _ => Err(usage()),
@@ -170,8 +178,18 @@ fn init(folder: &Path) -> Result<bool, Failure> {
 /// Says of each thing that is not in the snapshot what it is, and at the end which snapshot it is.
 fn backup(folder: &Path, paths: &[&Path]) -> Result<bool, Failure> {
     let paths: Vec<PathBuf> = paths.iter().map(|path| path.to_path_buf()).collect();
-    let Backup { id, saved, added, faults } = open(folder)?.backup(&paths, LOCK_RENEWAL)?;
-    let mut lines = Vec::new();
+    let repository = open(folder)?;
+    // On one line, which is written over each time, and is empty again when the report comes.
+    let is_watched = io::stderr().is_terminal();
+    let on_line = |text: &str| {
+        if is_watched {
+            let _ = write!(io::stderr(), "\r{text}\x1b[K");
+        }
+    };
+    let backup = repository.backup(&paths, LOCK_RENEWAL, |files, bytes| on_line(&format!("{} with {bytes} bytes read so far", counted(files, "file"))));
+    on_line("");
+    let Backup { id, saved, added, faults, zone_fault } = backup?;
+    let mut lines: Vec<String> = zone_fault.iter().map(Error::to_string).collect();
     for (path, what) in &saved.left_out {
         let what = match what {
             Skipped::Socket => "a socket has nothing to save",
@@ -487,7 +505,12 @@ fn print_restored(restored: &Restored) -> Result<bool, Failure> {
     let folders = counted(restored.folders, "folder");
     let links = counted(restored.links, "link");
     let is_complete = restored.missing.is_empty();
-    let whole = if is_complete { "" } else { " whole" };
+    let lacks_marks = restored.missing.iter().any(|(_, what)| matches!(what, Missing::Marks(_)));
+    let whole = match (is_complete, lacks_marks) {
+        (true, _) => "",
+        (false, false) => " whole",
+        (false, true) => " whole, apart from permissions and times",
+    };
     lines.push(format!("{files} with {} bytes, {folders} and {links} restored{whole}", restored.bytes));
     let folder = shown(&restored.folder);
     let end = match (is_complete, restored.left_out.is_empty() && restored.owners.is_empty()) {

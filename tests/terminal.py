@@ -1,19 +1,21 @@
-"""What is typed on a terminal: `init` finds a mistake in it, and nothing of it is shown.
+"""On a terminal, `init` finds a mistake in the password, nothing of that is shown, and a backup says how far it is.
 
-Usage: tests/passwords.py PROGRAM
+Usage: tests/terminal.py PROGRAM
 """
 
 import os
 import pathlib
 import pty
+import re
 import signal
 import tempfile
 
-from helpers import PROGRAM, expect, restic
+from helpers import PASSWORD, PROGRAM, expect, program, restic
 
 HERE = pathlib.Path(__file__).parent
 WRAPPER = str(HERE.parent / "programs" / "rattlic" / "rattlic.sh")
 PROMPTS = (b"password: ", b"once more: ")
+HOLES = 3 << 30
 
 
 def on_terminal(command, typed, **variables):
@@ -21,7 +23,7 @@ def on_terminal(command, typed, **variables):
     environment = {name: value for name, value in os.environ.items() if not name.startswith("RESTIC_")}
     process, terminal = pty.fork()
     if process == 0:
-        signal.alarm(30)
+        signal.alarm(100)
         os.execvpe(command[0], [str(part) for part in command], environment | {"RATTLIC": PROGRAM} | variables)
     shown, seen = b"", 0
     typed = list(typed)
@@ -38,8 +40,28 @@ def on_terminal(command, typed, **variables):
     return os.waitstatus_to_exitcode(os.waitpid(process, 0)[1]), shown
 
 
+def check_progress(parent):
+    """One line is written over while a file is read, and is gone before the report. Without a terminal there is none."""
+    repository, source = parent / "for progress", parent / "source"
+    expect("init", program("init", repository).returncode, 0)
+    source.mkdir()
+    (source / "a").write_bytes(b"small")
+    # Reading it takes some seconds. It takes no room, and all its pieces are the same.
+    with open(source / "holes", "wb") as file:
+        file.truncate(HOLES)
+    status, shown = on_terminal([PROGRAM, "backup", repository, source], [], RESTIC_PASSWORD=PASSWORD)
+    told = [int(count) for count in re.findall(rb"\r1 file with (\d+) bytes read so far\x1b\[K", shown)]
+    *_, before, report = shown.split(b"\r\x1b[K")
+    expect("a backup on a terminal", (status, len(told) > 0, told == sorted(told), told[-1:] < [HOLES + 5]), (0, True, True, True))
+    expect("the report", (b"so far" in report, report.startswith(b"2 files with %d bytes" % (HOLES + 5))), (False, True))
+    run = program("backup", repository, source)
+    expect("a backup without a terminal", (run.returncode, run.stderr), (0, b""))
+    print(f"a backup on a terminal says {len(told)} times how far it is")
+
+
 with tempfile.TemporaryDirectory() as parent:
     parent = pathlib.Path(parent)
+    check_progress(parent)
     repository = parent / "repository"
 
     def init(*typed, command=WRAPPER, **variables):

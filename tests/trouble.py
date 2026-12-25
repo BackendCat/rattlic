@@ -45,8 +45,9 @@ def check_failing_calls(repository, parent):
         (PWRITE64, errno.EFBIG, 3, 0, 1, "missing: the end of a: "),
         (FCHMOD, errno.EPERM, 1, 0, 1, "missing: the permissions or the time of a: "),
         (UTIMENSAT, errno.EPERM, 0, 0, 1, "missing: the permissions or the time of b: "),
+        (UTIMENSAT, errno.EPERM, 0, 0, 1, "1 file with 2800000 bytes, 1 folder and 1 link restored whole, apart from permissions and times"),
         (SYNCFS, errno.EIO, 0, 0, 2, "the restore stopped, and what it wrote is in"),
-        (RENAMEAT2, errno.EINVAL, 0, 0, 2, "could not be renamed"),
+        (RENAMEAT2, errno.EIO, 0, 0, 2, "could not be renamed"),
     ]:
         fail = lambda process, *arguments: error if arguments[argument] & 0xFFFFFFFF >= least else None
         run = restore_watched(repository, parent / "target", call, fail)

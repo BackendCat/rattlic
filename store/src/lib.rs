@@ -27,6 +27,7 @@ mod search;
 mod source;
 mod texts;
 mod work;
+mod zone;
 
 pub use backup::Backup;
 pub use check::{Depth, Report};
