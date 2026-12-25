@@ -194,12 +194,15 @@ Rules like restic's `--keep-daily` are missing. Tags are not looked at: with `--
 
 Removes the packs that hold nothing that a snapshot needs, and the index files that name them. **It can't be undone.**
 
-    12 packs and 3 index files removed, 190840832 bytes are free
+    18000512 bytes that no snapshot needs stay, in packs that also hold something needed
+    2 packs and 2 index files removed, 10489 bytes are free
 
 `--dry-run` says what would go. It takes no lock and works on a read-only disk.
 
 **What stays.** A pack goes only as a whole. If one piece in it is needed, all of it stays, and a line says how many bytes that no
-snapshot needs stay for that reason. `restic prune` writes such packs anew and so frees more. Files with `-tmp-`
+snapshot needs stay for that reason. **That can be nearly all.** Above, each of four backups had added 15 MB to one or two packs,
+together with a file that was still there later. Large backups whose files are all gone free the most. `restic prune` writes such
+packs anew and so frees more. Files with `-tmp-`
 in their names, which a killed backup leaves, stay too.
 
 **When it refuses.** It reads all snapshots, index files, folder listings and the headers of all packs first. If one of them is

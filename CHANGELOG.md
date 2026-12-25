@@ -5,7 +5,8 @@
 - `forget` removes snapshots by their ids, or all but the last N of the same host and paths.
 - `prune` removes the packs that no snapshot needs, and the index files that name them. It is proved that no pack goes that
   has a copy of anything needed, and that every snapshot stays whole wherever a prune is stopped, as far as
-  [the architecture](docs/architecture.md#how-a-prune-ends-well-or-tells) says. A pack with one needed piece stays whole.
+  [the architecture](docs/architecture.md#how-a-prune-ends-well-or-tells) says. A pack with one needed piece stays whole, so after small
+  backups it may free little.
 - Both take a lock that excludes other programs, and both have `--dry-run`.
 - A file of the repository that goes while another command reads is named as such, with the advice to run it again.
 

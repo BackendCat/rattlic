@@ -105,17 +105,18 @@ again what the other has saved.
 
 ## Remove old backups
 
-    $ ./rattlic forget --keep-last 7 /mnt/backup
+    $ ./rattlic forget --keep-last 2 /mnt/backup
     $ ./rattlic prune /mnt/backup
-    12 packs and 3 index files removed, 190840832 bytes are free
+    18000512 bytes that no snapshot needs stay, in packs that also hold something needed
+    2 packs and 2 index files removed, 10489 bytes are free
 
-This keeps the last 7 snapshots of the same host and paths. With ids, `forget` removes those snapshots. **Neither can be
-undone**: try `--dry-run` first. If anything that says what is needed can't be read, `prune` removes nothing.
+This keeps the last 2 snapshots of the same host and paths. With ids, `forget` removes those. **Neither can be
+undone**: try `--dry-run` first. If something needed for the decision is unreadable, `prune` removes nothing.
 If it is stopped, the next one does the rest.
 
-- **Never run rustic beside `prune`**: it takes no lock. Backups of rattlic and restic are kept out.
-- A pack with one needed piece stays whole, and `prune` says how much that is. `restic prune` frees more.
-- With no byte free, neither can start, since a lock is a file. Move something off that disk first.
+- **Never run rustic beside `prune`**: it takes no lock. rattlic's and restic's backups do.
+- **It may free little**, as here: a pack, often 16 MB, stays if one piece is needed. `restic prune` frees more.
+- With no byte free, neither can start, since a lock is a file. Free some room first.
 - If `restore` misses a file while `prune` runs, run it again.
 
 [More about `forget` and `prune`](docs/commands.md#forget).
@@ -146,8 +147,8 @@ If it is stopped, the next one does the rest.
 `SNAPSHOT` is the start of an id, or `latest`, the last one of all hosts and paths, or of `HOST`. `NAME` is a
 part of a name.
 
-- `check` finds a changed byte inside a file only with `--read-data`, which reads all the data.
-- `restore` puts zeros for a lost piece of a file, and calls the target `TARGET.incomplete` while something is missing.
+- `check` finds a changed byte inside a file only with `--read-data`.
+- `restore` puts zeros for a lost piece, and calls the target `TARGET.incomplete` while something is missing.
 - The status is 0 if all was done, 1 if lines with `fault:` or `missing:` say what is wrong, and 2 or 10 to 12 if not.
 
 [Every option, line and status](docs/commands.md).
