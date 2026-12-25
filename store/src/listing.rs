@@ -2,10 +2,10 @@
 
 use crate::error::{Error, hex};
 use crate::folder::{Packs, Repository, names};
+use crate::links::{is_folder, paths_in};
 use crate::work::in_parallel;
 use repository::{Blob, Id, Index, Kind, Pack, Store};
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs;
 
 pub(crate) struct WholeIndex {
     pub(crate) index: Index,
@@ -20,20 +20,19 @@ impl Repository {
     pub(crate) fn unlisted_packs(&self, listed: &[Pack], faults: &mut Vec<Error>) -> Vec<Id> {
         let listed: BTreeSet<Id> = listed.iter().map(|pack| pack.id).collect();
         let data = self.folder.join("data");
-        let entries = match fs::read_dir(&data).and_then(|entries| entries.collect::<Result<Vec<_>, _>>()) {
-            Ok(entries) => entries,
-            Err(error) => {
-                faults.push(Error::File(data, error));
-                return Vec::new();
-            }
-        };
+        let folders = paths_in(&data).unwrap_or_else(|fault| {
+            faults.push(fault);
+            Vec::new()
+        });
         let mut unlisted = Vec::new();
-        for entry in entries {
-            // Another program may keep a file of its own there.
-            if !entry.path().is_dir() {
-                continue;
-            }
-            match names(&entry.path()) {
+        for folder in folders {
+            let names = match is_folder(&folder) {
+                Ok(true) => names(&folder),
+                // Another program may keep a file of its own there.
+                Ok(false) => continue,
+                Err(fault) => Err(fault),
+            };
+            match names {
                 Ok(names) => {
                     unlisted.extend(names.ids.into_iter().filter(|name| !listed.contains(name)));
                     faults.extend(names.others.into_iter().map(Error::OddName));

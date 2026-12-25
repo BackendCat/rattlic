@@ -2,6 +2,7 @@
 
 use crate::error::{Error, hex};
 use crate::folder::Repository;
+use crate::links::{is_folder, paths_in};
 use crate::open_folder::OpenFolder;
 use crate::seal::{random, seal};
 use repository::Id;
@@ -9,7 +10,7 @@ use sha256::sha256;
 use std::fs;
 use std::io::{self, Write};
 use std::os::unix::fs::MetadataExt;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 /// What restic gives its files and folders, and what its group gets besides if it may read the config.
 const FILE_MODE: u32 = 0o400;
@@ -52,13 +53,14 @@ impl Repository {
     pub(crate) fn sync_found(&self) -> Result<(), Error> {
         OpenFolder::at(&self.folder).and_then(|folder| folder.sync()).map_err(|error| Error::File(self.folder.clone(), error))?;
         // The call above does not reach the server behind a network file system, and stops at a link to another disk.
-        let below = |path: &Path| -> io::Result<Vec<PathBuf>> { fs::read_dir(path)?.map(|entry| Ok(entry?.path())).collect() };
-        let data = self.folder.join("data");
-        let mut paths = below(&self.folder).map_err(|error| Error::File(self.folder.clone(), error))?;
-        paths.extend(below(&data).map_err(|error| Error::File(data, error))?);
+        let mut paths = paths_in(&self.folder)?;
+        paths.extend(paths_in(&self.folder.join("data"))?);
         paths.push(self.folder.clone());
-        for path in paths.into_iter().filter(|path| path.is_dir()) {
-            self.sync_folder(path)?;
+        for path in paths {
+            self.go_on()?;
+            if is_folder(&path)? {
+                self.sync_folder(path)?;
+            }
         }
         Ok(())
     }

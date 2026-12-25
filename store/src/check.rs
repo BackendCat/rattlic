@@ -123,20 +123,26 @@ impl Packs<'_> {
         (faults, seen)
     }
 
-    /// Compares the pack's own header with what the index files say of it.
-    pub(crate) fn check_header(&mut self, pack: &Pack) -> Result<(), Error> {
-        let (blobs, header) = self.header(&pack.id)?;
-        let fault = |reason| Err(Error::Damaged(self.repository.pack_path(&pack.id), reason));
+    /// What the pack says itself, if restic takes its size and its header for right.
+    pub(crate) fn sound_header(&mut self, pack: &Id) -> Result<Vec<Blob>, Error> {
+        let (blobs, header) = self.header(pack)?;
+        let fault = |reason| Err(Error::Damaged(self.repository.pack_path(pack), reason));
         if blobs.last().map_or(0, |last| last.offset + last.length as u64) != header.start {
             return fault("its size is not the one that its header gives");
         }
         if header.end - header.start > LONGEST_HEADER {
             return fault("its header is longer than 16 MiB, which restic does not read");
         }
+        Ok(blobs)
+    }
+
+    /// Compares the pack's own header with what the index files say of it.
+    pub(crate) fn check_header(&mut self, pack: &Pack) -> Result<(), Error> {
+        let blobs = self.sound_header(&pack.id)?;
         let by_offset: BTreeMap<u64, &Blob> = blobs.iter().map(|blob| (blob.offset, blob)).collect();
         for blob in &pack.blobs {
             if by_offset.get(&blob.offset).is_none_or(|own| *own != blob) {
-                return fault("its header and an index file differ");
+                return Err(Error::Damaged(self.repository.pack_path(&pack.id), "its header and an index file differ"));
             }
         }
         Ok(())

@@ -3,6 +3,7 @@
 use crate::check::merged;
 use crate::error::{Error, hex};
 use crate::folder::{Packs, Repository};
+use crate::links::is_folder;
 use crate::lock::{Ended, Sharing};
 use crate::maker::now;
 use crate::open_folder::OpenFolder;
@@ -39,7 +40,7 @@ impl Repository {
         let from_top = names_from_top(&requests)?;
         let repository = self.folders()?;
         for place in requests.keys() {
-            let (folder, open) = if place.is_dir() {
+            let (folder, open) = if is_folder(place)? {
                 (place.as_path(), OpenFolder::at(place))
             } else {
                 let above = place.parent().unwrap_or(place);
