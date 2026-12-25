@@ -1,5 +1,6 @@
 """Runs a command, and does something at the moment when it makes a certain system call."""
 
+import array  # `send_fds` loads it, and must not open a file once the calls are watched.
 import ctypes
 import fcntl
 import os
