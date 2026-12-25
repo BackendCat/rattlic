@@ -130,13 +130,15 @@ exchange it. The program looks again afterwards, and says so.
 1. It takes a shared lock: a file in `locks/`, which restic knows, and Linux's `flock` on the repository's folder, which ends
    with the process. If a lock that excludes others is there, it refuses. A thread writes the lock file again every five
    minutes, since restic takes one that is 30 minutes old for left behind.
-2. It reads all index files, and looks whether the packs that they name are there and long enough. What is in a pack that is
-   not counts as not saved.
+2. It reads all index files, and the header at the end of each pack that they name. If that can't be read, or doesn't agree
+   with the index file and the pack's size, what is in the pack counts as not saved. What lies in the other packs is
+   trusted. Then it syncs these files, their folders and the folders above them in the repository, since whoever made them
+   may not have done it: a backup that was killed, or `cp`.
 3. `chunking` cuts each file where restic cuts it. A piece that is in no index file goes into a pack. `store` encrypts it,
    opens it again, and compares. A folder's listing is read again by the reader that a restore uses.
 4. Each file of the repository is first written under a name that restic passes over, then synced, then renamed in a call that
-   fails if the name is taken, and then its folder is synced. Packs come first, then the index files that name them, then
-   the snapshot.
+   fails if the name is taken, and then its folder is synced, and before that the folder above, also if another run made
+   the folder. Packs come first, then the index files that name them, then the snapshot.
 5. `steps` is told of each of these, and is asked before the snapshot is written and before "complete" is printed.
 6. The lock file is removed. If it was gone already, a `prune` may have run, and the backup is not reported as made.
 
@@ -145,7 +147,11 @@ sequence of calls: an index file lists only packs that were synced before, and a
 that it needs is in an index file that was synced before. `sync_before_report` says that "complete" is allowed only after such
 a snapshot was synced. Both speak of what `store` tells. That it tells the truth is tested: the program is killed at each
 call that writes, each of these calls is made to fail, and the calls of one run are replayed up to each point, with all
-that was not synced lost.
+that was not synced lost. The files and folders that the run found count as not synced when it starts.
+
+What was asked for is looked at once at the start, and again when all is read: each `PATH` must have been saved, as the same
+file or folder that it was, or it is named. The program does not keep them open for that, since a shell's `*` may stand for
+more files than a program may open.
 
 **`chunking`** (`chunks_join` in `chunking/lemmas/Joined.antt`): the pieces of a file, one after the other, are the bytes that
 were read. That they end where restic ends them is tested by comparing the ids of the listings.

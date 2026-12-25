@@ -41,20 +41,43 @@ file has holes: these are saved as zeros. `rattlic restore` puts back less than 
 
 | Line starts with | Means |
 |---|---|
-| `missing:` | this could not be read, so it is not in the snapshot. Or the file changed while it was read: then the snapshot has what was read, which may be a mix of old and new. The status is 1 |
+| `missing:` | this is not in the snapshot, or not as it was, and the line says why. The status is 1 |
 | `fault:` | something in the repository is damaged or lost. What was needed of it was saved again. The status is 1 |
 | `left out:` | a socket, the content of `/proc` and `/sys`, or the repository itself, if it lies in a `PATH`. That is no fault |
 
-If a `PATH` itself can't be read, or is a link, nothing is saved, and the status is 2. For a link the message says where
-it leads: name that place. A `PATH` with `..` in it is refused.
+A line with `missing:` stands for one of these:
+
+- It could not be read. Nothing of it is in the snapshot.
+- The file changed while it was read. What was read is saved, and may be a mix of old and new.
+- The names of one file, which are hard links, were read with different contents, since it changed in between. Both
+  contents are in the snapshot, but restic restores one file for all its names, so one content is lost.
+- A `PATH` that you gave became something else while the backup ran, or was left out, such as a socket.
+
+If a `PATH` is not there or is a link, nothing is saved, and the status is 2. For a link the message says where it leads:
+name that place. The same goes for a `PATH` that lies in another one behind a link, since of the other one only the link
+would be saved. A `PATH` with `..` in it is refused.
+
+**Stop the programs that write** to what you save, or export a database first and save the export. A file that is
+written to while it is read may be saved in a state that it never had, and that can't always be noticed: the program
+compares its size and times before and after. The same goes for a folder: the list of its files may be a little older or
+newer than the files.
+
+**A new copy relies on what the repository has already.** Of an old pack only the header and the size are looked at. If
+they are wrong, a `fault:` line names it, and what it held is saved again. A byte that has changed inside is not noticed,
+and restic doesn't notice it either in a backup. So run `rattlic check --read-data` now and then, and always before you
+delete the originals.
 
 Each file is read whole each time, also if it did not change. What the repository has already is not written again. All
 that is encrypted is opened again and compared before it is written, so that a mistake of the memory or the processor does
-not go unseen into the backup. Nothing is compressed. On one laptop, 180 MB
+not go unseen into the backup. On one laptop, 180 MB
 of new files took 3.2 seconds and 266 MB of memory, and restic 1.2 seconds and 361 MB.
 
-**When it is safe.** The last line comes after all was synced. If the program is killed or the power fails before, there
-is no new snapshot, and what was written already is used by the next backup or taken away by `restic prune`.
+**Nothing is compressed.** Two folders of 20 MB, one of source code and one of documentation, took four times as much room
+as with restic. For photos, music and films there is hardly a difference.
+
+**When it is safe.** The last line comes after all was synced, also what the backup only found in the repository. If the
+program is killed or the power fails before, there may be no new snapshot. What was written already is used by the next
+backup or taken away by `restic prune`.
 
 **Locks.** Several backups may run at the same time, also restic's. While one runs, `restic prune` and `restic check`
 refuse, and while they run, `backup` refuses with status 11 and says who holds the lock and since when. A backup that was
@@ -134,7 +157,7 @@ those that lead out of the target. [More on this](architecture.md#where-a-restor
 | Line starts with | Means | Status |
 |---|---|---|
 | `fault:` | something in the repository is damaged or can't be read | 1 |
-| `missing:` | this was in the snapshot, and is not in the target, or not whole. For `backup`: it could not be read | 1 |
+| `missing:` | this was in the snapshot, and is not in the target, or not whole. For `backup`: it is not in the snapshot, or not as it was | 1 |
 | `left out:` | a restore never makes this, such as owners or devices. For `backup`: there is nothing to save | |
 | `not finished:` | a file whose copy or backup was cut off. It is not looked at, and may be the last snapshot | |
 
@@ -148,3 +171,11 @@ those that lead out of the target. [More on this](architecture.md#where-a-restor
 | 10 | there is no repository, as for restic |
 | 11 | another program has locked the repository, as for restic |
 | 12 | the password is wrong, as for restic |
+
+## What it needs and refuses
+
+- Index files are held in memory: 60 MB of them take about 430 MB. If memory runs out for a file, that is told as a
+  fault. Elsewhere it ends the program.
+- Zstandard windows over 8 MiB and dictionaries are refused. restic uses neither.
+- If `restic prune` runs at the same time, a restore can miss data, and says what. Only `backup` takes a lock.
+- Nobody measured whether timing tells something about the key. Keys are not wiped from memory.
