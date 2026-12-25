@@ -135,17 +135,19 @@ exchange it. The program looks again afterwards, and says so.
    trusted. Then it syncs these files, their folders and the folders above them in the repository, since whoever made them
    may not have done it: a backup that was killed, or `cp`.
 3. `chunking` cuts each file where restic cuts it. A piece that is in no index file goes into a pack. `store` encrypts it,
-   opens it again, and compares. A folder's listing is read again by the reader that a restore uses.
+   opens it again, and compares. A pack is closed at 16 MiB or 50,000 pieces, and an index file is written for each 64 packs or
+   50,000 pieces, so that a backup that is killed need not start again. A folder's listing is read again by the reader that a restore uses.
 4. Each file of the repository is first written under a name that restic passes over, then synced, then renamed in a call that
-   fails if the name is taken, and then its folder is synced, and before that the folder above, also if another run made
+   fails if the name is taken (on a mount without such a call, after a look), and then its folder is synced, and before that the folder above, also if another run made
    the folder. Packs come first, then the index files that name them, then the snapshot.
 5. `steps` is told of each of these, and is asked before the snapshot is written and before "complete" is printed.
 6. The lock file is removed. If it was gone already, a `prune` may have run, and the backup is not reported as made.
 
 **`steps`** (`steps/src/lib.rt`) has the order as a theorem, `backup_steps_allowed` in `steps/lemmas/Order.antt`, over any
-sequence of calls: an index file lists only packs that were synced before, and a snapshot is allowed only if each piece
-that it needs is in an index file that was synced before. `sync_before_report` says that "complete" is allowed only after such
-a snapshot was synced. Both speak of what `store` tells. That it tells the truth is tested: the program is killed at each
+sequence of calls: an index file that this run writes lists only packs that were synced before, and a snapshot is allowed only
+if each piece that `steps` was asked for (`need`) is in an index file that was synced before. `sync_before_report` says that "complete" is allowed only after such
+a snapshot was synced. Both speak of what `store` tells. Of index files that were there before, nothing is proved but that they list the piece. That
+their packs were synced, that `store` asks for every piece that the snapshot has, and that it tells the truth are tested: the program is killed at each
 call that writes, each of these calls is made to fail, and the calls of one run are replayed up to each point, with all
 that was not synced lost. The files and folders that the run found count as not synced when it starts.
 
@@ -154,7 +156,11 @@ file or folder that it was, or it is named. The program does not keep them open 
 more files than a program may open.
 
 **`chunking`** (`chunks_join` in `chunking/lemmas/Joined.antt`): the pieces of a file, one after the other, are the bytes that
-were read. That they end where restic ends them is tested by comparing the ids of the listings.
+were read. Where each of them ends is proved too (`IsFirstPiece` in `chunking/specs/Lib.antt`): at the first place, from
+512 KiB on, where the fingerprint has its 20 low bits zero, or at 8 MiB, or at the end of the file. The fingerprint at a
+place is the rest of the last 64 bytes, taken as a polynomial, after the division by the repository's own. That this is what
+restic does is not proved. One can compare the definition with restic's code by eye, and the tests compare the pieces: lengths
+from restic itself, and backups by both programs that read the same files anew.
 
 **The JSON writer** (`decode_encode` in `json/lemmas/WriteRead.antt`): what it writes is read back as the same value. Which
 values a backup writes, so which name, time or right, is tested against restic's restore.
@@ -220,5 +226,6 @@ Poly1305 whose nonce is encrypted with AES-128, is put together in `repository/s
 | Is what I get what I stored? | `restored-is-stored`, at the end of `repository/lemmas/Restored.antt` |
 | What does a piece's name guarantee? | `open_blob` in `unpacking/src/lib.rt`, `Named` in `repository/src/blob.rt` |
 | What may a backup do, and when? | `MayList`, `MayAppear` and `MayReport` in `steps/specs/Lib.antt`, and `steps/lemmas/Order.antt` |
+| Where does a piece end? | `IsFirstPiece` in `chunking/specs/Lib.antt`, `first_piece` in `chunking/src/cutter.rt` |
 | What is JSON here? | `Writes` in `json/specs/Lib.antt`, and `one_reading` in `json/lemmas/OneReading.antt` |
 | What may each function do besides computing? | `specs/Allows.antt` in each crate |

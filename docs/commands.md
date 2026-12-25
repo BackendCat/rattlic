@@ -7,8 +7,9 @@
     rattlic list [--host HOST] REPOSITORY SNAPSHOT [PATH]
     rattlic check [--read-data] REPOSITORY
     rattlic restore [--host HOST] [--skip-space-check] [--path PATH] REPOSITORY SNAPSHOT TARGET
+    rattlic --version
 
-Options may stand in any place. What follows `--` is no option, for a name that starts with one. Only `init` and
+`--help` prints all of them, also after a command. Options may stand in any place. What follows `--` is no option, for a name that starts with one. Only `init` and
 `backup` write into the repository, and nothing in it is ever changed or removed but a file that the same run has made.
 
 **`REPOSITORY`** is a folder that restic or `init` made. For a repository on a server or in a cloud, copy it to a disk first.
@@ -20,14 +21,23 @@ in its first line. `--host` is refused beside an id.
 
 **The password** comes from the file that `RESTIC_PASSWORD_FILE` names, else from `RESTIC_PASSWORD`, else from the first
 line of the standard input. So a file that is still set wins over what you type. Spaces around the password in a file
-are left out, as restic does. In a variable or a line they count.
+are left out, as restic does. In a variable or a line they count. The program can't hide what is typed on a terminal.
+`rattlic.sh`, which lies beside it in a release, does that: it takes the same arguments and starts the program.
 
 **Names and paths** are printed as bash and zsh read them, so you can paste them.
 
 ## `init`
 
-Makes a repository of format version 2, in a folder that is new or empty. On a terminal it asks twice for the password.
-An empty one is refused. Without the password nobody can read the backups, so keep it in another place than they are.
+Makes a repository of format version 2, in a folder that is new or empty. The `lost+found` of a new disk may be in it. If it
+fails, it removes what it made.
+
+On a terminal it asks twice for the password, and once if `RESTIC_PASSWORD` is set, to compare the two, since nobody saw what
+was typed into the variable. It doesn't ask if `RESTIC_PASSWORD_FILE` is set: a file can be looked at. An empty password is
+refused. Without the password nobody can read the backups, so keep it in another place than they are.
+
+A repository on NTFS, NFS or a mount of `rclone` works. There a file can't get its name in a call that fails if the name is
+taken, so the program looks first. In a repository no two files with different content can get one name. NFS and `rclone`
+were not tried, but only the error that they give.
 
 ## `backup`
 
@@ -62,6 +72,14 @@ written to while it is read may be saved in a state that it never had, and that 
 compares its size and times before and after. The same goes for a folder: the list of its files may be a little older or
 newer than the files.
 
+**Times** are saved with the offset that the local zone had at each of them, as restic does it. So `restic forget --keep-daily`
+counts the days of the clock on the wall. The zone comes from `TZ` or `/etc/localtime`. If it can't be read, times are saved in
+UTC, and a line says so. Where an offset had seconds, mostly before 1972, Go leaves them out and so names another moment.
+Here the moment stays right, and such a time is not the same text as restic's.
+
+**Progress.** On a terminal, a line on the standard error says every few seconds how many files and bytes were read. If the
+standard error is no terminal, nothing is printed before the end.
+
 **A new copy relies on what the repository has already.** Of an old pack only the header and the size are looked at. If
 they are wrong, a `fault:` line names it, and what it held is saved again. A byte that has changed inside is not noticed,
 and restic doesn't notice it either in a backup. So run `rattlic check --read-data` now and then, and always before you
@@ -69,8 +87,7 @@ delete the originals.
 
 Each file is read whole each time, also if it did not change. What the repository has already is not written again. All
 that is encrypted is opened again and compared before it is written, so that a mistake of the memory or the processor does
-not go unseen into the backup. On one laptop, 180 MB
-of new files took 3.2 seconds and 266 MB of memory, and restic 1.2 seconds and 361 MB.
+not go unseen into the backup. On one laptop, 180 MB of new files took 3.2 seconds and 266 MB of memory, and restic 1.2 seconds and 361 MB.
 
 **Nothing is compressed.** Two folders of 20 MB, one of source code and one of documentation, took four times as much room
 as with restic. For photos, music and films there is hardly a difference.
@@ -81,8 +98,10 @@ backup or taken away by `restic prune`.
 
 **Locks.** Several backups may run at the same time, also restic's. While one runs, `restic prune` and `restic check`
 refuse, and while they run, `backup` refuses with status 11 and says who holds the lock and since when. A backup that was
-killed leaves its lock file. The next backup goes on, but `prune` and `check` refuse until you type `restic unlock`, which
-takes away only the locks of programs that are gone. If somebody removes the lock of a backup that still runs, the backup
+killed leaves its lock file. The next backup goes on, but those commands of restic that need the repository for themselves
+refuse until you type `restic unlock`: `prune`, `check`, `forget`, `tag`, `repair index`, `repair snapshots`, `recover` and
+`migrate`. It takes away only the locks of programs that are gone. A lock file that is damaged stops every backup. If no
+other program uses the repository, `restic unlock --remove-all` removes it. If somebody removes the lock of a backup that still runs, the backup
 stops and writes no snapshot, since a `prune` may have removed what it relies on.
 
 ## `snapshots`
@@ -137,7 +156,8 @@ Reads all snapshots, index files and folder listings, and looks for every piece 
 packs' own headers. `--read-data` also reads and hashes all the data. Only that finds a byte that has changed inside a
 file. restic calls a piece a data blob, and a folder listing a tree.
 
-It can't know of a snapshot that somebody deleted.
+It can't know of a snapshot that somebody deleted. A pack whose header is longer than 16 MiB is a fault, since restic can't
+read it, though this program can.
 
 ## `restore`
 
@@ -150,7 +170,8 @@ an entry on the way to `PATH` can't be read, nothing is restored, and the status
 `TARGET` must not exist. Until the restore is complete, its name is `TARGET.incomplete`, and it keeps that name if
 something is missing. Choose a place that only you can write to. If there is less room than the restore needs, it stops
 before it writes. For a file system that compresses there is `--skip-space-check`. Links are restored as they were, also
-those that lead out of the target. [More on this](architecture.md#where-a-restore-goes).
+those that lead out of the target. Some file systems, such as NTFS, don't keep permissions or times. Then each file has a
+line with `missing:`, and the count at the end says that the files are whole apart from that. [More on this](architecture.md#where-a-restore-goes).
 
 ## The lines at the end
 

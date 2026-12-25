@@ -53,7 +53,7 @@ This is an independent project, not made or endorsed by the authors of restic. I
    ./rattlic restore /mnt/backup ID /mnt/new/restored
    ```
 
-   For a part, add `--path PATH`, with a path that `find` or `list` prints. After `restic backup photos`, `snapshots`
+   For a part, add `--path PATH`, as `find` or `list` prints it. After `restic backup photos`, `snapshots`
    says `/home/ada/photos`, but the path inside is `/photos`.
 6. **Read the lines** that start with `missing:`, `fault:`, `left out:` and `not finished:`, and look whether your files
    are there. If not, keep what you have, and look in all snapshots for a part of the name:
@@ -83,24 +83,27 @@ the last line says `NOT COMPLETE`.
 
 ## Make a backup
 
-    $ rattlic init /mnt/backup
+    $ ./rattlic.sh init /mnt/backup
+    password:
+    the new password once more:
     made: repository 5513db7c in /mnt/backup
-    without the password, nobody can read it
-    $ rattlic backup /mnt/backup ~/photos
+    without this password nobody can open the backup, so keep it somewhere else too
+    $ ./rattlic.sh backup /mnt/backup ~/photos
+    password:
     2 files with 3000035 bytes, 1 folder, 0 links saved, and the repository grew by 3004146 bytes
     complete: snapshot 2907bb5c
 
-restic opens, checks and restores the result, and both programs can save into one repository. What one has saved, the
-other does not save again.
+`rattlic.sh` hides what you type, and starts `rattlic`. restic opens, checks and restores the result, and both programs
+can save into one repository. What one has saved, the other does not save again.
 
-- **Stop programs that write** to these files, or export a database first. A file that is written to while it is read may
-  be saved in a state that it never had, and that can't always be noticed.
+- **Stop programs that write** to these files, or export a database first. A file that changes while it is read may be
+  saved in a state that it never had, and not always be named.
 - **A new copy relies on what the repository already has**, and of that only headers and sizes are looked at. So run
   `rattlic check --read-data` now and then, and before you delete originals.
-- "Complete" is printed when all is on the disk. Whatever happens before, the earlier snapshots are as they were.
-- What is not in the snapshot, or not as it was, is named in a line with `missing:`, and the status is 1.
+- "Complete" is printed when all is on the disk.
+- What is not in the snapshot, or not as it was, has a line with `missing:`, and the status is 1.
 - It never changes or removes a file that was in the repository. To remove old snapshots, use `restic forget --prune`.
-- If a backup was killed, the next one goes on. Only `restic prune` and `restic check` then ask for a `restic unlock`.
+- If a backup was killed, the next one goes on. `restic forget` and others then ask for a `restic unlock`.
 
 [More about `backup`](docs/commands.md#backup).
 
@@ -146,9 +149,10 @@ disk: the crate `store` fetches the bytes, and is only tested.
 - **`open_blob`** gives only bytes that have the hash, and the length if one is known, that was asked for.
 - **`--path` and `find`** give only entries that are reached by the printed names. That `find` misses nothing is only
   tested.
-- **`backup`** asks before it writes a snapshot or says "complete". The answer is yes only if each piece that the
-  snapshot needs is in an index file that was synced, and that file lists only packs that were synced before. That
-  `store` tells truly what it synced is only tested.
+- **`backup`** cuts files as [a short definition](chunking/specs/Lib.antt) says. That restic does the same is tested. It
+  asks before it writes a snapshot or says "complete". The answer is yes only if each piece that it named is in
+  a synced index file, which, if this run wrote it, lists only packs that were synced before. For older ones that is only
+  tested, and so is that `store` names each piece and tells truly what it synced.
 - **The cryptography, hexadecimal, Base64 and JSON,** as far as they are used, do what the specifications beside them say.
 
 [The exact scope of each promise](docs/architecture.md), also of smaller ones.
@@ -158,19 +162,16 @@ A proof compares code with a written description, for `check` with `IsComplete` 
 files are read: only tests find a mistake there. You also trust Rattle's checker and compiler, and that nobody finds two
 texts with one SHA-256.
 
-The tests compare with restic, damage and forge repositories, let system calls fail, fill disks, and kill the program.
-
 ## Build it yourself
 
 You need [Bazelisk](https://bazel.build/install/bazelisk) as `bazel`, and Rattle at commit
-`3237c1496bb7566637d2bacf51c67d8c984d4e56` in `.cache/upstream`. Building its compiler takes hours and 32 GB of memory:
-[rattle-prebuilt](https://github.com/BackendCat/rattle-prebuilt) has it already built.
+`3237c1496bb7566637d2bacf51c67d8c984d4e56` in `.cache/upstream`. Its compiler takes hours to build:
+[rattle-prebuilt](https://github.com/BackendCat/rattle-prebuilt) has it.
 
     bazel build //programs/rattlic          # checks all proofs, and builds the program
     tests/run.sh                            # all tests, with restic and Python 3.14; TMPDIR needs 2 GB
 
-`tools/unproved.sh` builds without proofs, for tests only. In such a build, even safe Rattle code can corrupt memory.
-Don't restore your files with it.
+`tools/unproved.sh` builds without proofs, for tests only: even safe Rattle code can corrupt memory then.
 
 ## Documentation
 
@@ -181,7 +182,8 @@ Don't restore your files with it.
 ## License
 
 [MIT](LICENSE). The cryptography is ported from [RustCrypto](https://github.com/RustCrypto), and the cutting of files
-from [restic/chunker](https://github.com/restic/chunker) by Alexander Neumann. The decoder is
+from [restic/chunker](https://github.com/restic/chunker) by Alexander Neumann. Go's library has the list of characters
+that restic escapes. The decoder is
 [zstd-decoder](https://github.com/olivetty/zstd-decoder) by olivetty, which follows
 [libzstd](https://github.com/facebook/zstd) in part. The statement of AES is from
 [rattle-tls](https://github.com/mikekelly/rattle-tls) by Mike Kelly. `LICENSES-OF-OTHERS.txt` in a release has their
