@@ -1,10 +1,13 @@
 from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ◌+◌, ◌≤◌
 from Rattle.repository.types use index-Pack, pack-Blob
-from Rattle.steps.crate.given use impl-Steps-lists_all-given, list-given
-from Rattle.steps.specs use HasBlob, IsAmong, Key
+from Rattle.steps.crate.given use
+    forget-all_but_last-given, forget-later_ones-given, forget-these-given,
+    impl-Steps-lists_all-given, list-given
+from Rattle.steps.specs use HasBlob, IsAmong, Key, all_but_last, later_ones, these
 from native.List use length
-from std.List use List
+from std.List use List, ◌++◌
 from std.Logic use ◌⊎◌
 from std.Path use ◌≡◌
 
@@ -29,4 +32,22 @@ list = record {
         → IsAmong (blob, tt) now.listed.old
         → IsAmong (blob, tt) now.args.listed.old ⊎ HasBlob now.packs.now blob)
       × ((blob : pack-Blob) → IsAmong blob now.blob-iterator → IsAmong blob now.pack.now.blobs);
+}
+
+abbrev pub forget-these {𝓁} : forget-these-given {𝓁, _}
+forget-these = record { loop-id = λ now. now.removals ++ these now.id-iterator ≡ these now.ids.now }
+
+abbrev pub forget-all_but_last {𝓁} : forget-all_but_last-given {𝓁, _}
+forget-all_but_last = record {
+  loop-snapshot = λ now.
+      now.removals ++ all_but_last now.count now.snapshots.now now.snapshot-iterator
+      ≡ all_but_last now.count now.snapshots.now now.snapshots.now;
+}
+
+abbrev pub forget-later_ones {𝓁} : forget-later_ones-given {𝓁, _}
+forget-later_ones = record {
+  loop-other = λ now.
+      (now.count + later_ones now.this.now now.other-iterator
+        ≡ later_ones now.this.now now.snapshots.now)
+      × (now.count + length now.other-iterator ≤ length now.snapshots.now);
 }

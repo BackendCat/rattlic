@@ -1,0 +1,58 @@
+//! Which snapshots go when somebody asks for it. Nothing else removes one.
+
+use super::removal::{Removal, Stored};
+use repository::{Id, Time};
+
+/// What `all_but_last` looks at in a snapshot.
+#[derive(Drop)]
+pub struct Taken {
+    pub id: Id,
+    pub time: Time,
+    pub host: Vec<u8>,
+    /// In the order of their bytes, so that the same paths are one group in whatever order they were given.
+    pub paths: Vec<Vec<u8>>,
+}
+
+/// The snapshots with these ids, and no other.
+pub fn these(ids: &[Id]) -> Vec<Removal>
+    ensures { result ≡ specs.these ids.now }
+{
+    let mut removals = Vec::new();
+    for &id in ids {
+        removals.push(Removal::new(Stored::Snapshot, id));
+    }
+    removals
+}
+
+/// Each snapshot for which `count` others of its host and paths were made later. So of those that were made at one moment, all go or
+/// none.
+pub fn all_but_last(count: usize, snapshots: &[Taken]) -> Vec<Removal>
+    ensures { result ≡ specs.all_but_last count snapshots.now snapshots.now }
+{
+    let mut removals = Vec::new();
+    for snapshot in snapshots {
+        if later_ones(snapshot, snapshots) >= count {
+            removals.push(Removal::new(Stored::Snapshot, snapshot.id));
+        }
+    }
+    removals
+}
+
+/// How many of these were made later than this one, of the same host and paths.
+fn later_ones(this: &Taken, snapshots: &[Taken]) -> usize
+    ensures { result ≡ specs.later_ones this.now snapshots.now }
+{
+    let mut count = 0;
+    for other in snapshots {
+        if is_later(&other.time, &this.time) && other.host == this.host && other.paths == this.paths {
+            count += 1;
+        }
+    }
+    count
+}
+
+fn is_later(one: &Time, other: &Time) -> bool
+    ensures { result ≡ specs.is_later one.now other.now }
+{
+    one.seconds > other.seconds || one.seconds == other.seconds && one.nanoseconds > other.nanoseconds
+}

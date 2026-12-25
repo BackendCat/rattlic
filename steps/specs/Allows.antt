@@ -17,4 +17,10 @@ allowances = [
   ("impl-Steps::lists_all", allocations),
   ("impl-Steps::snapshot_is_written", allocations),
   ("list", allocations),
+  ("removal::Removal::impl-Drop", fallible_allocations),
+  ("forget::Taken::impl-Drop", fallible_allocations),
+  ("forget::these", allocations),
+  ("forget::all_but_last", allocations),
+  -- Comparing two `Vec`s names their allocator, though it allocates nothing.
+  ("forget::later_ones", allocations),
 ]

@@ -1,10 +1,16 @@
 //! The order in which a backup writes its files, so that a power cut at any moment leaves no index file that names a pack that is
-//! lost, and no snapshot that lacks something.
+//! lost, and no snapshot that lacks something. And which files may be removed, and when.
 //!
 //! This does no IO. Whoever writes the files tells each step here when it is done, and asks before the next.
 
 #![targets("x86_64-linux")]
 #![total]
+
+mod forget;
+mod removal;
+
+pub use forget::{Taken, all_but_last, these};
+pub use removal::{Removal, Stored};
 
 use repository::{Id, Kind, Pack};
 use std::collections::BTreeSet;

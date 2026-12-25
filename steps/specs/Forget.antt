@@ -1,0 +1,39 @@
+-- Which snapshots go when somebody asks for it.
+
+from Prim.Native.Nat use suc, ℕ
+from Rattle.core.specs.Traits.Cmp use list_eq, text_eq
+from Rattle.repository.types use time-Time
+from Rattle.steps.types use Snapshot, forget-Taken, removal-Removal
+from RattleIntegers.Integer use eqb_ℤ, ltb_ℤ
+from native.Bool use leb, ltb
+from std.Bool use Bool, cond, ◌&&◌, ◌||◌
+from std.List use List, [], ◌∷◌
+
+abbrev pub snapshot : (id : List ℕ) → removal-Removal
+snapshot id = record { stored = Snapshot; id = id }
+
+abbrev pub these : (ids : List (List ℕ)) → List removal-Removal
+these [] = []
+these (id ∷ more) = snapshot id ∷ these more
+
+abbrev pub is_later : (one other : time-Time) → Bool
+is_later one other =
+    ltb_ℤ other.seconds one.seconds
+    || (eqb_ℤ one.seconds other.seconds && ltb other.nanoseconds one.nanoseconds)
+
+abbrev pub is_later_of_group : (other this : forget-Taken) → Bool
+is_later_of_group other this =
+    is_later other.time this.time
+    && (text_eq other.host this.host && list_eq text_eq other.paths this.paths)
+
+abbrev pub later_ones : (this : forget-Taken) (snapshots : List forget-Taken) → ℕ
+later_ones this [] = 0
+later_ones this (other ∷ more) =
+    cond (is_later_of_group other this) (suc (later_ones this more)) (later_ones this more)
+
+-- Those of `some` for which `count` others in `all` are of the same group and later.
+abbrev pub all_but_last : (count : ℕ) (all some : List forget-Taken) → List removal-Removal
+all_but_last count all [] = []
+all_but_last count all (this ∷ more) =
+    cond (leb count (later_ones this all)) (snapshot this.id ∷ all_but_last count all more)
+      (all_but_last count all more)

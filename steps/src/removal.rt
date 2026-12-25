@@ -1,0 +1,37 @@
+//! What names a file that may go.
+
+use repository::Id;
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Stored {
+    Snapshot,
+    Index,
+    Pack,
+}
+
+/// A file that may be removed. Only this crate makes one, so whoever removes files by these can't take any other.
+#[derive(Drop)]
+pub struct Removal {
+    stored: Stored,
+    id: Id,
+}
+
+impl Removal {
+    pub(crate) fn new(stored: Stored, id: Id) -> Removal
+        ensures { result ≡ record { stored = stored; id = id } }
+    {
+        Removal { stored, id }
+    }
+
+    pub fn stored(&self) -> Stored
+        ensures { result ≡ self.now.stored }
+    {
+        self.stored
+    }
+
+    pub fn id(&self) -> &Id
+        ensures { result.now ≡ self.now.id }
+    {
+        &self.id
+    }
+}

@@ -1,4 +1,5 @@
 use crate::quoted::quoted;
+use crate::remove::Removed;
 use crate::search::Others;
 use encoding::to_hex;
 use repository::{Damage, Fault, Id, Kind, Odd};
@@ -95,6 +96,10 @@ pub enum Error {
     NoSnapshot(Box<Error>),
     /// The backup was about to end, so its snapshot may be there. But it may be lost in a power cut, or lack something.
     UnsureSnapshot(Box<Error>),
+    /// No snapshot has this id.
+    NoSuchSnapshot(String),
+    /// What removes files ended because of the error, when so much was gone.
+    RemovalStopped(Removed, Box<Error>),
 }
 
 impl Error {
@@ -261,6 +266,11 @@ impl fmt::Display for Error {
             Error::NoSnapshot(error) => write!(f, "the backup stopped, and there is no new snapshot: {error}"),
             Error::UnsureSnapshot(error) => {
                 write!(f, "the backup failed at its end. If it left a snapshot, don't rely on that, and make another backup: {error}")
+            }
+            Error::NoSuchSnapshot(id) => write!(f, "there is no snapshot {id}"),
+            Error::RemovalStopped(Removed { files: 0, .. }, error) => write!(f, "nothing was removed: {error}"),
+            Error::RemovalStopped(Removed { files, bytes }, error) => {
+                write!(f, "it stopped when {files} files with {bytes} bytes were removed, and it can be started again: {error}")
             }
         }
     }
