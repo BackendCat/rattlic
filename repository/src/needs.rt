@@ -1,0 +1,60 @@
+//! What the snapshots of a repository need, so that nothing else is ever taken for garbage.
+
+use super::blob::Id;
+use super::check::{Fault, Store, blobs_of, open_tree};
+use super::index::{Index, key};
+use super::pack::Kind;
+use super::snapshot::Snapshot;
+use super::tree::Tree;
+use super::walk::Walk;
+use std::collections::BTreeSet;
+
+/// Whether it is a tree, and its name. A tree may have the same bytes as a file, and so the same name.
+pub type Key = (bool, Id);
+
+/// All blobs that these snapshots need: their trees, those of the folders in these, and what is in the files. Stops at the first
+/// tree that can't be read in full, and at the first blob that no index file names, since nobody can say then what is needed.
+#[partial]
+pub fn needs<S: Store>(
+    snapshots: &[Snapshot],
+    index: &Index,
+    store: &mut S,
+) -> Result<BTreeSet<Key>, Fault<S::Error>>
+    ensures { (needed : _) → result ≡ Ok needed → specs.AreNeeds index.now snapshots.now needed }
+{
+    let mut walk = Walk::new();
+    for snapshot in snapshots {
+        walk.add(&snapshot.tree);
+    }
+    let mut needed = BTreeSet::new();
+    while let Some(tree) = walk.next() {
+        let Tree { nodes, odd } = open_tree(store, index, &tree)?;
+        if !odd.is_empty() {
+            return Err(Fault::Odd(tree, odd));
+        }
+        if let Some(blob) = add_blobs(&blobs_of(&nodes), index, &mut needed) {
+            return Err(Fault::Unlisted(Kind::Data, blob));
+        }
+        needed.insert(key(Kind::Tree, &tree));
+        walk.follow(&nodes);
+    }
+    Ok(needed)
+}
+
+/// Adds these blobs of files. Gives the first one that no index file names, if there is one.
+fn add_blobs(blobs: &[Id], index: &Index, needed: &mut BTreeSet<Key>) -> Option<Id>
+    ensures all { result ≡ None → (blob : _) → specs.IsAmong blob blobs.now → specs.IsAmong ((false, blob), tt) needed.new }
+    ensures old { (key : _) → specs.IsAmong (key, tt) needed.old → specs.IsAmong (key, tt) needed.new }
+    ensures only {
+        (key : _) → specs.IsAmong (key, tt) needed.new
+        → specs.IsAmong (key, tt) needed.old ⊎ ((key.0 ≡ false) × specs.HasKey index.now key)
+    }
+{
+    for blob in blobs {
+        if index.find(Kind::Data, blob).is_empty() {
+            return Some(*blob);
+        }
+        needed.insert(key(Kind::Data, blob));
+    }
+    None
+}

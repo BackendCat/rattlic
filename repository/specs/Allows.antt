@@ -39,6 +39,8 @@ allowances = [
   ("index::read_index", allocations),
   ("index::blob", allocations),
   ("index::impl-Index::new", allocations),
+  ("needs::needs", allocations),
+  ("needs::add_blobs", allocations),
   ("find::find", allocations),
   ("find::first", fallible_allocations),
   ("plan::Unplaced::impl-Drop", fallible_allocations),

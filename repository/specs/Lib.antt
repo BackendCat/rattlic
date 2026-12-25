@@ -14,7 +14,8 @@ from Rattle.poly1305.specs use poly1305
 from Rattle.repository.types use
     Data, File, Folder, Link, Special, Tree, blob-Seen, index-Index, index-Pack, index-Place,
     key_file-Settings, pack-Blob, pack-Kind, plan-Piece, sealed-Keys, search-Folder, search-Listing,
-    search-Reached, search-Version, tree-Content, tree-Node, tree-Odd, tree-Tree, walk-Walk
+    search-Reached, search-Version, snapshot-Snapshot, tree-Content, tree-Node, tree-Odd, tree-Tree,
+    walk-Walk
 pub from Rattle.sha256.specs use sha256
 from native.List use get_elem?, length
 from std.Bool use Bool, false, true
@@ -164,6 +165,13 @@ abbrev pub is_tree : (kind : pack-Kind) → Bool
 is_tree Data = false
 is_tree Tree = true
 
+-- Whether it is a tree, and its name.
+abbrev pub Key : Type 0
+Key = Bool × List ℕ
+
+abbrev pub key : (kind : pack-Kind) (id : List ℕ) → Key
+key kind id = (is_tree kind, id)
+
 abbrev pub IsPlaceOf :
     (index : index-Index) (kind : pack-Kind) (id : List ℕ) (place : index-Place) → Type 0
 IsPlaceOf index kind id place =
@@ -179,10 +187,13 @@ abbrev pub IsIndexOf : (packs : List index-Pack) (index : index-Index) → Type 
 IsIndexOf packs index = (place : index-Place) → IsAmong place index.places ↔ IsNamedBy packs place
 
 -- By the kind, data first, and then byte by byte.
-abbrev pub key_of : (place : index-Place) → Bool × List ℕ
-key_of place = (is_tree place.blob.kind, place.blob.id)
+abbrev pub key_of : (place : index-Place) → Key
+key_of place = key place.blob.kind place.blob.id
 
-abbrev pub compare_keys : (x y : Bool × List ℕ) → Ordering
+abbrev pub HasKey : (index : index-Index) (it : Key) → Type 0
+HasKey index it = (place : index-Place) × IsAmong place index.places × (key_of place ≡ it)
+
+abbrev pub compare_keys : (x y : Key) → Ordering
 compare_keys x y = and_then (bool_cmp x.0 y.0) (list_cmp nat_cmp x.1 y.1)
 
 abbrev pub AreInOrder : (places : List index-Place) → Type 0
@@ -322,6 +333,21 @@ IsComplete index HasData IsRead tree =
     × ((below : List ℕ) → HasFolder below nodes → IsRead below)
     × ((blob : List ℕ) → HasBlob blob nodes → IsListed index Data blob)
     × ((blob : List ℕ) → HasBlob blob nodes → HasData blob)
+
+-- The snapshots need nothing but this: it has their trees, the trees of the folders in each of its trees, and the blobs of the files
+-- there. And the index has it all.
+abbrev pub AreNeeds :
+    (index : index-Index) (snapshots : List snapshot-Snapshot) (needed : List (Key × Unit {0}))
+    → Type 0
+AreNeeds index snapshots needed =
+    ((snapshot : snapshot-Snapshot)
+      → IsAmong snapshot snapshots
+      → IsAmong ((true, snapshot.tree), tt) needed)
+    × ((tree : List ℕ)
+        → IsAmong ((true, tree), tt) needed
+        → IsComplete index (λ blob. IsAmong ((false, blob), tt) needed)
+            (λ it. IsAmong ((true, it), tt) needed) tree)
+    × ((it : Key) → IsAmong (it, tt) needed → HasKey index it)
 
 -- ---- Paths. Each name but the last is that of a folder, and the next name is in its tree.
 

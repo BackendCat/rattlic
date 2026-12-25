@@ -7,17 +7,17 @@
 #![total]
 
 mod forget;
+mod prune;
 mod removal;
 
 pub use forget::{Taken, all_but_last, these};
+pub use prune::{Cleaning, IndexFile};
 pub use removal::{Removal, Stored};
 
-use repository::{Id, Kind, Pack};
+use repository::{Id, Key, Kind, Pack, key};
 use std::collections::BTreeSet;
 use std::mem::replace;
 
-/// Whether it is a tree, and its name. A tree may have the same bytes as a file, and so the same name.
-type Key = (bool, Id);
 
 #[derive(Drop)]
 pub struct Steps {
@@ -139,10 +139,4 @@ fn list(packs: &[Pack], listed: &mut BTreeSet<Key>)
             listed.insert(key(blob.kind, &blob.id));
         }
     }
-}
-
-fn key(kind: Kind, id: &Id) -> Key
-    ensures { result ≡ specs.key kind id.now }
-{
-    (kind == Kind::Tree, *id)
 }

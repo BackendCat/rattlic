@@ -2,6 +2,7 @@
 
 use super::blob::Id;
 use super::fields::{field, id, items, optional_field, read};
+use super::needs::Key;
 use super::pack::{Blob, Kind};
 use json::Value;
 
@@ -89,9 +90,8 @@ impl Index {
     }
 }
 
-/// A tree may have the same bytes as a file, and so the same name.
-fn key(kind: Kind, id: &Id) -> (bool, Id)
-    ensures { result ≡ (specs.is_tree kind, id.now) }
+pub fn key(kind: Kind, id: &Id) -> Key
+    ensures { result ≡ specs.key kind id.now }
 {
     (kind == Kind::Tree, *id)
 }

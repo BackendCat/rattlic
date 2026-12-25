@@ -4,17 +4,17 @@ from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌�
 from Rattle.json.types use value-Value
 from Rattle.repository.crate.given use
     check-add_faults-given, check-add_wrong_sizes-given, check-blobs_of-given, check-check-given,
-    check-names_of-given, find-first-given, index-impl-Index-new-given, name-hexadecimal-given,
-    name-unquoted-given, pack-read_header-given, plan-plan-given, search-add_version-given,
-    search-distinct-given, search-folders_in-given, search-has_part-given,
-    search-impl-Listings-entries-given, search-impl-Listings-read-given,
-    search-impl-Search-a-next-given, search-kept-given, search-versions_in-given, time-digits-given,
-    time-fraction-given, tree-hashes-given, tree-is_plain_part-given, tree-read_tree-given,
-    walk-impl-Walk-follow-given
+    check-names_of-given, check-open_blob-given, find-first-given, index-impl-Index-new-given,
+    name-hexadecimal-given, name-unquoted-given, needs-add_blobs-given, needs-needs-given,
+    pack-read_header-given, plan-plan-given, search-add_version-given, search-distinct-given,
+    search-folders_in-given, search-has_part-given, search-impl-Listings-entries-given,
+    search-impl-Listings-read-given, search-impl-Search-a-next-given, search-kept-given,
+    search-versions_in-given, time-digits-given, time-fraction-given, tree-hashes-given,
+    tree-is_plain_part-given, tree-read_tree-given, walk-impl-Walk-follow-given
 from Rattle.repository.specs use
-    AllReach, AreFromTrees, HasBlob, HasFolder, HasTree, HasVersion, HavePlainNames, IsAmong,
-    IsComplete, IsGiven, IsId, IsListed, IsMet, IsNamedBy, IsPlan, IsSeen, LeadsToTree, Pairwise,
-    ReadsEach, WritesHeader
+    AllReach, AreFromTrees, HasBlob, HasFolder, HasKey, HasTree, HasVersion, HavePlainNames,
+    IsAmong, IsComplete, IsGiven, IsId, IsListed, IsMet, IsNamedBy, IsPlaceOf, IsPlan, IsSeen, Key,
+    LeadsToTree, Pairwise, ReadsEach, WritesHeader
 from Rattle.repository.specs.Lemmas.Paths use IsKept
 from Rattle.repository.types use
     Data, Folder, blob-Seen, index-Pack, index-Place, pack-Blob, plan-Piece, search-Reached,
@@ -25,6 +25,7 @@ from Rattle.std.contracts use
     collections-btree_set-BTreeSet-read-Hidden
 from RattleGenerated.Prelude use ⊤
 from native.List use get_elem?, length
+from std.Bool use false, true
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Logic use ◌↔◌, ◌≢◌, ◌⊎◌
 from std.Option use some
@@ -153,6 +154,14 @@ check-add_faults generics = record {
               ⊎ IsAmong blob now.blob-iterator);
 }
 
+abbrev pub check-open_blob {𝓁} : (generics : _) → check-open_blob-given {𝓁, _} generics
+check-open_blob generics = record {
+  loop-place = λ now.
+      (place : index-Place)
+      → IsAmong place now.place-iterator
+      → IsPlaceOf now.index.now now.kind now.id.now place;
+}
+
 abbrev pub find-first {𝓁} : find-first-given {𝓁, _}
 find-first = record {
   loop-node =
@@ -181,6 +190,42 @@ check-check generics = record {
             → IsComplete now.index.now
                 (λ blob. (list : _) → now.seen ≡ some list → IsSeen list.now blob)
                 (λ it. IsMet it now.walk) tree);
+}
+
+abbrev pub needs-add_blobs {𝓁} : needs-add_blobs-given {𝓁, _}
+needs-add_blobs = record {
+  loop-blob = λ now.
+      ((blob : List ℕ)
+        → IsAmong blob now.blobs.now
+        → IsAmong ((false, blob), tt) now.needed.old ⊎ IsAmong blob now.blob-iterator)
+      × ((it : Key) → IsAmong (it, tt) now.args.needed.old → IsAmong (it, tt) now.needed.old)
+      × ((it : Key)
+          → IsAmong (it, tt) now.needed.old
+          → IsAmong (it, tt) now.args.needed.old ⊎ ((it.0 ≡ false) × HasKey now.index.now it));
+}
+
+abbrev pub needs-needs {𝓁} :
+    ⦃the-collections-btree_set-BTreeSet-read : collections-btree_set-BTreeSet-read-Hidden {𝓁}⦄
+    ⦃the-collections-btree_set-BTreeSet-kept_invariants : collections-btree_set-BTreeSet-kept_invariants-Hidden
+      {𝓁}⦄
+    (generics : _)
+    → needs-needs-given {𝓁, _} generics
+needs-needs generics = record {
+  loop-snapshot = λ now.
+      ((snapshot : snapshot-Snapshot)
+        → IsAmong snapshot now.snapshots.now
+        → IsMet snapshot.tree now.walk ⊎ IsAmong snapshot now.snapshot-iterator)
+      × ((tree : List ℕ) → ¬ IsGiven tree now.walk);
+  loop-walk = λ now.
+      ((snapshot : snapshot-Snapshot)
+        → IsAmong snapshot now.snapshots.now
+        → IsMet snapshot.tree now.walk)
+      × ((tree : List ℕ) → IsGiven tree now.walk → IsAmong ((true, tree), tt) now.needed)
+      × ((tree : List ℕ)
+          → IsAmong ((true, tree), tt) now.needed
+          → IsComplete now.index.now (λ blob. IsAmong ((false, blob), tt) now.needed)
+              (λ it. IsMet it now.walk) tree)
+      × ((it : Key) → IsAmong (it, tt) now.needed → HasKey now.index.now it);
 }
 
 abbrev pub search-kept {𝓁} : search-kept-given {𝓁, _}

@@ -5,17 +5,18 @@ from Rattle.core.specs.Lemmas.Auto use with_elements
 from Rattle.repository.specs.Lemmas.Among use
     added, among-behind, among-cons, among-none, first-among, kept-in-set, key-in-set, known-in-set,
     only-key-added
+from Rattle.repository.specs.Lemmas.Keys use order, same
 from Rattle.repository.types use index-Pack, pack-Blob
 from Rattle.steps.crate.needs use
     impl-Steps-lists_all-loop-key-init-goal, impl-Steps-lists_all-loop-key-preserved-goal,
     impl-Steps-need-returns-goal, list-loop-blob-preserved-goal, list-loop-pack-preserved-goal
 from Rattle.steps.specs use HasBlob, IsAmong, Key, key
-from Rattle.steps.specs.Lemmas.Keys use order, same
 from Rattle.steps.types use Steps
 from native.List use length
 from std.List use List, [], append-nil, append_assoc, map, ◌∷◌
 from std.Logic use inl, inr, ◌⊎◌
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+pub mod Prune
 
 pub ruleset default_tactic = (with_elements, append-nil, append_assoc)
 

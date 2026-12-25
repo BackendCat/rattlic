@@ -1,0 +1,532 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Prune ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ℕ
+from Rattle.core.specs.Traits.Cmp use list_cmp, nat_cmp
+from Rattle.repository.specs.Lemmas.Among use
+    among-back, among-behind, among-cons, among-front, among-none, among-pushed, first-among,
+    known-in-set, names-same, only-key-added
+from Rattle.repository.types use index-Pack, pack-Blob
+from Rattle.steps.crate.needs use
+    prune-add_entries-loop-blob-preserved-goal, prune-add_entries-loop-pack-preserved-goal,
+    prune-are_files-loop-file-preserved-goal, prune-are_files-loop-id-preserved-goal,
+    prune-are_known-loop-blob-preserved-goal, prune-are_known-loop-pack-preserved-goal,
+    prune-are_listed-loop-file-preserved-goal, prune-are_listed-loop-id-preserved-goal,
+    prune-has_needed-loop-blob-preserved-goal, prune-has_needed-loop-pack-preserved-goal,
+    prune-impl-Cleaning-drop_indexes-loop-file-preserved-goal,
+    prune-impl-Cleaning-drop_indexes-returns-goal,
+    prune-impl-Cleaning-may_write-loop-file-preserved-goal,
+    prune-impl-Cleaning-may_write-loop-packs-preserved-goal,
+    prune-impl-Cleaning-unnamed_packs-loop-file-preserved-goal,
+    prune-impl-Cleaning-unnamed_packs-loop-id-preserved-goal,
+    prune-impl-Cleaning-unnamed_packs-loop-pack-init-goal,
+    prune-impl-Cleaning-unnamed_packs-loop-pack-preserved-goal,
+    prune-keeps_needed-loop-file-2-preserved-goal, prune-keeps_needed-loop-file-preserved-goal,
+    prune-keeps_needed-returns-goal
+from Rattle.steps.specs use IsAmong, key
+from Rattle.steps.specs.Lemmas.Sets use
+    HasStaying, entries-same, entry-tells, entry_order, name-is-new, name-stays, needed-is-found,
+    with_name
+from Rattle.steps.specs.Prune use HasEntry, IsFile, IsSet, Lists, entry, has_name
+from Rattle.steps.types use Pack, prune-Cleaning, prune-IndexFile, removal-Removal
+from std.Bool use false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use some, some_inj
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- What a loop has left is this item and what it has left afterwards.
+mod _ {A : Type 0} {this : A} {before after : List A} (head : before ≡ this ∷ after) where
+  is-left : (item : A) → IsAmong item before → (item ≡ this) ⊎ IsAmong item after
+  is-left item there = among-cons item this after (subst (IsAmong item) head there)
+
+  this-was-left : IsAmong this before
+  this-was-left = subst (IsAmong this) (sym head) (first-among this after)
+
+  was-left : (item : A) → IsAmong item after → IsAmong item before
+  was-left item there = subst (IsAmong item) (sym head) (among-behind item this after there)
+
+name-is-among : (id : List ℕ) (names : List (List ℕ × Unit {0}))
+    → has_name names id ≡ true
+    → IsAmong (id, tt) names
+name-is-among id names = known-in-set (list_cmp nat_cmp id) id (names-same id) names
+
+pub prune-are_files-loop-file-preserved {𝓁} : prune-are_files-loop-file-preserved-goal {𝓁}
+prune-are_files-loop-file-preserved known =
+    let this = known.in-Some.field-0.now in
+    let (from, left) = known.loop-file.invariant in
+    let head : known.loop-file.file-iterator ≡ this ∷ known.borrow-next.new =
+      grind (known.next.ensures.value, known.in-Some.is) in
+    (λ id there.
+        elim (only-key-added (list_cmp nat_cmp this.id) this.id (names-same this.id)
+          known.loop-file.known id
+          (subst (IsAmong (id, tt)) known.insert.ensures.value.1.1 there)) [
+            | inl was ↦ from id was
+            | inr is_this ↦ (this, left this (this-was-left head), sym is_this)
+          ],
+      λ file there. left file (was-left head file there))
+
+pub prune-are_files-loop-id-preserved {𝓁} : prune-are_files-loop-id-preserved-goal {𝓁}
+prune-are_files-loop-id-preserved known =
+    let this = known.in-Some-next.field-0.now in
+    let (from, all) = known.loop-id.invariant in
+    let head : known.loop-id.id-iterator ≡ this ∷ known.borrow-next-2.new =
+      grind (known.next-2.ensures.value, known.in-Some-next.is) in
+    let is_known : IsAmong (this, tt) known.loop-file.known =
+      name-is-among this known.loop-file.known
+        (sym known.contains.ensures.value ∙ known.if-not-contains.is) in
+    (from,
+      λ id there. elim (all id there) [
+        | inl done ↦ inl done
+        | inr left ↦ elim (is-left head id left) [
+          | inl is_this ↦
+              inl (subst (IsFile known.args.files.now) (sym is_this) (from this is_known))
+          | inr behind ↦ inr behind
+        ]
+      ])
+
+pub prune-are_listed-loop-id-preserved {𝓁} : prune-are_listed-loop-id-preserved-goal {𝓁}
+prune-are_listed-loop-id-preserved known =
+    let this = known.in-Some.field-0.now in
+    let (from, left) = known.loop-id.invariant in
+    let head : known.loop-id.id-iterator ≡ this ∷ known.borrow-next.new =
+      grind (known.next.ensures.value, known.in-Some.is) in
+    (λ id there.
+        elim (only-key-added (list_cmp nat_cmp this) this (names-same this) known.loop-id.listed id
+          (subst (IsAmong (id, tt)) known.insert.ensures.value.1.1 there)) [
+            | inl was ↦ from id was
+            | inr is_this ↦
+                subst (λ it. IsAmong it known.args.ids.now) (sym is_this)
+                  (left this (this-was-left head))
+          ],
+      λ id there. left id (was-left head id there))
+
+pub prune-are_listed-loop-file-preserved {𝓁} : prune-are_listed-loop-file-preserved-goal {𝓁}
+prune-are_listed-loop-file-preserved known =
+    let this = known.in-Some-next.field-0.now in
+    let (from, all) = known.loop-file.invariant in
+    let head : known.loop-file.file-iterator ≡ this ∷ known.borrow-next-2.new =
+      grind (known.next-2.ensures.value, known.in-Some-next.is) in
+    let is_listed : IsAmong (this.id, tt) known.loop-id.listed =
+      name-is-among this.id known.loop-id.listed
+        (sym known.contains.ensures.value ∙ known.if-not-contains.is) in
+    (from,
+      λ file there. elim (all file there) [
+        | inl done ↦ inl done
+        | inr left ↦ elim (is-left head file left) [
+          | inl is_this ↦ inl (
+              subst (λ (it : prune-IndexFile). IsAmong it.id known.args.ids.now) (sym is_this)
+                (from this.id is_listed))
+          | inr behind ↦ inr behind
+        ]
+      ])
+
+pub prune-add_entries-loop-blob-preserved {𝓁} : prune-add_entries-loop-blob-preserved-goal {𝓁}
+prune-add_entries-loop-blob-preserved known =
+    let this = known.in-Some-next.field-0.now in
+    let pack = known.in-Some.field-0.now in
+    let (from, left) = known.loop-blob.invariant in
+    let it = known.entry.result in
+    let head : known.loop-blob.blob-iterator ≡ this ∷ known.borrow-next-2.new =
+      grind (known.next-2.ensures.value, known.in-Some-next.is) in
+    let pack_head : known.loop-pack.pack-iterator ≡ pack ∷ known.borrow-next.new =
+      grind (known.next.ensures.value, known.in-Some.is) in
+    let pack_there : IsAmong pack known.args.packs.now =
+      known.loop-pack.invariant.1 pack (this-was-left pack_head) in
+    (λ other there.
+        elim (only-key-added (entry_order it) it (entries-same it) known.loop-blob.entries other
+          (subst (IsAmong (other, tt)) known.insert.ensures.value.1.1 there)) [
+            | inl was ↦ from other was
+            | inr is_it ↦ inr (pack, this, pack_there, left this (this-was-left head),
+                is_it ∙ known.entry.ensures.value)
+          ],
+      λ blob there. left blob (was-left head blob there))
+
+pub prune-add_entries-loop-pack-preserved {𝓁} : prune-add_entries-loop-pack-preserved-goal {𝓁}
+prune-add_entries-loop-pack-preserved known =
+    let pack = known.in-Some.field-0.now in
+    let head : known.loop-pack.pack-iterator ≡ pack ∷ known.borrow-next.new =
+      grind (known.next.ensures.value, known.in-Some.is) in
+    (known.loop-blob.invariant.0,
+      λ other there. known.loop-pack.invariant.1 other (was-left head other there))
+
+pub prune-has_needed-loop-blob-preserved {𝓁} : prune-has_needed-loop-blob-preserved-goal {𝓁}
+prune-has_needed-loop-blob-preserved known blob has is_needed =
+    let this = known.in-Some-next.field-0.now in
+    let pack = known.in-Some.field-0.now in
+    let needed = known.args.needed.now in
+    let head : known.loop-blob.blob-iterator ≡ this ∷ known.borrow-next-2.new =
+      grind (known.next-2.ensures.value, known.in-Some-next.is) in
+    elim (known.loop-blob.invariant blob has is_needed) [
+      | inl done ↦ inl done
+      | inr left ↦ elim (is-left head blob left) [
+        | inr behind ↦ inr behind
+        | inl is_this ↦
+            let this_needed : IsAmong (known.key.result, tt) needed =
+              subst (λ it. IsAmong (it, tt) needed)
+                (ap (λ (it : pack-Blob). key it.kind it.id) is_this ∙ sym known.key.ensures.value)
+                is_needed in
+            let is_known : known.contains.result ≡ true =
+              known.contains.ensures.value
+              ∙ needed-is-found known.key.result needed known.requires this_needed in
+            elim known.not-then-contains.branch [
+              | inl way ↦ absurd (cc only (is_known, way.if-contains.is))
+              | inr way ↦
+                  let it = way.entry.result in
+                  let found : IsAmong (it, tt) known.args.entries.now =
+                    known-in-set (entry_order it) it (entries-same it) known.args.entries.now
+                      (sym way.contains-then-contains.ensures.value ∙ way.if-not-contains.is) in
+                  inl (
+                    subst (λ it. IsAmong (it, tt) known.args.entries.now)
+                      (way.entry.ensures.value ∙ ap (entry pack.id) (sym is_this)) found)
+            ]
+      ]
+    ]
+
+pub prune-has_needed-loop-pack-preserved {𝓁} : prune-has_needed-loop-pack-preserved-goal {𝓁}
+prune-has_needed-loop-pack-preserved known pack blob there has is_needed =
+    let this = known.in-Some.field-0.now in
+    let head : known.loop-pack.pack-iterator ≡ this ∷ known.borrow-next.new =
+      grind (known.next.ensures.value, known.in-Some.is) in
+    let none_left : known.loop-blob.blob-iterator ≡ [] =
+      grind (known.next-2.ensures.value, known.in-None.is) in
+    elim (known.loop-pack.invariant pack blob there has is_needed) [
+      | inl done ↦ inl done
+      | inr left ↦ elim (is-left head pack left) [
+        | inl is_this ↦
+            elim (known.loop-blob.invariant blob
+              (subst (λ (it : index-Pack). IsAmong blob it.blobs) is_this has) is_needed) [
+                | inl done ↦ inl (
+                    subst
+                      (λ (it : index-Pack). IsAmong (entry it.id blob, tt) known.args.entries.now)
+                      (sym is_this) done)
+                | inr never ↦ absurd (among-none blob (subst (IsAmong blob) none_left never))
+              ]
+        | inr behind ↦ inr behind
+      ]
+    ]
+
+pub prune-are_known-loop-blob-preserved {𝓁} : prune-are_known-loop-blob-preserved-goal {𝓁}
+prune-are_known-loop-blob-preserved known blob has =
+    let this = known.in-Some-next.field-0.now in
+    let pack = known.in-Some.field-0.now in
+    let head : known.loop-blob.blob-iterator ≡ this ∷ known.borrow-next-2.new =
+      grind (known.next-2.ensures.value, known.in-Some-next.is) in
+    elim (known.loop-blob.invariant blob has) [
+      | inl done ↦ inl done
+      | inr left ↦ elim (is-left head blob left) [
+        | inr behind ↦ inr behind
+        | inl is_this ↦
+            let it = known.entry.result in
+            let found : IsAmong (it, tt) known.args.entries.now =
+              known-in-set (entry_order it) it (entries-same it) known.args.entries.now
+                (sym known.contains.ensures.value ∙ known.if-not-contains.is) in
+            inl (
+              subst (λ it. IsAmong (it, tt) known.args.entries.now)
+                (known.entry.ensures.value ∙ ap (entry pack.id) (sym is_this)) found)
+      ]
+    ]
+
+pub prune-are_known-loop-pack-preserved {𝓁} : prune-are_known-loop-pack-preserved-goal {𝓁}
+prune-are_known-loop-pack-preserved known pack blob there has =
+    let this = known.in-Some.field-0.now in
+    let head : known.loop-pack.pack-iterator ≡ this ∷ known.borrow-next.new =
+      grind (known.next.ensures.value, known.in-Some.is) in
+    let none_left : known.loop-blob.blob-iterator ≡ [] =
+      grind (known.next-2.ensures.value, known.in-None.is) in
+    elim (known.loop-pack.invariant pack blob there has) [
+      | inl done ↦ inl done
+      | inr left ↦ elim (is-left head pack left) [
+        | inr behind ↦ inr behind
+        | inl is_this ↦
+            elim (known.loop-blob.invariant blob
+              (subst (λ (it : index-Pack). IsAmong blob it.blobs) is_this has)) [
+                | inl done ↦ inl (
+                    subst
+                      (λ (it : index-Pack). IsAmong (entry it.id blob, tt) known.args.entries.now)
+                      (sym is_this) done)
+                | inr never ↦ absurd (among-none blob (subst (IsAmong blob) none_left never))
+              ]
+      ]
+    ]
+
+pub prune-impl-Cleaning-may_write-loop-file-preserved {𝓁} :
+    prune-impl-Cleaning-may_write-loop-file-preserved-goal {𝓁}
+prune-impl-Cleaning-may_write-loop-file-preserved known =
+    let this = known.in-Some.field-0.now in
+    let (from, left) = known.loop-file.invariant in
+    let head : known.loop-file.file-iterator ≡ this ∷ known.borrow-next.new =
+      grind (known.next.ensures.value, known.in-Some.is) in
+    (λ it there. elim (known.add_entries.ensures.value it there) [
+      | inl was ↦ from it was
+      | inr has ↦ (this, left this (this-was-left head), refl,
+          subst (λ packs. HasEntry packs it) known.deref.ensures.value has)
+    ],
+      λ file there. left file (was-left head file there))
+
+pub prune-impl-Cleaning-may_write-loop-packs-preserved {𝓁} :
+    prune-impl-Cleaning-may_write-loop-packs-preserved-goal {𝓁}
+prune-impl-Cleaning-may_write-loop-packs-preserved known =
+    let this = known.in-Some-next.field-0.now in
+    let (from, all) = known.loop-packs.invariant in
+    let head : known.loop-packs.packs-iterator ≡ this ∷ known.borrow-next-2.new =
+      grind (known.next-2.ensures.value, known.in-Some-next.is) in
+    (from,
+      λ packs there. elim (all packs there) [
+        | inl done ↦ inl done
+        | inr left ↦ elim (is-left head packs left) [
+          | inr behind ↦ inr behind
+          | inl is_this ↦ inl λ one blob among in_pack.
+              let (file, is_file, _, (other, another, in_file, in_other, same_entry)) =
+                from (entry one.id blob) (
+                  known.are_known.ensures.value known.if-not-are_known.is one blob
+                    (subst (IsAmong one) (is_this ∙ sym known.deref-2.ensures.value) among)
+                    in_pack) in
+              let (same_pack, same_blob) = entry-tells one.id other.id blob another same_entry in
+              (file, other, is_file, in_file, sym same_pack,
+                subst (λ it. IsAmong it other.blobs) (sym same_blob) in_other)
+        ]
+      ])
+
+pub prune-keeps_needed-loop-file-preserved {𝓁} : prune-keeps_needed-loop-file-preserved-goal {𝓁}
+prune-keeps_needed-loop-file-preserved known =
+    let this = known.in-Some.field-0.now in
+    let (from, left) = known.loop-file.invariant in
+    let head : known.loop-file.file-iterator ≡ this ∷ known.borrow-next.new =
+      grind (known.next.ensures.value, known.in-Some.is) in
+    (λ it there. elim known.if-not-contains.branch [
+      | inl way ↦
+          elim (way.add_entries.ensures.value it (subst (IsAmong (it, tt)) way.staying-is there)) [
+            | inl was ↦ from it was
+            | inr has ↦ (this, left this (this-was-left head),
+                sym known.contains.ensures.value ∙ way.if-not-contains.is,
+                subst (λ packs. HasEntry packs it) way.deref.ensures.value has)
+          ]
+      | inr way ↦ from it (subst (IsAmong (it, tt)) way.staying-is there)
+    ],
+      λ file there. left file (was-left head file there))
+
+pub prune-keeps_needed-loop-file-2-preserved {𝓁} : prune-keeps_needed-loop-file-2-preserved-goal {𝓁}
+prune-keeps_needed-loop-file-2-preserved known =
+    let this = known.in-Some-next.field-0.now in
+    let files = known.args.files.now in
+    let gone = known.args.gone.now in
+    let (from, all) = known.loop-file-2.invariant in
+    let head : known.loop-file-2.file-iterator ≡ this ∷ known.borrow-next-2.new =
+      grind (known.next-2.ensures.value, known.in-Some-next.is) in
+    (from,
+      λ file pack blob there has in_pack is_needed.
+        elim (all file pack blob there has in_pack is_needed) [
+          | inl done ↦ inl done
+          | inr left ↦ elim (is-left head file left) [
+            | inr behind ↦ inr behind
+            | inl is_this ↦
+                let has_this : IsAmong pack this.packs =
+                  subst (λ (it : prune-IndexFile). IsAmong pack it.packs) is_this has in
+                inl (elim known.not-then-contains.branch [
+                  | inl way ↦ (this, subst (λ it. IsAmong it files) is_this there,
+                      sym known.contains-2.ensures.value ∙ way.if-contains.is, (pack, blob,
+                      has_this, in_pack, refl))
+                  | inr way ↦ from (entry pack.id blob) (
+                      way.has_needed.ensures.value way.if-not-has_needed.is pack blob
+                        (subst (IsAmong pack) (sym way.deref-then-contains.ensures.value) has_this)
+                        in_pack is_needed)
+                ])
+          ]
+        ])
+
+pub prune-keeps_needed-returns {𝓁} : prune-keeps_needed-returns-goal {𝓁}
+prune-keeps_needed-returns known _ pack blob (file, one, there, has, is_pack, in_pack) is_needed =
+    let none_left : known.loop-file-2.file-iterator ≡ [] =
+      grind (known.next-2.ensures.value, known.in-None-next.is) in
+    elim (known.loop-file-2.invariant.1 file one blob there has in_pack is_needed) [
+      | inl (stays, among, is_kept, (other, another, in_file, in_other, same_entry)) ↦
+          let (same_pack, same_blob) = entry-tells one.id other.id blob another same_entry in
+          (stays, other, among, is_kept, in_file, sym same_pack ∙ is_pack,
+            subst (λ it. IsAmong it other.blobs) (sym same_blob) in_other)
+      | inr never ↦ absurd (among-none file (subst (IsAmong file) none_left never))
+    ]
+
+pub prune-impl-Cleaning-unnamed_packs-loop-pack-init {𝓁} :
+    prune-impl-Cleaning-unnamed_packs-loop-pack-init-goal {𝓁}
+prune-impl-Cleaning-unnamed_packs-loop-pack-init known file pack there has =
+    let this = known.in-Some.field-0.now in
+    let head : known.loop-file.file-iterator ≡ this ∷ known.borrow-next.new =
+      grind (known.next.ensures.value, known.in-Some.is) in
+    elim (known.loop-file.invariant file pack there has) [
+      | inl done ↦ inl done
+      | inr left ↦ inr (elim (is-left head file left) [
+        | inr behind ↦ inl behind
+        | inl is_this ↦ inr (is_this,
+            subst (IsAmong pack) (sym known.into_iter-2.ensures.value)
+              (subst (λ (it : prune-IndexFile). IsAmong pack it.packs) is_this has))
+      ])
+    ]
+
+pub prune-impl-Cleaning-unnamed_packs-loop-pack-preserved {𝓁} :
+    prune-impl-Cleaning-unnamed_packs-loop-pack-preserved-goal {𝓁}
+prune-impl-Cleaning-unnamed_packs-loop-pack-preserved known file pack there has =
+    let this = known.in-Some-next.field-0.now in
+    let head : known.loop-pack.pack-iterator ≡ this ∷ known.borrow-next-2.new =
+      grind (known.next-2.ensures.value, known.in-Some-next.is) in
+    let old = known.loop-pack.named in
+    let ((was_valid, _), new_is) = known.insert.ensures.value.1 in
+    let in_new : (id : List ℕ)
+        → has_name (with_name this.id old) id ≡ true
+        → has_name known.borrow-insert.new id ≡ true =
+      λ id is. ap (λ names. has_name names id) new_is ∙ is in
+    elim (known.loop-pack.invariant file pack there has) [
+      | inl done ↦ inl (in_new pack.id (name-stays this.id pack.id old was_valid.ascends done))
+      | inr left ↦ elim left [
+        | inl later ↦ inr (inl later)
+        | inr (is_file, in_file) ↦ elim (is-left head pack in_file) [
+          | inl is_this ↦ inl (
+              ap (λ (it : index-Pack). has_name known.borrow-insert.new it.id) is_this
+              ∙ in_new this.id (name-is-new this.id old was_valid.ascends))
+          | inr behind ↦ inr (inr (is_file, behind))
+        ]
+      ]
+    ]
+
+pub prune-impl-Cleaning-unnamed_packs-loop-file-preserved {𝓁} :
+    prune-impl-Cleaning-unnamed_packs-loop-file-preserved-goal {𝓁}
+prune-impl-Cleaning-unnamed_packs-loop-file-preserved known file pack there has =
+    let none_left : known.loop-pack.pack-iterator ≡ [] =
+      grind (known.next-2.ensures.value, known.in-None.is) in
+    elim (known.loop-pack.invariant file pack there has) [
+      | inl done ↦ inl done
+      | inr left ↦ elim left [
+        | inl later ↦ inr later
+        | inr (_, never) ↦ absurd (among-none pack (subst (IsAmong pack) none_left never))
+      ]
+    ]
+
+pub prune-impl-Cleaning-unnamed_packs-loop-id-preserved {𝓁} :
+    prune-impl-Cleaning-unnamed_packs-loop-id-preserved-goal {𝓁}
+prune-impl-Cleaning-unnamed_packs-loop-id-preserved known =
+    let this = known.in-Some-next-2.field-0.now in
+    let (named, removable) = known.loop-id.invariant in
+    (named,
+      λ removal there. elim known.if-not-contains.branch [
+        | inr way ↦ removable removal (subst (IsAmong removal) way.removals-is there)
+        | inl way ↦
+            elim (among-pushed removal way.new.result known.loop-id.removals
+              (subst (IsAmong removal) (way.removals-is ∙ way.push.ensures.value) there)) [
+                | inl was ↦ removable removal was
+                | inr is_new ↦
+                    let is : removal ≡ record { stored = Pack; id = this } =
+                      is_new ∙ way.new.ensures.value in
+                    (ap (λ (it : removal-Removal). it.stored) is,
+                      λ file pack among has same. elim (named file pack among has) [
+                        | inr never ↦ among-none file never
+                        | inl is_named ↦
+                            let is_this : pack.id ≡ this =
+                              same ∙ ap (λ (it : removal-Removal). it.id) is in
+                            let not_named : has_name known.loop-file.named this ≡ false =
+                              sym known.contains.ensures.value ∙ way.if-not-contains.is in
+                            let this_named : has_name known.loop-file.named this ≡ true =
+                              ap (has_name known.loop-file.named) (sym is_this) ∙ is_named in
+                            absurd (cc only (not_named, this_named))
+                      ])
+              ]
+      ])
+
+pub prune-impl-Cleaning-drop_indexes-loop-file-preserved {𝓁} :
+    prune-impl-Cleaning-drop_indexes-loop-file-preserved-goal {𝓁}
+prune-impl-Cleaning-drop_indexes-loop-file-preserved known =
+    let this = known.in-Some-next.field-0 in
+    let gone = known.loop-id.gone in
+    let (kept, all, left, removals) = known.loop-file.invariant in
+    let head : known.loop-file.file-iterator ≡ this ∷ known.borrow-next-2.new =
+      grind (known.next-2.ensures.value, known.in-Some-next.is) in
+    let contains = sym known.contains.ensures.value in
+    elim known.if-contains.branch [
+      | inl way ↦ (λ file there. kept file (subst (IsAmong file) way.kept-is there),
+          λ file there stays. elim (all file there stays) [
+            | inl was ↦ inl (subst (IsAmong file) (sym way.kept-is) was)
+            | inr later ↦ elim (is-left head file later) [
+              | inr behind ↦ inr behind
+              | inl is_this ↦ absurd (
+                  cc only (ap (λ (it : prune-IndexFile). has_name gone it.id) is_this, stays,
+                    contains ∙ way.if-contains.is))
+            ]
+          ],
+          λ file there. left file (was-left head file there),
+          λ removal there.
+            elim (among-pushed removal way.new-then-contains.result known.loop-file.removals
+              (subst (IsAmong removal) (way.removals-is ∙ way.push.ensures.value) there)) [
+                | inl was ↦ removals removal was
+                | inr is_new ↦
+                    let is = is_new ∙ way.new-then-contains.ensures.value in
+                    (ap (λ (it : removal-Removal). it.stored) is,
+                      ap (λ (it : removal-Removal). has_name gone it.id) is
+                        ∙ contains
+                        ∙ way.if-contains.is)
+              ])
+      | inr way ↦
+          let kept_is : known.if-contains.kept ≡ known.loop-file.kept ++ [ this ] =
+            way.kept-is ∙ way.push-else-contains.ensures.value in
+          (λ file there.
+              elim (among-pushed file this known.loop-file.kept
+                (subst (IsAmong file) kept_is there)) [
+                  | inl was ↦ kept file was
+                  | inr is_this ↦
+                      subst
+                        (λ (it : prune-IndexFile).
+                          (has_name gone it.id ≡ false) × IsAmong it known.args.self.old.files)
+                        (sym is_this)
+                        (contains ∙ way.if-contains.is, left this (this-was-left head))
+                ],
+            λ file there stays. elim (all file there stays) [
+              | inl was ↦ inl (
+                  subst (IsAmong file) (sym kept_is)
+                    (among-front file known.loop-file.kept [ this ] was))
+              | inr later ↦ elim (is-left head file later) [
+                | inr behind ↦ inr behind
+                | inl is_this ↦ inl (
+                    subst (IsAmong file) (sym kept_is) (
+                      among-back file known.loop-file.kept [ this ]
+                        (0, ap (λ it. some it) (sym is_this))))
+              ]
+            ],
+            λ file there. left file (was-left head file there),
+            λ removal there. removals removal (subst (IsAmong removal) way.removals-is there))
+    ]
+
+pub prune-impl-Cleaning-drop_indexes-returns {𝓁} : prune-impl-Cleaning-drop_indexes-returns-goal {𝓁}
+prune-impl-Cleaning-drop_indexes-returns known removals is_result =
+    let gone = known.loop-id.gone in
+    let new = known.args.self.new in
+    let old = known.args.self.old in
+    let (kept, all, _, are_gone) = known.loop-file.invariant in
+    let new_is : new ≡ record old { files = known.loop-file.kept; is_whole = false } =
+      known.end-self in
+    let files_are : new.files ≡ known.loop-file.kept =
+      ap (λ (it : prune-Cleaning). it.files) new_is in
+    let removals_are : known.loop-file.removals ≡ removals = some_inj.0 is_result in
+    let none_left : known.loop-file.file-iterator ≡ [] =
+      grind (known.next-2.ensures.value, known.in-None-next.is) in
+    let to_kept : (file : prune-IndexFile)
+        → IsAmong file new.files
+        → IsAmong file known.loop-file.kept =
+      λ file. subst (IsAmong file) files_are in
+    let is_set : IsSet old.needed = known.is_empty.ensures.valid.ascends in
+    let files_same = known.deref.ensures.value in
+    (known.if-not-is_whole.is,
+      λ removal there.
+        let (is_index, is_gone) =
+          are_gone removal (subst (IsAmong removal) (sym removals_are) there) in
+        (is_index,
+          λ is_file.
+            let (file, among, same) = is_file in
+            cc only (ap (has_name gone) same, is_gone, (kept file (to_kept file among)).0)),
+      λ file there. (kept file (to_kept file there)).1,
+      λ pack blob is_listed is_needed.
+        let (file, one, among, stays, in_file, same, in_pack) =
+          known.keeps_needed.ensures.value known.if-not-keeps_needed.is pack blob
+            (subst (λ files. Lists files pack blob) (sym files_same) is_listed) is_needed in
+        elim (all file (subst (IsAmong file) files_same among) stays) [
+          | inl is_kept ↦
+              (file, one, subst (IsAmong file) (sym files_are) is_kept, in_file, same, in_pack)
+          | inr never ↦ absurd (among-none file (subst (IsAmong file) none_left never))
+        ],
+      new_is ∙ ap (λ files. record old { files = files; is_whole = false }) (sym files_are))

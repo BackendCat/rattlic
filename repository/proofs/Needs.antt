@@ -1,0 +1,252 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Needs ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ℕ
+from Rattle.core.specs.Lemmas.Auto use with_lists
+from Rattle.core.specs.Lemmas.Unsafe.Elements use has_some
+from Rattle.repository.crate.needs use
+    check-open_blob-loop-place-preserved-goal, check-open_blob-returns-then-eq-clause-listed-goal,
+    needs-add_blobs-loop-blob-preserved-goal, needs-needs-loop-snapshot-preserved-goal,
+    needs-needs-loop-walk-preserved-goal, needs-needs-returns-goal
+from Rattle.repository.specs use
+    AreNeeds, HasBlob, HasFolder, HasKey, IsAmong, IsComplete, IsMet, IsPlaceOf, Key, is_tree, key,
+    key_of
+from Rattle.repository.specs.Lemmas.Among use
+    added, among-behind, among-cons, among-none, first-among, kept-in-set, key-in-set,
+    only-key-added
+from Rattle.repository.specs.Lemmas.Keys use order, same
+from Rattle.repository.specs.Lemmas.Readings use none-odd
+from Rattle.repository.types use
+    Data, Tree, index-Index, index-Place, pack-Kind, snapshot-Snapshot, walk-Walk
+from Rattle.std.contracts use
+    collections-btree_set-BTreeSet-kept_invariants-Hidden,
+    collections-btree_set-BTreeSet-read-Hidden
+from native.List use get_elem?
+from std.Bool use Bool, false, true
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub check-open_blob-loop-place-preserved {𝓁} : check-open_blob-loop-place-preserved-goal {𝓁}
+check-open_blob-loop-place-preserved generics known place there =
+    let this = known.in-Some.field-0.now in
+    let head : known.loop-place.place-iterator ≡ this ∷ known.borrow-next.new =
+      grind (known.next.ensures.value, known.in-Some.is) in
+    known.loop-place.invariant place
+      (subst (IsAmong place) (sym head) (among-behind place this known.borrow-next.new there))
+
+pub check-open_blob-returns-then-eq-clause-listed {𝓁} :
+    check-open_blob-returns-then-eq-clause-listed-goal {𝓁}
+check-open_blob-returns-then-eq-clause-listed generics known blob is_blob =
+    let this = known.in-Some.field-0.now in
+    let head : known.loop-place.place-iterator ≡ this ∷ known.borrow-next.new =
+      grind (known.next.ensures.value, known.in-Some.is) in
+    (this,
+      known.loop-place.invariant this
+        (subst (IsAmong this) (sym head) (first-among this known.borrow-next.new)))
+
+pub needs-add_blobs-loop-blob-preserved {𝓁} : needs-add_blobs-loop-blob-preserved-goal {𝓁}
+needs-add_blobs-loop-blob-preserved known =
+    let this = known.in-Some.field-0.now in
+    let index = known.args.index.now in
+    let old = known.loop-blob.needed in
+    let (all, kept, only) = known.loop-blob.invariant in
+    let head : known.loop-blob.blob-iterator ≡ this ∷ known.borrow-next.new =
+      grind (known.next.ensures.value, known.in-Some.is) in
+    let it = known.key.result in
+    let it_is : it ≡ (false, this) = known.key.ensures.value in
+    let new_is : known.borrow-insert.new ≡ added (order it) it (same it) old =
+      known.insert.ensures.value.1.1 in
+    let stays : (other : Key)
+        → IsAmong (other, tt) old
+        → IsAmong (other, tt) known.borrow-insert.new =
+      λ other there.
+        subst (IsAmong (other, tt)) (sym new_is)
+          (kept-in-set (order it) it (same it) old other there) in
+    let is_there : IsAmong ((false, this), tt) known.borrow-insert.new =
+      subst (λ it. IsAmong (it, tt) known.borrow-insert.new) it_is
+        (subst (IsAmong (it, tt)) (sym new_is) (key-in-set (order it) it (same it) old)) in
+    let (place, there) : (place : index-Place) × get_elem? known.find.result.now 0 ≡ some place =
+      has_some known.find.result.now 0
+        (grind (known.if-is_empty.is, known.is_empty.ensures.value)) in
+    let (in_index, is_data, is_named) : IsPlaceOf index Data this place =
+      (known.find.ensures.value place).0 (0, there) in
+    (λ blob is_one. elim (all blob is_one) [
+      | inl was ↦ inl (stays (false, blob) was)
+      | inr left ↦
+          elim (among-cons blob this known.borrow-next.new (subst (IsAmong blob) head left)) [
+            | inl is_this ↦ inl (
+                subst (λ it. IsAmong ((false, it), tt) known.borrow-insert.new) (sym is_this)
+                  is_there)
+            | inr behind ↦ inr behind
+          ]
+    ],
+      λ other there. stays other (kept other there),
+      λ other there.
+        elim (only-key-added (order it) it (same it) old other
+          (subst (IsAmong (other, tt)) new_is there)) [
+            | inl was ↦ only other was
+            | inr is_it ↦
+                let is_this : other ≡ (false, this) = is_it ∙ it_is in
+                inr (ap (λ (it : Key). it.0) is_this, (place, in_index,
+                  ap (λ kind. key kind place.blob.id) is_data
+                    ∙ ap (λ id. key Data id) is_named
+                    ∙ sym is_this))
+          ])
+
+pub needs-needs-loop-snapshot-preserved {𝓁} :
+    ⦃the-collections-btree_set-BTreeSet-read : collections-btree_set-BTreeSet-read-Hidden {𝓁}⦄
+    ⦃the-collections-btree_set-BTreeSet-kept_invariants : collections-btree_set-BTreeSet-kept_invariants-Hidden
+      {𝓁}⦄
+    → needs-needs-loop-snapshot-preserved-goal {𝓁}
+needs-needs-loop-snapshot-preserved generics known =
+    let this = known.in-Some.field-0.now in
+    let head : known.loop-snapshot.snapshot-iterator ≡ this ∷ known.borrow-next.new =
+      grind (known.next.ensures.value, known.in-Some.is) in
+    let (met, none_given) = known.loop-snapshot.invariant in
+    (λ snapshot among. elim (met snapshot among) [
+      | inl was ↦ inl ((known.add.ensures.met snapshot.tree).1 (inl was))
+      | inr later ↦
+          elim (among-cons snapshot this known.borrow-next.new
+            (subst (IsAmong snapshot) head later)) [
+              | inl is_this ↦ inl (
+                  (known.add.ensures.met snapshot.tree).1
+                    (inr (ap (λ (it : snapshot-Snapshot). it.tree) is_this)))
+              | inr behind ↦ inr behind
+            ]
+    ],
+      λ tree is_given. none_given tree (known.add.ensures.given tree is_given))
+
+-- What was complete stays so when more is met.
+stays-complete :
+    (index : index-Index) (HasData IsRead HasMore IsMore : List ℕ → Type 0) (tree : List ℕ)
+    → ((it : List ℕ) → HasData it → HasMore it)
+    → ((it : List ℕ) → IsRead it → IsMore it)
+    → IsComplete index HasData IsRead tree
+    → IsComplete index HasMore IsMore tree
+stays-complete index HasData IsRead HasMore IsMore tree more_data more
+      (text, nodes, named, writes, below, listed, has_data) =
+    (text, nodes, named, writes, λ it has. more it (below it has), listed,
+      λ it has. more_data it (has_data it has))
+
+data_kind : (kind : pack-Kind) → is_tree kind ≡ false → kind ≡ Data
+data_kind Data _ = refl
+data_kind Tree is = absurd (cc only is)
+
+pub needs-needs-loop-walk-preserved {𝓁} :
+    ⦃the-collections-btree_set-BTreeSet-read : collections-btree_set-BTreeSet-read-Hidden {𝓁}⦄
+    ⦃the-collections-btree_set-BTreeSet-kept_invariants : collections-btree_set-BTreeSet-kept_invariants-Hidden
+      {𝓁}⦄
+    → needs-needs-loop-walk-preserved-goal {𝓁}
+needs-needs-loop-walk-preserved generics known =
+    let index = known.args.index.now in
+    let tree = known.in-Some-next.field-0 in
+    let opened = known.in_ok-nodes.field-0 in
+    let walk = known.borrow-follow.new in
+    let needed = known.borrow-insert.new in
+    let before = known.borrow-add_blobs.new in
+    let (snapshots, given, complete, only) = known.loop-walk.invariant in
+    let it = known.key.result in
+    let it_is : it ≡ (true, tree) = known.key.ensures.value in
+    let new_is : needed ≡ added (order it) it (same it) before = known.insert.ensures.value.1.1 in
+    let kept : (other : Key) → IsAmong (other, tt) before → IsAmong (other, tt) needed =
+      λ other there.
+        subst (IsAmong (other, tt)) (sym new_is)
+          (kept-in-set (order it) it (same it) before other there) in
+    let stays : (other : Key)
+        → IsAmong (other, tt) known.loop-walk.needed
+        → IsAmong (other, tt) needed =
+      λ other there. kept other (known.add_blobs.ensures.old other there) in
+    let is_there : IsAmong ((true, tree), tt) needed =
+      subst (λ it. IsAmong (it, tt) needed) it_is
+        (subst (IsAmong (it, tt)) (sym new_is) (key-in-set (order it) it (same it) before)) in
+    let still_met : (other : List ℕ) → IsMet other known.loop-walk.walk → IsMet other walk =
+      λ other met. known.follow.ensures.old other ((known.next-2.ensures.met other).1 met) in
+    let no_odd : opened.odd ≡ [] =
+      grind (with_lists, known.if-not-is_empty.is, known.is_empty.ensures.value) in
+    let (text, named, reads) = known.open_tree-nodes.ensures.read opened known.in_ok-nodes.is in
+    let writes = none-odd opened text reads no_odd in
+    let among : (blob : List ℕ)
+        → HasBlob blob opened.nodes
+        → IsAmong blob known.deref-in-Some.result.now =
+      λ blob has. subst (IsAmong blob) (sym known.deref-in-Some.ensures.value) (
+        known.blobs_of.ensures.value blob
+          (subst (HasBlob blob) (sym known.deref.ensures.value) has)) in
+    let was_added : (blob : List ℕ)
+        → HasBlob blob opened.nodes
+        → IsAmong ((false, blob), tt) before =
+      λ blob has. known.add_blobs.ensures.all known.in-None-add_blobs.is blob (among blob has) in
+    let listed : (other : Key) → IsAmong (other, tt) before → HasKey index other = λ other there.
+      elim (known.add_blobs.ensures.only other there) [
+        | inl was ↦ only other was
+        | inr (_, has) ↦ has
+      ] in
+    let (tree_place, (in_index, is_tree_kind, is_named)) =
+      known.open_tree-nodes.ensures.listed opened known.in_ok-nodes.is in
+    let this_too : IsComplete index (λ blob. IsAmong ((false, blob), tt) needed)
+        (λ it. IsMet it walk) tree =
+      (text, opened.nodes, named, writes,
+        λ below has.
+          known.follow.ensures.all below
+            (subst (HasFolder below) (sym known.deref-in-Some-2.ensures.value) has),
+        λ blob has.
+          let (place, there, same) = listed (false, blob) (was_added blob has) in
+          (place, (there, data_kind place.blob.kind (ap (λ (it : Key). it.0) same),
+            ap (λ (it : Key). it.1) same)),
+        λ blob has. kept (false, blob) (was_added blob has)) in
+    (λ snapshot is_one. still_met snapshot.tree (snapshots snapshot is_one),
+      λ other is_given.
+        elim (known.next-2.ensures.some tree known.in-Some-next.is other
+          (known.follow.ensures.given other is_given)) [
+            | inl was ↦ stays (true, other) (given other was)
+            | inr is_this ↦ subst (λ it. IsAmong ((true, it), tt) needed) (sym is_this) is_there
+          ],
+      λ other there.
+        elim (only-key-added (order it) it (same it) before (true, other)
+          (subst (IsAmong ((true, other), tt)) new_is there)) [
+            | inl was ↦ elim (known.add_blobs.ensures.only (true, other) was) [
+              | inl was_there ↦
+                  stays-complete index (λ blob. IsAmong ((false, blob), tt) known.loop-walk.needed)
+                    (λ it. IsMet it known.loop-walk.walk)
+                    (λ blob. IsAmong ((false, blob), tt) needed) (λ it. IsMet it walk) other
+                    (λ blob. stays (false, blob)) still_met (complete other was_there)
+              | inr (is_data, _) ↦ absurd (cc only is_data)
+            ]
+            | inr is_it ↦
+                let is_this : other ≡ tree = ap (λ (it : Key). it.1) (is_it ∙ it_is) in
+                subst
+                  (IsComplete index (λ blob. IsAmong ((false, blob), tt) needed)
+                    λ it. IsMet it walk)
+                  (sym is_this) this_too
+          ],
+      λ other there.
+        elim (only-key-added (order it) it (same it) before other
+          (subst (IsAmong (other, tt)) new_is there)) [
+            | inl was ↦ listed other was
+            | inr is_it ↦ (tree_place, in_index,
+                ap (λ kind. key kind tree_place.blob.id) is_tree_kind
+                  ∙ ap (λ id. key Tree id) is_named
+                  ∙ sym (is_it ∙ it_is))
+          ])
+
+pub needs-needs-returns {𝓁} :
+    ⦃the-collections-btree_set-BTreeSet-read : collections-btree_set-BTreeSet-read-Hidden {𝓁}⦄
+    ⦃the-collections-btree_set-BTreeSet-kept_invariants : collections-btree_set-BTreeSet-kept_invariants-Hidden
+      {𝓁}⦄
+    → needs-needs-returns-goal {𝓁}
+needs-needs-returns generics known needed is_needed =
+    let index = known.args.index.now in
+    let walk = known.loop-walk.walk in
+    let found = known.loop-walk.needed in
+    let (snapshots, given, complete, only) = known.loop-walk.invariant in
+    let has_met : (tree : List ℕ) → IsMet tree walk → IsAmong ((true, tree), tt) found = λ tree met.
+      given tree (
+        known.next-2.ensures.none known.in-None-next.is tree
+          ((known.next-2.ensures.met tree).1 met)) in
+    subst (AreNeeds index known.args.snapshots.now) (cc only is_needed)
+      (λ snapshot is_one. has_met snapshot.tree (snapshots snapshot is_one),
+        λ tree there.
+          stays-complete index (λ blob. IsAmong ((false, blob), tt) found) (λ it. IsMet it walk)
+            (λ blob. IsAmong ((false, blob), tt) found) (λ it. IsAmong ((true, it), tt) found) tree
+            (λ _ has. has) has_met (complete tree there),
+        only)

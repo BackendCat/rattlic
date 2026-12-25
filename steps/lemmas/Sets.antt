@@ -1,0 +1,159 @@
+-- What a look-up in a set of names, keys or entries says of what stands in it.
+
+from Prim.Native.Nat use ℕ
+from Rattle.core.specs.Lemmas.Traits.Cmp use
+    equals_itself, flipped, list_total, nat_total, then_total, total_on
+from Rattle.core.specs.Traits.Cmp use
+    Equal, Greater, IsTotalOrder, Less, Ordering, and_then, bool_cmp, is_eq, list_cmp, nat_cmp
+from Rattle.repository.specs use IsAmong, Key, is_tree
+from Rattle.repository.specs.Lemmas.Among use among-cons, among-none, names-same, nat_cmp-same
+from Rattle.repository.specs.Lemmas.Keys use order, same
+from Rattle.repository.specs.Lemmas.Order use keys_total, then_nothing
+from Rattle.repository.types use Data, Tree, pack-Blob, pack-Kind
+from Rattle.std.specs.Collections.BTree use Ascends, Each, altered, is_some, lookup, pick
+from Rattle.std.specs.Lemmas.Ordered use lookup-inserted
+from Rattle.steps.specs.Prune use Entry, HasEntry, IsSet, entry, has_name, more_than
+from Rattle.steps.types use prune-IndexFile
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr
+from std.Option use Option, none, some
+from std.Path use ap, fun_ext, refl, subst, sym, ◌∙◌, ◌≡◌
+
+mod _ {A : Type 0} {cmp : A → A → Ordering} (total : IsTotalOrder cmp) where
+  among-each : (P : A × Unit {0} → Type 0) (item : A × Unit {0}) (list : List (A × Unit {0}))
+      → Each P list
+      → IsAmong item list
+      → P item
+  among-each P item [] _ there = absurd (among-none item there)
+  among-each P item (first ∷ rest) (this, more) there = elim (among-cons item first rest there) [
+    | inl is_first ↦ subst P (sym is_first) this
+    | inr behind ↦ among-each P item rest more behind
+  ]
+
+  -- What stands in a set is found.
+  pub is-found : (key : A) (list : List (A × Unit {0}))
+      → Ascends cmp list
+      → IsAmong (key, tt) list
+      → is_some (lookup (cmp key) list) ≡ true
+  is-found key [] _ there = absurd (among-none (key, tt) there)
+  is-found key (first ∷ rest) (above, ascends) there =
+      elim (among-cons (key, tt) first rest there) [
+        | inl is_first ↦
+            let ties : cmp key first.0 ≡ Equal =
+              ap (λ (it : A × Unit {0}). cmp key it.0) (sym is_first) ∙ equals_itself total key in
+            ap (λ place. is_some (pick place none (some first.1) (lookup (cmp key) rest))) ties
+        | inr behind ↦
+            let after : cmp key first.0 ≡ Greater =
+              flipped total
+                (among-each (λ it. cmp first.0 it.0 ≡ Less) (key, tt) rest above behind) in
+            ap (λ place. is_some (pick place none (some first.1) (lookup (cmp key) rest))) after
+            ∙ is-found key rest ascends behind
+      ]
+
+key_order-is : (x y : Key) → and_then (bool_cmp x.0 y.0) (list_cmp nat_cmp x.1 y.1) ≡ order x y
+key_order-is x y = ap (and_then (bool_cmp x.0 y.0)) (sym (then_nothing (list_cmp nat_cmp x.1 y.1)))
+
+keys-total : IsTotalOrder order
+keys-total = subst IsTotalOrder (fun_ext λ x. fun_ext λ y. key_order-is x y) keys_total
+
+pub needed-is-found : (key : Key) (needed : List (Key × Unit {0}))
+    → IsSet needed
+    → IsAmong (key, tt) needed
+    → is_some (lookup (order key) needed) ≡ true
+needed-is-found = is-found keys-total
+
+pub names-total : IsTotalOrder (list_cmp nat_cmp)
+names-total = list_total nat_total
+
+abbrev pub with_name : (id : List ℕ) (names : List (List ℕ × Unit {0})) → List (List ℕ × Unit {0})
+with_name id names = altered (list_cmp nat_cmp id) (some (id, tt)) (some tt) names
+
+pub name-is-new : (id : List ℕ) (names : List (List ℕ × Unit {0}))
+    → Ascends (list_cmp nat_cmp) names
+    → has_name (with_name id names) id ≡ true
+name-is-new id names ascends =
+    let found = lookup-inserted names-total id tt id names ascends in
+    let same : is_eq (list_cmp nat_cmp id id) ≡ true = ap is_eq (equals_itself names-total id) in
+    ap is_some found
+    ∙ ap (λ it. is_some (cond it (some tt) (lookup (list_cmp nat_cmp id) names))) same
+
+pub name-stays : (id other : List ℕ) (names : List (List ℕ × Unit {0}))
+    → Ascends (list_cmp nat_cmp) names
+    → has_name names other ≡ true
+    → has_name (with_name id names) other ≡ true
+name-stays id other names ascends was =
+    let old = lookup (list_cmp nat_cmp other) names in
+    ap is_some (lookup-inserted names-total id tt other names ascends)
+    ∙ go (is_eq (list_cmp nat_cmp other id)) old was
+  where
+    go : (is_new : Bool) (old : Option (Unit {0}))
+        → is_some old ≡ true
+        → is_some (cond is_new (some tt) old) ≡ true
+    go true _ _ = refl
+    go false _ was = was
+
+-- ---- Entries
+
+abbrev pub entry_order : (x y : Entry) → Ordering
+entry_order x y = and_then (list_cmp nat_cmp x.0 y.0) (
+    and_then (bool_cmp x.1 y.1) (
+      and_then (list_cmp nat_cmp x.2 y.2) (
+        and_then (nat_cmp x.3 y.3)
+          (and_then (nat_cmp x.4 y.4) (and_then (nat_cmp x.5 y.5) Equal)))))
+
+both : {r s : Ordering} → and_then r s ≡ Equal → (r ≡ Equal) × (s ≡ Equal)
+both {r = Less} tie = absurd (cc only tie)
+both {r = Equal} tie = (refl, tie)
+both {r = Greater} tie = absurd (cc only tie)
+
+bools-same : (a b : Bool) → bool_cmp a b ≡ Equal → a ≡ b
+bools-same false false _ = refl
+bools-same false true tie = absurd (cc only tie)
+bools-same true false tie = absurd (cc only tie)
+bools-same true true _ = refl
+
+pub entries-same : (x y : Entry) → entry_order x y ≡ Equal → x ≡ y
+entries-same (a, b, c, d, e, f) (a2, b2, c2, d2, e2, f2) tie =
+    let (first, more) = both tie in
+    let (second, more) = both more in
+    let (third, more) = both more in
+    let (fourth, more) = both more in
+    let (fifth, more) = both more in
+    let (sixth, _) = both more in
+    λ i. (names-same a a2 first i, bools-same b b2 second i, names-same c c2 third i,
+      nat_cmp-same d d2 fourth i, nat_cmp-same e e2 fifth i, nat_cmp-same f f2 sixth i)
+
+kinds-same : (one other : pack-Kind) → is_tree one ≡ is_tree other → one ≡ other
+kinds-same Data Data _ = refl
+kinds-same Tree Tree _ = refl
+kinds-same Data Tree e = absurd (cc only e)
+kinds-same Tree Data e = absurd (cc only e)
+
+lengths-same : (one other : Option ℕ) → more_than one ≡ more_than other → one ≡ other
+lengths-same none none _ = refl
+lengths-same (some a) (some b) e = grind
+lengths-same none (some b) e = absurd omega
+lengths-same (some a) none e = absurd omega
+
+-- An entry says all of a blob, and its pack.
+pub entry-tells : (pack other : List ℕ) (blob another : pack-Blob)
+    → entry pack blob ≡ entry other another
+    → (pack ≡ other) × (blob ≡ another)
+entry-tells pack other blob another e = (ap (λ (it : Entry). it.0) e,
+    λ i. record {
+      kind = kinds-same blob.kind another.kind (ap (λ (it : Entry). it.1) e) i;
+      id = (e i).2;
+      offset = (e i).3;
+      length = (e i).4;
+      plain_length =
+          lengths-same blob.plain_length another.plain_length (ap (λ (it : Entry). it.5) e) i;
+    })
+
+-- What stands in a file that stays.
+abbrev pub HasStaying :
+    (files : List prune-IndexFile) (gone : List (List ℕ × Unit {0})) (it : Entry) → Type 0
+HasStaying files gone it =
+    (file : prune-IndexFile) × IsAmong file files
+    × (has_name gone file.id ≡ false)
+    × HasEntry file.packs it

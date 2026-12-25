@@ -1,0 +1,239 @@
+//! Which index files and packs may go, and when.
+
+use super::removal::{Removal, Stored};
+use repository::{Blob, Id, Key, Kind, Pack, key};
+use std::collections::BTreeSet;
+use std::mem::replace;
+
+#[derive(Drop)]
+pub struct IndexFile {
+    pub id: Id,
+    pub packs: Vec<Pack>,
+}
+
+/// What an index file says of a blob: the pack, whether it is a tree, its name, the offset, the length, and one more than the plain
+/// length, or 0 if it is not compressed.
+type Entry = (Id, bool, Id, u64, u32, u64);
+
+/// What is known while nobody else uses the repository.
+#[derive(Drop)]
+pub struct Cleaning {
+    /// What the snapshots need.
+    needed: BTreeSet<Key>,
+    files: Vec<IndexFile>,
+    /// These are all index files, also after a power cut.
+    is_whole: bool,
+}
+
+impl Cleaning {
+    /// `files` are all index files that were there when their folder was listed after a sync, and `needed` is what all snapshots need.
+    pub fn new(needed: BTreeSet<Key>, files: Vec<IndexFile>) -> Cleaning
+        ensures { result ≡ record { needed = needed; files = files; is_whole = true } }
+    {
+        Cleaning { needed, files, is_whole: true }
+    }
+
+    pub fn needed(&self) -> &BTreeSet<Key>
+        ensures { result.now ≡ self.now.needed }
+    {
+        &self.needed
+    }
+
+    pub fn files(&self) -> &[IndexFile]
+        ensures { result.now ≡ self.now.files }
+    {
+        &self.files
+    }
+
+    /// Whether each of these new index files only says what one of the known ones says.
+    pub fn may_write(&self, new_files: &[Vec<Pack>]) -> bool
+        ensures { result ≡ true → (packs : _) → specs.IsAmong packs new_files.now → specs.MayWrite self.now packs }
+    {
+        let mut known = BTreeSet::new();
+        for file in &self.files {
+            add_entries(&file.packs, &mut known);
+        }
+        for packs in new_files {
+            if !are_known(packs, &known) {
+                return false;
+            }
+        }
+        true
+    }
+
+    pub fn index_is_written(&mut self, file: IndexFile)
+        ensures { specs.Cleans (specs.written file) self.old self.new }
+    {
+        self.files.push(file);
+        self.is_whole = false;
+    }
+
+    /// The folder of the index files was synced, and then it had these files. False if they are not the ones that should be there.
+    pub fn index_is_listed(&mut self, ids: &[Id]) -> bool
+        ensures { specs.Cleans (specs.listed ids.now) self.old self.new }
+    {
+        self.is_whole = are_files(ids, &self.files) && are_listed(&self.files, ids);
+        self.is_whole
+    }
+
+    /// Lets these index files go, if each thing that they say of a needed blob is also said by one that stays. So all copies of
+    /// such a blob stay, since nobody has read them all to see which one is good. `None` if they may not go.
+    pub fn drop_indexes(&mut self, ids: &[Id]) -> Option<Vec<Removal>>
+        ensures { (removals : _) → result ≡ Some removals → specs.Cleans (specs.indexes_gone removals) self.old self.new }
+        ensures refused { result ≡ None → self.new ≡ self.old }
+    {
+        let mut gone = BTreeSet::new();
+        for id in ids {
+            gone.insert(*id);
+        }
+        // If nothing is needed, then all would go, and that is no cleaning.
+        if !self.is_whole || self.needed.is_empty() || !keeps_needed(&self.files, &self.needed, &gone) {
+            return None;
+        }
+        let mut removals = Vec::new();
+        let mut kept = Vec::new();
+        for file in replace(&mut self.files, Vec::new()) {
+            if gone.contains(&file.id) {
+                removals.push(Removal::new(Stored::Index, file.id));
+            } else {
+                kept.push(file);
+            }
+        }
+        self.files = kept;
+        self.is_whole = false;
+        Some(removals)
+    }
+
+    /// Those of these packs that no index file names. `None` if it isn't known what all index files are.
+    pub fn unnamed_packs(&self, present: &[Id]) -> Option<Vec<Removal>>
+        ensures { (removals : _) → result ≡ Some removals → specs.MayGo self.now removals }
+    {
+        if !self.is_whole {
+            return None;
+        }
+        let mut named = BTreeSet::new();
+        for file in &self.files {
+            for pack in &file.packs {
+                named.insert(pack.id);
+            }
+        }
+        let mut removals = Vec::new();
+        for id in present {
+            if !named.contains(id) {
+                removals.push(Removal::new(Stored::Pack, *id));
+            }
+        }
+        Some(removals)
+    }
+}
+
+fn are_files(ids: &[Id], files: &[IndexFile]) -> bool
+    ensures { result ≡ true → (id : _) → specs.IsAmong id ids.now → specs.IsFile files.now id }
+{
+    let mut known = BTreeSet::new();
+    for file in files {
+        known.insert(file.id);
+    }
+    for id in ids {
+        if !known.contains(id) {
+            return false;
+        }
+    }
+    true
+}
+
+fn are_listed(files: &[IndexFile], ids: &[Id]) -> bool
+    ensures { result ≡ true → (file : _) → specs.IsAmong file files.now → specs.IsAmong file.id ids.now }
+{
+    let mut listed = BTreeSet::new();
+    for id in ids {
+        listed.insert(*id);
+    }
+    for file in files {
+        if !listed.contains(&file.id) {
+            return false;
+        }
+    }
+    true
+}
+
+fn keeps_needed(files: &[IndexFile], needed: &BTreeSet<Key>, gone: &BTreeSet<Id>) -> bool
+    requires { specs.IsSet needed.now }
+    ensures {
+        result ≡ true
+        → (pack blob : _) → specs.Lists files.now pack blob → specs.IsNeeded needed.now blob
+        → specs.StillLists files.now gone.now pack blob
+    }
+{
+    let mut staying = BTreeSet::new();
+    for file in files {
+        if !gone.contains(&file.id) {
+            add_entries(&file.packs, &mut staying);
+        }
+    }
+    for file in files {
+        if gone.contains(&file.id) && !has_needed(&file.packs, needed, &staying) {
+            return false;
+        }
+    }
+    true
+}
+
+fn add_entries(packs: &[Pack], entries: &mut BTreeSet<Entry>)
+    ensures {
+        (it : _) → specs.IsAmong (it, tt) entries.new
+        → specs.IsAmong (it, tt) entries.old ⊎ specs.HasEntry packs.now it
+    }
+{
+    for pack in packs {
+        for blob in &pack.blobs {
+            entries.insert(entry(&pack.id, blob));
+        }
+    }
+}
+
+/// Whether each needed blob of these packs has its entry among these.
+fn has_needed(packs: &[Pack], needed: &BTreeSet<Key>, entries: &BTreeSet<Entry>) -> bool
+    requires { specs.IsSet needed.now }
+    ensures {
+        result ≡ true
+        → (pack blob : _) → specs.IsAmong pack packs.now → specs.IsAmong blob pack.blobs → specs.IsNeeded needed.now blob
+        → specs.IsAmong (specs.entry pack.id blob, tt) entries.now
+    }
+{
+    for pack in packs {
+        for blob in &pack.blobs {
+            if needed.contains(&key(blob.kind, &blob.id)) && !entries.contains(&entry(&pack.id, blob)) {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+fn are_known(packs: &[Pack], entries: &BTreeSet<Entry>) -> bool
+    ensures {
+        result ≡ true
+        → (pack blob : _) → specs.IsAmong pack packs.now → specs.IsAmong blob pack.blobs
+        → specs.IsAmong (specs.entry pack.id blob, tt) entries.now
+    }
+{
+    for pack in packs {
+        for blob in &pack.blobs {
+            if !entries.contains(&entry(&pack.id, blob)) {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+fn entry(pack: &Id, blob: &Blob) -> Entry
+    ensures { result ≡ specs.entry pack.now blob.now }
+{
+    let plain_length = match blob.plain_length {
+        Some(length) => length as u64 + 1,
+        None => 0,
+    };
+    (*pack, blob.kind == Kind::Tree, blob.id, blob.offset, blob.length, plain_length)
+}

@@ -1,9 +1,8 @@
 -- The order of the keys in a set tells apart any two of them.
 
 from Rattle.core.specs.Traits.Cmp use Equal, Ordering, and_then, bool_cmp, list_cmp, nat_cmp
+from Rattle.repository.specs use Key
 from Rattle.repository.specs.Lemmas.Order use keys_same, then_nothing
-from Rattle.steps.specs use IsAmong, Key
-from std.List use List, ◌∷◌
 from std.Path use ap, sym, ◌∙◌, ◌≡◌
 
 abbrev pub order : (x y : Key) → Ordering

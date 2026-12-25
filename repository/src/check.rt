@@ -102,6 +102,7 @@ pub fn open_tree<S: Store>(store: &mut S, index: &Index, id: &Id) -> Result<Tree
     ensures read {
         (tree : _) → result ≡ Ok tree → (text : List ℕ) × (specs.sha256 text ≡ id.now) × specs.ReadsTree tree text
     }
+    ensures listed { (tree : _) → result ≡ Ok tree → specs.IsListed index.now types.Tree id.now }
 {
     let blob = open_blob(store, index, Kind::Tree, id)?;
     match read_tree(blob.bytes()) {
@@ -113,7 +114,8 @@ pub fn open_tree<S: Store>(store: &mut S, index: &Index, id: &Id) -> Result<Tree
 /// The blob, from the first place that has it undamaged.
 #[partial]
 pub fn open_blob<S: Store>(store: &mut S, index: &Index, kind: Kind, id: &Id) -> Result<Named, Fault<S::Error>>
-    ensures { (blob : _) → result ≡ Ok blob → blob.id ≡ id.now }
+    ensures named { (blob : _) → result ≡ Ok blob → blob.id ≡ id.now }
+    ensures listed { (blob : _) → result ≡ Ok blob → specs.IsListed index.now kind id.now }
 {
     let mut fault = Fault::Unlisted(kind, *id);
     for place in index.find(kind, id) {
@@ -212,7 +214,7 @@ fn names_of(seen: &[Seen]) -> BTreeSet<Id>
 }
 
 /// The blobs of all files among these entries.
-fn blobs_of(nodes: &[Node]) -> Vec<Id>
+pub fn blobs_of(nodes: &[Node]) -> Vec<Id>
     ensures { (blob : _) → specs.HasBlob blob nodes.now → specs.IsAmong blob result }
 {
     let mut all = Vec::new();

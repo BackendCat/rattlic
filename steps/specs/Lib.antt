@@ -1,11 +1,10 @@
 -- What a backup may do, and when. An event has the name of what happened on the disk.
 
 from Prim.Native.Nat use ℕ
-from Rattle.repository.specs use is_tree
-pub from Rattle.repository.specs use IsAmong
-from Rattle.repository.types use index-Pack, pack-Blob, pack-Kind
+pub from Rattle.repository.specs use IsAmong, Key, key
+from Rattle.repository.types use index-Pack, pack-Blob
 from Rattle.steps.types use Steps
-from std.Bool use Bool, false, true
+from std.Bool use false, true
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Logic use ◌⊎◌
 from std.Path use ◌≡◌
@@ -16,13 +15,11 @@ pub mod Lemmas
 -- Which snapshots may be forgotten.
 pub mod Forget
 pub from Rattle.steps.specs.Forget use all_but_last, is_later, later_ones, these
-
--- Whether it is a tree, and its name.
-abbrev pub Key : Type 0
-Key = Bool × List ℕ
-
-abbrev pub key : (kind : pack-Kind) (id : List ℕ) → Key
-key kind id = (is_tree kind, id)
+-- When index files and packs may go.
+pub mod Prune
+pub from Rattle.steps.specs.Prune use
+    Cleans, HasEntry, IsFile, IsNeeded, IsSet, Lists, MayGo, MayWrite, StillLists, entry, indexes_gone,
+    listed, written
 
 abbrev pub HasBlob : (packs : List index-Pack) (it : Key) → Type 0
 HasBlob packs it =
