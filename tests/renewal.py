@@ -1,4 +1,4 @@
-"""The lock of a backup that runs for long is written again and again, and one that is lost meanwhile is told.
+"""The lock of a backup or a prune that runs for long is written again and again, and one that is lost meanwhile is told.
 
 Usage: tests/renewal.py RENEWING, which is `tests/renewing`: it writes its lock again every second.
 """
@@ -7,12 +7,13 @@ import os
 import pathlib
 import random
 import tempfile
+import time
 
 from forge import Forged
 from helpers import PASSWORD, PROGRAM, expect, restic
-from watched import watched
+from watched import watched, watched_calls
 
-RENAMEAT2 = 316
+POLL, UNLINKAT, RENAMEAT2 = 7, 263, 316
 
 
 def back_up(repository, source, renewals, meanwhile):
@@ -29,6 +30,29 @@ def back_up(repository, source, renewals, meanwhile):
             return lambda: len(locks) >= enough
 
     return watched([PROGRAM, repository, source], RENAMEAT2, at_rename), locks
+
+
+def files_in(folder):
+    return {path.name for path in folder.rglob("*") if len(path.name) == 64}
+
+
+def prune(repository, meanwhile):
+    """One with three index files and three packs that go. `meanwhile` is called at the first removal, which waits for what that gives.
+    This gives each removal: its folder, and the locks at that moment."""
+    it = Forged(repository, PASSWORD)
+    for number in range(3):
+        it.blob("data", b"%d" % number)
+        it.index([it.close_pack()])
+    it.finish(it.tree([]))
+    removals = []
+
+    def act(number, process, folder, *_):
+        if number == UNLINKAT:
+            removals.append((pathlib.Path(os.readlink(f"/proc/{process}/fd/{folder}")).name, files_in(repository / "locks")))
+            if len(removals) == 1:
+                return meanwhile(removals)
+    # The thread that watches the lock waits by POLL, so it stands still while something else is done here.
+    return watched_calls([PROGRAM, repository], [POLL, UNLINKAT], act), removals
 
 
 os.environ["RESTIC_PASSWORD"] = PASSWORD
@@ -56,3 +80,23 @@ with tempfile.TemporaryDirectory() as parent:
     expect("a lock that is lost and written again before the end", (run.returncode, run.stdout, said), (2, b"", [True, True]))
     expect("the locks after that", list((repository / "locks").iterdir()), [])
     print("a lock is written again while a backup runs, and one that was lost before is told")
+
+    run, removals = prune(parent / "long", lambda removals: lambda: [folder for folder, _ in removals].count("locks") >= 3)
+    expect(f"a prune whose lock is renewed: {run.stderr}", (run.returncode, run.stdout), (0, b"3 packs removed\n"))
+    expect("the locks after it", files_in(parent / "long" / "locks"), set())
+    restic(parent / "long", "check", "--read-data")
+
+    # As if the machine had slept: by now, another program could take the lock for left behind.
+    run, removals = prune(parent / "asleep", lambda _: time.sleep(6))
+    expect(f"a prune that slept: {run.stderr}", (run.returncode, run.stdout), (0, b"3 packs removed\n"))
+    expect("the second removal is that of the old lock, beside a new one", (removals[1][0], len(removals[1][1])), ("locks", 2))
+
+    def sleep_and_lose(_):
+        time.sleep(6)
+        for lock in (parent / "robbed" / "locks").iterdir():
+            lock.unlink()
+    run, removals = prune(parent / "robbed", sleep_and_lose)
+    said = [word in run.stderr for word in (b"removed this program's lock", b"run `check`", b"`restic repair index")]
+    expect(f"a prune that lost its lock in sleep: {run.stderr}", (run.returncode, said), (2, [True] * 3))
+    expect("what goes after that", {folder for folder, _ in removals[1:]}, {"locks"})
+    print("the lock of a long prune is written again too, and after a sleep of the machine before anything else goes")

@@ -1,5 +1,6 @@
-//! Makes a backup as `rattlic backup` does, but writes its lock again every second, so that a test need not wait for minutes.
-//! Usage: renewing REPOSITORY PATH, with the password in RESTIC_PASSWORD. It ends with 2 if there is no snapshot to rely on.
+//! Makes a backup as `rattlic backup` does, or without a path prunes as `rattlic prune` does, but writes its lock again every second,
+//! so that a test need not wait for minutes.
+//! Usage: renewing REPOSITORY [PATH], with the password in RESTIC_PASSWORD. It ends with 2 if that failed.
 
 use std::env;
 use std::os::unix::ffi::OsStringExt;
@@ -12,9 +13,9 @@ const RENEWAL: Duration = Duration::from_secs(1);
 
 fn main() -> ExitCode {
     let places: Vec<PathBuf> = env::args_os().skip(1).map(PathBuf::from).collect();
-    match back_up(&places) {
-        Ok(id) => {
-            println!("complete: snapshot {id}");
+    match run(&places) {
+        Ok(end) => {
+            println!("{end}");
             ExitCode::SUCCESS
         }
         Err(error) => {
@@ -24,8 +25,11 @@ fn main() -> ExitCode {
     }
 }
 
-fn back_up(places: &[PathBuf]) -> Result<String, Error> {
+fn run(places: &[PathBuf]) -> Result<String, Error> {
     let password = env::var_os("RESTIC_PASSWORD").unwrap_or_default().into_vec();
-    let backup = Repository::open(&places[0], &password)?.backup(&places[1..], RENEWAL, |_, _| {})?;
-    Ok(backup.id)
+    let repository = Repository::open(&places[0], &password)?;
+    if places.len() == 1 {
+        return Ok(format!("{} packs removed", repository.prune(RENEWAL)?.packs.files));
+    }
+    Ok(format!("complete: snapshot {}", repository.backup(&places[1..], RENEWAL, |_, _| {})?.id))
 }

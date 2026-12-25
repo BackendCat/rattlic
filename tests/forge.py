@@ -1,6 +1,7 @@
 """Writes repositories in restic's format, with any content. It takes its cryptography from Python's `cryptography`."""
 
 import base64
+import datetime
 import hashlib
 import json
 import os
@@ -19,6 +20,19 @@ def seal(text, keys=MASTER):
     encrypted = encryptor.update(text) + encryptor.finalize()
     pad = Cipher(algorithms.AES(keys[32:48]), modes.ECB()).encryptor().update(nonce)
     return nonce + encrypted + Poly1305.generate_tag(keys[48:] + pad, encrypted)
+
+
+def unseal(content, keys=MASTER):
+    """Doesn't look at the tag."""
+    return Cipher(algorithms.AES(keys[:32]), modes.CTR(content[:16])).decryptor().update(content[16:-16])
+
+
+def after_restart(lock, minutes=31):
+    """What a lock looks like when its machine has started anew: another boot, and so long ago."""
+    value = json.loads(unseal(lock))
+    value["time"] = (datetime.datetime.now(datetime.UTC) - datetime.timedelta(minutes=minutes)).isoformat()
+    value["rattlic"]["boot"] = "0" * 36
+    return seal(json.dumps(value).encode())
 
 
 def name_of(content):

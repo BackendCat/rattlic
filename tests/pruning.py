@@ -38,6 +38,11 @@ class Repository(Forged):
                 self.blob(blob["type"], self.plain[blob["id"]])
             self.close_pack()
         self.write_indexes()
+        for _ in range(random.choice([0, 0, 1, 2])):
+            # A backup that was killed left this one, so no index file names it.
+            for piece in random.sample(pieces, random.randint(1, 3)):
+                self.blob("data", piece, random.random() < 0.5)
+            self.close_pack()
 
     def add(self, kind, content):
         name = name_of(content)
@@ -116,14 +121,16 @@ def check_random(parent):
         expect_same("a trial changes nothing", contents(folder), whole)
         run = program("prune", folder)
         expect(f"prune {folder}", (run.returncode, run.stderr), (0, b""))
-        expect("a trial tells the same", trial.stdout.decode().replace("would be removed", "removed").replace("would be", "are"), run.stdout.decode())
+        told = trial.stdout.decode().replace("would be removed", "removed").replace("would be", "are").replace("would grow", "grew")
+        expect("a trial tells the same", told, run.stdout.decode())
         expect("the packs that stay", files_in(folder / "data"), it.expected(kept))
         check_whole("after a prune", folder)
         for name in kept:
             expect_same("a kept snapshot", restored(folder, name, target), before[name])
         size = sum(path.stat().st_size for path in folder.rglob("*") if path.is_file())
-        old_size = sum(entry[3] for entry in whole.values() if entry[0] == "file")
-        expect("what it says of the room", f", {max(old_size - size, 0)} bytes are free" in run.stdout.decode(), True)
+        freed = sum(entry[3] for entry in whole.values() if entry[0] == "file") - size
+        change = f", {freed} bytes are free\n" if freed >= 0 else f", and the repository grew by {-freed} bytes\n"
+        expect(f"what it says of the room, {change}", run.stdout.decode().endswith(change), True)
         again = program("prune", folder)
         expect("a second prune", (again.returncode, b"0 packs and 0 index files removed" in again.stdout), (0, True))
         target.rmdir()

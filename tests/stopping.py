@@ -13,7 +13,7 @@ import signal
 import subprocess
 import tempfile
 
-from forge import Forged, node
+from forge import Forged, after_restart, node, write_named
 from helpers import PASSWORD, PROGRAM, contents, expect, expect_same, program, remove, restic
 from watched import text_at, watched, watched_calls
 
@@ -146,7 +146,7 @@ class Recorded:
     """The calls of a prune in their order. The changes of a repository by others that were never synced come before them."""
 
     def __init__(self, copy):
-        self.copy, self.events, begun = copy, [], {}
+        self.copy, self.events, self.lock, begun = copy, [], None, {}
 
         def path_of(process, descriptor, name=0):
             folder = os.readlink(f"/proc/{process}/fd/{descriptor}")
@@ -165,6 +165,8 @@ class Recorded:
                 begun[process] = ("sync all", "")
             elif number == UNLINKAT:
                 begun[process] = ("remove", path_of(process, first, second))
+                if os.path.dirname(begun[process][1]) == str(copy / "locks"):
+                    self.lock = pathlib.Path(begun[process][1]).read_bytes()
             elif number == GETDENTS64:
                 begun[process] = ("list", path_of(process, first))
             self.events.append(("begin " + begun[process][0], begun[process][1]))
@@ -249,9 +251,14 @@ def check_power_cuts(it, parent):
                 target.write_bytes(files[name])
             snapshots = {it.kept} | ({it.old} if str(old) in there else set())
             what = f"the power is cut at {kind} {path}, and {sorted(there)} are there"
+            # Its lock is there too, and nobody who comes back later has to remove it.
+            write_named(cut / "locks", after_restart(recorded.lock))
             expect_whole(what, cut, snapshots, len(seen) % 10 == 0)
             if it.old not in snapshots:
+                if len(seen) % 10 == 0:
+                    write_named(cut / "locks", after_restart(recorded.lock))
                 expect_goes_on(what, cut, it.kept, it.staying)
+                expect(f"{what}, and the locks", list((cut / "locks").iterdir()), [])
             remove(cut)
     expect("whether the power was cut often enough", len(seen) >= 13, True)
     remove(copy)

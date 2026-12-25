@@ -17,7 +17,7 @@ import sys
 import tempfile
 import time
 
-from forge import MASTER, Forged, seal, write_named
+from forge import MASTER, Forged, after_restart, seal, write_named
 from helpers import PASSWORD, PROGRAM, contents, expect, expect_ends_well, expect_same, program, remove, restic
 from watched import text_at, watched, watched_calls
 
@@ -155,10 +155,18 @@ def check_kills_at_each_step(repository, source, parent):
             expect_same(what, {path: after.get(path) for path, entry in before.items() if entry[0] == "file"},
                         {path: entry for path, entry in before.items() if entry[0] == "file"})
             expect_sound(what, copy)
+            if wanted % 5 == 1:
+                # No backup has cleared anything away before.
+                run = program("prune", copy)
+                expect(f"{what}, and then a prune: {run.stderr}", run.returncode, 0)
+                expect_sound(what, copy)
             if wanted % 5 == 0:
                 restic(copy, "unlock")
                 restic(copy, "check", "--read-data")
             expect_goes_on(what, copy, source, parent)
+            run = program("prune", copy)
+            expect(f"{what}, and a prune: {run.stderr}", run.returncode, 0)
+            expect_sound(what, copy)
             calls += 1
             remove(copy)
     print(f"killed at each of {calls} calls: nothing is damaged, and the next backup is whole")
@@ -221,7 +229,7 @@ def check_power_cuts(repository, source, parent):
     combination. Then each snapshot that is there is whole, and one that was reported is there."""
     copy = parent / "copy"
     shutil.copytree(repository, copy)
-    done, begun = [], {}
+    done, begun, locks = [], {}, []
 
     def path_of(process, descriptor, name=0):
         folder = os.readlink(f"/proc/{process}/fd/{descriptor}")
@@ -239,6 +247,7 @@ def check_power_cuts(repository, source, parent):
             event = ("sync all",)
         elif number == UNLINKAT:
             event = ("remove", path_of(process, first, second))
+            locks.append(pathlib.Path(event[1]).read_bytes())
         elif number == MKDIRAT:
             event = ("folder", path_of(process, first, second))
         elif first == 1:
@@ -302,6 +311,10 @@ def check_power_cuts(repository, source, parent):
             expect_sound(f"the power is cut after {event}", cut)
             snapshots = len(list((cut / "snapshots").iterdir()))
             expect(f"snapshots after {event}", snapshots >= 1 + reported, True)
+            write_named(cut / "locks", after_restart(locks[0]))
+            run = program("prune", cut)
+            expect(f"a prune after {event}: {run.stderr}", (run.returncode, list((cut / "locks").iterdir())), (0, []))
+            expect_sound(f"a prune after {event}", cut)
             remove(cut)
             cuts += 1
     expect("whether it was reported", reported, True)
