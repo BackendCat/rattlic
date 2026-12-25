@@ -240,7 +240,8 @@ packs anew and so frees more. These stay too:
 
 **When it refuses.** It reads all snapshots, index files, folder listings and the headers of all packs first. If one of them is
 damaged, missing or not finished, it removes nothing, names it, and the status is 2. The same goes if there is no snapshot at
-all, and for a file that doesn't belong into `snapshots` or `index`, such as a `.DS_Store`, a folder `@eaDir` of a Synology or the "conflicted copy" of a cloud client: move that away.
+all, and for a file that doesn't belong into `snapshots` or `index`, such as a `.DS_Store`, a folder `@eaDir` of a Synology or the
+"conflicted copy" of a cloud client: move that away.
 It doesn't read the data of files: a byte that has changed there is found by `check --read-data`.
 
 For what is lost or damaged, the message says what helps:
