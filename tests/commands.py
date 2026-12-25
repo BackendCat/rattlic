@@ -119,7 +119,8 @@ def check_commands(parent, version):
         (source / str(i)).write_bytes(random.randbytes(random.randrange(3_000_000 if i == 0 else 30_000)))
 
     def step(what, *arguments, at=repository):
-        restic(at, *arguments)
+        # `repair packs` leaves a copy of each pack in the folder where it is started.
+        restic(at, *arguments, cwd=parent)
         (source / "new").write_text(what)
         back_up(at, source)
         restic(at, "backup", "--force", source)

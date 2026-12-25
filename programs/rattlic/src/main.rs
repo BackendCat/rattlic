@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Duration;
 use store::{
-    {     Backup, Depth, Entry, EntryKind, Error, Found, Hit, LOCK_RENEWAL_SECONDS, LeftOut, Missing, ODD_ENTRY, Report,
+    Backup, Depth, Entry, EntryKind, Error, Found, Hit, LOCK_RENEWAL_SECONDS, LeftOut, Missing, ODD_ENTRY, Report,
     Repository, Restored, Room, Skipped, Snapshots, Unsaved, in_words, in_words_exactly, quoted,
 };
 
