@@ -210,6 +210,11 @@ def check_refusals(parent):
         it = fresh(f"odd {kind}")
         (it.folder / kind / "what is this").write_bytes(b"")
         expect_nothing_removed(f"an odd file in {kind}", it.folder, "what is this")
+    for member in ("packs_to_delete", "something new"):
+        it = fresh(member)
+        marks = {"packs": [], member: [it.old_pack | {"time": "2026-01-02T03:04:05Z"}]}
+        name = write_named(it.folder / "index", seal(json.dumps(marks).encode()))
+        expect_nothing_removed(f"an index file with {member}", it.folder, name)
     it = fresh("unfinished")
     (it.folder / "snapshots" / (it.name + "-tmp-12345")).write_bytes(b"")
     expect_nothing_removed("an unfinished snapshot", it.folder, "-tmp-12345")

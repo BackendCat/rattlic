@@ -4,6 +4,7 @@ use crate::error::{Error, hex};
 use crate::open_folder::Identity;
 use chunking::Polynomial;
 use encoding::from_hex;
+use json::Value;
 use repository::{
     Blob, Damage, Id, Index, KeyError, Keys, Kind, Named, Node, Pack, Piece, Place, Snapshot, Store, find, is_known_version,
     is_named, open_blob, open_header, open_key_file, read_index, read_snapshot,
@@ -170,13 +171,17 @@ impl Repository {
         }
     }
 
-    /// Unlike `readable_packs`, this fails if one of them can't be read.
+    /// Unlike `readable_packs`, this fails if one of them can't be read, or says something that would be lost if it were written anew.
     pub(crate) fn index_files(&self) -> Result<Vec<IndexFile>, Error> {
         let names = names(&self.folder.join("index"))?;
         if let Some(name) = names.others.into_iter().next() {
             return Err(Error::OddName(name));
         }
-        names.ids.into_iter().map(|id| Ok(IndexFile { id, packs: self.named_file("index", &id, read_index)? })).collect()
+        let read = |id| match self.named_file("index", &id, read_whole_index)? {
+            (packs, true) => Ok(IndexFile { id, packs }),
+            (_, false) => Err(Error::MoreInIndex(self.folder.join("index").join(hex(&id)))),
+        };
+        names.ids.into_iter().map(read).collect()
     }
 
     pub(crate) fn readable_packs(&self, faults: &mut Vec<Error>) -> Vec<Pack> {
@@ -202,7 +207,7 @@ impl Repository {
 
     fn named_file<T>(&self, folder: &str, name: &Id, read_text: fn(&[u8]) -> Option<T>) -> Result<T, Error> {
         let path = self.folder.join(folder).join(hex(name));
-        let file = read(&path)?;
+        let file = read_listed(&path)?;
         if !is_named(name, &file) {
             return Err(Error::damaged(path, Damage::Misnamed));
         }
@@ -214,6 +219,13 @@ impl Repository {
         let name = hex(pack);
         self.folder.join("data").join(&name[..2]).join(&name)
     }
+}
+
+/// The packs, and whether that is all it says. rustic adds which packs it is about to remove. `supersedes` is of old and means nothing.
+fn read_whole_index(text: &[u8]) -> Option<(Vec<Pack>, bool)> {
+    let packs = read_index(text)?;
+    let Value::Object(members) = json::read(str::from_utf8(text).ok()?)? else { return None };
+    Some((packs, members.iter().filter(|member| member.name != b"supersedes").count() == 1))
 }
 
 /// The keys that the password gets from this key file. `None` if it is not the file's password. The file may not have the
@@ -258,7 +270,7 @@ impl<'a> Packs<'a> {
     }
 
     pub(crate) fn whole(&mut self, pack: &Id) -> Result<Vec<u8>, Error> {
-        read(&self.repository.pack_path(pack))
+        read_listed(&self.repository.pack_path(pack))
     }
 
     /// The blobs that the pack's own header names, and from where to where that lies in the pack.
@@ -303,7 +315,7 @@ impl<'a> Packs<'a> {
                 let length = file.metadata()?.len();
                 Ok(OpenPack { id: *pack, file, length })
             });
-            self.open = Some(opened.map_err(|error| Error::File(path, error))?);
+            self.open = Some(opened.map_err(|error| gone_or_failed(path, error))?);
         }
         Ok(self.open.as_ref().unwrap())
     }
@@ -348,6 +360,18 @@ pub(crate) fn names(folder: &Path) -> Result<Names, Error> {
         Ok(names)
     };
     read().map_err(|error| Error::File(folder.to_path_buf(), error))
+}
+
+/// A file that a folder or an index file has just named.
+fn read_listed(path: &Path) -> Result<Vec<u8>, Error> {
+    read(path).map_err(|error| match error {
+        Error::File(path, error) => gone_or_failed(path, error),
+        other => other,
+    })
+}
+
+fn gone_or_failed(path: PathBuf, error: io::Error) -> Error {
+    if error.kind() == io::ErrorKind::NotFound { Error::Gone(path) } else { Error::File(path, error) }
 }
 
 /// The whole file. How large it is, is read first, so that a file that grows does not fill the memory.

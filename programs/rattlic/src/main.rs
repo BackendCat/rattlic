@@ -40,7 +40,8 @@ PATH is a file or a folder of the snapshot, as `list` prints it. Without it, all
 For `backup` it is one of this machine, and all that lies in it is saved.
 `forget` removes these snapshots, each named by 8 digits of its id or more, or for each group of the same host and paths all but the
 last N. What they needed stays until `prune` removes all that no snapshot needs. Neither can be undone. `--dry-run` only says what
-would be removed.
+would be removed. Never run them beside rustic, which has no lock. The other commands take none either: if one says that a file is
+not there, and `prune` ran at the same time, run it again.
 TARGET is a folder that does not exist yet. What is restored is put into it.
 The password comes from the file that RESTIC_PASSWORD_FILE names, from RESTIC_PASSWORD, or from the first line of the input.
 On a terminal, `init` asks for it once more. `rattlic.sh`, which lies beside the program, hides what is typed.

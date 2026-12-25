@@ -96,6 +96,10 @@ pub enum Error {
     NoSnapshot(Box<Error>),
     /// The backup was about to end, so its snapshot may be there. But it may be lost in a power cut, or lack something.
     UnsureSnapshot(Box<Error>),
+    /// A file that was named a moment before, or in an index file.
+    Gone(PathBuf),
+    /// An index file that says more than which packs there are.
+    MoreInIndex(PathBuf),
     /// A file that may be a snapshot when it is whole, so nobody knows what it needs.
     UnfinishedSnapshot(PathBuf),
     /// So nothing is needed, and all would be removed.
@@ -272,6 +276,12 @@ impl fmt::Display for Error {
             Error::NoSnapshot(error) => write!(f, "the backup stopped, and there is no new snapshot: {error}"),
             Error::UnsureSnapshot(error) => {
                 write!(f, "the backup failed at its end. If it left a snapshot, don't rely on that, and make another backup: {error}")
+            }
+            Error::Gone(path) => {
+                write!(f, "{} is not there. If another program removed old backups in the meantime, run this again", shown(path))
+            }
+            Error::MoreInIndex(path) => {
+                write!(f, "{} names packs that another program, such as rustic, is about to remove: let that one finish its `prune` first", shown(path))
             }
             Error::UnfinishedSnapshot(path) => {
                 write!(f, "{} may become a snapshot when it is whole: wait until it is copied, or remove it if nobody writes it any more", shown(path))
