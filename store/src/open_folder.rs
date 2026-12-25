@@ -130,8 +130,8 @@ impl OpenFolder {
     /// The names of all that lies in this folder, in the order of their bytes.
     pub(crate) fn names(&self) -> io::Result<Vec<Vec<u8>>> {
         let mut names = Vec::new();
-        let mut entries = vec![0; 32 << 10];
         loop {
+            let mut entries = vec![0; 32 << 10];
             let count = linux::getdents64(self.descriptor(), &mut entries, 32 << 10);
             done(count)?;
             if count == 0 {

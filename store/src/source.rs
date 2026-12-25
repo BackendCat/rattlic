@@ -28,7 +28,6 @@ const LINK_BYTES: usize = 4096;
 /// The most that Linux allows for the names of a file's attributes together, and for the value of each.
 const ATTRIBUTE_BYTES: usize = 64 << 10;
 const ENOTSUP: i32 = 95;
-const ERANGE: i32 = 34;
 /// Each of the folders that lie in each other is open meanwhile, and Linux gives a program 1024 open files.
 const DEEPEST: usize = 900;
 
@@ -362,25 +361,19 @@ fn through(file: &File) -> PathBuf {
 fn read_attribute(file: &Path, name: Option<&[u8]>) -> io::Result<Vec<u8>> {
     let file = path_text(file.as_os_str().as_bytes())?;
     let name = name.map(path_text).transpose()?;
-    let read = |value: &mut [u8]| match &name {
-        Some(name) => linux::getxattr(&file, name, value),
-        None => linux::listxattr(&file, value),
+    let mut value = vec![0; ATTRIBUTE_BYTES];
+    let count = match &name {
+        Some(name) => linux::getxattr(&file, name, &mut value),
+        None => linux::listxattr(&file, &mut value),
     };
-    // Most files have none, or small ones.
-    for bytes in [256, ATTRIBUTE_BYTES] {
-        let mut value = vec![0; bytes];
-        let count = read(&mut value);
-        match done(count) {
-            Ok(()) => {
-                value.truncate(count as usize);
-                return Ok(value);
-            }
-            Err(error) if error.raw_os_error() == Some(ENOTSUP) => return Ok(Vec::new()),
-            Err(error) if bytes == ATTRIBUTE_BYTES || error.raw_os_error() != Some(ERANGE) => return Err(error),
-            Err(_) => {}
+    match done(count) {
+        Ok(()) => {
+            value.truncate(count as usize);
+            Ok(value)
         }
+        Err(error) if error.raw_os_error() == Some(ENOTSUP) => Ok(Vec::new()),
+        Err(error) => Err(error),
     }
-    unreachable!("the last round returns")
 }
 
 fn leads_to(link: &File) -> io::Result<Vec<u8>> {

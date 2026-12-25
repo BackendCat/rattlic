@@ -24,9 +24,9 @@ const LOCK_NB: u32 = 4;
 const EWOULDBLOCK: i32 = 11;
 
 /// Two programs that lock at the same moment see each other's file after this time. restic waits as long.
-const SETTLING: Duration = Duration::from_millis(200);
+const SETTLING_MILLISECONDS: u64 = 200;
 /// restic takes a lock for left behind when it is 30 minutes old, and writes its own again as often as this.
-const RENEWAL: Duration = Duration::from_secs(5 * 60);
+const RENEWAL_SECONDS: u64 = 5 * 60;
 /// How long the watching thread sleeps before it looks whether the work is done.
 const GLANCE: u32 = 50;
 const POLLIN: u8 = 1;
@@ -50,7 +50,7 @@ impl<'a> Lock<'a> {
         refuse_exclusive(repository)?;
         let file = repository.save_sealed("locks", &texts::lock(&now(), &maker))?;
         let lock = Lock { repository, maker, file: Mutex::new(file), _folder: folder };
-        thread::sleep(SETTLING);
+        thread::sleep(Duration::from_millis(SETTLING_MILLISECONDS));
         match refuse_exclusive(repository) {
             Ok(()) => Ok(lock),
             Err(error) => {
@@ -167,7 +167,7 @@ impl Watch {
                 Ok(Some(_)) => self.stop(Error::Interrupted),
                 Err(error) => return self.stop(Error::NoMachine(error)),
             }
-            if renewed.elapsed() >= RENEWAL {
+            if renewed.elapsed().as_secs() >= RENEWAL_SECONDS {
                 if let Err(error) = lock.renew() {
                     return self.stop(error);
                 }

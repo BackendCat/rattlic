@@ -30,6 +30,9 @@ pub(crate) fn seal(keys: &Keys, plain: &[u8]) -> Result<Vec<u8>, Error> {
 
 pub(crate) fn random<const N: usize>() -> io::Result<[u8; N]> {
     let mut bytes = [0; N];
+    if N == 0 {
+        return Ok(bytes);
+    }
     let count = linux::getrandom(&mut bytes, 0);
     if count == N as isize {
         return Ok(bytes);
