@@ -181,8 +181,8 @@ def check_order(recorded):
     def places(kind, within):
         return [i for i, (what, path) in enumerate(events) if what == kind and (path == within or os.path.dirname(path) == within)]
     lock = places("create", folders["locks"])[0]
-    synced = [i for i, (what, _) in enumerate(events) if what == "sync all"][0]
-    expect("the lock before the sync", lock < synced, True)
+    synced = next((i for i, (what, _) in enumerate(events) if what == "sync all"), None)
+    expect("whether all was synced once the lock was there", synced is not None and lock < synced, True)
     for name in ("snapshots", "index"):
         listed = [i for i in places("begin list", folders[name]) if i > lock]
         named = places("sync", folders[name])
@@ -197,7 +197,8 @@ def check_order(recorded):
     packs = [i for i, (what, path) in enumerate(events) if what == "begin remove" and path.startswith(folders["data"] + "/")]
     expect("the packs that go", len(packs), 4)
     for pack in packs:
-        before = max(i for i in gone if i < pack)
+        before = max((i for i in gone if i < pack), default=None)
+        expect("whether an index file went before a pack", before is not None, True)
         expect("a sync and a listing between an index file and a pack",
                any(before < sync < listing < pack for sync in synced_index for listing in listed_index), True)
 
@@ -328,16 +329,21 @@ def check_full_disk(it, forgotten, parent):
         find "$1/r" -type f | wc -l
         truncate -s -4096 "$1/filler"
         "$3" prune "$1/r" < "$4"; echo "status $?"
-        "$3" check --read-data "$1/r" < "$4"; ls "$1"/r/data/*"""
+        "$3" check --read-data "$1/r" < "$4"; ls "$1"/r/data/*
+        mount -o remount,bind,ro "$1"
+        "$3" prune "$1/r" < "$4"; echo "read-only $?"
+        "$3" prune --dry-run "$1/r" < "$4"; echo "trial $?"
+        """
     command = ["unshare", "--user", "--map-root-user", "--mount", "sh", "-c", script, "sh", disk, forgotten, PROGRAM, parent / "password"]
     run = subprocess.run(command, capture_output=True, text=True)
     lines = run.stdout.splitlines()
     whole = sum(path.is_file() for path in forgotten.rglob("*"))
     expect(f"a prune without any room: {run.stderr}", (lines[:2], os.strerror(errno.ENOSPC) in run.stderr), (["status 2", str(whole)], True))
     expect("a prune with one page", ("status 0" in lines, "no faults" in lines), (True, True))
+    expect("a read-only repository", ("read-only 2" in lines, "trial 0" in lines, os.strerror(errno.EROFS) in run.stderr), (True, True, True))
     expect("what stays", {line for line in lines if len(line) == 64}, it.staying)
     disk.rmdir()
-    print("a full disk: without any room nothing happens, and with one page all of it")
+    print("a full disk: without any room nothing happens, and with one page all of it. A read-only one is refused, but for a trial")
 
 
 def main():
@@ -347,9 +353,9 @@ def main():
         forgotten = parent / "forgotten"
         shutil.copytree(it.folder, forgotten)
         (forgotten / "snapshots" / it.old).unlink()
+        check_power_cuts(it, parent)
         check_full_disk(it, forgotten, parent)
         check_ignored_lock(it, forgotten, parent)
-        check_power_cuts(it, parent)
         check_kills(it, forgotten, parent)
         check_failing_calls(it, forgotten, parent)
         check_others(it, forgotten, parent)
