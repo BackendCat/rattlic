@@ -44,6 +44,8 @@ jobs:
           sudo install -m 755 restic /usr/local/bin/restic
           rm restic
           python -m pip install cryptography==51.0.1
+          # The test on NTFS maps more than one id.
+          sudo apt-get install -y --no-install-recommends ntfs-3g uidmap
           # Some tests mount a small tmpfs in a user namespace, which Ubuntu 24.04 refuses by default.
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
 

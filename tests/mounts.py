@@ -91,7 +91,10 @@ with tempfile.TemporaryDirectory() as parent:
         image.touch()
         subprocess.run(["truncate", "-s", "40M", image], check=True)
         mount.mkdir()
-        run = subprocess.run(["unshare", "-Urm", "sh", "-c", IN_IMAGE, "sh", image, mount, __file__, PROGRAM], capture_output=True)
+        # Ubuntu's `ntfs-3g` sets its groups, which needs more ids than the one that every user can map.
+        more_ids = ["unshare", "--mount", "--map-root-user", "--map-auto"]
+        unshare = more_ids if subprocess.run([*more_ids, "true"], capture_output=True).returncode == 0 else ["unshare", "-Urm"]
+        run = subprocess.run([*unshare, "sh", "-c", IN_IMAGE, "sh", image, mount, __file__, PROGRAM], capture_output=True)
         expect("on NTFS", (run.returncode, run.stderr), (0, b""))
         print("a repository on NTFS works, and restic reads it")
     else:
