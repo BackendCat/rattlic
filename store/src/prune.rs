@@ -1,8 +1,8 @@
 //! Removing what no snapshot needs any more.
 
-use crate::check::merged;
 use crate::error::{Error, hex};
 use crate::folder::{Packs, Repository, Snapshots, names};
+use crate::links::{is_folder, paths_in};
 use crate::lock::{Lock, Sharing, Watch};
 use crate::packer::are_same;
 use crate::remove::Removed;
@@ -10,8 +10,7 @@ use crate::texts::{self, Maker};
 use crate::work::in_parallel;
 use repository::{Blob, Id, Pack, Snapshot, key, needs, read_index};
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs;
-use std::io;
+use std::mem::take;
 use std::time::Duration;
 use steps::{Cleaning, IndexFile};
 
@@ -21,7 +20,7 @@ const BLOBS_LISTED: usize = 50_000;
 const SEAL_BYTES: u64 = 32;
 
 /// What a prune did, or would do.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Debug, Default)]
 pub struct Pruned {
     pub packs: Removed,
     pub index_files: Removed,
@@ -29,6 +28,27 @@ pub struct Pruned {
     pub written: u64,
     /// The size of what no snapshot needs in the packs that also have something that is needed. That stays.
     pub unneeded: u64,
+    /// The packs that no index file names, and that stay since they have a copy of something that is needed.
+    pub copies: Kept,
+    /// Why nobody knows what is in the other packs that no index file names. They stay too.
+    pub faults: Vec<Error>,
+}
+
+/// Files that stay.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Kept {
+    pub files: usize,
+    pub bytes: u64,
+}
+
+/// What is there, before anything changes.
+struct Survey {
+    cleaning: Cleaning,
+    /// The names of the snapshots.
+    snapshots: Vec<Id>,
+    /// Each pack that is where a reader looks for it, as its own header describes it.
+    packs: Vec<Pack>,
+    faults: Vec<Error>,
 }
 
 /// Which index files go.
@@ -37,8 +57,9 @@ struct Plan {
     idle: Vec<Id>,
     /// They name such packs and others.
     mixed: Vec<Id>,
-    /// What only the mixed ones say of the packs that stay.
-    unsaid: Vec<Pack>,
+    /// What the new index files say: all that only the mixed ones say of the packs that stay.
+    new_files: Vec<Vec<Pack>>,
+    /// The packs that have something needed.
     wanted: BTreeSet<Id>,
     unneeded: u64,
 }
@@ -46,49 +67,49 @@ struct Plan {
 impl Repository {
     /// What `prune` would do. This changes nothing, and so takes no lock.
     pub fn prunable(&self) -> Result<Pruned, Error> {
-        let (cleaning, _) = self.survey()?;
-        let plan = plan(&cleaning);
-        let mut pruned = Pruned { unneeded: plan.unneeded, ..Pruned::default() };
+        self.refuse_links()?;
+        let Survey { cleaning, packs, faults, .. } = self.survey()?;
+        let plan = plan(&cleaning, &packs)?;
+        let mut pruned = Pruned { unneeded: plan.unneeded, copies: self.copies(&cleaning, &plan)?, faults, ..Pruned::default() };
         for file in plan.idle.iter().chain(&plan.mixed) {
             pruned.index_files.add(self.size(&["index", &hex(file)])?);
         }
-        for pack in self.present_packs()? {
-            if !plan.wanted.contains(&pack) {
-                pruned.packs.add(self.size(&["data", &hex(&pack)[..2], &hex(&pack)])?);
-            }
+        for pack in packs.iter().filter(|pack| !plan.wanted.contains(&pack.id)) {
+            pruned.packs.add(self.pack_size(&pack.id)?);
         }
-        for packs in in_files(plan.unsaid) {
-            pruned.written += texts::index(&packs).len() as u64 + SEAL_BYTES;
-        }
+        pruned.written = plan.new_files.iter().map(|packs| texts::index(packs).len() as u64 + SEAL_BYTES).sum();
         Ok(pruned)
     }
 
     /// Removes the packs that hold nothing that a snapshot needs. If anything can't be read that says what is needed, nothing is
     /// removed. No other thread may run yet, as for `backup`.
     pub fn prune(&self, renewal: Duration) -> Result<Pruned, Error> {
+        self.refuse_links()?;
         let maker = Maker::here().map_err(Error::NoMachine)?;
         let mut pruned = Pruned::default();
         let ended = self.under_lock(Sharing::Alone, &maker, renewal, |_, _| {}, |lock, watch| {
             // What another program wrote or removed may not be on the disk yet, and after a power cut it would be otherwise.
             self.sync_found()?;
-            let (mut cleaning, snapshots) = self.survey()?;
-            let plan = plan(&cleaning);
+            let mut survey = self.survey()?;
+            let plan = plan(&survey.cleaning, &survey.packs)?;
             pruned.unneeded = plan.unneeded;
+            pruned.copies = self.copies(&survey.cleaning, &plan)?;
+            pruned.faults = take(&mut survey.faults);
             // Nothing has to be written for this, so it also makes room on a full disk.
-            self.clear(&mut cleaning, &plan.idle, &snapshots, lock, watch, &mut pruned)?;
+            self.clear(&mut survey, &plan.idle, lock, watch, &mut pruned)?;
             if !plan.mixed.is_empty() {
-                let new_files = in_files(plan.unsaid);
-                if !cleaning.may_write(&new_files) {
+                // Known since the plan was made, but some index files are gone since.
+                if !survey.cleaning.may_write(&plan.new_files) {
                     return Err(Error::Unsaid);
                 }
-                for packs in new_files {
+                for packs in plan.new_files {
                     watch.go_on()?;
                     let (id, size) = self.save_index(&packs)?;
                     pruned.written += size;
-                    cleaning.index_is_written(IndexFile { id, packs });
+                    survey.cleaning.index_is_written(IndexFile { id, packs });
                 }
-                self.list_index(&mut cleaning)?;
-                self.clear(&mut cleaning, &plan.mixed, &snapshots, lock, watch, &mut pruned)?;
+                self.list_index(&mut survey.cleaning)?;
+                self.clear(&mut survey, &plan.mixed, lock, watch, &mut pruned)?;
             }
             Ok(())
         })?;
@@ -99,50 +120,93 @@ impl Repository {
         Ok(pruned)
     }
 
-    /// All that decides what is needed: the index files, what the snapshots need, and the names of the snapshots. The first thing that
-    /// is wrong ends this.
-    fn survey(&self) -> Result<(Cleaning, Vec<Id>), Error> {
-        let names = names(&self.folder.join("snapshots"))?.ids;
-        let Snapshots { found, unfinished, faults, .. } = self.snapshots();
+    /// All that decides what is needed. The first thing that is wrong ends this. Only a pack that no index file names may be broken,
+    /// since no snapshot is known to rely on it, and it would stop every prune.
+    fn survey(&self) -> Result<Survey, Error> {
+        let names = names(&self.folder.join("snapshots"))?;
+        // What a killed program of this kind left is not among these, since it never said that there is a snapshot.
+        first(names.unfinished.into_iter().map(Error::UnfinishedSnapshot).collect())?;
+        let Snapshots { found, faults, .. } = self.snapshots();
         first(faults)?;
-        first(unfinished.into_iter().map(Error::UnfinishedSnapshot).collect())?;
         if found.is_empty() {
             return Err(Error::NoSnapshots);
         }
         let snapshots: Vec<Snapshot> = found.into_iter().map(|found| found.snapshot).collect();
 
         let files = self.index_files()?;
-        let copy = |pack: &Pack| Pack { id: pack.id, blobs: pack.blobs.clone() };
-        let packs = merged(files.iter().flat_map(|file| file.packs.iter().map(copy)).collect());
-        for checked in in_parallel(&packs, || Packs::new(self), |reader, pack| reader.check_header(pack)) {
-            checked?;
+        let named: BTreeSet<Id> = files.iter().flat_map(|file| &file.packs).map(|pack| pack.id).collect();
+        let named: Vec<Id> = named.into_iter().collect();
+        let mut packs = Vec::new();
+        for (id, header) in named.iter().zip(in_parallel(&named, || Packs::new(self), |reader, pack| reader.sound_header(pack))) {
+            packs.push(Pack { id: *id, blobs: header? });
         }
+        self.expect_agreement(&files, &packs)?;
         let mut faults = Vec::new();
         let index = self.index(&packs, &mut faults);
         first(faults)?;
         let needed = needs(&snapshots, &index, &mut Packs::new(self))?;
-        Ok((Cleaning::new(needed, files), names))
+
+        let mut unnamed = self.present_packs()?;
+        unnamed.retain(|pack| named.binary_search(pack).is_err());
+        let mut faults = Vec::new();
+        packs.extend(self.described(&unnamed, &mut faults));
+        // A signal is no fault of the packs that were not read because of it.
+        self.go_on()?;
+        Ok(Survey { cleaning: Cleaning::new(needed, files), snapshots: names.ids, packs, faults })
     }
 
-    /// Lets these index files go, and then the packs that no index file names.
-    fn clear(
-        &self,
-        cleaning: &mut Cleaning,
-        gone: &[Id],
-        snapshots: &[Id],
-        lock: &Lock,
-        watch: &Watch,
-        pruned: &mut Pruned,
-    ) -> Result<(), Error> {
+    /// Fails if an index file describes a pack otherwise than that does itself. An empty description beside a full one is no harm.
+    fn expect_agreement(&self, files: &[IndexFile], packs: &[Pack]) -> Result<(), Error> {
+        let headers: BTreeMap<Id, Vec<Blob>> = packs.iter().map(|pack| (pack.id, in_order(&pack.blobs))).collect();
+        let mut described = BTreeSet::new();
+        let mut empty = Vec::new();
+        let differ = |file: &IndexFile, pack: &Pack| {
+            let is_other = |one: &Pack| one.id == pack.id && in_order(&one.blobs) != in_order(&pack.blobs);
+            let other = files.iter().find(|file| file.packs.iter().any(is_other));
+            let path = |file: &IndexFile| self.folder.join("index").join(hex(&file.id));
+            Err(Error::Undecided(path(file), other.map(path), self.pack_path(&pack.id)))
+        };
+        for file in files {
+            for pack in &file.packs {
+                if in_order(&pack.blobs) == headers[&pack.id] {
+                    described.insert(pack.id);
+                } else if pack.blobs.is_empty() {
+                    empty.push((file, pack));
+                } else {
+                    return differ(file, pack);
+                }
+            }
+        }
+        match empty.into_iter().find(|(_, pack)| !described.contains(&pack.id)) {
+            Some((file, pack)) => differ(file, pack),
+            None => Ok(()),
+        }
+    }
+
+    fn copies(&self, cleaning: &Cleaning, plan: &Plan) -> Result<Kept, Error> {
+        let named: BTreeSet<Id> = cleaning.files().iter().flat_map(|file| &file.packs).map(|pack| pack.id).collect();
+        let mut copies = Kept::default();
+        for pack in plan.wanted.difference(&named) {
+            copies.files += 1;
+            copies.bytes += self.pack_size(pack)?;
+        }
+        Ok(copies)
+    }
+
+    /// Lets these index files go, and then the packs that no index file names and that have nothing needed.
+    fn clear(&self, survey: &mut Survey, gone: &[Id], lock: &Lock, watch: &Watch, pruned: &mut Pruned) -> Result<(), Error> {
         // Nobody should have made one, but a program that does not respect the lock may have.
-        if names(&self.folder.join("snapshots"))?.ids != snapshots {
+        if names(&self.folder.join("snapshots"))?.ids != survey.snapshots {
             return Err(Error::Changed);
         }
-        let removals = cleaning.drop_indexes(gone).ok_or(Error::Unsaid)?;
+        let removals = survey.cleaning.drop_indexes(gone).ok_or(Error::Unsaid)?;
         self.remove(&removals, lock, watch, &mut pruned.index_files)?;
-        self.list_index(cleaning)?;
-        let removals = cleaning.unnamed_packs(&self.present_packs()?).ok_or(Error::Changed)?;
-        self.remove(&removals, lock, watch, &mut pruned.packs)
+        self.list_index(&mut survey.cleaning)?;
+        let removals = survey.cleaning.unnamed_packs(&survey.packs).ok_or(Error::Changed)?;
+        self.remove(&removals, lock, watch, &mut pruned.packs)?;
+        let gone: BTreeSet<Id> = removals.iter().map(|removal| *removal.id()).collect();
+        survey.packs.retain(|pack| !gone.contains(&pack.id));
+        Ok(())
     }
 
     /// Their folder was synced after the last change.
@@ -162,16 +226,18 @@ impl Repository {
 
     /// The packs that are where a reader looks for them.
     fn present_packs(&self) -> Result<Vec<Id>, Error> {
-        let data = self.folder.join("data");
-        let read = || -> io::Result<Vec<_>> { fs::read_dir(&data)?.map(|entry| Ok(entry?.path())).collect() };
         let mut present = Vec::new();
-        for folder in read().map_err(|error| Error::File(data.clone(), error))? {
-            if folder.is_dir() {
+        for folder in paths_in(&self.folder.join("data"))? {
+            if is_folder(&folder)? {
                 let ids = names(&folder)?.ids.into_iter();
                 present.extend(ids.filter(|id| self.pack_path(id).parent() == Some(folder.as_path())));
             }
         }
         Ok(present)
+    }
+
+    fn pack_size(&self, pack: &Id) -> Result<u64, Error> {
+        self.size(&["data", &hex(pack)[..2], &hex(pack)])
     }
 
     fn size(&self, names: &[&str]) -> Result<u64, Error> {
@@ -186,40 +252,43 @@ fn first(faults: Vec<Error>) -> Result<(), Error> {
     faults.into_iter().next().map_or(Ok(()), Err)
 }
 
-fn plan(cleaning: &Cleaning) -> Plan {
+/// `packs` are those that are there. Each index file says the same of them, or nothing. Fails if the new index files would not do.
+fn plan(cleaning: &Cleaning, packs: &[Pack]) -> Result<Plan, Error> {
     let needed = cleaning.needed();
     let is_needed = |blob: &Blob| needed.contains(&key(blob.kind, &blob.id));
-    let packs = || cleaning.files().iter().flat_map(|file| &file.packs);
-    let wanted: BTreeSet<Id> = packs().filter(|pack| pack.blobs.iter().any(is_needed)).map(|pack| pack.id).collect();
+    let wanted: BTreeSet<Id> = packs.iter().filter(|pack| pack.blobs.iter().any(is_needed)).map(|pack| pack.id).collect();
 
     let (mut idle, mut mixed) = (Vec::new(), Vec::new());
-    let mut said: BTreeMap<Id, &Pack> = BTreeMap::new();
-    let mut to_say = Vec::new();
+    let (mut said, mut to_say) = (BTreeSet::new(), BTreeSet::new());
     for file in cleaning.files() {
-        let count = file.packs.iter().filter(|pack| wanted.contains(&pack.id)).count();
-        if count == 0 {
+        let full = file.packs.iter().filter(|pack| wanted.contains(&pack.id) && !pack.blobs.is_empty()).map(|pack| pack.id);
+        if !file.packs.iter().any(|pack| wanted.contains(&pack.id)) {
             idle.push(file.id);
-        } else if count < file.packs.len() {
-            mixed.push(file.id);
-            to_say.extend(file.packs.iter().filter(|pack| wanted.contains(&pack.id)).map(distinct));
+        } else if file.packs.iter().all(|pack| wanted.contains(&pack.id)) {
+            said.extend(full);
         } else {
-            said.extend(file.packs.iter().map(|pack| (pack.id, pack)));
+            mixed.push(file.id);
+            to_say.extend(full);
         }
     }
-    let mut unsaid: Vec<Pack> = merged(to_say).iter().map(distinct).collect();
-    unsaid.retain(|pack| said.get(&pack.id).is_none_or(|said| distinct(said).blobs != pack.blobs));
+    let unsaid = packs.iter().filter(|pack| to_say.contains(&pack.id) && !said.contains(&pack.id));
+    let new_files = in_files(unsaid.map(|pack| Pack { id: pack.id, blobs: in_order(&pack.blobs) }).collect());
+    // Before anything is removed, since nobody could finish it otherwise.
+    if !cleaning.may_write(&new_files) {
+        return Err(Error::Unsaid);
+    }
 
-    let all: Vec<Pack> = merged(packs().filter(|pack| wanted.contains(&pack.id)).map(distinct).collect()).iter().map(distinct).collect();
-    let unneeded = all.iter().flat_map(|pack| &pack.blobs).filter(|blob| !is_needed(blob)).map(|blob| blob.length as u64).sum();
-    Plan { idle, mixed, unsaid, wanted, unneeded }
+    let staying = packs.iter().filter(|pack| said.contains(&pack.id) || to_say.contains(&pack.id));
+    let unneeded = staying.flat_map(|pack| &pack.blobs).filter(|blob| !is_needed(blob)).map(|blob| blob.length as u64).sum();
+    Ok(Plan { idle, mixed, new_files, wanted, unneeded })
 }
 
-/// The pack with its blobs in their order. Two index files may both describe it, and then `merged` has each blob twice.
-fn distinct(pack: &Pack) -> Pack {
-    let mut blobs = pack.blobs.clone();
+/// The blobs as they lie in the pack, each once.
+fn in_order(blobs: &[Blob]) -> Vec<Blob> {
+    let mut blobs = blobs.to_vec();
     blobs.sort_by_key(|blob| blob.offset);
     blobs.dedup();
-    Pack { id: pack.id, blobs }
+    blobs
 }
 
 /// What each new index file lists.

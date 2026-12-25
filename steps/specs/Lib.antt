@@ -17,12 +17,14 @@ pub mod Disk
 pub mod Protocol
 -- Which snapshots may be forgotten.
 pub mod Forget
-pub from Rattle.steps.specs.Forget use all_but_last, is_later, later_ones, these
+pub from Rattle.steps.specs.Forget use
+    all_but_last, has_mark, is_later, is_unclear, later_ones, these
 -- When index files and packs may go.
 pub mod Prune
 pub from Rattle.steps.specs.Prune use
-    Cleaned, Cleans, HasEntry, IsFile, IsNeeded, IsSet, Lists, MayGo, MayWrite, StillLists, entry,
-    indexes_gone, listed, packs_gone, written
+    Cleaned, Cleans, GoAsAsked, GoIfIdle, HasEntry, IsFile, IsNeeded, IsSet, Lists, MayGo,
+    MayNotDrop, MayWrite, NamesDiffer, StillLists, entry, has_entry, indexes_gone, listed,
+    packs_gone, written
 -- What a prune does with a disk.
 pub mod Cleanup
 

@@ -9,7 +9,7 @@ use encoding::from_hex;
 use repository::Id;
 use std::collections::BTreeSet;
 use std::time::Duration;
-use steps::{Removal, Taken, all_but_last, these};
+use steps::{Removal, Taken, all_but_last, is_unclear, these};
 
 /// Which snapshots shall go.
 pub enum Unwanted {
@@ -19,28 +19,38 @@ pub enum Unwanted {
     AllButLast(usize),
 }
 
+/// Snapshots, the oldest first.
+pub struct Chosen {
+    /// Those that go.
+    pub going: Vec<Found>,
+    /// Those of which nobody can say what group they are in. They stay, unless they were named.
+    pub unclear: Vec<Found>,
+}
+
 impl Repository {
-    /// The snapshots that `forget` would remove, the oldest first. This changes nothing, and so takes no lock.
-    pub fn unwanted(&self, unwanted: &Unwanted) -> Result<Vec<Found>, Error> {
+    /// The snapshots that `forget` would remove. This changes nothing, and so takes no lock.
+    pub fn unwanted(&self, unwanted: &Unwanted) -> Result<Chosen, Error> {
+        self.refuse_links()?;
         Ok(self.chosen(unwanted)?.0)
     }
 
     /// Removes these snapshots, and waits until that is so on the disk. What only they needed stays until `prune`. No other thread may
     /// run yet, as for `backup`.
-    pub fn forget(&self, unwanted: &Unwanted, renewal: Duration) -> Result<Vec<Found>, Error> {
+    pub fn forget(&self, unwanted: &Unwanted, renewal: Duration) -> Result<Chosen, Error> {
+        self.refuse_links()?;
         let maker = Maker::here().map_err(Error::NoMachine)?;
         let mut removed = Removed::default();
         let ended = self.under_lock(Sharing::Alone, &maker, renewal, |_, _| {}, |lock, watch| {
-            let (found, removals) = self.chosen(unwanted)?;
+            let (chosen, removals) = self.chosen(unwanted)?;
             self.remove(&removals, lock, watch, &mut removed)?;
-            Ok(found)
+            Ok(chosen)
         })?;
         ended.after_removing(removed)
     }
 
     /// Fails if any snapshot can't be read, since that one might be among the last.
-    fn chosen(&self, unwanted: &Unwanted) -> Result<(Vec<Found>, Vec<Removal>), Error> {
-        let Snapshots { mut found, faults, .. } = self.snapshots();
+    fn chosen(&self, unwanted: &Unwanted) -> Result<(Chosen, Vec<Removal>), Error> {
+        let Snapshots { found, faults, .. } = self.snapshots();
         if let Some(fault) = faults.into_iter().next() {
             return Err(fault);
         }
@@ -53,8 +63,11 @@ impl Repository {
             }
             Unwanted::AllButLast(count) => all_but_last(*count, &found.iter().map(taken).collect::<Vec<Taken>>()),
         };
-        found.retain(|found| removals.iter().any(|removal| *removal.id() == id_of(&found.id)));
-        Ok((found, removals))
+        let gone: BTreeSet<Id> = removals.iter().map(|removal| *removal.id()).collect();
+        let (going, staying): (Vec<Found>, Vec<Found>) = found.into_iter().partition(|found| gone.contains(&id_of(&found.id)));
+        let is_grouped = matches!(unwanted, Unwanted::AllButLast(_));
+        let unclear = staying.into_iter().filter(|found| is_grouped && is_unclear(&taken(found))).collect();
+        Ok((Chosen { going, unclear }, removals))
     }
 }
 

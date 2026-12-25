@@ -1,11 +1,11 @@
 //! The commands that remove something: `forget` and `prune`.
 
-use crate::{Failure, LEAST_DIGITS, chosen, counted, described, digits, open, print};
+use crate::{Failure, LEAST_DIGITS, as_faults, chosen, counted, described, digits, open, print};
 use std::collections::BTreeSet;
 use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 use std::time::Duration;
-use store::{LOCK_RENEWAL_SECONDS, Snapshots, Unwanted};
+use store::{Chosen, Kept, LOCK_RENEWAL_SECONDS, Snapshots, Unwanted};
 
 /// Has one line for each snapshot that goes. Either there are ids, or `keep_last` is given.
 pub fn forget(folder: &Path, ids: &[&Path], keep_last: Option<&[u8]>, is_trial: bool) -> Result<bool, Failure> {
@@ -21,9 +21,15 @@ pub fn forget(folder: &Path, ids: &[&Path], keep_last: Option<&[u8]>, is_trial: 
         None => Unwanted::These(full_ids(&snapshots, ids)?),
     };
 
-    let found = if is_trial { repository.unwanted(&unwanted)? } else { repository.forget(&unwanted, Duration::from_secs(LOCK_RENEWAL_SECONDS))? };
+    let renewal = Duration::from_secs(LOCK_RENEWAL_SECONDS);
+    let chosen = if is_trial { repository.unwanted(&unwanted)? } else { repository.forget(&unwanted, renewal)? };
+    let Chosen { going: found, unclear } = chosen;
     let what = if is_trial { "would be removed" } else { "removed" };
     let mut lines: Vec<String> = found.iter().map(|found| format!("{what}: {}", described(found, digits))).collect();
+    if !unclear.is_empty() {
+        let why = "since their host or paths are no UTF-8, so nobody can tell which ones belong together";
+        lines.push(format!("{}, {why}. Name the ones that shall go", stay(unclear.len(), "snapshot")));
+    }
     let end = format!("{} {what}", counted(found.len(), "snapshot"));
     lines.push(end.clone());
     if !is_trial && !found.is_empty() {
@@ -40,15 +46,34 @@ pub fn prune(folder: &Path, is_trial: bool) -> Result<bool, Failure> {
     let pruned = if is_trial { repository.prunable()? } else { repository.prune(Duration::from_secs(LOCK_RENEWAL_SECONDS))? };
     let what = if is_trial { "would be removed" } else { "removed" };
     let went = format!("{} and {}", counted(pruned.packs.files, "pack"), counted(pruned.index_files.files, "index file"));
-    let freed = (pruned.packs.bytes + pruned.index_files.bytes).saturating_sub(pruned.written);
-    let end = format!("{went} {what}, {freed} bytes {}", if is_trial { "would be free" } else { "are free" });
-    let mut lines = Vec::new();
+    let removed = pruned.packs.bytes + pruned.index_files.bytes;
+    let change = match (removed.checked_sub(pruned.written), is_trial) {
+        (Some(freed), true) => format!("{freed} bytes would be free"),
+        (Some(freed), false) => format!("{freed} bytes are free"),
+        // New index files may be larger than all that goes.
+        (None, true) => format!("and the repository would grow by {} bytes", pruned.written - removed),
+        (None, false) => format!("and the repository grew by {} bytes", pruned.written - removed),
+    };
+    let end = format!("{went} {what}, {change}");
+    let mut lines: Vec<String> = as_faults(&pruned.faults).collect();
+    let Kept { files, bytes } = pruned.copies;
+    if files > 0 {
+        let what = "that no index file names, with copies of something needed, as a killed backup leaves them";
+        lines.push(format!("{} with {bytes} bytes {what}. {WAY_OUT}", stay(files, "pack")));
+    }
     if pruned.unneeded > 0 {
         lines.push(format!("{} bytes that no snapshot needs stay, in packs that also hold something needed", pruned.unneeded));
     }
     lines.push(end.clone());
     print(&lines).map_err(|error| format!("{error}\nthis is about the report. The end was: {end}"))?;
-    Ok(false)
+    Ok(!pruned.faults.is_empty())
+}
+
+/// restic reads each pack that it relies on then, and knows which copies are good.
+const WAY_OUT: &str = "If `restic check --read-data` finds no fault, `restic prune` removes them";
+
+fn stay(count: usize, what: &str) -> String {
+    format!("{}: {}", if count == 1 { "this stays" } else { "these stay" }, counted(count, what))
 }
 
 fn count(text: &[u8]) -> Result<usize, String> {

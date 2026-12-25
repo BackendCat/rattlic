@@ -1,0 +1,322 @@
+-- What a loop over a list has done so far.
+
+from Prim.Native.Nat use ℕ
+from Rattle.core.specs.Traits.Cmp use list_cmp, nat_cmp
+from Rattle.repository.specs.Lemmas.Among use
+    among-back, among-behind, among-cons, among-front, among-none, among-pushed, first-among
+from Rattle.repository.types use index-Pack, pack-Blob
+from Rattle.std.specs.Collections.BTree use Ascends
+from Rattle.steps.specs use IsAmong
+from Rattle.steps.specs.Lemmas.Sets use
+    entry-is-new, entry-stays, name-is-new, name-stays, name-was, with_entry, with_name
+from Rattle.steps.specs.Prune use
+    Entry, HoldsNeeded, IsNamed, Once, entry, entry_order, has_entry, has_name, removal
+from Rattle.steps.types use Index, Pack, prune-Cleaning, prune-IndexFile, removal-Removal
+from std.Bool use Bool, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- `rest` is what is still to come of `all`, and before it, each item was done.
+abbrev pub AreDone : {A : Type 0} (Done : A → Type 0) (all rest : List A) → Type 0
+AreDone {A} Done all rest =
+    ((item : A) → IsAmong item all → Done item ⊎ IsAmong item rest)
+    × ((item : A) → IsAmong item rest → IsAmong item all)
+
+-- The same while `this` is worked on, which came before `rest`.
+abbrev pub AreOthersDone :
+    {A : Type 0} (Done : A → Type 0) (all : List A) (this : A) (rest : List A) → Type 0
+AreOthersDone {A} Done all this rest =
+    ((item : A) → IsAmong item all → Done item ⊎ ((item ≡ this) ⊎ IsAmong item rest))
+    × IsAmong this all
+    × ((item : A) → IsAmong item rest → IsAmong item all)
+
+-- What a loop has left is this item and what it has left afterwards.
+mod _ {A : Type 0} {this : A} {before after : List A} (head : before ≡ this ∷ after) where
+  pub is-left : (item : A) → IsAmong item before → (item ≡ this) ⊎ IsAmong item after
+  is-left item there = among-cons item this after (subst (IsAmong item) head there)
+
+  pub this-was-left : IsAmong this before
+  this-was-left = subst (IsAmong this) (sym head) (first-among this after)
+
+  pub was-left : (item : A) → IsAmong item after → IsAmong item before
+  was-left item there = subst (IsAmong item) (sym head) (among-behind item this after there)
+
+  -- This item is done, and what was done is so in the new sense too.
+  pub one-more : (Done Later : A → Type 0) (all : List A)
+      → ((item : A) → Done item → Later item)
+      → Later this
+      → AreDone Done all before
+      → AreDone Later all after
+  one-more Done Later all keeps now (done, from) =
+      (λ item there. elim (done item there) [
+        | inl was ↦ inl (keeps item was)
+        | inr left ↦ elim (is-left item left) [
+          | inl is_this ↦ inl (subst Later (sym is_this) now)
+          | inr behind ↦ inr behind
+        ]
+      ],
+        λ item there. from item (was-left item there))
+
+  pub begin-one : (Done : A → Type 0) (all : List A)
+      → AreDone Done all before
+      → AreOthersDone Done all this after
+  begin-one Done all (done, from) =
+      (λ item there. elim (done item there) [
+        | inl was ↦ inl was
+        | inr left ↦ inr (is-left item left)
+      ],
+        from this this-was-left, λ item there. from item (was-left item there))
+
+mod _ {A : Type 0} (Done : A → Type 0) (all : List A) where
+  pub all-to-come : (rest : List A) → rest ≡ all → AreDone Done all rest
+  all-to-come rest same = (λ item there. inr (subst (IsAmong item) (sym same) there),
+      λ item there. subst (IsAmong item) same there)
+
+  pub end-one : (this : A) (rest : List A)
+      → Done this
+      → AreOthersDone Done all this rest
+      → AreDone Done all rest
+  end-one this rest now (done, _, from) =
+      (λ item there. elim (done item there) [
+        | inl was ↦ inl was
+        | inr left ↦ elim left [
+          | inl is_this ↦ inl (subst Done (sym is_this) now)
+          | inr behind ↦ inr behind
+        ]
+      ],
+        from)
+
+  pub all-done : {rest : List A}
+      → rest ≡ []
+      → AreDone Done all rest
+      → (item : A) → IsAmong item all
+      → Done item
+  all-done none_left (done, _) item there = elim (done item there) [
+    | inl is ↦ is
+    | inr never ↦ absurd (among-none item (subst (IsAmong item) none_left never))
+  ]
+
+pub others-stay-done :
+    {A : Type 0} (Done Later : A → Type 0) (all : List A) (this : A) (rest : List A)
+    → ((item : A) → Done item → Later item)
+    → AreOthersDone Done all this rest
+    → AreOthersDone Later all this rest
+others-stay-done Done Later all this rest keeps (done, among, from) =
+    (λ item there. elim (done item there) [ inl was ↦ inl (keeps item was) | inr left ↦ inr left ],
+      among, from)
+
+-- ---- Sets that a loop fills
+
+abbrev pub AddsName : (id : List ℕ) (old new : List (List ℕ × Unit {0})) → Type 0
+AddsName id old new =
+    ((other : List ℕ) → has_name old other ≡ true → has_name new other ≡ true)
+    × (has_name new id ≡ true)
+    × ((other : List ℕ) → has_name new other ≡ true → (other ≡ id) ⊎ (has_name old other ≡ true))
+
+pub adds-name : (id : List ℕ) (old new : List (List ℕ × Unit {0}))
+    → Ascends (list_cmp nat_cmp) old
+    → new ≡ with_name id old
+    → AddsName id old new
+adds-name id old new ascends is =
+    subst (AddsName id old) (sym is) (λ other. name-stays id other old ascends,
+      name-is-new id old ascends, λ other. name-was id other old ascends)
+
+abbrev pub AddsEntry : (it : Entry) (old new : List (Entry × Unit {0})) → Type 0
+AddsEntry it old new =
+    ((other : Entry) → has_entry old other ≡ true → has_entry new other ≡ true)
+    × (has_entry new it ≡ true)
+
+pub adds-entry : (it : Entry) (old new : List (Entry × Unit {0}))
+    → Ascends entry_order old
+    → new ≡ with_entry it old
+    → AddsEntry it old new
+adds-entry it old new ascends is =
+    subst (AddsEntry it old) (sym is)
+      (λ other. entry-stays it other old ascends, entry-is-new it old ascends)
+
+-- Each entry of the pack is there.
+abbrev pub AreEntries : (entries : List (Entry × Unit {0})) (pack : index-Pack) → Type 0
+AreEntries entries pack =
+    (blob : pack-Blob) → IsAmong blob pack.blobs → has_entry entries (entry pack.id blob) ≡ true
+
+abbrev pub IsKnown : (entries : List (Entry × Unit {0})) (file : prune-IndexFile) → Type 0
+IsKnown entries file = (pack : index-Pack) → IsAmong pack file.packs → AreEntries entries pack
+
+-- ---- What may go
+
+pub once-pushed : (removals : List removal-Removal) (it : removal-Removal)
+    → Once removals
+    → ¬ IsAmong it removals
+    → Once (removals ++ [ it ])
+once-pushed [] it _ _ = (among-none it, tt)
+once-pushed (first ∷ more) it (is_first, once) is_new =
+    (λ there. elim (among-pushed first it more there) [
+      | inl was ↦ is_first was
+      | inr is ↦ is_new (subst (λ one. IsAmong one (first ∷ more)) is (first-among first more))
+    ],
+      once-pushed more it once λ there. is_new (among-behind it first more there))
+
+-- Each of the ids that were looked at is among `gone`, and goes once.
+abbrev pub AreAsked :
+    (ids : List (List ℕ)) (gone : List (List ℕ × Unit {0})) (removals : List removal-Removal)
+    (left : List (List ℕ))
+    → Type 0
+AreAsked ids gone removals left =
+    ((id : List ℕ) → has_name gone id ≡ true → IsAmong id ids)
+    × ((id : List ℕ) → has_name gone id ≡ true → IsAmong (removal Index id) removals)
+    × ((it : removal-Removal)
+        → IsAmong it removals
+        → (it.stored ≡ Index) × (has_name gone it.id ≡ true))
+    × Once removals
+    × AreDone (λ (id : List ℕ). has_name gone id ≡ true) ids left
+
+pub asks-one-more :
+    (ids : List (List ℕ)) (gone new : List (List ℕ × Unit {0})) (removals : List removal-Removal)
+    (this : List ℕ) (left after : List (List ℕ))
+    → left ≡ this ∷ after
+    → AddsName this gone new
+    → has_name gone this ≡ false
+    → AreAsked ids gone removals left
+    → AreAsked ids new (removals ++ [ removal Index this ]) after
+asks-one-more ids gone new removals this left after head (stays, is_there, was) is_new
+      (asked, goes, each, once, done) =
+    let it = removal Index this in
+    (λ id is. elim (was id is) [
+      | inl is_this ↦ subst (λ id. IsAmong id ids) (sym is_this) (done.1 this (this-was-left head))
+      | inr before ↦ asked id before
+    ],
+      λ id is. elim (was id is) [
+        | inl is_this ↦
+            subst (λ id. IsAmong (removal Index id) (removals ++ [ it ])) (sym is_this)
+              (among-back it removals [ it ] (first-among it []))
+        | inr before ↦ among-front (removal Index id) removals [ it ] (goes id before)
+      ],
+      λ other there. elim (among-pushed other it removals there) [
+        | inl before ↦ let (stored, has) = each other before in (stored, stays other.id has)
+        | inr is ↦
+            subst (λ (it : removal-Removal). (it.stored ≡ Index) × (has_name new it.id ≡ true))
+              (sym is) (refl, is_there)
+      ],
+      once-pushed removals it once λ there. cc only ((each it there).1, is_new),
+      one-more head (λ id. has_name gone id ≡ true) (λ id. has_name new id ≡ true) ids
+        (λ id. stays id) is_there done)
+
+pub asks-one-again :
+    (ids : List (List ℕ)) (gone new : List (List ℕ × Unit {0})) (removals : List removal-Removal)
+    (this : List ℕ) (left after : List (List ℕ))
+    → left ≡ this ∷ after
+    → AddsName this gone new
+    → has_name gone this ≡ true
+    → AreAsked ids gone removals left
+    → AreAsked ids new removals after
+asks-one-again ids gone new removals this left after head (stays, is_there, was) is_old
+      (asked, goes, each, once, done) =
+    let before : (id : List ℕ) → has_name new id ≡ true → has_name gone id ≡ true = λ id is.
+      elim (was id is) [
+        | inl is_this ↦ ap (has_name gone) is_this ∙ is_old
+        | inr before ↦ before
+      ] in
+    (λ id is. asked id (before id is), λ id is. goes id (before id is),
+      λ other there. let (stored, has) = each other there in (stored, stays other.id has), once,
+      one-more head (λ id. has_name gone id ≡ true) (λ id. has_name new id ≡ true) ids
+        (λ id. stays id) is_there done)
+
+-- Why a pack stays: a file names it, or it has something needed.
+abbrev pub Stays : (state : prune-Cleaning) (present : List index-Pack) (id : List ℕ) → Type 0
+Stays state present id =
+    IsNamed state.files id
+    ⊎ ((pack : index-Pack) × IsAmong pack present × (pack.id ≡ id) × HoldsNeeded state.needed pack)
+
+abbrev pub AreHolding :
+    (state : prune-Cleaning) (present : List index-Pack) (staying : List (List ℕ × Unit {0}))
+    (left : List index-Pack)
+    → Type 0
+AreHolding state present staying left =
+    ((id : List ℕ) → has_name staying id ≡ true → Stays state present id)
+    × ((id : List ℕ) → IsNamed state.files id → has_name staying id ≡ true)
+    × AreDone
+        (λ (pack : index-Pack). HoldsNeeded state.needed pack → has_name staying pack.id ≡ true)
+        present left
+
+-- Each pack that was looked at stays or goes, and `seen` has the ids of both.
+abbrev pub AreSorted :
+    (state : prune-Cleaning) (present : List index-Pack) (seen : List (List ℕ × Unit {0}))
+    (removals : List removal-Removal) (left : List index-Pack)
+    → Type 0
+AreSorted state present seen removals left =
+    ((id : List ℕ) → Stays state present id → has_name seen id ≡ true)
+    × ((id : List ℕ)
+        → has_name seen id ≡ true
+        → Stays state present id ⊎ IsAmong (removal Pack id) removals)
+    × ((it : removal-Removal)
+        → IsAmong it removals
+        → (it.stored ≡ Pack)
+          × (has_name seen it.id ≡ true)
+          × (¬ Stays state present it.id)
+          × ((pack : index-Pack) × IsAmong pack present × (pack.id ≡ it.id)))
+    × Once removals
+    × AreDone (λ (pack : index-Pack). has_name seen pack.id ≡ true) present left
+
+pub sorts-one-more :
+    (state : prune-Cleaning) (present : List index-Pack) (seen new : List (List ℕ × Unit {0}))
+    (removals : List removal-Removal) (this : index-Pack) (left after : List index-Pack)
+    → left ≡ this ∷ after
+    → AddsName this.id seen new
+    → has_name seen this.id ≡ false
+    → AreSorted state present seen removals left
+    → AreSorted state present new (removals ++ [ removal Pack this.id ]) after
+sorts-one-more state present seen new removals this left after head (stays, is_there, was) is_new
+      (staying, sorted, each, once, done) =
+    let it = removal Pack this.id in
+    (λ id is. stays id (staying id is),
+      λ id is. elim (was id is) [
+        | inl is_this ↦ inr (
+            subst (λ id. IsAmong (removal Pack id) (removals ++ [ it ])) (sym is_this)
+              (among-back it removals [ it ] (first-among it [])))
+        | inr before ↦ elim (sorted id before) [
+          | inl stays ↦ inl stays
+          | inr goes ↦ inr (among-front (removal Pack id) removals [ it ] goes)
+        ]
+      ],
+      λ other there. elim (among-pushed other it removals there) [
+        | inl before ↦
+            let (stored, has, goes, present) = each other before in
+            (stored, stays other.id has, goes, present)
+        | inr is ↦
+            subst
+              (λ (it : removal-Removal).
+                (it.stored ≡ Pack)
+                × (has_name new it.id ≡ true)
+                × (¬ Stays state present it.id)
+                × ((pack : index-Pack) × IsAmong pack present × (pack.id ≡ it.id)))
+              (sym is) (refl, is_there, λ stays. cc only (staying this.id stays, is_new), (this,
+                done.1 this (this-was-left head), refl))
+      ],
+      once-pushed removals it once λ there. cc only ((each it there).1, is_new),
+      one-more head (λ (pack : index-Pack). has_name seen pack.id ≡ true)
+        (λ (pack : index-Pack). has_name new pack.id ≡ true) present (λ pack. stays pack.id)
+        is_there done)
+
+pub sorts-one-again :
+    (state : prune-Cleaning) (present : List index-Pack) (seen new : List (List ℕ × Unit {0}))
+    (removals : List removal-Removal) (this : index-Pack) (left after : List index-Pack)
+    → left ≡ this ∷ after
+    → AddsName this.id seen new
+    → has_name seen this.id ≡ true
+    → AreSorted state present seen removals left
+    → AreSorted state present new removals after
+sorts-one-again state present seen new removals this left after head (stays, is_there, was) is_old
+      (staying, sorted, each, once, done) =
+    (λ id is. stays id (staying id is),
+      λ id is. elim (was id is) [
+        | inl is_this ↦ sorted id (ap (has_name seen) is_this ∙ is_old)
+        | inr before ↦ sorted id before
+      ],
+      λ other there.
+        let (stored, has, goes, present) = each other there in
+        (stored, stays other.id has, goes, present),
+      once,
+      one-more head (λ (pack : index-Pack). has_name seen pack.id ≡ true)
+        (λ (pack : index-Pack). has_name new pack.id ≡ true) present (λ pack. stays pack.id)
+        is_there done)

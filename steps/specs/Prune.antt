@@ -5,10 +5,11 @@ from Rattle.core.specs.Traits.Cmp use Equal, Ordering, and_then, bool_cmp, list_
 from Rattle.repository.specs use IsAmong, Key, is_tree, key
 from Rattle.repository.types use index-Pack, pack-Blob
 from Rattle.std.specs.Collections.BTree use Ascends, is_some, lookup
-from Rattle.steps.types use Index, Pack, prune-Cleaning, prune-IndexFile, removal-Removal
+from Rattle.steps.types use
+    Index, Pack, prune-Cleaning, prune-IndexFile, removal-Removal, removal-Stored
 from std.Bool use Bool, false, true
 from std.List use List, [], ◌++◌, ◌∷◌
-from std.Logic use ◌≢◌, ◌⊎◌
+from std.Logic use ◌↔◌, ◌≢◌, ◌⊎◌
 from std.Option use Option, none, some
 from std.Path use ◌≡◌
 
@@ -43,6 +44,16 @@ IsNeeded needed blob = IsAmong (key blob.kind blob.id, tt) needed
 abbrev pub has_name : (names : List (List ℕ × Unit {0})) (id : List ℕ) → Bool
 has_name names id = is_some (lookup (list_cmp nat_cmp id) names)
 
+abbrev pub entry_order : (x y : Entry) → Ordering
+entry_order x y = and_then (list_cmp nat_cmp x.0 y.0) (
+    and_then (bool_cmp x.1 y.1) (
+      and_then (list_cmp nat_cmp x.2 y.2) (
+        and_then (nat_cmp x.3 y.3)
+          (and_then (nat_cmp x.4 y.4) (and_then (nat_cmp x.5 y.5) Equal)))))
+
+abbrev pub has_entry : (entries : List (Entry × Unit {0})) (it : Entry) → Bool
+has_entry entries it = is_some (lookup (entry_order it) entries)
+
 -- ---- Index files
 
 abbrev pub IsFile : (files : List prune-IndexFile) (id : List ℕ) → Type 0
@@ -67,7 +78,75 @@ StillLists files gone pack blob =
     × (one.id ≡ pack)
     × IsAmong blob one.blobs
 
+-- One of the files names the pack.
+abbrev pub IsNamed : (files : List prune-IndexFile) (pack : List ℕ) → Type 0
+IsNamed files pack =
+    (file : prune-IndexFile) × (one : index-Pack) × IsAmong file files
+    × IsAmong one file.packs
+    × (one.id ≡ pack)
+
+-- A file that is none of these says that the blob lies there in the pack.
+abbrev pub ListsWithout :
+    (files : List prune-IndexFile) (ids : List (List ℕ)) (pack : List ℕ) (blob : pack-Blob) → Type 0
+ListsWithout files ids pack blob =
+    (file : prune-IndexFile) × (one : index-Pack) × IsAmong file files
+    × (¬ IsAmong file.id ids)
+    × IsAmong one file.packs
+    × (one.id ≡ pack)
+    × IsAmong blob one.blobs
+
+abbrev pub HoldsNeeded : (needed : List (Key × Unit {0})) (pack : index-Pack) → Type 0
+HoldsNeeded needed pack = (blob : pack-Blob) × IsAmong blob pack.blobs × IsNeeded needed blob
+
 -- ---- What the functions do
+
+abbrev pub removal : (stored : removal-Stored) (id : List ℕ) → removal-Removal
+removal stored id = record { stored = stored; id = id }
+
+-- None of them is there twice.
+abbrev pub Once : (removals : List removal-Removal) → Type 0
+Once [] = Unit {0}
+Once (first ∷ more) = (¬ IsAmong first more) × Once more
+
+-- What was asked for goes, each once, and all else stays.
+abbrev pub GoAsAsked :
+    (ids : List (List ℕ)) (removals : List removal-Removal) (old new : prune-Cleaning) → Type 0
+GoAsAsked ids removals old new =
+    Once removals
+    × ((id : List ℕ) → IsAmong (removal Index id) removals ↔ IsAmong id ids)
+    × ((file : prune-IndexFile)
+        → IsAmong file old.files
+        → ¬ IsAmong file.id ids
+        → IsAmong file new.files)
+
+-- Why these index files may not go: it isn't known which ones there are, nothing is needed, one is none of them, or nothing else
+-- would say where something needed lies.
+abbrev pub MayNotDrop : (state : prune-Cleaning) (ids : List (List ℕ)) → Type 0
+MayNotDrop state ids =
+    (state.is_whole ≡ false)
+    ⊎ ((state.needed ≡ [])
+        ⊎ (((id : List ℕ) × IsAmong id ids × (¬ IsFile state.files id))
+            ⊎ ((pack : List ℕ) × (blob : pack-Blob) × Lists state.files pack blob
+                × IsNeeded state.needed blob
+                × (¬ ListsWithout state.files ids pack blob))))
+
+-- No index file names it, it is there, and nothing that any description of it has is needed.
+abbrev pub IsIdle : (state : prune-Cleaning) (present : List index-Pack) (id : List ℕ) → Type 0
+IsIdle state present id =
+    ((pack : index-Pack) × IsAmong pack present × (pack.id ≡ id))
+    × (¬ IsNamed state.files id)
+    × ((pack : index-Pack) → IsAmong pack present → pack.id ≡ id → ¬ HoldsNeeded state.needed pack)
+
+abbrev pub GoIfIdle :
+    (state : prune-Cleaning) (present : List index-Pack) (removals : List removal-Removal) → Type 0
+GoIfIdle state present removals =
+    Once removals × ((id : List ℕ) → IsAmong (removal Pack id) removals ↔ IsIdle state present id)
+
+-- The names are not those of the files.
+abbrev pub NamesDiffer : (files : List prune-IndexFile) (ids : List (List ℕ)) → Type 0
+NamesDiffer files ids =
+    ((id : List ℕ) × IsAmong id ids × (¬ IsFile files id))
+    ⊎ ((file : prune-IndexFile) × IsAmong file files × (¬ IsAmong file.id ids))
 
 -- An index file with these packs may be written: none is empty, and where it says that a blob lies, a known one says it too.
 abbrev pub MayWrite : (state : prune-Cleaning) (packs : List index-Pack) → Type 0

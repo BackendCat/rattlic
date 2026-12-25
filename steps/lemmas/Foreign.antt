@@ -14,7 +14,7 @@ from Rattle.steps.specs.Cleanup use
 from Rattle.steps.specs.Disk use
     Folders, Kind, Name, index, may, may_settled_seen, pack, seen, seen_may, settled,
     settled_of_seen, settled_seen, snapshot, sure, sure_seen
-from Rattle.steps.specs.Lemmas.Cleanup use Follows, prune_steps_allowed
+from Rattle.steps.specs.Lemmas.Cleanup use Follows, core_follows_model, prune_steps_allowed
 from Rattle.steps.specs.Lemmas.Model.Invariant use Good, Holds, IsTrue, not_both, process_split
 from Rattle.steps.specs.Lemmas.Model.Promise use Finds, listed_snapshots_are_whole
 from Rattle.steps.specs.Lemmas.Model.Steps use always_good
@@ -265,6 +265,31 @@ mod _ (contents : Contents) (folders : Folders) (who : ℕ) (files : List prune-
     are_files = read.are_index;
     all_files = λ _. (refl, λ file among. (read.are_index file among).0, read.each_index);
   }
+
+  -- The same between any two events, also when what the program has listed doesn't let it remove anything.
+  mod _ (events : List CleaningEvent) (now : prune-Cleaning)
+      (run : Runs who contents (begun folders who) known_at_start events now) where
+    abbrev pub between : State
+    between = after who events (begun folders who)
+
+    pub between_is_reachable : Reachable (world contents) all_rules (begun folders who) between
+    between_is_reachable =
+        (core_follows_model contents who (begun folders who) known_at_start now events
+          (first_notes folders) foreign_store_is_good start_is_known run).0
+
+    pub snapshots_stay_whole_between : (later : State)
+        → Reachable (world contents) all_rules between later
+        → (z : Name) (b : Key) → Holds (seen (later.folders snapshot z))
+        → Needs contents (contents.tree_of z) b
+        → Finds (world contents) later b
+    snapshots_stay_whole_between later path =
+        listed_snapshots_are_whole (world contents)
+          (always_good (world contents) foreign_store_is_good between_is_reachable) path
+
+    pub snapshots_stay_between :
+        (z : Name) → between.folders snapshot z ≡ settled (folders snapshot z)
+    snapshots_stay_between z =
+        runs_keep who z contents (begun folders who) known_at_start now events run
 
   mod _ (events : List CleaningEvent) (now : prune-Cleaning)
       (run : Runs who contents (begun folders who) known_at_start events now)

@@ -1,5 +1,6 @@
 pub mod Order
 pub mod Sets
+pub mod Loops
 pub mod Model
 pub mod Cleaned
 pub mod Forgotten

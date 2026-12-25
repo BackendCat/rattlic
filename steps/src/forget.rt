@@ -25,17 +25,46 @@ pub fn these(ids: &[Id]) -> Vec<Removal>
 }
 
 /// Each snapshot for which `count` others of its host and paths were made later. So of those that were made at one moment, all go or
-/// none.
+/// none. One that is unclear stays.
 pub fn all_but_last(count: usize, snapshots: &[Taken]) -> Vec<Removal>
     ensures { result ≡ specs.all_but_last count snapshots.now snapshots.now }
 {
     let mut removals = Vec::new();
     for snapshot in snapshots {
-        if later_ones(snapshot, snapshots) >= count {
+        if !is_unclear(snapshot) && later_ones(snapshot, snapshots) >= count {
             removals.push(Removal::new(Stored::Snapshot, snapshot.id));
         }
     }
     removals
+}
+
+/// Whether its host or a path has U+FFFD. That stands for any bytes that were no UTF-8, so what looks like one group may be several.
+pub fn is_unclear(snapshot: &Taken) -> bool
+    ensures { result ≡ specs.is_unclear snapshot.now }
+{
+    if has_mark(&snapshot.host) {
+        return true;
+    }
+    for path in &snapshot.paths {
+        if has_mark(path) {
+            return true;
+        }
+    }
+    false
+}
+
+/// U+FFFD is written as these three bytes, and no other character has them.
+fn has_mark(text: &[u8]) -> bool
+    ensures { result ≡ specs.has_mark text.now }
+{
+    let mut rest = text;
+    while let [_, after @ ..] = rest {
+        if let [0xef, 0xbf, 0xbd, ..] = rest {
+            return true;
+        }
+        rest = after;
+    }
+    false
 }
 
 /// How many of these were made later than this one, of the same host and paths.

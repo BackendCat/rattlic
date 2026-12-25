@@ -3,20 +3,24 @@ mod invariants ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use ℕ, ◌+◌, ◌≤◌
 from Rattle.repository.types use index-Pack, pack-Blob
 from Rattle.steps.crate.given use
-    forget-all_but_last-given, forget-later_ones-given, forget-these-given,
-    impl-Steps-lists_all-given, list-given, prune-add_entries-given, prune-are_files-given,
-    prune-are_known-given, prune-are_listed-given, prune-has_needed-given,
-    prune-impl-Cleaning-drop_indexes-given, prune-impl-Cleaning-may_write-given,
-    prune-impl-Cleaning-unnamed_packs-given, prune-keeps_needed-given
+    forget-all_but_last-given, forget-has_mark-given, forget-is_unclear-given,
+    forget-later_ones-given, forget-these-given, impl-Steps-lists_all-given, list-given,
+    prune-add_entries-given, prune-are_files-given, prune-are_known-given, prune-are_listed-given,
+    prune-has_needed-given, prune-holds_needed-given, prune-impl-Cleaning-drop_indexes-given,
+    prune-impl-Cleaning-may_write-given, prune-impl-Cleaning-unnamed_packs-given,
+    prune-keeps_needed-given
 from Rattle.steps.specs use HasBlob, IsAmong, Key, all_but_last, later_ones, these
+from Rattle.steps.specs.Forget use any_mark, has_mark
+from Rattle.steps.specs.Lemmas.Loops use
+    AreAsked, AreDone, AreEntries, AreHolding, AreOthersDone, AreSorted, IsKnown, Stays
 from Rattle.steps.specs.Lemmas.Sets use HasStaying
 from Rattle.steps.specs.Prune use
-    Entry, HasEntry, IsFile, IsNeeded, IsSet, Lists, MayWrite, entry, has_name
-from Rattle.steps.types use Index, Pack, prune-IndexFile, removal-Removal
+    Entry, HasEntry, IsFile, IsNeeded, MayWrite, entry, has_entry, has_name
+from Rattle.steps.types use prune-IndexFile
 from native.List use length
 from std.Bool use false, true
 from std.List use List, [], ◌++◌
-from std.Logic use ◌≢◌, ◌⊎◌
+from std.Logic use ◌⊎◌
 from std.Path use ◌≡◌
 
 abbrev pub impl-Steps-lists_all {𝓁} : impl-Steps-lists_all-given {𝓁, _}
@@ -60,28 +64,48 @@ forget-later_ones = record {
       × (now.count + length now.other-iterator ≤ length now.snapshots.now);
 }
 
+abbrev pub forget-is_unclear {𝓁} : forget-is_unclear-given {𝓁, _}
+forget-is_unclear = record {
+  loop-path = λ now.
+      (has_mark now.snapshot.now.host ≡ false)
+      × (any_mark now.path-iterator ≡ any_mark now.snapshot.now.paths);
+}
+
+abbrev pub forget-has_mark {𝓁} : forget-has_mark-given {𝓁, _}
+forget-has_mark = record {
+  loop-rest = λ now. has_mark now.rest.now ≡ has_mark now.text.now;
+  loop-rest-measure = λ now. length now.rest;
+}
+
+abbrev pub prune-holds_needed {𝓁} : prune-holds_needed-given {𝓁, _}
+prune-holds_needed = record {
+  loop-blob = λ now.
+      AreDone (λ (blob : pack-Blob). ¬ IsNeeded now.needed.now blob) now.blobs.now
+        now.blob-iterator;
+}
+
 abbrev pub prune-are_files {𝓁} : prune-are_files-given {𝓁, _}
 prune-are_files = record {
   loop-file = λ now.
       ((id : List ℕ) → IsAmong (id, tt) now.known → IsFile now.files.now id)
-      × ((file : prune-IndexFile) → IsAmong file now.file-iterator → IsAmong file now.files.now);
+      × AreDone (λ (file : prune-IndexFile). has_name now.known file.id ≡ true) now.files.now
+          now.file-iterator;
   loop-id = λ now.
       ((id : List ℕ) → IsAmong (id, tt) now.known → IsFile now.files.now id)
-      × ((id : List ℕ)
-          → IsAmong id now.ids.now
-          → IsFile now.files.now id ⊎ IsAmong id now.id-iterator);
+      × ((file : prune-IndexFile) → IsAmong file now.files.now → has_name now.known file.id ≡ true)
+      × AreDone (IsFile now.files.now) now.ids.now now.id-iterator;
 }
 
 abbrev pub prune-are_listed {𝓁} : prune-are_listed-given {𝓁, _}
 prune-are_listed = record {
   loop-id = λ now.
       ((id : List ℕ) → IsAmong (id, tt) now.listed → IsAmong id now.ids.now)
-      × ((id : List ℕ) → IsAmong id now.id-iterator → IsAmong id now.ids.now);
+      × AreDone (λ (id : List ℕ). has_name now.listed id ≡ true) now.ids.now now.id-iterator;
   loop-file = λ now.
       ((id : List ℕ) → IsAmong (id, tt) now.listed → IsAmong id now.ids.now)
-      × ((file : prune-IndexFile)
-          → IsAmong file now.files.now
-          → IsAmong file.id now.ids.now ⊎ IsAmong file now.file-iterator);
+      × ((id : List ℕ) → IsAmong id now.ids.now → has_name now.listed id ≡ true)
+      × AreDone (λ (file : prune-IndexFile). IsAmong file.id now.ids.now) now.files.now
+          now.file-iterator;
 }
 
 abbrev pub prune-add_entries {𝓁} : prune-add_entries-given {𝓁, _}
@@ -90,120 +114,119 @@ prune-add_entries = record {
       ((it : Entry)
         → IsAmong (it, tt) now.entries.old
         → IsAmong (it, tt) now.args.entries.old ⊎ HasEntry now.packs.now it)
-      × ((pack : index-Pack) → IsAmong pack now.pack-iterator → IsAmong pack now.packs.now);
+      × ((it : Entry)
+          → has_entry now.args.entries.old it ≡ true
+          → has_entry now.entries.old it ≡ true)
+      × AreDone (AreEntries now.entries.old) now.packs.now now.pack-iterator;
   loop-blob = λ now.
       ((it : Entry)
         → IsAmong (it, tt) now.entries.old
         → IsAmong (it, tt) now.args.entries.old ⊎ HasEntry now.packs.now it)
-      × ((blob : pack-Blob) → IsAmong blob now.blob-iterator → IsAmong blob now.pack.now.blobs);
+      × ((it : Entry)
+          → has_entry now.args.entries.old it ≡ true
+          → has_entry now.entries.old it ≡ true)
+      × AreOthersDone (AreEntries now.entries.old) now.packs.now now.pack.now now.pack-iterator
+      × AreDone
+          (λ (blob : pack-Blob). has_entry now.entries.old (entry now.pack.now.id blob) ≡ true)
+          now.pack.now.blobs now.blob-iterator;
 }
 
 abbrev pub prune-has_needed {𝓁} : prune-has_needed-given {𝓁, _}
 prune-has_needed = record {
   loop-pack = λ now.
-      (pack : index-Pack) (blob : pack-Blob)
-      → IsAmong pack now.packs.now
-      → IsAmong blob pack.blobs
-      → IsNeeded now.needed.now blob
-      → IsAmong (entry pack.id blob, tt) now.entries.now ⊎ IsAmong pack now.pack-iterator;
+      AreDone
+        (λ (pack : index-Pack).
+          (blob : pack-Blob)
+          → IsAmong blob pack.blobs
+          → IsNeeded now.needed.now blob
+          → IsAmong (entry pack.id blob, tt) now.entries.now)
+        now.packs.now now.pack-iterator;
   loop-blob = λ now.
-      (blob : pack-Blob)
-      → IsAmong blob now.pack.now.blobs
-      → IsNeeded now.needed.now blob
-      → IsAmong (entry now.pack.now.id blob, tt) now.entries.now ⊎ IsAmong blob now.blob-iterator;
+      AreDone
+        (λ (blob : pack-Blob).
+          IsNeeded now.needed.now blob → IsAmong (entry now.pack.now.id blob, tt) now.entries.now)
+        now.pack.now.blobs now.blob-iterator;
 }
 
 abbrev pub prune-are_known {𝓁} : prune-are_known-given {𝓁, _}
 prune-are_known = record {
   loop-pack = λ now.
-      ((pack : index-Pack) (blob : pack-Blob)
-        → IsAmong pack now.packs.now
-        → IsAmong blob pack.blobs
-        → IsAmong (entry pack.id blob, tt) now.entries.now ⊎ IsAmong pack now.pack-iterator)
-      × ((pack : index-Pack)
-          → IsAmong pack now.packs.now
-          → ((blob : pack-Blob) × IsAmong blob pack.blobs) ⊎ IsAmong pack now.pack-iterator);
+      AreDone
+        (λ (pack : index-Pack).
+          ((blob : pack-Blob)
+            → IsAmong blob pack.blobs
+            → IsAmong (entry pack.id blob, tt) now.entries.now)
+          × ((blob : pack-Blob) × IsAmong blob pack.blobs))
+        now.packs.now now.pack-iterator;
   loop-blob = λ now.
-      (blob : pack-Blob)
-      → IsAmong blob now.pack.now.blobs
-      → IsAmong (entry now.pack.now.id blob, tt) now.entries.now ⊎ IsAmong blob now.blob-iterator;
+      AreDone (λ (blob : pack-Blob). IsAmong (entry now.pack.now.id blob, tt) now.entries.now)
+        now.pack.now.blobs now.blob-iterator;
 }
 
 abbrev pub prune-impl-Cleaning-may_write {𝓁} : prune-impl-Cleaning-may_write-given {𝓁, _}
 prune-impl-Cleaning-may_write = record {
   loop-file = λ now.
       ((it : Entry) → IsAmong (it, tt) now.known → HasStaying now.self.now.files [] it)
-      × ((file : prune-IndexFile)
-          → IsAmong file now.file-iterator
-          → IsAmong file now.self.now.files);
+      × AreDone (IsKnown now.known) now.self.now.files now.file-iterator;
   loop-packs = λ now.
       ((it : Entry) → IsAmong (it, tt) now.known → HasStaying now.self.now.files [] it)
-      × ((packs : List index-Pack)
-          → IsAmong packs now.new_files.now
-          → MayWrite now.self.now packs ⊎ IsAmong packs now.packs-iterator);
+      × ((file : prune-IndexFile) → IsAmong file now.self.now.files → IsKnown now.known file)
+      × AreDone (MayWrite now.self.now) now.new_files.now now.packs-iterator;
 }
 
 abbrev pub prune-keeps_needed {𝓁} : prune-keeps_needed-given {𝓁, _}
 prune-keeps_needed = record {
   loop-file = λ now.
       ((it : Entry) → IsAmong (it, tt) now.staying → HasStaying now.files.now now.gone.now it)
-      × ((file : prune-IndexFile) → IsAmong file now.file-iterator → IsAmong file now.files.now);
+      × AreDone
+          (λ (file : prune-IndexFile).
+            has_name now.gone.now file.id ≡ false → IsKnown now.staying file)
+          now.files.now now.file-iterator;
   loop-file-2 = λ now.
       ((it : Entry) → IsAmong (it, tt) now.staying → HasStaying now.files.now now.gone.now it)
-      × ((file : prune-IndexFile) (pack : index-Pack) (blob : pack-Blob)
+      × ((file : prune-IndexFile)
           → IsAmong file now.files.now
-          → IsAmong pack file.packs
-          → IsAmong blob pack.blobs
-          → IsNeeded now.needed.now blob
-          → HasStaying now.files.now now.gone.now (entry pack.id blob)
-            ⊎ IsAmong file now.file-iterator);
+          → has_name now.gone.now file.id ≡ false
+          → IsKnown now.staying file)
+      × AreDone
+          (λ (file : prune-IndexFile).
+            (pack : index-Pack) (blob : pack-Blob)
+            → IsAmong pack file.packs
+            → IsAmong blob pack.blobs
+            → IsNeeded now.needed.now blob
+            → HasStaying now.files.now now.gone.now (entry pack.id blob))
+          now.files.now now.file-iterator;
 }
-
--- A name that is in the set is that of none of the packs that are still to come.
-abbrev pub AreNamed :
-    (files left : List prune-IndexFile) (named : List (List ℕ × Unit {0})) → Type 0
-AreNamed files left named =
-    (file : prune-IndexFile) (pack : index-Pack)
-    → IsAmong file files
-    → IsAmong pack file.packs
-    → (has_name named pack.id ≡ true) ⊎ IsAmong file left
 
 abbrev pub prune-impl-Cleaning-unnamed_packs {𝓁} : prune-impl-Cleaning-unnamed_packs-given {𝓁, _}
 prune-impl-Cleaning-unnamed_packs = record {
-  loop-file = λ now. AreNamed now.self.now.files now.file-iterator now.named;
+  loop-file = λ now.
+      ((id : List ℕ) → has_name now.staying id ≡ true → Stays now.self.now now.present.now id)
+      × AreDone
+          (λ (file : prune-IndexFile).
+            (pack : index-Pack) → IsAmong pack file.packs → has_name now.staying pack.id ≡ true)
+          now.self.now.files now.file-iterator;
   loop-pack = λ now.
-      (file : prune-IndexFile) (pack : index-Pack)
-      → IsAmong file now.self.now.files
-      → IsAmong pack file.packs
-      → (has_name now.named pack.id ≡ true)
-        ⊎ (IsAmong file now.file-iterator
-            ⊎ ((file ≡ now.file.now) × IsAmong pack now.pack-iterator));
-  loop-id = λ now.
-      AreNamed now.self.now.files [] now.named
-      × ((removal : removal-Removal)
-          → IsAmong removal now.removals
-          → (removal.stored ≡ Pack)
-            × ((file : prune-IndexFile) (pack : index-Pack)
-                → IsAmong file now.self.now.files
-                → IsAmong pack file.packs
-                → pack.id ≢ removal.id));
+      ((id : List ℕ) → has_name now.staying id ≡ true → Stays now.self.now now.present.now id)
+      × AreOthersDone
+          (λ (file : prune-IndexFile).
+            (pack : index-Pack) → IsAmong pack file.packs → has_name now.staying pack.id ≡ true)
+          now.self.now.files now.file.now now.file-iterator
+      × AreDone (λ (pack : index-Pack). has_name now.staying pack.id ≡ true) now.file.now.packs
+          now.pack-iterator;
+  loop-pack-2 = λ now. AreHolding now.self.now now.present.now now.staying now.pack-iterator;
+  loop-pack-3 =
+      λ now. AreSorted now.self.now now.present.now now.staying now.removals now.pack-iterator;
 }
 
 abbrev pub prune-impl-Cleaning-drop_indexes {𝓁} : prune-impl-Cleaning-drop_indexes-given {𝓁, _}
 prune-impl-Cleaning-drop_indexes = record {
-  loop-id = λ _. Unit {0};
+  loop-id = λ now. AreAsked now.ids.now now.gone now.removals now.id-iterator;
   loop-file = λ now.
       ((file : prune-IndexFile)
         → IsAmong file now.kept
         → (has_name now.gone file.id ≡ false) × IsAmong file now.args.self.old.files)
-      × ((file : prune-IndexFile)
-          → IsAmong file now.args.self.old.files
-          → has_name now.gone file.id ≡ false
-          → IsAmong file now.kept ⊎ IsAmong file now.file-iterator)
-      × ((file : prune-IndexFile)
-          → IsAmong file now.file-iterator
-          → IsAmong file now.args.self.old.files)
-      × ((removal : removal-Removal)
-          → IsAmong removal now.removals
-          → (removal.stored ≡ Index) × (has_name now.gone removal.id ≡ true));
+      × AreDone
+          (λ (file : prune-IndexFile). has_name now.gone file.id ≡ false → IsAmong file now.kept)
+          now.args.self.old.files now.file-iterator;
 }

@@ -6,19 +6,12 @@ from Rattle.repository.specs.Lemmas.Among use
 from Rattle.repository.types use index-Pack, pack-Blob
 from Rattle.steps.specs use IsAmong
 from Rattle.steps.specs.Prune use
-    Cleaned, CleaningEvent, Cleans, IsNeeded, Lists, WasAsked, indexes_gone, listed, packs_gone,
-    written
+    Cleaned, CleaningEvent, Cleans, IsNamed, IsNeeded, Lists, WasAsked, indexes_gone, listed,
+    packs_gone, written
 from Rattle.steps.types use prune-Cleaning, prune-IndexFile, removal-Removal
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Logic use inl, inr
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
-
--- An index file names this pack.
-abbrev pub IsNamed : (files : List prune-IndexFile) (pack : List ℕ) → Type 0
-IsNamed files pack =
-    (file : prune-IndexFile) × (one : index-Pack) × IsAmong file files
-    × IsAmong one file.packs
-    × (one.id ≡ pack)
 
 mod _ (start : prune-Cleaning) where
   -- What is needed is what was needed at the start.

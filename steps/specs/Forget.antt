@@ -5,8 +5,8 @@ from Rattle.core.specs.Traits.Cmp use list_eq, text_eq
 from Rattle.repository.types use time-Time
 from Rattle.steps.types use Snapshot, forget-Taken, removal-Removal
 from RattleIntegers.Integer use eqb_ℤ, ltb_ℤ
-from native.Bool use leb, ltb
-from std.Bool use Bool, cond, ◌&&◌, ◌||◌
+from native.Bool use eqb, leb, ltb
+from std.Bool use Bool, cond, false, not, ◌&&◌, ◌||◌
 from std.List use List, [], ◌∷◌
 
 abbrev pub snapshot : (id : List ℕ) → removal-Removal
@@ -15,6 +15,23 @@ snapshot id = record { stored = Snapshot; id = id }
 abbrev pub these : (ids : List (List ℕ)) → List removal-Removal
 these [] = []
 these (id ∷ more) = snapshot id ∷ these more
+
+abbrev pub starts_marked : (first : ℕ) (more : List ℕ) → Bool
+starts_marked first (second ∷ third ∷ _) = eqb first 239 && (eqb second 191 && eqb third 189)
+starts_marked _ _ = false
+
+-- Whether U+FFFD stands in it, which is written as these three bytes.
+abbrev pub has_mark : (text : List ℕ) → Bool
+has_mark [] = false
+has_mark (first ∷ more) = starts_marked first more || has_mark more
+
+abbrev pub any_mark : (texts : List (List ℕ)) → Bool
+any_mark [] = false
+any_mark (text ∷ more) = has_mark text || any_mark more
+
+-- What looks like one group may be several then.
+abbrev pub is_unclear : (this : forget-Taken) → Bool
+is_unclear this = has_mark this.host || any_mark this.paths
 
 abbrev pub is_later : (one other : time-Time) → Bool
 is_later one other =
@@ -31,9 +48,12 @@ later_ones this [] = 0
 later_ones this (other ∷ more) =
     cond (is_later_of_group other this) (suc (later_ones this more)) (later_ones this more)
 
--- Those of `some` for which `count` others in `all` are of the same group and later.
+abbrev pub is_old : (count : ℕ) (all : List forget-Taken) (this : forget-Taken) → Bool
+is_old count all this = not (is_unclear this) && leb count (later_ones this all)
+
+-- Those of `some` that are clear and for which `count` others in `all` are of the same group and later.
 abbrev pub all_but_last : (count : ℕ) (all some : List forget-Taken) → List removal-Removal
 all_but_last count all [] = []
 all_but_last count all (this ∷ more) =
-    cond (leb count (later_ones this all)) (snapshot this.id ∷ all_but_last count all more)
+    cond (is_old count all this) (snapshot this.id ∷ all_but_last count all more)
       (all_but_last count all more)

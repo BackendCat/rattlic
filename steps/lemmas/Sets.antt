@@ -2,7 +2,7 @@
 
 from Prim.Native.Nat use ℕ
 from Rattle.core.specs.Lemmas.Traits.Cmp use
-    equals_itself, flipped, list_total, nat_total, then_total, total_on
+    bool_total, equals_itself, flipped, list_total, nat_total, then_total, total_on
 from Rattle.core.specs.Traits.Cmp use
     Equal, Greater, IsTotalOrder, Less, Ordering, and_then, bool_cmp, is_eq, list_cmp, nat_cmp
 from Rattle.repository.specs use IsAmong, Key, is_tree
@@ -12,11 +12,12 @@ from Rattle.repository.specs.Lemmas.Order use keys_total, then_nothing
 from Rattle.repository.types use Data, Tree, pack-Blob, pack-Kind
 from Rattle.std.specs.Collections.BTree use Ascends, Each, altered, is_some, lookup, pick
 from Rattle.std.specs.Lemmas.Ordered use lookup-inserted
-from Rattle.steps.specs.Prune use Entry, HasEntry, IsSet, entry, has_name, more_than
+from Rattle.steps.specs.Prune use
+    Entry, HasEntry, IsSet, entry, entry_order, has_entry, has_name, more_than
 from Rattle.steps.types use prune-IndexFile
 from std.Bool use Bool, cond, false, true
 from std.List use List, [], ◌∷◌
-from std.Logic use inl, inr
+from std.Logic use inl, inr, ◌⊎◌
 from std.Option use Option, none, some
 from std.Path use ap, fun_ext, refl, subst, sym, ◌∙◌, ◌≡◌
 
@@ -66,6 +67,11 @@ needed-is-found = is-found keys-total
 pub names-total : IsTotalOrder (list_cmp nat_cmp)
 names-total = list_total nat_total
 
+eq-ties : (order : Ordering) → is_eq order ≡ true → order ≡ Equal
+eq-ties Less tie = absurd (cc only tie)
+eq-ties Equal _ = refl
+eq-ties Greater tie = absurd (cc only tie)
+
 abbrev pub with_name : (id : List ℕ) (names : List (List ℕ × Unit {0})) → List (List ℕ × Unit {0})
 with_name id names = altered (list_cmp nat_cmp id) (some (id, tt)) (some tt) names
 
@@ -78,6 +84,12 @@ name-is-new id names ascends =
     ap is_some found
     ∙ ap (λ it. is_some (cond it (some tt) (lookup (list_cmp nat_cmp id) names))) same
 
+still-some : (is_new : Bool) (old : Option (Unit {0}))
+    → is_some old ≡ true
+    → is_some (cond is_new (some tt) old) ≡ true
+still-some true _ _ = refl
+still-some false _ was = was
+
 pub name-stays : (id other : List ℕ) (names : List (List ℕ × Unit {0}))
     → Ascends (list_cmp nat_cmp) names
     → has_name names other ≡ true
@@ -85,22 +97,26 @@ pub name-stays : (id other : List ℕ) (names : List (List ℕ × Unit {0}))
 name-stays id other names ascends was =
     let old = lookup (list_cmp nat_cmp other) names in
     ap is_some (lookup-inserted names-total id tt other names ascends)
-    ∙ go (is_eq (list_cmp nat_cmp other id)) old was
+    ∙ still-some (is_eq (list_cmp nat_cmp other id)) old was
+
+-- And nothing else is new.
+pub name-was : (id other : List ℕ) (names : List (List ℕ × Unit {0}))
+    → Ascends (list_cmp nat_cmp) names
+    → has_name (with_name id names) other ≡ true
+    → (other ≡ id) ⊎ (has_name names other ≡ true)
+name-was id other names ascends is =
+    let old = lookup (list_cmp nat_cmp other) names in
+    go (is_eq (list_cmp nat_cmp other id)) refl
+      (sym (ap is_some (lookup-inserted names-total id tt other names ascends)) ∙ is)
   where
-    go : (is_new : Bool) (old : Option (Unit {0}))
-        → is_some old ≡ true
-        → is_some (cond is_new (some tt) old) ≡ true
-    go true _ _ = refl
-    go false _ was = was
+    go : (is_new : Bool)
+        → is_eq (list_cmp nat_cmp other id) ≡ is_new
+        → is_some (cond is_new (some tt) (lookup (list_cmp nat_cmp other) names)) ≡ true
+        → (other ≡ id) ⊎ (has_name names other ≡ true)
+    go true tie _ = inl (names-same other id (eq-ties (list_cmp nat_cmp other id) tie))
+    go false _ was = inr was
 
 -- ---- Entries
-
-abbrev pub entry_order : (x y : Entry) → Ordering
-entry_order x y = and_then (list_cmp nat_cmp x.0 y.0) (
-    and_then (bool_cmp x.1 y.1) (
-      and_then (list_cmp nat_cmp x.2 y.2) (
-        and_then (nat_cmp x.3 y.3)
-          (and_then (nat_cmp x.4 y.4) (and_then (nat_cmp x.5 y.5) Equal)))))
 
 both : {r s : Ordering} → and_then r s ≡ Equal → (r ≡ Equal) × (s ≡ Equal)
 both {r = Less} tie = absurd (cc only tie)
@@ -123,6 +139,34 @@ entries-same (a, b, c, d, e, f) (a2, b2, c2, d2, e2, f2) tie =
     let (sixth, _) = both more in
     λ i. (names-same a a2 first i, bools-same b b2 second i, names-same c c2 third i,
       nat_cmp-same d d2 fourth i, nat_cmp-same e e2 fifth i, nat_cmp-same f f2 sixth i)
+
+entries-total : IsTotalOrder entry_order
+entries-total = then_total (total_on (λ (it : Entry). it.0) names-total) (
+    then_total (total_on (λ (it : Entry). it.1) bool_total) (
+      then_total (total_on (λ (it : Entry). it.2) names-total) (
+        then_total (total_on (λ (it : Entry). it.3) nat_total) (
+          then_total (total_on (λ (it : Entry). it.4) nat_total) (
+            then_total (total_on (λ (it : Entry). it.5) nat_total)
+              (total_on (λ (_ : Entry). 0) nat_total))))))
+
+abbrev pub with_entry : (it : Entry) (entries : List (Entry × Unit {0})) → List (Entry × Unit {0})
+with_entry it entries = altered (entry_order it) (some (it, tt)) (some tt) entries
+
+pub entry-is-new : (it : Entry) (entries : List (Entry × Unit {0}))
+    → Ascends entry_order entries
+    → has_entry (with_entry it entries) it ≡ true
+entry-is-new it entries ascends =
+    let found = lookup-inserted entries-total it tt it entries ascends in
+    let same : is_eq (entry_order it it) ≡ true = ap is_eq (equals_itself entries-total it) in
+    ap is_some found ∙ ap (λ is. is_some (cond is (some tt) (lookup (entry_order it) entries))) same
+
+pub entry-stays : (it other : Entry) (entries : List (Entry × Unit {0}))
+    → Ascends entry_order entries
+    → has_entry entries other ≡ true
+    → has_entry (with_entry it entries) other ≡ true
+entry-stays it other entries ascends was =
+    ap is_some (lookup-inserted entries-total it tt other entries ascends)
+    ∙ still-some (is_eq (entry_order other it)) (lookup (entry_order other) entries) was
 
 kinds-same : (one other : pack-Kind) → is_tree one ≡ is_tree other → one ≡ other
 kinds-same Data Data _ = refl
