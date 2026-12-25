@@ -1,0 +1,64 @@
+-- A first piece has one size, whatever bytes follow the largest one.
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.chunking.specs use IsFirstPiece, MayEnd, fingerprint, window
+from native.List use
+    drop, drop-append_of_le, length, length-append, length-drop, take, take-append_of_le
+from std.List use List, ◌++◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, subst, sym, ◌∙◌, ◌≡◌
+
+not_smaller : (divisor : ℕ) (bytes : List ℕ) (one other : ℕ)
+    → IsFirstPiece divisor bytes one
+    → IsFirstPiece divisor bytes other
+    → one < other
+    → ⊥
+not_smaller divisor bytes one other (_, _, _, ends) (short, small, none_before, _) less =
+    elim ends [
+      | inl all ↦ absurd omega
+      | inr (inl largest) ↦ absurd omega
+      | inr (inr (enough, may)) ↦ none_before one enough less may
+    ]
+
+pub one_size : (divisor : ℕ) (bytes : List ℕ) (one other : ℕ)
+    → IsFirstPiece divisor bytes one
+    → IsFirstPiece divisor bytes other
+    → one ≡ other
+one_size divisor bytes one other first second =
+    let cases : (one < other) ⊎ (one ≡ other) ⊎ (other < one) = omega in
+    elim cases [
+      | inl less ↦ absurd (not_smaller divisor bytes one other first second less)
+      | inr (inl same) ↦ same
+      | inr (inr more) ↦ absurd (not_smaller divisor bytes other one second first more)
+    ]
+
+window_stays : (bytes more : List ℕ) (place : ℕ)
+    → 64 ≤ place
+    → place ≤ length bytes
+    → window (bytes ++ more) place ≡ window bytes place
+window_stays bytes more place enough within =
+    ap (take 64) (drop-append_of_le (place - 64) bytes more omega)
+    ∙ take-append_of_le 64 (drop (place - 64) bytes) more (omega (length-drop (place - 64) bytes))
+
+pub whatever_follows : (divisor : ℕ) (bytes more : List ℕ) (size : ℕ)
+    → 8388608 ≤ length bytes
+    → IsFirstPiece divisor bytes size
+    → IsFirstPiece divisor (bytes ++ more) size
+whatever_follows divisor bytes more size long (short, small, none_before, ends) =
+    let same : (place : ℕ)
+        → 524288 ≤ place
+        → place ≤ length bytes
+        → fingerprint divisor (window (bytes ++ more) place)
+          ≡ fingerprint divisor (window bytes place) =
+      λ place enough within.
+        ap (fingerprint divisor) (window_stays bytes more place omega within) in
+    (omega (length-append bytes more), small,
+      λ place enough less may.
+        none_before place enough less
+          (ap (λ hash. hash % 1048576) (sym (same place enough omega)) ∙ may),
+      elim ends [
+        | inl all ↦ inr (inl omega)
+        | inr (inl largest) ↦ inr (inl largest)
+        | inr (inr (enough, may)) ↦
+            inr (inr (enough, ap (λ hash. hash % 1048576) (same size enough short) ∙ may))
+      ])

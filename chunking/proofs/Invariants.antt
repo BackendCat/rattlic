@@ -1,0 +1,40 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ℕ, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.chunking.crate.given use
+    cutter-impl-Cutter-first_piece-given, cutter-impl-Cutter-new-given, cutter-shifted-given
+from Rattle.chunking.specs use MayEnd, appended, fingerprint, window
+from Rattle.chunking.specs.Tables use IsTable, above_of, leaving_of, times_power
+from native.List use length
+from std.Path use ◌≡◌
+
+abbrev pub cutter-shifted {𝓁} : cutter-shifted-given {𝓁, _}
+cutter-shifted = record {
+  loop-rest = λ now.
+      now.args.bits < 2 ^ 53
+      → now.rest ≡ times_power now.polynomial.now.bits now.for-counter now.args.bits;
+}
+
+abbrev pub cutter-impl-Cutter-new {𝓁} : cutter-impl-Cutter-new-given {𝓁, _}
+cutter-impl-Cutter-new = record {
+  loop-byte = λ now.
+      (length now.leaving ≡ 256)
+      × (length now.above ≡ 256)
+      × IsTable (leaving_of now.polynomial.now.bits) now.byte now.leaving
+      × IsTable (above_of now.polynomial.now.bits) now.byte now.above;
+}
+
+abbrev pub cutter-impl-Cutter-first_piece {𝓁} : cutter-impl-Cutter-first_piece-given {𝓁, _}
+cutter-impl-Cutter-first_piece = record {
+  loop-byte = λ now.
+      (now.print < 2 ^ 53)
+      × (appended now.self.now.polynomial.bits now.print now.byte-iterator
+          ≡ fingerprint now.self.now.polynomial.bits (window now.bytes.now 524288));
+  loop-i = λ now.
+      (now.print ≡ fingerprint now.self.now.polynomial.bits (window now.bytes.now now.i))
+      × ((place : ℕ)
+          → 524288 ≤ place
+          → place < now.i
+          → MayEnd now.self.now.polynomial.bits now.bytes.now place
+          → ⊥);
+}

@@ -37,6 +37,10 @@ impl Uncut {
     pub fn next_piece(&mut self, cutter: &Cutter) -> Option<Vec<u8>>
         ensures joined { (piece : _) → result ≡ Some piece → specs.left self.old ≡ piece ++ specs.left self.new }
         ensures some { (piece : _) → result ≡ Some piece → piece ≢ [] }
+        ensures first {
+            (piece : _) → result ≡ Some piece
+                → specs.IsFirstPiece cutter.now.polynomial.bits (specs.left self.old) (length piece)
+        }
         ensures none { result ≡ None → specs.left self.old ≡ [] × specs.left self.new ≡ [] }
     {
         let left = self.bytes.get(self.start..)?;

@@ -1,0 +1,103 @@
+-- The window from one place to the next, and the tables' entries one after the other.
+
+from Prim.Native.Nat use bit_xor, suc, zero, ℕ, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.chunking.specs use append_byte, appended, fingerprint, window
+from Rattle.chunking.specs.Lemmas.Fingerprint use
+    AreBytes, appended_last, appended_less, times_power_less, without_first
+from Rattle.chunking.specs.Tables use IsTable, leaving_of
+from Rattle.core.specs.Lemmas.Unsafe.Elements use
+    at_bound, at_set_other, at_set_same, at_take, drop_next, take_next
+from native.Bits use bit_xor-lt-two-pow
+from native.List use drop, get_elem?, length, length-drop, length-take, length-take_of_le, set, take
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use some
+from std.Path use ap, ap₂, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub table_grows : (entry : ℕ → ℕ) (count : ℕ) (table : List ℕ)
+    → IsTable entry count table
+    → count < length table
+    → IsTable entry (suc count) (set table count (entry count))
+table_grows entry count table is below byte less =
+    let cases : (byte < count) ⊎ (byte ≡ count) = omega in
+    elim cases [
+      | inl before ↦ at_set_other table count byte (entry count) omega ∙ is byte before
+      | inr now ↦
+          ap (get_elem? (set table count (entry count))) now
+          ∙ at_set_same table count (entry count) below
+          ∙ ap (λ i. some (entry i)) (sym now)
+    ]
+
+at_dropped : (list : List ℕ) (n i : ℕ) → get_elem? (drop n list) i ≡ get_elem? list (n + i)
+at_dropped list zero i = ap (get_elem? list) {x = i} {y = zero + i} omega
+at_dropped [] (suc n) i = refl
+at_dropped (first ∷ rest) (suc n) i =
+    at_dropped rest n i ∙ ap (get_elem? (first ∷ rest)) {x = suc (n + i)} {y = suc n + i} omega
+
+pub part_are_bytes :
+    (bytes : List ℕ) (from count : ℕ) → AreBytes bytes → AreBytes (take count (drop from bytes))
+part_are_bytes bytes from count all i byte is =
+    let part = drop from bytes in
+    let below : i < count = omega (at_bound (take count part) i is, length-take count part) in
+    all (from + i) byte (sym (at_dropped bytes from i) ∙ sym (at_take part count i below) ∙ is)
+
+-- The bytes that the windows before `suc place` and `place` share.
+between : (bytes : List ℕ) (place : ℕ) → List ℕ
+between bytes place = take 63 (drop (place - 63) bytes)
+
+window_opens : (bytes : List ℕ) (place first : ℕ)
+    → 64 ≤ place
+    → get_elem? bytes (place - 64) ≡ some first
+    → window bytes place ≡ first ∷ between bytes place
+unfolding between
+window_opens bytes place first enough found =
+    ap (take 64) (drop_next bytes (place - 64) found)
+    ∙ ap (λ i. first ∷ take 63 (drop i bytes)) {x = place - 64 + 1} {y = place - 63} omega
+
+window_closes : (bytes : List ℕ) (place last : ℕ)
+    → 64 ≤ place
+    → get_elem? bytes place ≡ some last
+    → window bytes (suc place) ≡ between bytes place ++ [ last ]
+unfolding between
+window_closes bytes place last enough found =
+    ap (λ i. take 64 (drop i bytes)) {x = suc place - 64} {y = place - 63} omega
+    ∙ take_next (drop (place - 63) bytes) 63 (
+        at_dropped bytes (place - 63) 63
+        ∙ ap (get_elem? bytes) {x = place - 63 + 63} {y = place} omega
+        ∙ found)
+
+pub window_moves : (divisor : ℕ) (bytes : List ℕ) (place first last : ℕ)
+    → divisor / 2 ^ 53 ≡ 1
+    → AreBytes bytes
+    → 64 ≤ place
+    → get_elem? bytes (place - 64) ≡ some first
+    → get_elem? bytes place ≡ some last
+    → append_byte divisor
+        (bit_xor (fingerprint divisor (window bytes place)) (leaving_of divisor first))
+        last
+      ≡ fingerprint divisor (window bytes (suc place))
+window_moves divisor bytes place first last is all enough opens closes =
+    let shared = between bytes place in
+    let opened = window_opens bytes place first enough opens in
+    let bytes_in : AreBytes (first ∷ shared) =
+      subst AreBytes opened (part_are_bytes bytes (place - 64) 64 all) in
+    let size : length shared ≡ 63 =
+      unfold between in
+      length-take_of_le 63 (drop (place - 63) bytes)
+        (omega (length-drop (place - 63) bytes, at_bound bytes place closes)) in
+    ap (λ hash. append_byte divisor hash last)
+      (ap (λ w. bit_xor (fingerprint divisor w) (leaving_of divisor first)) opened
+        ∙ without_first divisor first shared is bytes_in size)
+    ∙ sym (appended_last divisor 0 shared last)
+    ∙ ap (fingerprint divisor) (sym (window_closes bytes place last enough closes))
+
+pub left_over_less : (divisor : ℕ) (bytes : List ℕ) (place first : ℕ)
+    → divisor / 2 ^ 53 ≡ 1
+    → AreBytes bytes
+    → first < 256
+    → bit_xor (fingerprint divisor (window bytes place)) (leaving_of divisor first) < 2 ^ 53
+left_over_less divisor bytes place first is all below =
+    bit_xor-lt-two-pow 53 (fingerprint divisor (window bytes place)) (leaving_of divisor first)
+      (appended_less divisor 0 (window bytes place) is omega
+        (part_are_bytes bytes (place - 64) 64 all))
+      (times_power_less divisor 504 first is omega)

@@ -11,27 +11,32 @@ const MASK: u64 = (1 << 20) - 1;
 /// What is known beforehand of a fingerprint, which is the rest that bytes leave as a polynomial.
 #[derive(Clone, Copy)]
 pub struct Cutter {
+    polynomial: Polynomial,
     /// For each byte, the rest that it leaves as the oldest one of a window, so with `WINDOW - 1` zeros after it.
     leaving: [u64; 256],
     /// For each value of the 8 bits above the degree, those bits and their rest.
     above: [u64; 256],
+    ghost leave: { specs.tables.IsTable (specs.tables.leaving_of polynomial.bits) 256 leaving },
+    ghost stand_above: { specs.tables.IsTable (specs.tables.above_of polynomial.bits) 256 above },
 }
 
 impl Cutter {
-    pub fn new(polynomial: &Polynomial) -> Cutter {
+    pub fn new(polynomial: &Polynomial) -> Cutter
+        ensures { result.polynomial ≡ polynomial.now }
+    {
         let mut above = [0; 256];
         let mut leaving = [0; 256];
         for byte in 0..256 {
             above[byte] = shifted(byte as u64, DEGREE, polynomial) | (byte as u64) << DEGREE;
             leaving[byte] = shifted(byte as u64, 8 * (WINDOW as u32 - 1), polynomial);
         }
-        Cutter { leaving, above }
+        Cutter { polynomial: *polynomial, leaving, above }
     }
 
     /// How long the first piece of these bytes is. If more bytes follow them, there have to be `LARGEST` at least.
     pub fn first_piece(&self, bytes: &[u8]) -> usize
         ensures some { result ≡ 0 → bytes.now ≡ [] }
-        ensures within { result ≤ length bytes.now × result ≤ 8388608 }
+        ensures first { specs.IsFirstPiece self.now.polynomial.bits bytes.now result }
     {
         if bytes.len() <= SMALLEST {
             return bytes.len();
@@ -51,13 +56,17 @@ impl Cutter {
     }
 
     /// The fingerprint with one more byte.
-    fn pushed(&self, print: u64, byte: u8) -> u64 {
+    fn pushed(&self, print: u64, byte: u8) -> u64
+        ensures { print < 2 ^ 53 → result ≡ specs.append_byte self.now.polynomial.bits print byte }
+    {
         (print << 8 | byte as u64) ^ self.above[(print >> (DEGREE - 8) & 0xff) as usize]
     }
 }
 
 /// The rest of the polynomial `bits` times `x^count`.
-fn shifted(bits: u64, count: u32, polynomial: &Polynomial) -> u64 {
+fn shifted(bits: u64, count: u32, polynomial: &Polynomial) -> u64
+    ensures { bits < 2 ^ 53 → result ≡ specs.tables.times_power polynomial.now.bits count bits }
+{
     let mut rest = bits;
     for _ in 0..count {
         rest = times_x(rest, polynomial.bits());

@@ -2,10 +2,16 @@
 pub mod Allows
 -- Theorems about the definitions. AnTT checks them, so a reader can skip their proofs.
 pub mod Lemmas
-from Prim.Native.Nat use ℕ
+-- What only the contracts inside the crate name.
+pub mod Tables
+from Prim.Native.Nat use bit_or, bit_xor, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+pub use Rattle.chunking.specs.Tables as tables
 from Rattle.chunking.types use uncut-Uncut
-from native.List use drop
+from native.Bool use ltb
+from native.List use drop, length, take
+from std.Bool use cond
 from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use ◌⊎◌
 from std.Path use ◌≡◌
 
 -- The bytes that are in no piece yet.
@@ -33,3 +39,45 @@ abbrev pub all_pieces : List Step → List ℕ
 all_pieces [] = []
 all_pieces (pushed _ ∷ more) = all_pieces more
 all_pieces (cut piece ∷ more) = piece ++ all_pieces more
+
+-- ---- Where a piece ends, as restic's `chunker.go` has it
+
+-- A number stands for a polynomial: its bit `i` is the coefficient of `x^i`. So `bit_xor` adds and subtracts, and `* 2 ^ i`
+-- is times `x^i`. The divisor has the degree 53. This takes `divisor * x^i` off a number of a degree up to `53 + i`, if that
+-- is the number's degree.
+unfoldable pub less_multiple : (divisor i number : ℕ) → ℕ
+less_multiple divisor i number =
+    cond (ltb number (2 ^ (53 + i))) number (bit_xor number (divisor * 2 ^ i))
+
+-- The rest after division, as one does it on paper: `count` times, from the highest degree down.
+unfoldable pub rest_of : (divisor count number : ℕ) → ℕ
+rest_of _ zero number = number
+rest_of divisor (suc i) number = rest_of divisor i (less_multiple divisor i number)
+
+-- `hash <<= 8; hash |= byte; return hash.Mod(pol)`
+unfoldable pub append_byte : (divisor hash byte : ℕ) → ℕ
+append_byte divisor hash byte = rest_of divisor 8 (bit_or (hash * 256) byte)
+
+unfoldable pub appended : (divisor hash : ℕ) (bytes : List ℕ) → ℕ
+appended _ hash [] = hash
+appended divisor hash (byte ∷ more) = appended divisor (append_byte divisor hash byte) more
+
+-- A window is filled from the hash 0, so its fingerprint knows nothing of the bytes before it.
+abbrev pub fingerprint : (divisor : ℕ) (window : List ℕ) → ℕ
+fingerprint divisor window = appended divisor 0 window
+
+-- The 64 bytes before a place.
+abbrev pub window : (bytes : List ℕ) (place : ℕ) → List ℕ
+window bytes place = take 64 (drop (place - 64) bytes)
+
+-- The fingerprint of the window before this place ends with 20 zero bits.
+abbrev pub MayEnd : (divisor : ℕ) (bytes : List ℕ) (place : ℕ) → Type 0
+MayEnd divisor bytes place = fingerprint divisor (window bytes place) % 1048576 ≡ 0
+
+-- The first piece ends at the first such place from 512 KiB on, or else after 8 MiB, or else with the last byte.
+abbrev pub IsFirstPiece : (divisor : ℕ) (bytes : List ℕ) (size : ℕ) → Type 0
+IsFirstPiece divisor bytes size =
+    (size ≤ length bytes)
+    × (size ≤ 8388608)
+    × ((place : ℕ) → 524288 ≤ place → place < size → MayEnd divisor bytes place → ⊥)
+    × ((size ≡ length bytes) ⊎ (size ≡ 8388608) ⊎ ((524288 ≤ size) × MayEnd divisor bytes size))

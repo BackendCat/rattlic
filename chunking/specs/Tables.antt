@@ -1,0 +1,29 @@
+-- What the cutter's two tables hold. Only contracts inside the crate say this; `Lemmas.Fingerprint` has why it is enough.
+
+from Prim.Native.Nat use bit_or, bit_xor, suc, zero, ℕ, ◌*◌, ◌<◌, ◌^◌
+from native.Bool use ltb
+from native.List use get_elem?
+from std.Bool use cond
+from std.List use List
+from std.Option use Option, some
+from std.Path use ◌≡◌
+
+unfoldable pub take_off : (m taken number : ℕ) → ℕ
+take_off m taken number = cond (ltb number m) number (bit_xor number taken)
+
+unfoldable pub times_x : (divisor number : ℕ) → ℕ
+times_x divisor number = take_off (2 ^ 53) divisor (number * 2)
+
+-- The rest of `number * x^count`.
+unfoldable pub times_power : (divisor count number : ℕ) → ℕ
+times_power _ zero number = number
+times_power divisor (suc i) number = times_x divisor (times_power divisor i number)
+
+abbrev pub leaving_of : (divisor byte : ℕ) → ℕ
+leaving_of divisor byte = times_power divisor 504 byte
+
+abbrev pub above_of : (divisor byte : ℕ) → ℕ
+above_of divisor byte = bit_or (times_power divisor 53 byte) (byte * 2 ^ 53)
+
+abbrev pub IsTable : (entry : ℕ → ℕ) (count : ℕ) (table : List ℕ) → Type 0
+IsTable entry count table = (byte : ℕ) → byte < count → get_elem? table byte ≡ some (entry byte)

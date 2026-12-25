@@ -1,13 +1,34 @@
 from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use bit_and, bit_or, bit_xor, suc, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
 from Rattle.chunking.crate.needs use
-    uncut-impl-Uncut-next_piece-returns-clause-joined-goal, uncut-impl-Uncut-push-returns-goal
+    cutter-impl-Cutter-first_piece-loop-byte-init-goal,
+    cutter-impl-Cutter-first_piece-loop-byte-preserved-goal,
+    cutter-impl-Cutter-first_piece-loop-i-init-goal,
+    cutter-impl-Cutter-first_piece-loop-i-preserved-goal,
+    cutter-impl-Cutter-first_piece-returns-then-print-eq0-clause-first-goal,
+    cutter-impl-Cutter-new-loop-byte-preserved-goal, cutter-impl-Cutter-pushed-returns-goal,
+    cutter-shifted-loop-rest-init-goal, cutter-shifted-loop-rest-preserved-goal,
+    polynomial-times_x-returns-goal, uncut-impl-Uncut-next_piece-returns-clause-joined-goal,
+    uncut-impl-Uncut-push-returns-goal
+from Rattle.chunking.specs use append_byte, appended, fingerprint, window
+from Rattle.chunking.specs.Lemmas.Fingerprint use
+    AreBytes, append_by_table, append_byte_less, appended_less, times_power_less, times_power_next,
+    times_x_is
+from Rattle.chunking.specs.Lemmas.Window use left_over_less, table_grows, window_moves
+from Rattle.chunking.specs.Tables use IsTable, above_of, leaving_of, times_power, times_x
 from Rattle.core.specs.Lemmas.Auto use with_elements
 from Rattle.core.specs.Lemmas.Traits.Clone use equal_appends, equal_clones
-from native.List use drop, drop-drop, drop_of_length-le, elements, length, take, take-append-drop
-from std.List use append-nil, append_assoc, ◌++◌
-from std.Logic use inl, inr
-from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+from RattleLanguage.Target use address_space
+from native.Bits use bit_and-two-pow-sub-one
+from native.List use
+    drop, drop-drop, drop-take, drop_of_length-le, elements, get_elem?, length, length-set, set,
+    take, take-append-drop
+from native.Nat use mod-eq_of_lt
+from std.List use [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use some_inj
+from std.Path use ap, ap₂, refl, sym, ◌∙◌, ◌≡◌
 
 pub ruleset default_tactic = (with_elements, append-nil, append_assoc)
 
@@ -39,3 +60,164 @@ uncut-impl-Uncut-next_piece-returns-clause-joined known piece is =
       grind only
         (known.end-self, drop-drop length known.args.self.old.start known.args.self.old.bytes) in
     grind only (cut, after, take-append-drop length before)
+
+pub polynomial-times_x-returns {𝓁} : polynomial-times_x-returns-goal {𝓁}
+polynomial-times_x-returns known below =
+    let product : known.args.factor * 2 % 2 ^ 64 ≡ known.args.factor * 2 = omega in
+    let is = times_x_is known.args.divisor known.args.factor below in
+    let bit = bit_and-two-pow-sub-one 1 (known.product.result / 2 ^ 53) in
+    elim known.if-product-eq1.branch [
+      | inl way ↦
+          way.value-is
+          ∙ ap (λ x. bit_xor x known.args.divisor) (known.product.is ∙ product)
+          ∙ sym (is.0 (omega (way.if-product-eq1.is, bit, known.product.is)))
+      | inr way ↦
+          way.value-is
+          ∙ (known.product.is ∙ product)
+          ∙ sym (is.1 λ odd. way.if-product-eq1.is (omega (odd, bit, known.product.is)))
+    ]
+
+pub cutter-shifted-loop-rest-init {𝓁} : cutter-shifted-loop-rest-init-goal {𝓁}
+unfolding times_power
+cutter-shifted-loop-rest-init known below = refl
+
+pub cutter-shifted-loop-rest-preserved {𝓁} : cutter-shifted-loop-rest-preserved-goal {𝓁}
+cutter-shifted-loop-rest-preserved known below =
+    let divisor = known.args.polynomial.now.bits in
+    let so_far = known.loop-rest.invariant below in
+    let less : known.loop-rest.rest < 2 ^ 53 = rw so_far (
+      times_power_less divisor known.loop-rest.for-counter known.args.bits
+        known.ranges.polynomial-invariant.degree below) in
+    known.times_x-rest.ensures.value less
+    ∙ ap₂ times_x known.bits.ensures.value so_far
+    ∙ times_power_next divisor known.loop-rest.for-counter known.args.bits
+    ∙ ap (λ n. times_power divisor n known.args.bits) {x = known.loop-rest.for-counter + 1}
+        {y = (known.loop-rest.for-counter + 1) % 2 ^ 32} omega
+
+pub cutter-impl-Cutter-new-loop-byte-preserved {𝓁} :
+    cutter-impl-Cutter-new-loop-byte-preserved-goal {𝓁}
+cutter-impl-Cutter-new-loop-byte-preserved known =
+    let divisor = known.args.polynomial.now.bits in
+    let byte = known.loop-byte.byte in
+    let (leave_all, above_all, leave, stand_above) = known.loop-byte.invariant in
+    let next : (byte + 1) % address_space known.target ≡ suc byte =
+      mod-eq_of_lt (omega known.wide_words.address_space) ∙ omega in
+    let leaving_is : known.shifted-leaving.result ≡ leaving_of divisor byte =
+      known.shifted-leaving.ensures.value omega in
+    let above_is : bit_or known.shifted.result (byte * 2 ^ 53 % 2 ^ 64) ≡ above_of divisor byte =
+      ap₂ bit_or (known.shifted.ensures.value omega) omega in
+    (length-set known.loop-byte.leaving byte known.shifted-leaving.result ∙ leave_all,
+      length-set known.loop-byte.above byte (bit_or known.shifted.result (byte * 2 ^ 53 % 2 ^ 64))
+        ∙ above_all,
+      rw (next, leaving_is)
+        (table_grows (leaving_of divisor) byte known.loop-byte.leaving leave omega),
+      rw (next, above_is)
+        (table_grows (above_of divisor) byte known.loop-byte.above stand_above omega))
+
+pub cutter-impl-Cutter-pushed-returns {𝓁} : cutter-impl-Cutter-pushed-returns-goal {𝓁}
+cutter-impl-Cutter-pushed-returns known below =
+    let divisor = known.args.self.now.polynomial.bits in
+    let print = known.args.print in
+    let place : bit_and (print / 2 ^ 45) 255 ≡ print / 2 ^ 45 =
+      omega (bit_and-two-pow-sub-one 8 (print / 2 ^ 45)) in
+    let entry : known.element-self-above.value ≡ above_of divisor (print / 2 ^ 45) = some_inj.0 (
+      sym known.element-self-above.is
+      ∙ ap (get_elem? known.args.self.now.above) place
+      ∙ known.ranges.self-invariant.stand_above (print / 2 ^ 45) omega) in
+    ap₂ (λ high. bit_xor (bit_or high known.args.byte)) {x = print * 2 ^ 8 % 2 ^ 64}
+      {y = print * 256} omega entry
+    ∙ append_by_table divisor print known.args.byte known.ranges.self-polynomial-invariant.degree
+        below known.ranges.byte
+
+pub cutter-impl-Cutter-first_piece-loop-byte-init {𝓁} :
+    cutter-impl-Cutter-first_piece-loop-byte-init-goal {𝓁}
+cutter-impl-Cutter-first_piece-loop-byte-init known =
+    let divisor = known.args.self.now.polynomial.bits in
+    let whole : known.into_iter.result ≡ window known.args.bytes.now 524288 =
+      known.into_iter.ensures.value
+      ∙ known.index.ensures.value
+      ∙ drop-take 524224 524288 known.args.bytes.now in
+    (omega, ap (appended divisor 0) whole)
+
+pub cutter-impl-Cutter-first_piece-loop-byte-preserved {𝓁} :
+    cutter-impl-Cutter-first_piece-loop-byte-preserved-goal {𝓁}
+unfolding appended
+cutter-impl-Cutter-first_piece-loop-byte-preserved known =
+    let divisor = known.args.self.now.polynomial.bits in
+    let print = known.loop-byte.print in
+    let byte = known.in-Some.field-0.now in
+    let (less, same) = known.loop-byte.invariant in
+    let opened : known.loop-byte.byte-iterator ≡ byte ∷ known.borrow-next.new =
+      grind (known.next.ensures.value, known.in-Some.is) in
+    let pushed = known.pushed-print.ensures.value less in
+    (rw pushed (
+        append_byte_less divisor print byte known.ranges.self-polynomial-invariant.degree less
+          known.ranges-byte.byte),
+      ap (λ hash. appended divisor hash known.borrow-next.new) pushed
+        ∙ ap (appended divisor print) (sym opened)
+        ∙ same)
+
+pub cutter-impl-Cutter-first_piece-loop-i-init {𝓁} :
+    cutter-impl-Cutter-first_piece-loop-i-init-goal {𝓁}
+unfolding appended
+cutter-impl-Cutter-first_piece-loop-i-init known =
+    let ended : known.loop-byte.byte-iterator ≡ [] =
+      grind (known.next.ensures.value, known.in-None.is) in
+    (ap (appended known.args.self.now.polynomial.bits known.loop-byte.print) (sym ended)
+        ∙ known.loop-byte.invariant.1,
+      λ place above below _. absurd omega)
+
+pub cutter-impl-Cutter-first_piece-returns-then-print-eq0-clause-first {𝓁} :
+    cutter-impl-Cutter-first_piece-returns-then-print-eq0-clause-first-goal {𝓁}
+cutter-impl-Cutter-first_piece-returns-then-print-eq0-clause-first known =
+    let divisor = known.args.self.now.polynomial.bits in
+    let (same, none_before) = known.loop-i.invariant in
+    let ends : known.loop-i.print % 1048576 ≡ 0 =
+      omega (bit_and-two-pow-sub-one 20 known.loop-i.print, known.if-print-eq0.is) in
+    let below_end : (known.loop-i.i ≤ length known.args.bytes.now) × (known.loop-i.i ≤ 8388608) =
+      elim known.if-len-lt8388608.branch [
+        | inl way ↦
+            omega (way, way.len-end.ensures.value, known.len-2.ensures.value, known.loop-i-test.is)
+        | inr way ↦ omega (way, known.len-2.ensures.value, known.loop-i-test.is)
+      ] in
+    (below_end.0, below_end.1, none_before,
+      inr (inr (known.loop-i.is-between.0, ap (λ hash. hash % 1048576) (sym same) ∙ ends)))
+
+pub cutter-impl-Cutter-first_piece-loop-i-preserved {𝓁} :
+    cutter-impl-Cutter-first_piece-loop-i-preserved-goal {𝓁}
+cutter-impl-Cutter-first_piece-loop-i-preserved known =
+    let divisor = known.args.self.now.polynomial.bits in
+    let i = known.loop-i.i in
+    let (same, none_before) = known.loop-i.invariant in
+    let next : (i + 1) % address_space known.target ≡ suc i =
+      mod-eq_of_lt (omega known.wide_words.address_space) ∙ omega in
+    let bytes_in : AreBytes known.args.bytes.now = known.ranges.bytes-items in
+    let first = known.element-bytes.value in
+    let last = known.element-bytes-2.value in
+    let is = known.ranges.self-polynomial-invariant.degree in
+    let leaves : known.element-self-leaving.value ≡ leaving_of divisor first = some_inj.0 (
+      sym known.element-self-leaving.is
+      ∙ known.ranges.self-invariant.leave first known.ranges-bytes.value) in
+    let left_over : bit_xor known.loop-i.print known.element-self-leaving.value
+        ≡ bit_xor (fingerprint divisor (window known.args.bytes.now i)) (leaving_of divisor first) =
+      ap₂ bit_xor same leaves in
+    (known.pushed-print-2.ensures.value (
+          rw left_over (
+            left_over_less divisor known.args.bytes.now i first is bytes_in
+              known.ranges-bytes.value))
+        ∙ ap (λ hash. append_byte divisor hash last) left_over
+        ∙ window_moves divisor known.args.bytes.now i first last is bytes_in omega
+            known.element-bytes.is known.element-bytes-2.is
+        ∙ ap (λ place. fingerprint divisor (window known.args.bytes.now place)) (sym next),
+      λ place above below ends.
+        let cases : (place < i) ⊎ (place ≡ i) = omega in
+        elim cases [
+          | inl before ↦ none_before place above before ends
+          | inr now ↦ known.if-print-eq0.is (
+              bit_and-two-pow-sub-one 20 known.loop-i.print
+              ∙ ap (λ hash. hash % 1048576)
+                  (same
+                    ∙ ap (λ place. fingerprint divisor (window known.args.bytes.now place))
+                        (sym now))
+              ∙ ends)
+        ])

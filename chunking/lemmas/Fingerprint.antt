@@ -1,0 +1,389 @@
+-- Why the cutter's two tables may be used: division by a polynomial goes through `bit_xor`.
+
+from Prim.Native.Nat use bit_or, bit_xor, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.chunking.specs use append_byte, appended, less_multiple, rest_of
+from Rattle.chunking.specs.Tables use above_of, leaving_of, take_off, times_power, times_x
+from native.Bits use
+    bit_or_comm, bit_xor-div-two-pow, bit_xor-lt-two-pow, bit_xor-mul-two-pow, bit_xor-zero,
+    bit_xor_assoc, bit_xor_cancel_left, bit_xor_cancel_right, bit_xor_comm, bit_xor_left_comm,
+    bit_xor_self, mul-two-pow-bit_or, mul-two-pow-bit_xor, mul-two-pow-lt-two-pow,
+    two-pow-le-two-pow, two-pow-pos, zero-bit_xor
+from native.Bool use ltb
+from native.List use get_elem?, length
+from native.Nat use mul_assoc, mul_comm, pow-add, pow-suc
+from std.Bool use cond, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use some
+from std.Path use ap, ap₂, refl, sym, ◌∙◌, ◌≡◌
+
+-- ---- One step of a division
+
+below_or_one : (m a : ℕ) → a < 2 * m → (a < m) ⊎ (a / m ≡ 1)
+below_or_one m a below =
+    let cases : (a < m) ⊎ (m ≤ a) = omega in
+    elim cases [ inl less ↦ inl less | inr more ↦ inr grind ]
+
+below_of_quotient : (m a : ℕ) → 0 < m → a / m ≡ 0 → a < m
+below_of_quotient m a positive is = grind
+
+quotient_of_below : (m a : ℕ) → a < m → a / m ≡ 0
+quotient_of_below m a below = grind
+
+not_below : (m a : ℕ) → a / m ≡ 1 → ltb a m ≡ false
+not_below m a is = grind
+
+multiple_is_one : (divisor m n : ℕ) → 0 < n → divisor / m ≡ 1 → divisor * n / (m * n) ≡ 1
+multiple_is_one divisor m n positive is = grind
+
+twice : (n : ℕ) → 2 ^ suc n ≡ 2 * 2 ^ n
+twice n = omega (pow-suc 2 n)
+
+xor_of_ones : (n a b : ℕ) → a / 2 ^ n ≡ 1 → b / 2 ^ n ≡ 1 → bit_xor a b < 2 ^ n
+xor_of_ones n a b one_a one_b =
+    below_of_quotient (2 ^ n) (bit_xor a b) (two-pow-pos n)
+      (bit_xor-div-two-pow n a b ∙ ap₂ bit_xor one_a one_b)
+
+xor_of_one : (n a b : ℕ) → a / 2 ^ n ≡ 1 → b < 2 ^ n → bit_xor a b / 2 ^ n ≡ 1
+xor_of_one n a b one_a below =
+    bit_xor-div-two-pow n a b ∙ ap₂ bit_xor one_a (quotient_of_below (2 ^ n) b below)
+
+take_off_below : (m taken number : ℕ) → number < m → take_off m taken number ≡ number
+unfolding take_off
+take_off_below m taken number below = grind
+
+take_off_one :
+    (m taken number : ℕ) → number / m ≡ 1 → take_off m taken number ≡ bit_xor number taken
+unfolding take_off
+take_off_one m taken number is = rw (not_below m number is) refl
+
+take_off_less : (n taken number : ℕ)
+    → taken / 2 ^ n ≡ 1
+    → number < 2 * 2 ^ n
+    → take_off (2 ^ n) taken number < 2 ^ n
+take_off_less n taken number one below = elim (below_or_one (2 ^ n) number below) [
+  | inl less ↦ rw (take_off_below (2 ^ n) taken number less) less
+  | inr is ↦ rw (take_off_one (2 ^ n) taken number is) (xor_of_ones n number taken is one)
+]
+
+take_off_xor : (n taken a b : ℕ)
+    → taken / 2 ^ n ≡ 1
+    → a < 2 * 2 ^ n
+    → b < 2 * 2 ^ n
+    → take_off (2 ^ n) taken (bit_xor a b)
+      ≡ bit_xor (take_off (2 ^ n) taken a) (take_off (2 ^ n) taken b)
+take_off_xor n taken a b one below_a below_b =
+    let m = 2 ^ n in
+    elim (below_or_one m a below_a) [
+      | inl less_a ↦ elim (below_or_one m b below_b) [
+        | inl less_b ↦
+            take_off_below m taken (bit_xor a b) (bit_xor-lt-two-pow n a b less_a less_b)
+            ∙ sym (ap₂ bit_xor (take_off_below m taken a less_a) (take_off_below m taken b less_b))
+        | inr is_b ↦
+            take_off_one m taken (bit_xor a b)
+              (ap (λ x. x / m) (bit_xor_comm a b) ∙ xor_of_one n b a is_b less_a)
+            ∙ bit_xor_assoc a b taken
+            ∙ sym (ap₂ bit_xor (take_off_below m taken a less_a) (take_off_one m taken b is_b))
+      ]
+      | inr is_a ↦ elim (below_or_one m b below_b) [
+        | inl less_b ↦
+            take_off_one m taken (bit_xor a b) (xor_of_one n a b is_a less_b)
+            ∙ bit_xor_assoc a b taken
+            ∙ ap (bit_xor a) (bit_xor_comm b taken)
+            ∙ sym (bit_xor_assoc a taken b)
+            ∙ sym (ap₂ bit_xor (take_off_one m taken a is_a) (take_off_below m taken b less_b))
+        | inr is_b ↦
+            take_off_below m taken (bit_xor a b) (xor_of_ones n a b is_a is_b)
+            ∙ sym (
+                ap₂ bit_xor (take_off_one m taken a is_a) (take_off_one m taken b is_b)
+                ∙ bit_xor_assoc a taken (bit_xor b taken)
+                ∙ ap (bit_xor a) (
+                    bit_xor_left_comm taken b taken
+                    ∙ ap (bit_xor b) (bit_xor_self taken)
+                    ∙ bit_xor-zero b))
+      ]
+    ]
+
+-- ---- The rest of a division
+
+one_above : (divisor i : ℕ) → divisor / 2 ^ 53 ≡ 1 → divisor * 2 ^ i / 2 ^ (53 + i) ≡ 1
+one_above divisor i is =
+    ap (λ m. divisor * 2 ^ i / m) (pow-add 2 53 i)
+    ∙ multiple_is_one divisor (2 ^ 53) (2 ^ i) (two-pow-pos i) is
+
+next_power : (i : ℕ) → 2 ^ (53 + suc i) ≡ 2 * 2 ^ (53 + i)
+next_power i = ap (λ n. 2 ^ n) {x = 53 + suc i} {y = suc (53 + i)} omega ∙ twice (53 + i)
+
+rest_of_less : (divisor count number : ℕ)
+    → divisor / 2 ^ 53 ≡ 1
+    → number < 2 ^ (53 + count)
+    → rest_of divisor count number < 2 ^ 53
+unfolding rest_of less_multiple take_off
+rest_of_less divisor zero number is below = below
+rest_of_less divisor (suc i) number is below =
+    rest_of_less divisor i (take_off (2 ^ (53 + i)) (divisor * 2 ^ i) number) is (
+      take_off_less (53 + i) (divisor * 2 ^ i) number (one_above divisor i is)
+        (rw (← next_power i) below))
+
+rest_of_xor : (divisor count a b : ℕ)
+    → divisor / 2 ^ 53 ≡ 1
+    → a < 2 ^ (53 + count)
+    → b < 2 ^ (53 + count)
+    → rest_of divisor count (bit_xor a b)
+      ≡ bit_xor (rest_of divisor count a) (rest_of divisor count b)
+unfolding rest_of less_multiple take_off
+rest_of_xor divisor zero a b is below_a below_b = refl
+rest_of_xor divisor (suc i) a b is below_a below_b =
+    let n = 53 + i in
+    let taken = divisor * 2 ^ i in
+    let one = one_above divisor i is in
+    let less_a : a < 2 * 2 ^ n = rw (← next_power i) below_a in
+    let less_b : b < 2 * 2 ^ n = rw (← next_power i) below_b in
+    ap (rest_of divisor i) (take_off_xor n taken a b one less_a less_b)
+    ∙ rest_of_xor divisor i (take_off (2 ^ n) taken a) (take_off (2 ^ n) taken b) is
+        (take_off_less n taken a one less_a) (take_off_less n taken b one less_b)
+
+rest_of_small : (divisor count number : ℕ) → number < 2 ^ 53 → rest_of divisor count number ≡ number
+unfolding rest_of less_multiple take_off
+rest_of_small divisor zero number below = refl
+rest_of_small divisor (suc i) number below =
+    ap (rest_of divisor i) (
+      take_off_below (2 ^ (53 + i)) (divisor * 2 ^ i) number
+        (omega (below, two-pow-le-two-pow 53 (53 + i) omega)))
+    ∙ rest_of_small divisor i number below
+
+-- Steps above the number's degree take nothing off.
+rest_of_more : (divisor more count number : ℕ)
+    → count ≤ more
+    → number < 2 ^ (53 + count)
+    → rest_of divisor more number ≡ rest_of divisor count number
+unfolding rest_of less_multiple take_off
+rest_of_more divisor zero count number most below =
+    ap (λ n. rest_of divisor n number) {x = zero} {y = count} omega
+rest_of_more divisor (suc i) count number most below =
+    let cases : (count ≤ i) ⊎ (suc i ≡ count) = omega in
+    elim cases [
+      | inl less ↦
+          ap (rest_of divisor i) (
+            take_off_below (2 ^ (53 + i)) (divisor * 2 ^ i) number
+              (omega (below, two-pow-le-two-pow (53 + count) (53 + i) omega)))
+          ∙ rest_of_more divisor i count number less below
+      | inr is ↦ ap (λ n. rest_of divisor n number) is
+    ]
+
+-- ---- Times `x`, again and again
+
+take_off_twice :
+    (m taken number : ℕ) → take_off (m * 2) (taken * 2) (number * 2) ≡ take_off m taken number * 2
+unfolding take_off
+take_off_twice m taken number =
+    let cases : (number < m) ⊎ (m ≤ number) = omega in
+    elim cases [ inl less ↦ grind | inr more ↦ grind (bit_xor-mul-two-pow 1 number taken) ]
+
+rest_of_twice : (divisor i number : ℕ)
+    → rest_of divisor (suc i) (number * 2) ≡ times_x divisor (rest_of divisor i number)
+unfolding rest_of less_multiple take_off times_x
+rest_of_twice divisor zero number =
+    ap (λ taken. take_off (2 ^ 53) taken (number * 2)) {x = divisor * 2 ^ 0} {y = divisor} omega
+rest_of_twice divisor (suc i) number =
+    let reached = take_off (2 ^ (53 + i)) (divisor * 2 ^ i) number in
+    let doubled : take_off (2 ^ (53 + suc i)) (divisor * 2 ^ suc i) (number * 2) ≡ reached * 2 =
+      ap₂ (λ m taken. take_off m taken (number * 2)) (next_power i ∙ mul_comm 2 (2 ^ (53 + i)))
+        (ap (λ power. divisor * power) (pow-suc 2 i) ∙ sym (mul_assoc divisor (2 ^ i) 2))
+      ∙ take_off_twice (2 ^ (53 + i)) (divisor * 2 ^ i) number in
+    ap (rest_of divisor (suc i)) doubled ∙ rest_of_twice divisor i reached
+
+pub times_power_is : (divisor count number : ℕ)
+    → number < 2 ^ 53
+    → times_power divisor count number ≡ rest_of divisor count (number * 2 ^ count)
+unfolding times_power
+times_power_is divisor zero number below = unfold rest_of in omega
+times_power_is divisor (suc i) number below =
+    ap (times_x divisor) (times_power_is divisor i number below)
+    ∙ sym (rest_of_twice divisor i (number * 2 ^ i))
+    ∙ ap (rest_of divisor (suc i))
+        (mul_assoc number (2 ^ i) 2 ∙ ap (λ power. number * power) (sym (pow-suc 2 i)))
+
+times_power_add : (divisor i j number : ℕ)
+    → times_power divisor i (times_power divisor j number) ≡ times_power divisor (i + j) number
+unfolding times_power
+times_power_add divisor zero j number =
+    ap (λ n. times_power divisor n number) {x = j} {y = zero + j} omega
+times_power_add divisor (suc i) j number =
+    ap (times_x divisor) (times_power_add divisor i j number)
+    ∙ ap (λ n. times_power divisor n number) {x = suc (i + j)} {y = suc i + j} omega
+
+pub times_power_less : (divisor count number : ℕ)
+    → divisor / 2 ^ 53 ≡ 1
+    → number < 2 ^ 53
+    → times_power divisor count number < 2 ^ 53
+times_power_less divisor count number is below = rw (times_power_is divisor count number below) (
+    rest_of_less divisor count (number * 2 ^ count) is
+      (mul-two-pow-lt-two-pow 53 count (53 + count) number below omega))
+
+-- ---- One byte more
+
+joined : (hash byte : ℕ) → byte < 256 → bit_or (hash * 256) byte ≡ bit_xor (hash * 256) byte
+joined hash byte below =
+    mul-two-pow-bit_or 8 hash byte below ∙ sym (mul-two-pow-bit_xor 8 hash byte below)
+
+joined_less : (hash byte : ℕ) → hash < 2 ^ 53 → byte < 256 → bit_or (hash * 256) byte < 2 ^ 61
+joined_less hash byte less below = omega (mul-two-pow-bit_or 8 hash byte below)
+
+pub append_byte_less : (divisor hash byte : ℕ)
+    → divisor / 2 ^ 53 ≡ 1
+    → hash < 2 ^ 53
+    → byte < 256
+    → append_byte divisor hash byte < 2 ^ 53
+unfolding append_byte
+append_byte_less divisor hash byte is less below =
+    rest_of_less divisor 8 (bit_or (hash * 256) byte) is (joined_less hash byte less below)
+
+-- What `Cutter::pushed` computes, with the entry of its table `above`.
+pub append_by_table : (divisor hash byte : ℕ)
+    → divisor / 2 ^ 53 ≡ 1
+    → hash < 2 ^ 53
+    → byte < 256
+    → bit_xor (bit_or (hash * 256) byte) (above_of divisor (hash / 2 ^ 45))
+      ≡ append_byte divisor hash byte
+unfolding append_byte
+append_by_table divisor hash byte is less below =
+    let top = hash / 2 ^ 45 in
+    let number = bit_or (hash * 256) byte in
+    let low = number % 2 ^ 53 in
+    let high = top * 2 ^ 53 in
+    let rest = times_power divisor 53 top in
+    let top_less : top < 256 = omega in
+    let rest_less : rest < 2 ^ 53 = times_power_less divisor 53 top is omega in
+    let low_less : low < 2 ^ 53 = omega in
+    let parts : number ≡ bit_xor high low =
+      omega (mul-two-pow-bit_or 8 hash byte below, mul-two-pow-bit_xor 53 top low low_less) in
+    let entry : bit_or rest high ≡ bit_xor high rest =
+      bit_or_comm rest high
+      ∙ mul-two-pow-bit_or 53 top rest rest_less
+      ∙ sym (mul-two-pow-bit_xor 53 top rest rest_less) in
+    let rest_of_high : rest_of divisor 8 high ≡ rest =
+      sym (rest_of_more divisor 53 8 high omega omega)
+      ∙ sym (times_power_is divisor 53 top omega) in
+    let right : rest_of divisor 8 number ≡ bit_xor rest low =
+      ap (rest_of divisor 8) parts
+      ∙ rest_of_xor divisor 8 high low is omega omega
+      ∙ ap₂ bit_xor rest_of_high (rest_of_small divisor 8 low low_less) in
+    ap₂ bit_xor parts entry
+    ∙ bit_xor_assoc high low (bit_xor high rest)
+    ∙ ap (bit_xor high) (bit_xor_left_comm low high rest)
+    ∙ bit_xor_cancel_left high (bit_xor low rest)
+    ∙ bit_xor_comm low rest
+    ∙ sym right
+
+append_xor : (divisor hash other byte : ℕ)
+    → divisor / 2 ^ 53 ≡ 1
+    → hash < 2 ^ 53
+    → other < 2 ^ 53
+    → byte < 256
+    → append_byte divisor (bit_xor hash other) byte
+      ≡ bit_xor (append_byte divisor hash byte) (times_power divisor 8 other)
+unfolding append_byte
+append_xor divisor hash other byte is less other_less below =
+    let split : bit_or (bit_xor hash other * 256) byte
+        ≡ bit_xor (bit_or (hash * 256) byte) (other * 256) =
+      joined (bit_xor hash other) byte below
+      ∙ ap (λ x. bit_xor x byte) (bit_xor-mul-two-pow 8 hash other)
+      ∙ bit_xor_assoc (hash * 256) (other * 256) byte
+      ∙ ap (bit_xor (hash * 256)) (bit_xor_comm (other * 256) byte)
+      ∙ sym (bit_xor_assoc (hash * 256) byte (other * 256))
+      ∙ ap (λ x. bit_xor x (other * 256)) (sym (joined hash byte below)) in
+    ap (rest_of divisor 8) split
+    ∙ rest_of_xor divisor 8 (bit_or (hash * 256) byte) (other * 256) is
+        (joined_less hash byte less below) omega
+    ∙ ap (bit_xor (rest_of divisor 8 (bit_or (hash * 256) byte)))
+        (sym (times_power_is divisor 8 other other_less))
+
+-- ---- One byte less
+
+abbrev pub AreBytes : List ℕ → Type 0
+AreBytes bytes = (i byte : ℕ) → get_elem? bytes i ≡ some byte → byte < 256
+
+rest_are_bytes : (first : ℕ) (more : List ℕ) → AreBytes (first ∷ more) → AreBytes more
+rest_are_bytes first more all i byte is = all (suc i) byte is
+
+appended_xor : (divisor hash other : ℕ) (bytes : List ℕ)
+    → divisor / 2 ^ 53 ≡ 1
+    → hash < 2 ^ 53
+    → other < 2 ^ 53
+    → AreBytes bytes
+    → appended divisor (bit_xor hash other) bytes
+      ≡ bit_xor (appended divisor hash bytes) (times_power divisor (8 * length bytes) other)
+unfolding appended times_power
+appended_xor divisor hash other [] is less other_less _ = refl
+appended_xor divisor hash other (byte ∷ more) is less other_less every =
+    let below : byte < 256 = every 0 byte refl in
+    let all = rest_are_bytes byte more every in
+    ap (λ x. appended divisor x more) (append_xor divisor hash other byte is less other_less below)
+    ∙ appended_xor divisor (append_byte divisor hash byte) (times_power divisor 8 other) more is
+        (append_byte_less divisor hash byte is less below)
+        (times_power_less divisor 8 other is other_less) all
+    ∙ ap (bit_xor (appended divisor (append_byte divisor hash byte) more)) (
+        times_power_add divisor (8 * length more) 8 other
+        ∙ ap (λ n. times_power divisor n other) {x = 8 * length more + 8}
+            {y = 8 * length (byte ∷ more)} omega)
+
+-- What `Cutter::first_piece` takes out of a window's hash before it adds the next byte.
+pub without_first : (divisor first : ℕ) (window : List ℕ)
+    → divisor / 2 ^ 53 ≡ 1
+    → AreBytes (first ∷ window)
+    → length window ≡ 63
+    → bit_xor (appended divisor 0 (first ∷ window)) (leaving_of divisor first)
+      ≡ appended divisor 0 window
+unfolding appended
+without_first divisor first window is every size =
+    let below : first < 256 = every 0 first refl in
+    let all = rest_are_bytes first window every in
+    let alone : append_byte divisor 0 first ≡ bit_xor 0 first =
+      unfold append_byte in
+      ap (rest_of divisor 8) {y = first} (omega (mul-two-pow-bit_or 8 0 first below))
+      ∙ rest_of_small divisor 8 first omega
+      ∙ sym (zero-bit_xor first) in
+    ap (λ x. bit_xor x (times_power divisor 504 first))
+      (ap (λ x. appended divisor x window) alone
+        ∙ appended_xor divisor 0 first window is omega omega all
+        ∙ ap (λ n. bit_xor (appended divisor 0 window) (times_power divisor n first))
+            {x = 8 * length window} {y = 504} omega)
+    ∙ bit_xor_cancel_right (appended divisor 0 window) (times_power divisor 504 first)
+
+pub appended_last : (divisor hash : ℕ) (bytes : List ℕ) (last : ℕ)
+    → appended divisor hash (bytes ++ [ last ])
+      ≡ append_byte divisor (appended divisor hash bytes) last
+unfolding appended
+appended_last divisor hash [] last = refl
+appended_last divisor hash (byte ∷ more) last =
+    appended_last divisor (append_byte divisor hash byte) more last
+
+pub appended_less : (divisor hash : ℕ) (bytes : List ℕ)
+    → divisor / 2 ^ 53 ≡ 1
+    → hash < 2 ^ 53
+    → AreBytes bytes
+    → appended divisor hash bytes < 2 ^ 53
+unfolding appended
+appended_less divisor hash [] is less _ = less
+appended_less divisor hash (byte ∷ more) is less every =
+    let below : byte < 256 = every 0 byte refl in
+    let all = rest_are_bytes byte more every in
+    appended_less divisor (append_byte divisor hash byte) more is
+      (append_byte_less divisor hash byte is less below) all
+
+-- ---- What the code does
+
+pub times_x_is : (divisor number : ℕ)
+    → number < 2 ^ 53
+    → (number * 2 / 2 ^ 53 % 2 ≡ 1 → times_x divisor number ≡ bit_xor (number * 2) divisor)
+      × (¬ (number * 2 / 2 ^ 53 % 2 ≡ 1) → times_x divisor number ≡ number * 2)
+unfolding times_x
+times_x_is divisor number below = (λ odd. take_off_one (2 ^ 53) divisor (number * 2) omega,
+    λ even. take_off_below (2 ^ 53) divisor (number * 2) omega)
+
+pub times_power_next : (divisor count number : ℕ)
+    → times_x divisor (times_power divisor count number) ≡ times_power divisor (count + 1) number
+unfolding times_power
+times_power_next divisor count number =
+    ap (λ n. times_power divisor n number) {x = suc count} {y = count + 1} omega

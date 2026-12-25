@@ -7,6 +7,7 @@ pub const DEGREE: u32 = 53;
 #[derive(Clone, Copy, PartialEq)]
 pub struct Polynomial {
     bits: u64,
+    ghost degree: { bits / 2 ^ 53 ≡ 1 },
 }
 
 impl Polynomial {
@@ -15,7 +16,9 @@ impl Polynomial {
         if bits >> DEGREE == 1 && is_irreducible(bits) { Some(Polynomial { bits }) } else { None }
     }
 
-    pub fn bits(&self) -> u64 {
+    pub fn bits(&self) -> u64
+        ensures { result ≡ self.now.bits }
+    {
         self.bits
     }
 }
@@ -46,7 +49,9 @@ fn times(left: u64, right: u64, divisor: u64) -> u64 {
     product
 }
 
-pub fn times_x(factor: u64, divisor: u64) -> u64 {
+pub fn times_x(factor: u64, divisor: u64) -> u64
+    ensures { factor < 2 ^ 53 → result ≡ specs.tables.times_x divisor factor }
+{
     let product = factor << 1;
     if product >> DEGREE & 1 == 1 { product ^ divisor } else { product }
 }
