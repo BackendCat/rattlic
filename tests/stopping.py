@@ -17,6 +17,9 @@ from forge import Forged, after_restart, node, write_named
 from helpers import PASSWORD, PROGRAM, contents, expect, expect_same, program, remove, restic
 from watched import text_at, watched, watched_calls
 
+# The released program of version 0.3.0, which knew no `prune`. Without it that version is not tried.
+OLDER = os.environ.get("RATTLIC_0_3")
+
 WRITE, FSYNC, GETDENTS64, OPENAT, UNLINKAT, SYNCFS, RENAMEAT2 = 1, 74, 217, 257, 263, 306, 316
 WRITING = 0o3
 
@@ -272,7 +275,12 @@ def check_others(it, forgotten, parent):
     # What the snapshot that is gone had, so the backup would like to find it in the packs that go.
     restic(it.folder, "restore", "-q", it.old, "--target", source)
     environment = os.environ | {"RESTIC_PASSWORD": PASSWORD}
-    for who in ("rattlic", "restic"):
+    backups = {"rattlic": [PROGRAM, "backup"], "restic": ["restic", "--no-cache", "backup", "-q", "-r"]}
+    if OLDER:
+        backups["rattlic 0.3.0"] = [OLDER, "backup"]
+    else:
+        print("NOT TRIED: a backup by rattlic 0.3.0, since RATTLIC_0_3 names no program")
+    for who, command in backups.items():
         outcomes = []
         for wanted in itertools.count(1):
             copy, count, status = parent / "copy", 0, None
@@ -283,11 +291,7 @@ def check_others(it, forgotten, parent):
                 count += 1
                 if count != wanted:
                     return
-                if who == "rattlic":
-                    status = program("backup", copy, source).returncode
-                else:
-                    command = ["restic", "--no-cache", "-r", str(copy), "backup", "-q", str(source)]
-                    status = subprocess.run(command, env=environment, capture_output=True).returncode
+                status = subprocess.run([*command, copy, source], env=environment, capture_output=True).returncode
             run = watched_calls([PROGRAM, "prune", copy], [FSYNC, SYNCFS, UNLINKAT, RENAMEAT2], back_up, PASSWORD.encode())
             if count < wanted:
                 remove(copy)
@@ -301,9 +305,85 @@ def check_others(it, forgotten, parent):
             restic(copy, "check", "--read-data")
             remove(copy)
         # Before the lock's file is there and after it is gone, only another lock on the folder keeps a program out, and restic has none.
-        expect(f"how backups by {who} ended", set(outcomes), {11} if who == "rattlic" else {0, 11})
+        expect(f"how backups by {who} ended", set(outcomes), {0, 11} if who == "restic" else {11})
         print(f"{who} tried a backup at each of {len(outcomes)} calls: {outcomes.count(11)} times the lock kept it out, and all is whole")
     remove(source)
+
+
+def check_readers(it, parent):
+    """A whole `forget` and `prune` run each time a command that takes no lock opens a file. If it ends with 0 all the same, it says what
+    is so before or after them."""
+    copy = parent / "copy"
+    commands = [("snapshots",), ("check",), ("check", "--read-data"), ("find", "new"), ("find", "old"), ("list", it.old), ("list", it.kept)]
+    calls, told = 0, 0
+    for command, *rest in commands:
+        options, places = [it for it in rest if it.startswith("--")], [it for it in rest if not it.startswith("--")]
+        arguments = [command, *options, copy, *places]
+
+        def remove_old():
+            for removing in (("forget", copy, it.old), ("prune", copy)):
+                run = program(*removing)
+                expect(f"{removing}: {run.stderr}", run.returncode, 0)
+        shutil.copytree(it.folder, copy)
+        right = [program(*arguments)]
+        remove_old()
+        right.append(program(*arguments))
+        remove(copy)
+        right = [(run.stdout, run.stderr) for run in right if run.returncode == 0]
+        for wanted in itertools.count(1):
+            shutil.copytree(it.folder, copy)
+            count = 0
+
+            def meanwhile(process, folder, path, *_):
+                nonlocal count
+                count += 1
+                if count == wanted:
+                    remove_old()
+            run = watched([PROGRAM, *arguments], OPENAT, meanwhile, PASSWORD.encode())
+            remove(copy)
+            if count < wanted:
+                break
+            what = f"{command} {rest}, with a prune at file {wanted}: {run.stdout + run.stderr}"
+            if run.returncode == 0:
+                expect(what, (run.stdout, run.stderr) in right, True)
+            else:
+                expect(what, run.returncode in (1, 2) and run.stdout + run.stderr != b"", True)
+                told += 1
+            calls += 1
+    print(f"a prune at each of {calls} files that another command opens: {told} times that says what it missed, and else its answer is right")
+
+
+def check_group(it, forgotten, parent):
+    """A repository that a group shares has a `config` that the group may read. So may it what a prune writes."""
+    copy = parent / "copy"
+    shutil.copytree(forgotten, copy)
+    before = {path.name for path in (copy / "index").iterdir()}
+    (copy / "config").chmod(0o440)
+    expect("a prune for a group", program("prune", copy).returncode, 0)
+    [new] = [path for path in (copy / "index").iterdir() if path.name not in before]
+    expect("the rights of the new index file", oct(new.stat().st_mode & 0o777), "0o440")
+    remove(copy)
+    print("what a prune writes can be read by the group, if the repository is shared with one")
+
+
+def check_stopped_forget(it, parent):
+    """It says which snapshots went, since `snapshots` can't name them any more."""
+    copy = parent / "copy"
+    shutil.copytree(it.folder, copy)
+    calls = []
+
+    def fail(process, first, *_):
+        if os.readlink(f"/proc/{process}/fd/{first}") == str(copy / "snapshots"):
+            calls.append(first)
+            if len(calls) == 2:
+                return errno.EIO
+    run = watched([PROGRAM, "forget", copy, it.old, it.kept], UNLINKAT, fail, PASSWORD.encode())
+    [stays] = [path.name for path in (copy / "snapshots").iterdir()]
+    [gone] = {it.old, it.kept} - {stays}
+    said = [name[:8].encode() in run.stderr.splitlines()[0].split(b". ")[0] for name in (gone, stays)]
+    expect(f"a forget that stops: {run.stderr}", (run.returncode, run.stdout, said), (2, b"", [True, False]))
+    remove(copy)
+    print("a forget that stops names the snapshots that went")
 
 
 def check_ignored_lock(it, forgotten, parent):
@@ -377,6 +457,9 @@ def main():
         check_power_cuts(it, parent)
         check_full_disk(it, forgotten, parent)
         check_ignored_lock(it, forgotten, parent)
+        check_group(it, forgotten, parent)
+        check_stopped_forget(it, parent)
+        check_readers(it, parent)
         check_kills(it, forgotten, parent)
         check_failing_calls(it, forgotten, parent)
         check_others(it, forgotten, parent)

@@ -43,6 +43,12 @@ jobs:
           bunzip2 restic.bz2
           sudo install -m 755 restic /usr/local/bin/restic
           rm restic
+          old=rattlic-0.3.0-linux-x86_64
+          curl -fsSLO "https://github.com/BackendCat/rattlic/releases/download/v0.3.0/$old.tar.gz"
+          echo "969f3a3e45f0a2e1ad669dcd768b7a1d8460dcf5700fd2b56c161f9bab91c9fe  $old.tar.gz" | sha256sum -c -
+          tar -xf "$old.tar.gz" -C "$RUNNER_TEMP"
+          rm "$old.tar.gz"
+          echo "RATTLIC_0_3=$RUNNER_TEMP/$old/rattlic" >> "$GITHUB_ENV"
           python -m pip install cryptography==51.0.1
           # The test on NTFS maps more than one id.
           sudo apt-get install -y --no-install-recommends ntfs-3g uidmap

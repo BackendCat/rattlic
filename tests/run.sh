@@ -1,7 +1,8 @@
 #!/bin/bash
 # Builds the program without proofs, runs its tests, and removes all that they wrote, also when one fails or is interrupted.
 # Usage: tests/run.sh [TEST]..., where a test is readings, find, trouble, damage, repositories, terminal, backups, interrupted, removing, pruning, stopping, strange, renewal, mounts, zones, commands, compare or restores. Without one, all are run.
-# They need Python 3.14, restic, and 2 GB in TMPDIR, or 500 MB without `restores`.
+# They need Python 3.14, restic, and 2 GB in TMPDIR, or 500 MB without `restores`. If RATTLIC_0_3 names the released program of version
+# 0.3.0, `stopping` tries its backup beside a prune.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
