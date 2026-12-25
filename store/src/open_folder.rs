@@ -22,6 +22,11 @@ const O_NOCTTY: u32 = 0o400;
 const O_CLOEXEC: u32 = 0o2000000;
 
 const RENAME_NOREPLACE: u32 = 1;
+const AT_REMOVEDIR: u32 = 0x200;
+
+const EEXIST: i32 = 17;
+const EINVAL: i32 = 22;
+const ENOSYS: i32 = 38;
 
 pub(crate) struct OpenFolder {
     file: File,
@@ -119,12 +124,30 @@ impl OpenFolder {
     }
 
     /// Fails if something has the new name.
+    ///
+    /// NFS, NTFS by `ntfs-3g` and a mount of `rclone` can't promise that in one step. There, a name that another program takes
+    /// between the look and the renaming is lost to this one. In a repository that does no harm, since a file's name is the hash
+    /// of what is in it, and `config` is only written into folders that this program made. For a restored folder it can only
+    /// strike one that is empty.
     pub(crate) fn rename(&self, old: &Path, new: &Path) -> io::Result<()> {
-        done(linux::renameat2(self.descriptor(), &path_text(old.as_os_str().as_bytes())?, self.descriptor(), &path_text(new.as_os_str().as_bytes())?, RENAME_NOREPLACE))
+        let (from, to) = (path_text(old.as_os_str().as_bytes())?, path_text(new.as_os_str().as_bytes())?);
+        match done(linux::renameat2(self.descriptor(), &from, self.descriptor(), &to, RENAME_NOREPLACE)) {
+            Err(error) if matches!(error.raw_os_error(), Some(EINVAL | ENOSYS)) => {}
+            answer => return answer,
+        }
+        if self.has(new)? {
+            return Err(io::Error::from_raw_os_error(EEXIST));
+        }
+        done(linux::renameat(self.descriptor(), &from, self.descriptor(), &to))
     }
 
     pub(crate) fn remove_file(&self, name: &Path) -> io::Result<()> {
         done(linux::unlinkat(self.descriptor(), &path_text(name.as_os_str().as_bytes())?, 0))
+    }
+
+    /// Fails if something is in it.
+    pub(crate) fn remove_folder(&self, name: &Path) -> io::Result<()> {
+        done(linux::unlinkat(self.descriptor(), &path_text(name.as_os_str().as_bytes())?, AT_REMOVEDIR))
     }
 
     /// The names of all that lies in this folder, in the order of their bytes.
