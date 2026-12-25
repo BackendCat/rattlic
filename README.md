@@ -28,7 +28,7 @@ This is an independent project, not made or endorsed by the authors of restic. I
 
    ```sh
    curl -LO https://github.com/BackendCat/rattlic/releases/download/v0.3.0/rattlic-0.3.0-linux-x86_64.tar.gz
-   echo "cc9afa685513a55a6d0caa084354dbb2c2026e7ad5555e374da81630a9b236a5  rattlic-0.3.0-linux-x86_64.tar.gz" | sha256sum -c
+   echo "969f3a3e45f0a2e1ad669dcd768b7a1d8460dcf5700fd2b56c161f9bab91c9fe  rattlic-0.3.0-linux-x86_64.tar.gz" | sha256sum -c
    tar -xf rattlic-0.3.0-linux-x86_64.tar.gz
    cd rattlic-0.3.0-linux-x86_64
    ```
