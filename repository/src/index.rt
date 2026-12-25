@@ -32,8 +32,12 @@ fn blob(entry: &Value) -> Option<Blob> {
         b"tree" => Kind::Tree,
         _ => return None,
     };
+    // Go leaves a zero out, and reads one that is there as if it were not.
     let plain_length = match optional_field(entry, b"uncompressed_length")? {
-        Some(length) => Some(u32::try_from(length.as_u64()?).ok()?),
+        Some(length) => match u32::try_from(length.as_u64()?).ok()? {
+            0 => None,
+            length => Some(length),
+        },
         None => None,
     };
     Some(Blob {

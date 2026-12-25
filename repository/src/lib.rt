@@ -33,5 +33,5 @@ pub use plan::{Piece, Unplaced, plan, size_of};
 pub use sealed::{Keys, unseal};
 pub use search::{Listings, Readable, Search, Searched, Unsearched, Version, readable, without_case};
 pub use snapshot::{Snapshot, is_known_version, read_snapshot};
-pub use time::Time;
+pub use time::{Time, read_time};
 pub use tree::{Content, Extras, Node, Odd, Tree, read_tree};
