@@ -16,9 +16,10 @@ RECEIVE, ANSWER, GO_ON = 0xC0502100, 0xC0182101, 1
 libc = ctypes.CDLL(None, use_errno=True)
 
 
-def listen(number):
+def listen(numbers):
     """From here on, this process waits at each such call for an answer by the descriptor that this gives."""
-    steps = [(LOAD, 0, 0, 0), (JUMP_IF_EQUAL, 0, 1, number), (RETURN, 0, 0, NOTIFY), (RETURN, 0, 0, ALLOW)]
+    jumps = [(JUMP_IF_EQUAL, len(numbers) - i, 0, number) for i, number in enumerate(numbers)]
+    steps = [(LOAD, 0, 0, 0), *jumps, (RETURN, 0, 0, ALLOW), (RETURN, 0, 0, NOTIFY)]
     code = ctypes.create_string_buffer(b"".join(struct.pack("HBBI", *step) for step in steps))
     program = ctypes.create_string_buffer(struct.pack("HxxxxxxP", len(steps), ctypes.addressof(code)))
     libc.prctl(NO_NEW_PRIVILEGES, 1, 0, 0, 0)
@@ -38,10 +39,15 @@ def text_at(process, address):
 def watched(command, number, action, given=b""):
     """`action` gets the process and the call's six arguments. It gives the number of the error that the call shall end with, or
     None if it shall go on. The answer is that of `subprocess.run`."""
+    return watched_calls(command, [number], lambda number, *call: action(*call), given)
+
+
+def watched_calls(command, numbers, action, given=b""):
+    """The same for several system calls. `action` gets the call's number first. The process is the thread that makes the call."""
     ours, its = socket.socketpair()
 
     def start():
-        listener = listen(number)
+        listener = listen(numbers)
         socket.send_fds(its, [b"x"], [listener])
         os.close(listener)
 
@@ -59,7 +65,7 @@ def watched(command, number, action, given=b""):
             try:
                 fcntl.ioctl(listener, RECEIVE, call)
                 notice, process = struct.unpack_from("QI", call)
-                error = action(process, *struct.unpack_from("6Q", call, 32))
+                error = action(*struct.unpack_from("i", call, 16), process, *struct.unpack_from("6Q", call, 32))
                 fcntl.ioctl(listener, ANSWER, struct.pack("QqiI", notice, 0, -(error or 0), GO_ON if error is None else 0))
             except FileNotFoundError:
                 pass  # The process was killed meanwhile.

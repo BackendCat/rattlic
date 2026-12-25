@@ -1,0 +1,237 @@
+"""Makes repositories and backups, and has the installed restic check, restore and continue them.
+
+Usage: tests/backups.py [SEED] PROGRAM. It needs about 500 MB in TMPDIR.
+"""
+
+import json
+import os
+import pathlib
+import random
+import re
+import subprocess
+import sys
+import tempfile
+
+from helpers import PASSWORD, PROGRAM, contents, described, expect, expect_same, program, remove, restic
+from sources import change_source, make_source
+
+LARGE_BYTES = 40_000_000
+# With these, both programs write the same times.
+UTC = {"TZ": "UTC"}
+
+
+def back_up(what, repository, *paths, status=0, end=b"complete: snapshot "):
+    run = program("backup", repository, *paths)
+    expect(what, (run.returncode, run.stderr, run.stdout.splitlines()[-1][:len(end)]), (status, b"", end))
+    return run.stdout.split()[-1].decode()
+
+
+def snapshot(repository):
+    """What restic says of the newest one."""
+    return json.loads(restic(repository, "snapshots", "--json"))[-1]
+
+
+def expect_sound(repository):
+    restic(repository, "check", "--read-data")
+    run = program("check", "--read-data", repository)
+    expect("our check", (run.returncode, run.stdout.splitlines()[-1]), (0, b"no faults"))
+
+
+def expect_restored(what, repository, name, source, parent):
+    """By restic, with all that it keeps of a file, and by this program."""
+    theirs, ours = parent / "theirs", parent / "ours"
+    restic(repository, "restore", f"{name}:{source.parent}", "--target", theirs)
+    wanted = {path: entry for path, entry in contents(source).items()}
+    expect_same(what, contents(theirs / source.name), wanted)
+    expect(f"{what}, its folder", described(theirs / source.name, None), described(source, None))
+    if (source / "later").exists():
+        expect(f"{what}, an attribute", os.getxattr(theirs / source.name / "later", "user.note"), b"attribute")
+        expect(f"{what}, a hard link", os.path.samefile(*[theirs / source.name / name for name in ("holes", "holes too")]), True)
+    remove(theirs)
+    run = program("restore", repository, name, "--path", source, ours)
+    expect(f"{what}, by us", (run.returncode, run.stderr), (0, b""))
+    found = contents(ours / source.name)
+    expect_same(f"{what}, by us", found, {path: entry for path, entry in wanted.items() if entry != ("special",)})
+    remove(ours)
+
+
+def check_beside_restic(parent, made_by_restic):
+    """What one program saved, the other finds unchanged, with all that is known of each file."""
+    repository, source = parent / "repository", parent / "place" / "source"
+    source.parent.mkdir()
+    make_source(source, LARGE_BYTES)
+    if made_by_restic:
+        restic(repository, "init")
+    else:
+        run = program("init", repository)
+        expect("init", (run.returncode, run.stderr), (0, b""))
+    # restic writes these characters in another way, so the listings differ by their names.
+    unseen = [path.rename(parent / f"unseen {i}") and path for i, path in enumerate(sorted(source.rglob("\u2028*"), reverse=True))]
+    names = []
+    for i in range(2):
+        before = contents(repository)
+        first, second = [lambda: back_up("a backup", repository, source), lambda: os.environ.update(UTC) or restic(repository, "backup", source)][:: 1 if i == 0 else -1]
+        first()
+        packs = {path.name for path in (repository / "data").glob("*/*")}
+        second()
+        [ours, theirs] = json.loads(restic(repository, "snapshots", "--json"))[-2:][:: 1 if i == 0 else -1]
+        if i == 0:
+            expect("the tree of both", ours["tree"], theirs["tree"])
+            expect("packs that the second one added", {path.name for path in (repository / "data").glob("*/*")} - packs, set())
+        after = contents(repository)
+        expect("files that were there before", {path: after.get(path) for path in before if before[path][0] == "file"}, {path: entry for path, entry in before.items() if entry[0] == "file"})
+        expect("what they say of the machine", [ours[key] for key in ("hostname", "username", "uid", "gid", "paths")], [theirs[key] for key in ("hostname", "username", "uid", "gid", "paths")])
+        expect_restored("a restore", repository, ours["id"], source, parent)
+        names.append(ours["id"])
+        if i == 0:
+            change_source(source, LARGE_BYTES)
+            for j in reversed(range(len(unseen))):
+                (parent / f"unseen {j}").rename(unseen[j])
+    expect_sound(repository)
+    restic(repository, "forget", names[0], "--prune", "--max-unused", "0")
+    expect_restored("after a prune", repository, names[1], source, parent)
+    expect("locks that are left", list((repository / "locks").iterdir()), [])
+    remove(source.parent)
+    print(f"a repository of {'restic' if made_by_restic else 'ours'}: both programs save the same, and restore what the other one saved")
+    return repository
+
+
+def check_places(repository, parent):
+    """Several paths, of which some lie in others, are one snapshot, as with restic."""
+    top = parent / "top"
+    for name in ("a/one", "a/two", "b/three", "c"):
+        (top / name).parent.mkdir(parents=True, exist_ok=True)
+        (top / name).write_text(name)
+    (top / "way").symlink_to("a")
+    paths = [top / "b" / "three", top / "a", top / "a" / "one"]
+    back_up("three paths", repository, *paths)
+    ours = snapshot(repository)
+    restic(repository, "backup", *paths[:2])
+    expect("the tree of several paths", ours["tree"], snapshot(repository)["tree"])
+    expect("the paths", ours["paths"], sorted(map(str, paths)))
+
+    back_up("a path behind a link", repository, top / "way" / "one")
+    restic(repository, "restore", "latest", "--target", parent / "theirs")
+    expect("a path behind a link", (parent / "theirs" / str(top / "way" / "one").lstrip("/")).read_text(), "a/one")
+    remove(parent / "theirs")
+
+    run = subprocess.run([PROGRAM, "backup", repository, ".//a/.", "c"], cwd=top, env=os.environ | {"RESTIC_PASSWORD": PASSWORD}, capture_output=True)
+    expect("paths from here", (run.returncode, snapshot(repository)["paths"]), (0, [str(top / "a"), str(top / "c")]))
+
+    (top / "copy").mkdir()
+    subprocess.run(["cp", "-r", repository, top / "copy" / "repository"], check=True)
+    run = program("backup", top / "copy" / "repository", top)
+    left_out = b"left out: " + os.fsencode(top / "copy" / "repository") + b": this is the repository itself"
+    expect("a repository in what is saved", (run.returncode, left_out in run.stdout), (0, True))
+    remove(top)
+    print("paths: several, nested, relative and behind links, and a repository among them")
+
+
+def check_long(repository, parent):
+    """Many files in one folder, many folders in each other, and a file of zeros, which is one piece again and again."""
+    source = parent / "long"
+    (source / "wide").mkdir(parents=True)
+    for i in range(20_000):
+        (source / "wide" / str(i)).write_text(str(i % 100))
+    with open(source / "zeros", "wb") as file:
+        file.truncate(3 * 8_388_608 + 5)
+    os.makedirs(source / "/".join("d" * 300))
+    back_up("a wide and deep folder", repository, source)
+    ours = snapshot(repository)["tree"]
+    restic(repository, "backup", source)
+    expect("the tree of a wide and deep folder", ours, snapshot(repository)["tree"])
+    path = str(source)
+    descriptor = os.open(source, os.O_RDONLY)
+    for _ in range(1000):
+        os.mkdir("e", dir_fd=descriptor)
+        below = os.open("e", os.O_RDONLY, dir_fd=descriptor)
+        os.close(descriptor)
+        descriptor = below
+    os.close(descriptor)
+    run = program("backup", repository, path)
+    expect("too deep a folder", (run.returncode, b"it lies in more than 900 folders" in run.stdout, b"NOT COMPLETE" in run.stdout), (1, True, True))
+    expect_sound(repository)
+    remove(source)
+    print("a folder with 20,000 files, 300 folders in each other, and more folders than are open at once")
+
+
+def check_refusals(repository, parent):
+    file = parent / "file"
+    file.write_text("x")
+    before = contents(repository)
+    (parent / "link").symlink_to("file")
+    (parent / "beside").symlink_to(repository)
+    cases = [
+        ("a missing path", [parent / "no"], b"No such file"),
+        ("a link", [parent / "link"], b"name what it leads to, " + os.fsencode(file)),
+        ("two dots", [parent / ".." / parent.name / "file"], b"without `..`"),
+        ("an empty path", [""], b"without `..`"),
+        ("the repository", [repository], b"in the repository itself"),
+        ("a folder of the repository", [parent / "beside" / "data"], b"in the repository itself"),
+        ("one good and one bad path", [file, parent / "no"], b"No such file"),
+    ]
+    for what, paths, why in cases:
+        run = program("backup", repository, *paths)
+        expect(what, (run.returncode, run.stdout, why in run.stderr), (2, b"", True))
+    expect("no paths", program("backup", repository).returncode, 2)
+    expect("a wrong password", program("backup", repository, file, password="no").returncode, 12)
+    expect("no repository", program("backup", parent / "no", file).returncode, 10)
+    expect_same("the repository after refusals", contents(repository), before)
+
+    made = parent / "made"
+    expect("no password", (program("init", made, password="").returncode, made.exists()), (2, False))
+    expect("no folder above", program("init", made / "in it").returncode, 2)
+    made.mkdir()
+    expect("an empty folder", program("init", made).returncode, 0)
+    run = program("init", made)
+    expect("a repository", (run.returncode, b"is a repository already" in run.stderr), (2, True))
+    (made / "config").rename(parent / "config")
+    before = contents(made)
+    run = program("init", made)
+    expect("a folder with files", (run.returncode, b"is not empty" in run.stderr), (2, True))
+    expect_same("a folder with files", contents(made), before)
+    remove(made)
+    for name in ("file", "link", "beside", "config"):
+        (parent / name).unlink()
+    print("what is refused changes nothing")
+
+
+def check_copies(repository, parent):
+    """A copy may lack empty folders, and may be shared with a group."""
+    copy, file = parent / "copy", parent / "file"
+    subprocess.run(["cp", "-r", repository, copy], check=True)
+    file.write_bytes(random.randbytes(100))
+    for folder in [copy / "locks", *(copy / "data").iterdir()]:
+        if not any(folder.iterdir()):
+            folder.rmdir()
+    (copy / "config").chmod(0o440)
+    back_up("a copy without empty folders", copy, file)
+    modes = {oct(path.stat().st_mode & 0o777) for path in (copy / "snapshots").iterdir()}
+    expect("files for the group", "0o440" in modes, True)
+    expect_sound(copy)
+
+    # An index file or a pack that is lost is not relied on.
+    tree = snapshot(copy)["tree"]
+    for path in (copy / "data").glob("*/*"):
+        path.unlink()
+    run = program("backup", copy, file)
+    expect("a backup into a damaged repository", (run.returncode, b"fault: " in run.stdout, b"\ncomplete: " in run.stdout), (1, True, True))
+    expect("the same tree", snapshot(copy)["tree"], tree)
+    run = program("restore", copy, "latest", parent / "ours")
+    expect("its restore", (run.returncode, b"\ncomplete" in run.stdout), (0, True))
+    for folder in ("ours", "copy", "file"):
+        remove(parent / folder)
+    print("copies: without empty folders, for a group, and with lost packs")
+
+
+random.seed(int(sys.argv[1]) if len(sys.argv) > 2 else 1)
+os.environ |= UTC
+with tempfile.TemporaryDirectory() as parent:
+    parent = pathlib.Path(parent)
+    remove(check_beside_restic(parent, made_by_restic=True))
+    repository = check_beside_restic(parent, made_by_restic=False)
+    check_places(repository, parent)
+    check_long(repository, parent)
+    check_refusals(repository, parent)
+    check_copies(repository, parent)
+    remove(repository)
