@@ -12,7 +12,8 @@
     rattlic prune [--dry-run] REPOSITORY
     rattlic --version
 
-`--help` prints all of them, also after a command. Options may stand in any place. What follows `--` is no option, for a name that starts with one. Only `init`,
+`--help` prints all of them, also after a command. An option that is not known ends the program, and is named. A value stands behind a space, as in
+`--keep-last 7`. Options may stand in any place. What follows `--` is no option, for a name that starts with one. Only `init`,
 `backup`, `forget` and `prune` write into the repository. No file in it is ever changed. Only `forget` and `prune` remove
 what another run has made, apart from the lock files of programs that have ended.
 
@@ -107,9 +108,9 @@ refuse until you type `restic unlock`: `prune`, `check`, `forget`, `tag`, `repai
 `migrate`. It takes away only the locks of programs that are gone. A lock file that is damaged stops every backup. If no
 other program uses the repository, `restic unlock --remove-all` removes it.
 
-A lock that a restart or a power cut left is removed by the next `backup`, `forget` or `prune` on the same machine, once it is 30 minutes old. The lock
-has a hash of `/etc/machine-id` for that, and never the id itself. Where there is no such id, or for the lock of another machine, the message
-names the file. Delete it only if you are sure that its program does not run any more, on any machine.
+A lock that a restart or a power cut left is removed by the next `backup`, `forget` or `prune` on the same machine, once it is 30 minutes old. Before,
+the message says so. The lock has a hash of `/etc/machine-id` for that, and never the id itself. Where there is no such id, or for the lock of
+another machine, the message names the file. Delete it only if you are sure that its program does not run any more, on any machine.
 
 **Never remove the lock of a program that may still be alive**, also not of one that is paused. If the lock of a backup is gone, the backup
 stops and writes no snapshot, since a `prune` may have removed what it relies on. But between its last look at the lock and what it
@@ -189,6 +190,11 @@ line with `missing:`, and the count at the end says that the files are whole apa
 Removes snapshots, and prints a line for each. What they needed stays until `prune` runs. **It can't be undone**, so try it
 with `--dry-run` first, which says what would go and changes nothing.
 
+    removed: e5874bb4  2026-12-21T20:00:01+01:00  laptop  /home/ada/photos
+    removed: 86c9a53c  2026-12-22T20:00:01+01:00  laptop  /home/ada/photos
+    2 snapshots removed
+    what only they needed is still there: `rattlic prune` removes the packs that hold nothing else
+
 - `forget REPOSITORY SNAPSHOT...` removes those that you name, each by 8 digits of its id or more, as `snapshots` prints
   them. `latest` is refused.
 - `forget --keep-last N REPOSITORY` puts the snapshots of the same host and the same paths into one group, and keeps the last
@@ -226,6 +232,7 @@ packs anew and so frees more. These stay too:
   the same again. The copy might be the only good one, and `prune` doesn't open the data, so it keeps both, and says how many bytes that takes. If
   `restic check --read-data` finds no fault, `restic prune` removes them.
 - **A pack that no index file names and whose header can't be read.** A line with `fault:` names it, the rest is done, and the status is 1.
+  So it is each time, until `restic prune` has removed it: do that if `restic check --read-data` finds no fault.
 - **Files with `-tmp-` in their names**, which a killed program leaves. If 16 hexadecimal digits follow, they are rattlic's, and may be deleted
   when no program uses the repository.
 
@@ -233,8 +240,16 @@ packs anew and so frees more. These stay too:
 
 **When it refuses.** It reads all snapshots, index files, folder listings and the headers of all packs first. If one of them is
 damaged, missing or not finished, it removes nothing, names it, and the status is 2. The same goes if there is no snapshot at
-all, and for a file that doesn't belong into `snapshots` or `index`, such as a `.DS_Store` or the "conflicted copy" of a cloud client: move that away.
+all, and for a file that doesn't belong into `snapshots` or `index`, such as a `.DS_Store`, a folder `@eaDir` of a Synology or the "conflicted copy" of a cloud client: move that away.
 It doesn't read the data of files: a byte that has changed there is found by `check --read-data`.
+
+For what is lost or damaged, the message says what helps:
+
+- **A pack is damaged**: `restic repair packs ID` saves what is whole in it again, and leaves a copy of the pack in the current folder. Don't
+  begin with `restic repair index`: that can drop the pack from the index files, and then nothing says where its whole pieces are.
+- **A pack is gone** that an index file names, or **an index file is damaged**: `restic repair index` writes the index files anew.
+- **A piece or a folder listing is missing**: `restic repair index` helps if an index file was lost. If the piece itself is lost, a snapshot
+  can't be whole any more: restore what is left of it, and then `forget` it.
 
 It also refuses, and says the way out, if
 

@@ -9,6 +9,8 @@
   backups it may free little.
 - Both take a lock that excludes other programs, and both have `--dry-run`.
 - A lock that a restart or a power cut left no longer stops anything for ever: on the same machine it goes when it is 30 minutes old.
+- If two programs find one dead lock at the same moment, both go on. Before, one of them could end and say that its own lock was lost.
+- An option that is not known is named, instead of only printing the usage.
 - Ctrl+C ends `backup` soon also while it reads the repository, and a program that slept writes its lock again before it goes on.
 - An error while a folder of the repository is looked at is told, and no longer taken for a folder that isn't there.
 - `check` says that the data of the files was not read, if it was called without `--read-data`.

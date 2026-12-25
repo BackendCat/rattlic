@@ -3,6 +3,8 @@
 *Proof* means that Rattle's checker accepted it for every input, of the values that `store` hands over. What reads and writes the disk is the
 crate `store`, which is only tested, so most rows need both. The names of tests are functions in `tests/`.
 No proof covers names, sizes and times, or how index files are read.
+These are promises of the program. Who calls its crates gets what their contracts say, and from `store`, which has none, values that the
+program turns into lines and a status.
 [How the proofs fit together](architecture.md).
 
 ## Promises
@@ -23,6 +25,7 @@ No proof covers names, sizes and times, or how index files are read.
 | Promise | Held by | Where |
 |---|---|---|
 | After "complete", a power cut takes nothing of the snapshot | proof of the order, tests for `store` | `backup_steps_allowed`, `sync_before_report`; `check_power_cuts` in `interrupted.py` |
+| `backup` changes and removes nothing that is there, apart from locks of programs that have ended, also if it is killed | tests | `check_kills_at_each_step` in `interrupted.py` |
 | What could not be read has a line with `missing:`, and the status is 1 | tests | `check_changing_files` in `interrupted.py` |
 | A new snapshot relies on no pack that is missing, cut short or has a damaged header | tests | `check_damaged_packs` and `check_copies` in `backups.py` |
 | restic restores our backups, and we restic's, with the same bytes | tests | `check_beside_restic` in `backups.py`, `check_with` in `restores.py` |
@@ -44,9 +47,20 @@ No proof covers names, sizes and times, or how index files are read.
 | `prune` removes no snapshot | proof, and tests for `store` | `snapshots_stay`; `check_kills` in `stopping.py` |
 | If `prune` can't read all that decides, or index files contradict each other, it removes nothing, and names the file | tests | `check_refusals` in `pruning.py`, `check_index_files` in `strange.py` |
 | A pack that no index file names goes only if nothing in it is needed. If it can't be read, it stays, and the rest goes on | proof of the choice, tests | `unnamed_packs`; `check_unlisted_copies` and `check_stray_files` in `strange.py` |
-| Each pack goes that has nothing needed | proof of the choice, tests | `unnamed_packs`; `check_random` in `pruning.py` |
+| Each pack goes that has nothing needed, if its header can be read | proof of the choice, tests | `unnamed_packs`; `check_random` in `pruning.py` |
+| The bytes that `prune` names as free, or as grown, are those on the disk | tests | `check_random` and `check_growth` in `pruning.py` |
+| A `forget` that stops names the snapshots that went | tests | `check_stopped_forget` in `stopping.py` |
+| If a pack or an index file is lost or damaged, `prune` names the command of restic that helps, and that costs nothing that could still be restored | tests | `check_ways_out` in `strange.py` |
 | `--dry-run` changes nothing, and tells what the real run does | tests | `check_random` in `pruning.py`, `check_keep_last` in `removing.py` |
 | Nothing behind a symbolic link in the repository is removed | tests | `check_links` in `strange.py` |
+
+**In a script**
+
+| Promise | Held by | Where |
+|---|---|---|
+| 0: all was done and no fault was found. 1: it was done as far as possible, and lines with `fault:` or `missing:` say what is wrong | tests | `check_changing_files` in `interrupted.py`, `try_damaged` in `damage.py`, `check_stray_files` in `strange.py` |
+| 2: it was not done, or not all of it, and the standard error says why. Also if the report can't be written | tests | `check_refusals` in `pruning.py`, `check_closed_output` in `trouble.py` |
+| 10, 11 and 12: no repository, locked, wrong password, as for restic | tests | `check_password_sources` in `repositories.py`, `check_locks_after_restart` in `strange.py`, `check_refusals` in `backups.py` |
 
 ## Together
 
@@ -56,12 +70,14 @@ No proof covers names, sizes and times, or how index files are read.
 | After a `prune` or `forget` was killed, the next `prune` does the rest | tests | `check_kills` in `stopping.py` |
 | After a restart or a power cut too, if the lock that was left is of the same machine and 30 minutes old | tests | `check_power_cuts` in `stopping.py`, `check_locks_after_restart` in `strange.py` |
 | After a killed `backup`, the next `backup` and `prune` work | tests | `check_kills_at_each_step` in `interrupted.py`, `check_left_snapshots` in `strange.py` |
-| Ctrl+C soon ends `backup`, `prune` and `forget`, and gives the lock back | tests | `check_signals` in `strange.py` and in `interrupted.py` |
+| Ctrl+C or a termination soon ends `backup`, `prune` and `forget`, and gives the lock back | tests | `check_signals` in `strange.py` and in `interrupted.py` |
 | A backup beside a `prune`, also by restic or rattlic 0.3.0: one refuses, or both end well | proof of the rule, tests | `snapshots_stay_whole`; `check_others` in `stopping.py` |
 | Backups at the same time are all whole | tests | `check_together` in `interrupted.py` |
 | The lock of a `backup` or `prune` stays fresh, however long that takes | tests, with a shorter time | all of `renewal.py` |
+| If its lock is lost, a `backup` writes no snapshot that it calls complete, and a `prune` ends before the next removal | tests | `check_ignored_lock` in `stopping.py`, all of `renewal.py` |
+| If two programs find the same dead lock, both go on | tests | `check_lock_that_two_remove` in `strange.py` |
 | Beside a `forget` and `prune`, no command that missed something ends with 0 | tests | `check_readers` in `stopping.py`, `check_prune` in `trouble.py` |
-| After each of restic's commands that write, both programs go on | tests | `check_commands` in `commands.py` |
+| After each of restic's commands that write, both programs go on, also with our `forget` and `prune` | tests | `check_commands` in `commands.py` |
 
 ## What we rely on
 
@@ -80,6 +96,8 @@ No proof covers names, sizes and times, or how index files are read.
   change the secret.
 - **That a `prune` frees much.** Often it can't, for the same reason. Packs that a killed backup left, and that the next one saved
   again, stay too: `prune` says so, and `restic prune` removes them.
+- **That the status tells more than that.** `forget` and `prune` also end with 0 if there was nothing to remove, or if something
+  stays for later, such as a snapshot whose group is not sure or a second copy that a killed backup left. Only the lines say so.
 - **That the last N are good.** `--keep-last` counts a backup that was not complete, or of a disk that was not mounted, like any
   other. Run `forget` only after a `backup` with status 0.
 - **The right order after a wrong clock.** Snapshots from the future push out new ones. Remove them by their ids.

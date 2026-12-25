@@ -107,6 +107,10 @@ again what the other has saved.
 ## Remove old backups
 
     $ ./rattlic forget --keep-last 2 /mnt/backup
+    removed: e5874bb4  2026-12-21T20:00:01+01:00  laptop  /home/ada/photos
+    removed: 86c9a53c  2026-12-22T20:00:01+01:00  laptop  /home/ada/photos
+    2 snapshots removed
+    what only they needed is still there: `rattlic prune` removes the packs that hold nothing else
     $ ./rattlic prune /mnt/backup
     18000512 bytes that no snapshot needs stay, in packs that also hold something needed
     2 packs and 2 index files removed, 10489 bytes are free
