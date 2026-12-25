@@ -91,7 +91,7 @@ with tempfile.TemporaryDirectory() as parent:
     # The terminal shows again what is typed, also after Ctrl+C.
     for typed in (b"secret\n", b"\x03"):
         script = f"'{WRAPPER}' snapshots '{repository}'; stty -a"
-        expect("the terminal afterwards", b" echo " in on_terminal(["bash", "--norc", "-c", script], [typed])[1], True)
+        expect("the terminal afterwards", b"echo" in on_terminal(["bash", "--norc", "-c", script], [typed])[1].split(), True)
 
     file = parent / "password"
     file.write_text("secret\n")
