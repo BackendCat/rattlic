@@ -171,12 +171,28 @@ def check_failing_calls(repository, source, parent):
     print("each failing write, sync and renaming ends the backup, and it says so")
 
 
+def index_is_synced_first(repository, source):
+    """Whether a backup that finds all in the index, and so writes no index file, syncs that folder before its snapshot appears. The
+    program that wrote those files may still run, and may not have done it yet."""
+    for _ in range(10):
+        calls = []
+
+        def record(number, process, first, second, third, fourth, *_):
+            folder = os.readlink(f"/proc/{process}/fd/{third if number == RENAMEAT2 else first}")
+            calls.append((number, os.path.basename(folder)))
+        run = watched_calls([PROGRAM, "backup", repository, source], [RENAMEAT2, FSYNC], record, PASSWORD.encode())
+        expect("a backup that finds all", run.returncode, 0)
+        # The folders above the source belong to it too, and other programs may change them meanwhile.
+        if (RENAMEAT2, "index") not in calls:
+            return (FSYNC, "index") in calls[: calls.index((RENAMEAT2, "snapshots"))]
+    raise AssertionError("the folders above the source change all the time")
+
+
 def check_power_cuts(repository, source, parent):
     """The calls are recorded, and after each of them the power is cut: names that were not synced yet are there or not, in every
     combination. Then each snapshot that is there is whole, and one that was reported is there."""
     copy = parent / "copy"
     shutil.copytree(repository, copy)
-    old = {path for path in contents(copy)}
     done, begun = [], {}
 
     def path_of(process, descriptor, name=0):
@@ -242,6 +258,7 @@ def check_power_cuts(repository, source, parent):
             cuts += 1
     expect("whether it was reported", reported, True)
     expect("whether the power was cut often enough", cuts >= 6, True)
+    expect("whether the found index files were synced", index_is_synced_first(copy, source), True)
     remove(copy)
     print(f"{len(done)} events and {cuts} states after a power cut: every snapshot is whole, and a reported one is there")
 
