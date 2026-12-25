@@ -69,11 +69,11 @@ pub enum Error {
     IsRepository(PathBuf),
     /// Something else is there.
     NotEmpty(PathBuf),
-    /// Another program holds a lock that it does not share. The text says which one.
-    Locked(String),
+    /// Another program holds a lock that this one can't stand beside. The text says which one, and the path where the lock is.
+    Locked(String, Option<PathBuf>),
     /// This lock says nothing of its owner.
     BrokenLock(PathBuf),
-    /// The lock was removed while it was needed, so files that the backup relied on may be gone.
+    /// The lock was removed while it was needed, so files that a backup relied on may be gone, or a prune was not alone.
     LockLost,
     /// A signal asked the program to end.
     Interrupted,
@@ -231,15 +231,17 @@ impl fmt::Display for Error {
             Error::NotEmpty(path) => {
                 write!(f, "{} is not empty, and a repository gets a folder of its own. If an `init` was cut off there, remove what it left", shown(path))
             }
-            Error::Locked(owner) => {
-                write!(f, "the repository is locked by {owner}: try again when that has ended. If it was killed, `restic unlock` removes its lock")
+            Error::Locked(owner, None) => write!(f, "the repository is locked by {owner}: try again when that has ended"),
+            Error::Locked(owner, Some(path)) => {
+                let way_out = "If it was killed, `restic unlock` removes its lock, which is";
+                write!(f, "the repository is locked by {owner}: try again when that has ended. {way_out} {}", shown(path))
             }
             Error::BrokenLock(path) => {
                 let way_out = "If no other program uses the repository, `restic unlock --remove-all` removes it";
                 write!(f, "the lock {} is damaged, so nobody knows whose it is. {way_out}", shown(path))
             }
             Error::LockLost => {
-                write!(f, "another program removed this backup's lock, so it may have removed files too that this backup needs")
+                write!(f, "another program removed this program's lock, so the two may have worked at the same time, and files that are needed may be gone")
             }
             Error::Interrupted => write!(f, "a signal asked the program to end"),
             Error::NoRandom(error) => write!(f, "the system gives no random bytes: {error}"),

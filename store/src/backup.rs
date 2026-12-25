@@ -3,7 +3,7 @@
 use crate::check::merged;
 use crate::error::{Error, hex};
 use crate::folder::{Packs, Repository};
-use crate::lock::{Lock, Watch};
+use crate::lock::{Ended, Sharing};
 use crate::maker::now;
 use crate::open_folder::OpenFolder;
 use crate::packer::Packer;
@@ -16,8 +16,6 @@ use repository::{Id, Pack, read_snapshot};
 use std::collections::BTreeSet;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
-use std::signal::{Signal, Signals};
-use std::thread;
 use std::time::Duration;
 
 /// A snapshot that is on the disk with all that it needs.
@@ -30,15 +28,6 @@ pub struct Backup {
     pub faults: Vec<Error>,
     /// Why the times in the snapshot are in UTC, if the time zone can't be read.
     pub zone_fault: Option<Error>,
-}
-
-/// Stops the watching thread also when this one ends early.
-struct Watched<'a>(&'a Watch);
-
-impl Drop for Watched<'_> {
-    fn drop(&mut self) {
-        self.0.end();
-    }
 }
 
 impl Repository {
@@ -61,20 +50,15 @@ impl Repository {
                 return Err(Error::InsideRepository(place.clone()));
             }
         }
-        let signals = Signals::new(&[Signal::Hangup, Signal::Interrupt, Signal::Terminate]).map_err(Error::NoMachine)?;
         let polynomial = self.polynomial()?;
         let maker = Maker::here().map_err(Error::NoMachine)?;
-        let lock = Lock::take(self, &maker)?;
 
-        let watch = Watch::new();
-        let written = thread::scope(|scope| {
-            let _watched = Watched(&watch);
-            scope.spawn(|| watch.keep(&lock, renewal, &signals, &progress));
+        let ended = self.under_lock(Sharing::Shared, &maker, renewal, progress, |lock, watch| {
             let mut faults = Vec::new();
             let packs = self.usable_packs(&mut faults);
             self.sync_found(&packs)?;
-            let packer = Packer::new(self, &watch, &packs);
-            let source = Source::new(&packer, &watch, Cutter::new(&polynomial), &maker.zone, repository, &requests);
+            let packer = Packer::new(self, watch, &packs);
+            let source = Source::new(&packer, watch, Cutter::new(&polynomial), &maker.zone, repository, &requests);
             let started = now();
             let top = source.top(&from_top)?;
             let saved = source.finish();
@@ -97,9 +81,9 @@ impl Repository {
                 return Err(Error::Unreadable("the snapshot"));
             }
             Ok((hex(&id), saved, added, faults))
-        });
-        let released = lock.release();
-        match (written, watch.reason(), released) {
+        })?;
+        let Ended { done, reason, released } = ended;
+        match (done, reason, released) {
             // A signal that came when the snapshot was there already changes nothing.
             (Ok((id, saved, added, faults)), None | Some(Error::Interrupted), Ok(())) => {
                 Ok(Backup { id, saved, added, faults, zone_fault: maker.zone_fault })

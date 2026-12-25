@@ -1,7 +1,8 @@
-//! The lock of a running backup, which other backups share and `prune` respects.
+//! The lock of a running program. Backups share theirs, and what removes something has one alone.
 
 use crate::error::{Error, hex};
 use crate::folder::{Repository, names, read};
+use crate::life::Life;
 use crate::maker::now;
 use crate::open_folder::{OpenFolder, done};
 use crate::quoted::quoted;
@@ -20,12 +21,13 @@ use std::time::{Duration, Instant};
 use unpacking::open_file;
 
 const LOCK_SH: u32 = 1;
+const LOCK_EX: u32 = 2;
 const LOCK_NB: u32 = 4;
 const EWOULDBLOCK: i32 = 11;
 
 /// Two programs that lock at the same moment see each other's file after this time. restic waits as long.
 const SETTLING_MILLISECONDS: u64 = 200;
-/// How often a backup writes its lock again. restic takes one for left behind when it is 30 minutes old, and does the same.
+/// How often the lock is written again. restic takes one for left behind when it is 30 minutes old, and does the same.
 pub const LOCK_RENEWAL_SECONDS: u64 = 5 * 60;
 /// How long the watching thread sleeps before it looks whether the work is done.
 const GLANCE: u32 = 50;
@@ -33,27 +35,115 @@ const GLANCE: u32 = 50;
 const PROGRESS_SECONDS: u64 = 3;
 const POLLIN: u8 = 1;
 
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum Sharing {
+    /// Others may add to the repository meanwhile.
+    Shared,
+    /// Nobody else may use it.
+    Alone,
+}
+
 /// Both locks: the file that restic knows, and Linux's own on the repository's folder, which ends with the process.
 pub(crate) struct Lock<'a> {
     repository: &'a Repository,
     maker: &'a Maker,
+    sharing: Sharing,
     /// The name of the lock's file.
     file: Mutex<Id>,
     _folder: OpenFolder,
 }
 
+/// What was done under a lock, and how the lock ended.
+pub(crate) struct Ended<T> {
+    pub(crate) done: Result<T, Error>,
+    /// Why the work was told to stop, if it was.
+    pub(crate) reason: Option<Error>,
+    pub(crate) released: Result<(), Error>,
+}
+
+/// Stops the watching thread also when the work ends early.
+struct Watched<'a>(&'a Watch);
+
+impl Drop for Watched<'_> {
+    fn drop(&mut self) {
+        self.0.end();
+    }
+}
+
+impl Repository {
+    /// Does the work while the repository is locked, and writes the lock again after each `renewal`. No other thread may run yet, since
+    /// the signals that end a program are taken from here on.
+    pub(crate) fn under_lock<T>(
+        &self,
+        sharing: Sharing,
+        maker: &Maker,
+        renewal: Duration,
+        progress: impl Fn(usize, u64) + Sync,
+        work: impl FnOnce(&Lock, &Watch) -> Result<T, Error>,
+    ) -> Result<Ended<T>, Error> {
+        let signals = Signals::new(&[Signal::Hangup, Signal::Interrupt, Signal::Terminate]).map_err(Error::NoMachine)?;
+        let lock = Lock::take(self, sharing, maker)?;
+        let watch = Watch::new();
+        let done = thread::scope(|scope| {
+            let _watched = Watched(&watch);
+            scope.spawn(|| watch.keep(&lock, renewal, &signals, &progress));
+            work(&lock, &watch)
+        });
+        let released = lock.release();
+        Ok(Ended { done, reason: watch.reason(), released })
+    }
+
+    /// Fails if a lock is there that this one can't stand beside, or one that says nothing. One that a killed program of this kind left
+    /// is removed.
+    fn refuse_others(&self, sharing: Sharing, maker: &Maker, own: Option<Id>) -> Result<(), Error> {
+        let folder = self.folder.join("locks");
+        let ids = match names(&folder) {
+            Ok(names) => names.ids,
+            // A copy of a repository may lack folders that had no file.
+            Err(Error::File(_, error)) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+            Err(error) => return Err(error),
+        };
+        for id in ids.into_iter().filter(|id| Some(*id) != own) {
+            let path = folder.join(hex(&id));
+            let bytes = match read(&path) {
+                // A power cut leaves such a file of restic's, and restic passes over it too.
+                Ok(bytes) if bytes.is_empty() && sharing == Sharing::Shared => continue,
+                Ok(bytes) => bytes,
+                Err(Error::File(_, error)) if error.kind() == io::ErrorKind::NotFound => continue,
+                Err(error) => return Err(error),
+            };
+            let text = open_file(&bytes, &self.keys).ok().and_then(|text| String::from_utf8(text).ok());
+            let lock = text.as_deref().and_then(json::read).ok_or_else(|| Error::BrokenLock(path.clone()))?;
+            if is_left_behind(&lock, maker) {
+                self.remove_lock(&id)?;
+            } else if sharing == Sharing::Alone || !matches!(lock.member(b"exclusive"), Some(Value::Bool(false)) | None) {
+                return Err(Error::Locked(owner(&lock), Some(path)));
+            }
+        }
+        Ok(())
+    }
+
+    fn remove_lock(&self, file: &Id) -> Result<(), Error> {
+        let folder = self.folder.join("locks");
+        let name = hex(file);
+        let removed = OpenFolder::at(&folder).and_then(|open| open.remove_file(Path::new(&name)));
+        removed.map_err(|error| lost_or_failed(&folder.join(&name), error))
+    }
+}
+
 impl<'a> Lock<'a> {
-    pub(crate) fn take(repository: &'a Repository, maker: &'a Maker) -> Result<Lock<'a>, Error> {
+    fn take(repository: &'a Repository, sharing: Sharing, maker: &'a Maker) -> Result<Lock<'a>, Error> {
         let failed = |error| Error::File(repository.folder.clone(), error);
         let folder = OpenFolder::at(&repository.folder).map_err(failed)?;
-        done(linux::flock(folder.as_file().as_raw_fd() as u32, LOCK_SH | LOCK_NB)).map_err(|error| {
-            if error.raw_os_error() == Some(EWOULDBLOCK) { Error::Locked("another program".to_string()) } else { failed(error) }
+        let operation = if sharing == Sharing::Alone { LOCK_EX } else { LOCK_SH };
+        done(linux::flock(folder.descriptor(), operation | LOCK_NB)).map_err(|error| {
+            if error.raw_os_error() == Some(EWOULDBLOCK) { Error::Locked("another program".to_string(), None) } else { failed(error) }
         })?;
-        refuse_exclusive(repository)?;
-        let file = repository.save_sealed("locks", &texts::lock(&now(), maker))?;
-        let lock = Lock { repository, maker, file: Mutex::new(file), _folder: folder };
+        repository.refuse_others(sharing, maker, None)?;
+        let file = repository.save_sealed("locks", &texts::lock(&now(), sharing, maker))?;
+        let lock = Lock { repository, maker, sharing, file: Mutex::new(file), _folder: folder };
         thread::sleep(Duration::from_millis(SETTLING_MILLISECONDS));
-        match refuse_exclusive(repository) {
+        match repository.refuse_others(sharing, maker, Some(file)) {
             Ok(()) => Ok(lock),
             Err(error) => {
                 lock.release()?;
@@ -66,10 +156,10 @@ impl<'a> Lock<'a> {
     /// repository was locked all the time, so it goes too, and `release` finds nothing.
     fn renew(&self) -> Result<(), Error> {
         let mut file = self.file.lock().unwrap();
-        let new = self.repository.save_sealed("locks", &texts::lock(&now(), self.maker))?;
-        if let Err(error) = self.remove(&file) {
+        let new = self.repository.save_sealed("locks", &texts::lock(&now(), self.sharing, self.maker))?;
+        if let Err(error) = self.repository.remove_lock(&file) {
             // The first error says more, and restic takes such a lock away.
-            let _ = self.remove(&new);
+            let _ = self.repository.remove_lock(&new);
             return Err(error);
         }
         *file = new;
@@ -83,15 +173,8 @@ impl<'a> Lock<'a> {
     }
 
     /// Fails like `expect_held`: whoever took the lock away may have done so at any moment before.
-    pub(crate) fn release(self) -> Result<(), Error> {
-        self.remove(&self.file.lock().unwrap())
-    }
-
-    fn remove(&self, file: &Id) -> Result<(), Error> {
-        let folder = self.repository.folder.join("locks");
-        let name = hex(file);
-        let removed = OpenFolder::at(&folder).and_then(|open| open.remove_file(Path::new(&name)));
-        removed.map_err(|error| lost_or_failed(&folder.join(&name), error))
+    fn release(self) -> Result<(), Error> {
+        self.repository.remove_lock(&self.file.lock().unwrap())
     }
 }
 
@@ -99,31 +182,11 @@ fn lost_or_failed(path: &Path, error: io::Error) -> Error {
     if error.kind() == io::ErrorKind::NotFound { Error::LockLost } else { Error::File(path.to_path_buf(), error) }
 }
 
-/// Fails if a lock is there that its owner does not share, or one that says nothing. An empty one is what a power cut leaves of
-/// restic's, and restic passes over it too.
-fn refuse_exclusive(repository: &Repository) -> Result<(), Error> {
-    let folder = repository.folder.join("locks");
-    let ids = match names(&folder) {
-        Ok(names) => names.ids,
-        // A copy of a repository may lack folders that had no file.
-        Err(Error::File(_, error)) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
-        Err(error) => return Err(error),
-    };
-    for id in ids {
-        let path = folder.join(hex(&id));
-        let bytes = match read(&path) {
-            Ok(bytes) if bytes.is_empty() => continue,
-            Ok(bytes) => bytes,
-            Err(Error::File(_, error)) if error.kind() == io::ErrorKind::NotFound => continue,
-            Err(error) => return Err(error),
-        };
-        let text = open_file(&bytes, &repository.keys).ok().and_then(|text| String::from_utf8(text).ok());
-        let lock = text.as_deref().and_then(json::read).ok_or(Error::BrokenLock(path))?;
-        if !matches!(lock.member(b"exclusive"), Some(Value::Bool(false)) | None) {
-            return Err(Error::Locked(owner(&lock)));
-        }
-    }
-    Ok(())
+/// Whether a program of this kind wrote the lock and has ended without removing it. After a restart of the machine nobody can tell.
+fn is_left_behind(lock: &Value, maker: &Maker) -> bool {
+    let process = lock.member(b"pid").and_then(Value::as_u64).and_then(|process| u32::try_from(process).ok());
+    let life = lock.member(b"rattlic").zip(process).and_then(|(life, process)| Life::read(life, process));
+    life.zip(maker.life.as_ref()).is_some_and(|(life, ours)| life.is_over(ours))
 }
 
 fn owner(lock: &Value) -> String {
@@ -134,7 +197,7 @@ fn owner(lock: &Value) -> String {
     format!("process {} of {} on {}, since {}", word("pid"), word("username"), word("hostname"), word("time"))
 }
 
-/// Says to all threads of a backup whether they should stop, and counts what they have read.
+/// Says to all threads whether they should stop, and counts what they have read.
 pub(crate) struct Watch {
     pub(crate) files: AtomicUsize,
     pub(crate) bytes: AtomicU64,

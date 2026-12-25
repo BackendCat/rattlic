@@ -69,7 +69,7 @@ impl From<Error> for Failure {
     fn from(error: Error) -> Failure {
         let status = match error {
             Error::NoRepository(_) => NO_REPOSITORY,
-            Error::Locked(_) => LOCKED,
+            Error::Locked(..) => LOCKED,
             Error::WrongPassword => WRONG_PASSWORD,
             _ => NOT_DONE,
         };

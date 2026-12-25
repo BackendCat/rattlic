@@ -87,18 +87,46 @@ def check_kill(repository, source, parent):
     large.unlink()
     [lock] = (repository / "locks").iterdir()
 
-    expect_goes_on("a backup after a killed one", repository, source, parent)
     run = run_restic(repository, "backup", source)
     expect("restic's backup after a killed one", run.returncode, 0)
-    expect("the lock is nobody's to remove", list((repository / "locks").iterdir()), [lock])
     for command in ("check", "prune"):
         run = run_restic(repository, command)
         said = [word in run.stderr for word in (f"by PID ", f" on {socket.gethostname()} by ", "lock was created at", "`unlock` command")]
         expect(f"restic's {command} after a killed backup", (run.returncode, said), (11, [True] * 4))
-    restic(repository, "unlock")
-    expect("locks after an unlock", list((repository / "locks").iterdir()), [])
+    expect("restic leaves the lock", list((repository / "locks").iterdir()), [lock])
+    expect_goes_on("a backup after a killed one", repository, source, parent)
+    expect("the next backup removes the lock", list((repository / "locks").iterdir()), [])
     restic(repository, "check", "--read-data")
-    print("kill -9: the next backup goes on, and restic names the lock that is left and removes it with `unlock`")
+    print("kill -9: restic names the lock that is left, and the next backup goes on and removes it")
+
+
+def check_left_locks(repository, source):
+    """A lock is removed only if all that it says of its process proves that this one has ended."""
+    def started(process):
+        return int(pathlib.Path(f"/proc/{process}/stat").read_text().rsplit(")", 1)[1].split()[19])
+    ended = subprocess.Popen(["sleep", "0"])
+    start = started(ended.pid)
+    ended.wait()
+    boot, namespace = pathlib.Path("/proc/sys/kernel/random/boot_id").read_text().strip(), os.stat("/proc/self/ns/pid").st_ino
+    dead = {"boot": boot, "namespace": namespace, "start": start}
+    alive = dead | {"start": started(os.getpid())}
+    cases = [
+        ("of a process that has ended", ended.pid, dead, False),
+        ("of an earlier process with this number", os.getpid(), alive | {"start": alive["start"] - 1}, False),
+        ("of a living process", os.getpid(), alive, True),
+        ("from before a restart, or from another machine", ended.pid, dead | {"boot": "0" + boot[1:]}, True),
+        ("from another container", ended.pid, dead | {"namespace": namespace + 1}, True),
+        ("without the start", ended.pid, {"boot": boot, "namespace": namespace}, True),
+        ("of another program", ended.pid, None, True),
+    ]
+    for what, process, life, stays in cases:
+        for exclusive in (False, True):
+            lock = {"time": "2026-01-02T03:04:05Z", "exclusive": exclusive, "hostname": socket.gethostname(), "username": "u", "pid": process}
+            path = repository / "locks" / write_named(repository / "locks", seal(json.dumps(lock | ({"rattlic": life} if life else {})).encode()))
+            run = program("backup", repository, source)
+            expect(f"a backup beside a lock {what}, {exclusive}", (run.returncode, path.exists()), (11 if exclusive and stays else 0, stays))
+            path.unlink(missing_ok=True)
+    print("a lock is only removed if its process has ended for certain")
 
 
 def check_kills_at_each_step(repository, source, parent):
@@ -483,7 +511,7 @@ def check_locks(repository, source, parent):
                     path.unlink()
         (source / "new").write_bytes(random.randbytes(100))
         run = watched([PROGRAM, "backup", repository, source], RENAMEAT2, unlock, PASSWORD.encode())
-        found = (run.returncode, b"removed this backup's lock" in run.stderr, word in run.stderr, b"complete" in run.stdout)
+        found = (run.returncode, b"removed this program's lock" in run.stderr, word in run.stderr, b"complete" in run.stdout)
         expect(f"a lock that is lost at {folder}", found, (2, True, True, False))
     (source / "new").unlink()
     print("locks: an exclusive one stops a backup, and one that is lost is told")
@@ -522,5 +550,6 @@ with tempfile.TemporaryDirectory() as parent:
     check_rights(repository, source, parent)
     check_together(repository, parent)
     check_locks(repository, source, parent)
+    check_left_locks(repository, source)
     check_signals(repository, parent)
     check_kill(repository, source, parent)

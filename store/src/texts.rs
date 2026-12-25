@@ -2,7 +2,9 @@
 //! not change has the same listing from both programs.
 
 use crate::error::Error;
+use crate::life::Life;
 use crate::list::in_words_exactly;
+use crate::lock::Sharing;
 use crate::printable::is_printed;
 use crate::zone::Zone;
 use encoding::{to_base64, to_hex};
@@ -67,6 +69,8 @@ pub(crate) struct Maker {
     pub(crate) user: u32,
     pub(crate) group: u32,
     pub(crate) process: u32,
+    /// Not known if `/proc` is missing.
+    pub(crate) life: Option<Life>,
     pub(crate) zone: Zone,
     pub(crate) zone_fault: Option<Error>,
 }
@@ -184,17 +188,21 @@ pub(crate) fn snapshot(moment: &Time, top: &Id, paths: &[Vec<u8>], maker: &Maker
     written(object(members))
 }
 
-/// A lock that others may share.
-pub(crate) fn lock(moment: &Time, maker: &Maker) -> Vec<u8> {
+/// restic passes over the member that says which life its process has.
+pub(crate) fn lock(moment: &Time, sharing: Sharing, maker: &Maker) -> Vec<u8> {
     let mut members = vec![
         ("time", time(moment, &maker.zone)),
-        ("exclusive", Value::Bool(false)),
+        ("exclusive", Value::Bool(sharing == Sharing::Alone)),
         ("hostname", text(&maker.hostname)),
         ("username", text(&maker.username)),
         ("pid", number(maker.process as u64)),
     ];
     members.extend(unless_zero("uid", maker.user as u64));
     members.extend(unless_zero("gid", maker.group as u64));
+    if let Some(life) = &maker.life {
+        let life = [("boot", text(life.boot.as_bytes())), ("namespace", number(life.namespace)), ("start", number(life.start))];
+        members.push(("rattlic", object(life)));
+    }
     written(object(members))
 }
 
