@@ -89,6 +89,8 @@ allowances = [
   ("tree::content", allocations),
   ("tree::hashes", allocations),
   ("tree::target", allocations),
+  ("versions::account", allocations),
+  ("versions::matching", allocations),
   ("walk::Walk::impl-Drop", fallible_allocations),
   ("walk::impl-Walk::add", allocations),
   ("walk::impl-Walk::follow", allocations),

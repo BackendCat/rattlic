@@ -21,6 +21,7 @@ mod search;
 mod snapshot;
 mod time;
 mod tree;
+mod versions;
 mod walk;
 
 pub use blob::{Damage, Id, Named, Seen, is_named};
@@ -36,3 +37,4 @@ pub use search::{Listings, Readable, Search, Searched, Unsearched, Version, read
 pub use snapshot::{INCOMPLETE, Snapshot, is_known_version, read_snapshot};
 pub use time::{Time, read_time};
 pub use tree::{Content, Extras, Node, Odd, Tree, read_tree};
+pub use versions::{account, complete, matching};

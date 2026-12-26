@@ -2,6 +2,7 @@
 
 mod password;
 mod removing;
+mod versions;
 
 use password::{new_password, password};
 use removing::{forget, prune};
@@ -27,6 +28,7 @@ usage: rattlic init REPOSITORY
        rattlic backup [--accept-missing ID] REPOSITORY PATH...
        rattlic snapshots [--full-ids] REPOSITORY
        rattlic find REPOSITORY NAME
+       rattlic versions [--also PATH]... [--read-data] [--save ID|all --to FOLDER] REPOSITORY PATH
        rattlic list [--host HOST] REPOSITORY SNAPSHOT [PATH]
        rattlic check [--read-data] REPOSITORY
        rattlic restore [--host HOST] [--skip-space-check] [--path PATH] REPOSITORY SNAPSHOT TARGET
@@ -38,6 +40,8 @@ usage: rattlic init REPOSITORY
 NAME is the name of a file or a folder, or a part of it, in capitals or small letters. All snapshots are searched.
 SNAPSHOT is the start of a snapshot's id, or `latest` for the last of all hosts and paths, or of HOST.
 PATH is a file or a folder of the snapshot, as `list` prints it. Without it, all is meant. What follows `--` is no option.
+`versions` follows links inside each snapshot. Give old paths with `--also`. It checks pack headers.
+Use `--read-data` to verify the bytes, or `--save` to verify and write new copies without replacing files.
 For `backup` give a path on this machine. The program reads its contents too.
 `backup` checks missing entries and empty folders against earlier backups of the same host and paths.
 Read `left out:` too. A disk's lost+found may hold files recovered by fsck.
@@ -147,6 +151,9 @@ fn main() -> ExitCode {
 /// What stands behind the command: the options, in any place, and the others in their order.
 #[derive(Default)]
 struct Given<'a> {
+    also: Vec<&'a Path>,
+    save: Option<&'a str>,
+    to: Option<&'a Path>,
     flags: Vec<&'a [u8]>,
     path: Option<&'a Path>,
     host: Option<&'a [u8]>,
@@ -163,6 +170,9 @@ impl<'a> Given<'a> {
         while let Some(argument) = arguments.next() {
             match argument.as_bytes() {
                 b"--" => given.places.extend(arguments.by_ref().map(Path::new)),
+                b"--also" => given.also.push(Path::new(arguments.next()?)),
+                b"--save" if given.save.is_none() => given.save = Some(arguments.next()?.to_str()?),
+                b"--to" if given.to.is_none() => given.to = Some(Path::new(arguments.next()?)),
                 b"--path" if given.path.is_none() => given.path = Some(Path::new(arguments.next()?)),
                 b"--host" if given.host.is_none() => given.host = Some(arguments.next()?.as_bytes()),
                 b"--accept-missing" if given.accept_missing.is_none() => given.accept_missing = Some(arguments.next()?.to_str()?),
@@ -200,6 +210,9 @@ fn run(arguments: &[OsString]) -> Result<bool, Failure> {
     if given.path.is_some_and(is_empty) || command == "list" && given.places.get(2).copied().is_some_and(is_empty) {
         return Err("PATH is empty: name something, or give `/` for all".to_string().into());
     }
+    if given.save.is_some() != given.to.is_some() || command != "versions" && (given.save.is_some() || !given.also.is_empty()) {
+        return Err(usage());
+    }
     if given.host.is_some() && command != "list" && command != "restore" {
         return Err(usage());
     }
@@ -216,6 +229,11 @@ fn run(arguments: &[OsString]) -> Result<bool, Failure> {
         (b"backup", [], None, [folder, paths @ ..]) if !paths.is_empty() => backup(folder, paths, given.accept_missing),
         (b"snapshots", [], None, [folder]) => print_snapshots(&open(folder)?.snapshots(), LEAST_DIGITS),
         (b"snapshots", [b"--full-ids"], None, [folder]) => print_snapshots(&open(folder)?.snapshots(), ID_DIGITS),
+        (b"versions", flags @ ([] | [b"--read-data"]), None, [folder, path]) => {
+            let mut paths = vec![*path];
+            paths.extend(given.also);
+            versions::run(folder, &paths, !flags.is_empty(), given.save.zip(given.to))
+        }
         (b"find", [], None, [folder, name]) => find(folder, name.as_os_str().as_bytes()),
         (b"list", [], None, [folder, snapshot]) => list(folder, snapshot, given.host, Path::new("/")),
         (b"list", [], None, [folder, snapshot, path]) => list(folder, snapshot, given.host, path),

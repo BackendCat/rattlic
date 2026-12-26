@@ -1,10 +1,9 @@
 # What rattlic promises
 
-*Proof* means that Rattle's checker accepted it for every input, of the values that `store` hands over. What reads and writes the disk is the
-crate `store`, which is only tested, so most rows need both. The names of tests are functions in `tests/`.
-No proof covers reading names, sizes and times from disk, or how index files are read.
-These are promises of the program. Who calls its crates gets what their contracts say, and from `store`, which has none, values that the
-program turns into lines and a status.
+*Proof* means that Rattle's checker accepted it for every input, of the values that `store` hands over. The tests in `tests/` cover
+the program and disk operations. In `store`, two wrappers for `versions` have proofs about which calls they make.
+No proof covers the effect of a system call, reading names, sizes and times from disk, or how index files are read.
+These are promises of the program. Who calls its crates gets what their contracts say.
 [How the proofs fit together](architecture.md).
 
 ## When an old backup goes
@@ -86,6 +85,9 @@ snapshots can expire under the usual rules.
 | `restore`, `find` and `list` also work if a path in the snapshot is longer than the system takes | tests | `check_deep` and `check_deeper` in `deep.py` |
 | What `find` shows is in that snapshot, at that path | proof, and tests for what is printed | `HasAtPath`; `check_history` in `find.py` |
 | `find` misses nothing, or says what it could not search | tests | `check_history` and `check_damage` in `find.py` |
+| `versions` gives each content a line or reports a gap. It combines sightings only for the same ordered piece ids | proof for name matches and each addition to the list, tests for paths, calls and lines | `matching`, `account`, `real`, `paths` and `damage` in `versions.py` |
+| `versions` gives status 0 only after reading every listed snapshot | proof for comparing the lists of ids, tests for their source and the exit status | `complete`, `damage` in `versions.py` |
+| `versions --save` replaces no existing file | proof for the two system call requests, tests for their use on Linux | `exclusive.rt`, `output` in `versions.py` |
 
 The proofs start with the decoded entries and the selected parent. For a partial file plan they identify
 the prefix and the next piece. Tests check that the planner uses the right index entries and stops only

@@ -307,12 +307,17 @@ impl<'a> Packs<'a> {
 
     /// The blobs that the pack's own header names, and from where to where that lies in the pack.
     pub(crate) fn header(&mut self, pack: &Id) -> Result<(Vec<Blob>, Range<u64>), Error> {
+        self.header_after(pack, 0)
+    }
+
+    /// A damaged length field must not direct a metadata lookup into indexed file contents.
+    pub(crate) fn header_after(&mut self, pack: &Id, minimum: u64) -> Result<(Vec<Blob>, Range<u64>), Error> {
         let malformed = || Error::damaged(self.repository.pack_path(pack), Damage::Malformed);
         let length = self.open_pack(pack)?.length;
-        let end = length.checked_sub(TAIL).ok_or_else(malformed)?;
+        let end = length.checked_sub(TAIL).filter(|n| *n >= minimum).ok_or_else(malformed)?;
         let tail = self.bytes(pack, end, TAIL as u32)?;
         let header_length = u32::from_le_bytes([tail[0], tail[1], tail[2], tail[3]]);
-        let start = end.checked_sub(header_length as u64).ok_or_else(malformed)?;
+        let start = end.checked_sub(header_length as u64).filter(|n| *n >= minimum).ok_or_else(malformed)?;
         let sealed = self.bytes(pack, start, header_length)?;
         match open_header(&sealed, &self.repository.keys) {
             Ok(blobs) => Ok((blobs, start..end)),

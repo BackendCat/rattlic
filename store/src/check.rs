@@ -125,7 +125,11 @@ impl Packs<'_> {
 
     /// What the pack says itself, if restic takes its size and its header for right.
     pub(crate) fn sound_header(&mut self, pack: &Id) -> Result<Vec<Blob>, Error> {
-        let (blobs, header) = self.header(pack)?;
+        self.sound_header_after(pack, 0)
+    }
+
+    pub(crate) fn sound_header_after(&mut self, pack: &Id, minimum: u64) -> Result<Vec<Blob>, Error> {
+        let (blobs, header) = self.header_after(pack, minimum)?;
         let fault = |reason| Err(Error::Damaged(self.repository.pack_path(pack), reason));
         if blobs.last().map_or(0, |last| last.offset + last.length as u64) != header.start {
             return fault("its size is not the one that its header gives");

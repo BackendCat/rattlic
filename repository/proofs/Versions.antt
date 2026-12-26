@@ -1,0 +1,57 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Versions ⦃this_target : ThisTarget⦄ where
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
+from Rattle.repository.crate.needs use
+    versions-account-returns-clause-keep-goal, versions-matching-loop-node-preserved-goal
+from Rattle.repository.specs use IsAmong
+from Rattle.repository.specs.Lemmas.Among use
+    among-back, among-behind, among-cons, among-front, among-pushed, first-among
+from std.List use [], ◌∷◌
+from std.Logic use inl, inr
+from std.Path use subst, sym, ◌∙◌, ◌≡◌
+
+pub versions-account-returns-clause-keep {𝓁} : versions-account-returns-clause-keep-goal {𝓁}
+versions-account-returns-clause-keep known =
+    inr (known.push.ensures.value, λ (j, there).
+      known.loop-i.invariant j (grind (at_bound known.args.rows.old j there,
+        known.len-count.ensures.value, known.loop-i-test.is)) there)
+
+pub versions-matching-loop-node-preserved {𝓁} : versions-matching-loop-node-preserved-goal {𝓁}
+versions-matching-loop-node-preserved known node =
+    let this = known.in-Some.field-0 in
+    let rest = known.borrow-next.new in
+    let before = known.loop-node.found in
+    let (back, next) = known.loop-node.invariant node in
+    let head : known.loop-node.node-iterator ≡ this ∷ rest =
+      grind (known.next.ensures.value, known.in-Some.is) in
+    let kept : IsAmong node before → IsAmong node known.if-has_name.found = λ there.
+      elim known.if-has_name.branch [
+        | inl way ↦ subst (IsAmong node) (sym (way.found-is ∙ way.push.ensures.value))
+            (among-front node before [ this ] there)
+        | inr way ↦ subst (IsAmong node) (sym way.found-is) there
+      ] in
+    (λ here. back (elim here [
+        | inl found ↦ elim known.if-has_name.branch [
+            | inl way ↦ elim (among-pushed node this before
+                (subst (IsAmong node) (way.found-is ∙ way.push.ensures.value) found)) [
+                | inl was ↦ inl was
+                | inr same ↦ inr (subst (IsAmong node) (sym head)
+                    (subst (λ it. IsAmong it (this ∷ rest)) (sym same) (first-among this rest)),
+                    grind (known.has_name.ensures.value, same, way.if-has_name.is))
+              ]
+            | inr way ↦ inl (subst (IsAmong node) way.found-is found)
+          ]
+        | inr (later, name) ↦ inr (subst (IsAmong node) (sym head)
+            (among-behind node this rest later), name)
+      ]),
+      λ there. elim (next there) [
+        | inl was ↦ inl (kept was)
+        | inr (left, name) ↦ elim (among-cons node this rest (subst (IsAmong node) head left)) [
+            | inr later ↦ inr (later, name)
+            | inl same ↦ elim known.if-has_name.branch [
+                | inl way ↦ inl (subst (IsAmong node) (sym (way.found-is ∙ way.push.ensures.value))
+                    (among-back node before [ this ] (0, grind same)))
+                | inr way ↦ absurd (grind (known.has_name.ensures.value, same, name, way.if-has_name.is))
+              ]
+          ]
+      ])

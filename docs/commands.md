@@ -4,6 +4,7 @@
     rattlic backup [--accept-missing ID] REPOSITORY PATH...
     rattlic snapshots [--full-ids] REPOSITORY
     rattlic find REPOSITORY NAME
+    rattlic versions [--also PATH]... [--read-data] [--save ID|all --to FOLDER] REPOSITORY PATH
     rattlic list [--host HOST] REPOSITORY SNAPSHOT [PATH]
     rattlic check [--read-data] REPOSITORY
     rattlic restore [--host HOST] [--skip-space-check] [--path PATH] REPOSITORY SNAPSHOT TARGET
@@ -259,6 +260,13 @@ read, it says that instead, with the first fault, and the status is 1.
 
 A name in many files takes memory: the entries that fit are held for each distinct folder listing. One that fits 20,000
 files in a folder with 32 versions took 270 MB, and one that fits a single file 80 MB. A longer `NAME` takes less.
+
+## `versions`
+
+[Recover one file](versions.md) when you do not know when it went wrong. Shows each distinct list of pieces
+once, newest sighting first. Give a literal snapshot path. Add old names with `--also`. It follows links inside
+the snapshot. By default it checks pack headers. Use `--read-data` to verify the bytes, or `--save` and `--to`
+to write one or all versions under new names. An unreadable snapshot gives status 1 even if a copy was saved.
 
 ## `list`
 
@@ -518,7 +526,7 @@ The same goes for copying: don't let `rsync` or a cloud client copy the reposito
 
 | Status | Means |
 |---|---|
-| 0 | all was done, and no fault was found. Also if `find` finds nothing |
+| 0 | all was done, and no fault was found. Also if `find` or `versions` finds nothing |
 | 1 | it was done as far as possible. Lines that start with `fault:`, `missing:`, `incomplete:` or `kept:` say what is wrong. A restore is whole if `TARGET` is there |
 | 2 | it was not done, or not all of it. The standard error says why. Also for a failed report when the repository did not change |
 | 4 | `init`, `backup`, `forget` or `prune` changed the repository but could not write the report. Check what changed before trying again |

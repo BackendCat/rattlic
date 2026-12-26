@@ -116,6 +116,17 @@ impl OpenFolder {
     }
 
     /// An empty file to write to. Fails if something has this name.
+    pub(crate) fn stage_version(&self, name: &Path) -> io::Result<File> {
+        opened(crate::exclusive::create(self.descriptor(), &path_text(name.as_os_str().as_bytes())?))
+    }
+
+    pub(crate) fn publish_version(&self, old: &Path, new: &Path) -> io::Result<()> {
+        let from = path_text(old.as_os_str().as_bytes())?;
+        let to = path_text(new.as_os_str().as_bytes())?;
+        done(crate::exclusive::publish(self.descriptor(), &from, &to))
+    }
+
+    /// An empty file to write to. Fails if something has this name.
     pub(crate) fn new_file(&self, path: &Path, mode: u32) -> io::Result<File> {
         let flags = O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_NOCTTY | O_CLOEXEC;
         opened(linux::openat(self.descriptor(), &path_text(path.as_os_str().as_bytes())?, flags, mode))

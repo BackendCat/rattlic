@@ -62,6 +62,7 @@ pub mod Check
 pub mod Find
 pub mod Needs
 pub mod Search
+pub mod Versions
 
 pub ruleset default_tactic = (with_elements, append-nil, append_assoc)
 

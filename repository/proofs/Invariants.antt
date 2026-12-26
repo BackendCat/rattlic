@@ -11,7 +11,7 @@ from Rattle.repository.crate.given use
     search-folders_in-given, search-has_part-given, search-impl-Listings-entries-given,
     search-impl-Listings-read-given, search-impl-Search-a-next-given, search-kept-given,
     search-versions_in-given, time-digits-given, time-fraction-given, tree-hashes-given,
-    snapshot-path_names-given, tree-is_plain_part-given, tree-read_tree-given, walk-impl-Walk-follow-given
+    snapshot-path_names-given, tree-is_plain_part-given, tree-read_tree-given, versions-account-given, versions-matching-given, walk-impl-Walk-follow-given
 from Rattle.repository.specs use
     AllReach, AreFromTrees, HasBlob, HasFolder, HasKey, HasTree, HasVersion, HavePlainNames,
     IsAmong, IsComplete, IsGiven, IsId, IsListed, IsMet, IsNamedBy, IsPlaceOf, IsPlan, IsSeen, Key,
@@ -354,4 +354,15 @@ restore-prepare = record {
         → Scheduled now.folder now.node-iterator now.waiting.old after
         → Scheduled now.first now.args.nodes now.args.waiting.old after)
       × (now.folder + length now.node-iterator < 2 ^ 64);
+}
+abbrev pub versions-account {𝓁} : versions-account-given {𝓁, _}
+versions-account = record {
+  loop-i = λ now. (j : ℕ) → j < now.i → get_elem? now.args.rows.old j ≢ some now.args.pieces;
+}
+
+abbrev pub versions-matching {𝓁} : versions-matching-given {𝓁, _}
+versions-matching = record {
+  loop-node = λ now. (node : tree-Node) →
+      (IsAmong node now.found ⊎ (IsAmong node now.node-iterator × (node.name ≡ now.name.now)))
+        ↔ (IsAmong node now.args.nodes × (node.name ≡ now.name.now));
 }

@@ -1,0 +1,37 @@
+//! The two requests for a version. A file descriptor stays open from creation through sync.
+//! There is no second attempt with a weaker flag, even if the mount refuses the first.
+
+use std::os::linux;
+
+/// O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_NOCTTY | O_CLOEXEC, mode 0600.
+#[unconfined]
+pub(crate) fn create(folder: u32, name: &[u8]) -> isize
+    requires { specs.is_string name.now ≡ true }
+    ensures {
+        specs.linux.Made (specs.linux.request "openat" [ folder, 655809, 384 ] [ name.now ]) [] result
+    }
+    always io { specs.io.Own (specs.linux.Appends (specs.linux.request "openat" [ folder, 655809, 384 ] [ name.now ]) io.old) io.log }
+    ensures io {
+        (it : specs.linux.Appends (specs.linux.request "openat" [ folder, 655809, 384 ] [ name.now ]) io.old io.new)
+        × specs.linux.Gave it.call [] result
+    }
+{
+    linux::openat(folder, name, 0o1 | 0o100 | 0o200 | 0o400000 | 0o400 | 0o2000000, 0o600)
+}
+
+/// RENAME_NOREPLACE, in the very same open folder.
+#[unconfined]
+pub(crate) fn publish(folder: u32, from: &[u8], to: &[u8]) -> isize
+    requires first { specs.is_string from.now ≡ true }
+    requires last { specs.is_string to.now ≡ true }
+    ensures {
+        specs.linux.Made (specs.linux.request "renameat2" [ folder, folder, 1 ] [ from.now, to.now ]) [] result
+    }
+    always io { specs.io.Own (specs.linux.Appends (specs.linux.request "renameat2" [ folder, folder, 1 ] [ from.now, to.now ]) io.old) io.log }
+    ensures io {
+        (it : specs.linux.Appends (specs.linux.request "renameat2" [ folder, folder, 1 ] [ from.now, to.now ]) io.old io.new)
+        × specs.linux.Gave it.call [] result
+    }
+{
+    linux::renameat2(folder, from, folder, to, 1)
+}
