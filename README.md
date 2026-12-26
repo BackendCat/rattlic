@@ -28,19 +28,23 @@ language like Rust whose compiler checks proofs about the code.
 2. **Get the program.** It needs x86-64 Linux and a processor with AVX2, as most since 2013 have: `grep -c avx2
    /proc/cpuinfo` must not print 0. It needs no libraries, so a rescue system is enough.
 
+   Start in an empty folder on a working disk. Stop if any step fails.
+
+   <!-- script -->
    ```sh
    curl -fLO --fail-early "https://github.com/BackendCat/rattlic/releases/download/v0.6.0/rattlic-0.6.0-linux-x86_64.tar.gz{,.sha256}" &&
-     sha256sum -c rattlic-0.6.0-linux-x86_64.tar.gz.sha256 && tar -xf rattlic-0.6.0-linux-x86_64.tar.gz &&
+     sha256sum -c rattlic-0.6.0-linux-x86_64.tar.gz.sha256 &&
+     test ! -e rattlic-0.6.0-linux-x86_64 && tar -xf rattlic-0.6.0-linux-x86_64.tar.gz &&
      cd rattlic-0.6.0-linux-x86_64
    ```
-
-   That shows only that it arrived whole. With [gh](https://cli.github.com) 2.68 or later and `gh auth login`, this shows
-   that [our workflow](.github/workflows/release.yml) on GitHub built it from this tag, not that it is right:
-
-   ```sh
-   gh attestation verify ../rattlic-0.6.0-linux-x86_64.tar.gz --repo BackendCat/rattlic \
-     --signer-workflow BackendCat/rattlic/.github/workflows/release.yml --source-ref refs/tags/v0.6.0
+   <!-- output -->
+   ```text
+   rattlic-0.6.0-linux-x86_64.tar.gz: OK
    ```
+
+   The checksum checks the download. To check [which workflow built it](.github/workflows/release.yml)
+   before unpacking, use [gh](https://cli.github.com) 2.68 or later with `gh auth login` and run
+   `gh attestation verify rattlic-0.6.0-linux-x86_64.tar.gz --repo BackendCat/rattlic --signer-workflow BackendCat/rattlic/.github/workflows/release.yml --source-ref refs/tags/v0.6.0`.
 
 3. **Give the password** without leaving it in the shell's history. This line waits for it and shows nothing:
 
@@ -50,18 +54,9 @@ language like Rust whose compiler checks proofs about the code.
 
    If `RESTIC_PASSWORD_FILE` is set, that file is taken instead.
 
-4. **Find the snapshot.** Compare host, folder and time, and note the id:
-
-   ```sh
-   ./rattlic snapshots /mnt/backup
-   ```
-
-5. **Restore to another disk** than the one that lost the files, into a folder that does not exist yet:
-
-   ```sh
-   ./rattlic restore /mnt/backup ID /mnt/new/restored
-   ```
-
+4. **Find the snapshot.** Run `./rattlic snapshots /mnt/backup`. Compare host, folder and time, and note the id.
+5. **Restore to another disk** than the one that lost the files, into a folder that does not exist yet.
+   Run `./rattlic restore /mnt/backup ID /mnt/new/restored`.
    For a part, add `--path PATH`, as `find` or `list` prints it.
 6. **Read the lines** that start with `missing:`, `fault:`, `left out:` and `not finished:`, and look whether your files
    are there. If not, keep what you have, and look in all snapshots for a part of the name:
@@ -88,6 +83,26 @@ language like Rust whose compiler checks proofs about the code.
 If a piece is damaged, a line with `missing:` names the file, the rest is restored, and the last line says `NOT COMPLETE`.
 
 ## Make a backup
+
+Follow step 2 [above](#if-you-have-just-lost-your-files) to get the program.
+In the folder you just entered, try saving and restoring one made-up file.
+The demo password stays in the subshell. The file `found` shows the path to give to `--path`.
+
+<!-- script -->
+```sh
+(unset RESTIC_PASSWORD_FILE && export RESTIC_PASSWORD=demo &&
+ mkdir photos && printf 'hello\n' > photos/trip &&
+ ./rattlic init demo >/dev/null && ./rattlic backup demo photos >/dev/null &&
+ ./rattlic find demo trip > found && grep -Fq "$PWD/photos/trip" found &&
+ ./rattlic restore --path "$PWD/photos/trip" demo latest copy >/dev/null &&
+ cat copy/trip)
+```
+<!-- output -->
+```text
+hello
+```
+
+For your own files, choose a new password and keep it somewhere safe.
 
     $ ./rattlic.sh init /mnt/backup
     password:
