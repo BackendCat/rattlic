@@ -1,8 +1,11 @@
 """Two years with one backup disk. Run as an ordinary user: python3 tests/years.py PROGRAM.
 
-Use the real nightly script and a private repository with the usual fast test key.
+Or run python3 tests/years.py --lives SEED COUNT NIGHTS OLD PROGRAM.
+Set RESTIC_PROGRAM to an absolute path for a restic outside PATH.
+The original two-year run below uses the real nightly script and a private repository with the usual fast test key.
 Linux x86-64. Like interrupted.py this needs seccomp user notifications.
-No competing writers or power cuts. Short waits and disk flushes are simulated.
+Only --lives competes with another writer. Short waits and disk flushes are simulated.
+For torn writes and reordered changes also run tests/cuts.py PROGRAM.
 """
 
 import collections
@@ -87,11 +90,12 @@ def check_lost_snapshots(root):
     letter = source / "letter"
     letter.write_bytes(b"old")
     backup = [PROGRAM, "backup", repo, source]
-    (root / "rattlic").symlink_to(Path(PROGRAM).resolve())
 
     def night():
-        return subprocess.run(["sh", SCRIPT, root / "my notes", repo, source], capture_output=True,
-                              env=os.environ | {"PATH": f"{root}:{os.environ['PATH']}"}, timeout=30)
+        command = 'rattlic() { "${BIN:?}" "$@"; }; . "$SCRIPT"'
+        return subprocess.run(["sh", "-c", command, "nightly.sh", root / "my notes", repo, source],
+                              capture_output=True, env=os.environ | {"BIN": str(Path(PROGRAM).resolve()),
+                                                                     "SCRIPT": str(SCRIPT)}, timeout=30)
 
     def cut(pid, fd, *_):
         if fd > 2 and os.readlink(f"/proc/{pid}/fd/{fd}").startswith(str(repo / "index") + "/"):
@@ -348,7 +352,7 @@ class TwoYears:
             if day == 491:
                 # A hand backup has no rattlic mark. It misses the same
                 # unreadable file. That must not make the gap disappear.
-                run = subprocess.run(["restic", "--no-cache", "-r", self.repo, "backup", *self.paths],
+                run = subprocess.run([RESTIC, "--no-cache", "-r", self.repo, "backup", *self.paths],
                                      capture_output=True, timeout=30)
                 if run.returncode != 3:
                     raise RuntimeError(run)
@@ -472,10 +476,14 @@ class TwoYears:
 
 
 if __name__ == "__main__":
+    if len(sys.argv) == 7 and sys.argv[1] == "--lives":
+        import lives
+        sys.exit(lives.main(sys.argv[2:]))
     if len(sys.argv) != 2:
         raise SystemExit("usage: python3 tests/years.py PROGRAM")
     if os.geteuid() == 0:
         raise SystemExit("Run without root so that unreadable files are unreadable.")
+    RESTIC = os.environ.get("RESTIC_PROGRAM") or shutil.which("restic")
     for variable in list(os.environ):
         if variable.startswith("RESTIC_"):
             del os.environ[variable]
