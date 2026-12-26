@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **One incomplete listing could cost a snapshot its files.** If a network share or a failing disk left a snapshot out of one of the
+  listings that `prune` makes, `prune` could remove the packs that only this snapshot needs, with status 0. In `forget --keep-last` it could lift
+  the hold of an incomplete backup. Now both list the snapshots twice before they choose. If the names differ, they remove nothing,
+  say so and return 2. A snapshot that is left out every time [stays a limit](docs/guarantees.md#what-we-do-not-promise).
 - **After restic backups, check the new [hold for missing files](docs/commands.md#forget).**
   Both a trial and a real `forget --keep-last` can now print `kept: ... No replacement for ...` on
   standard output and return 1 instead of 0. Other snapshots can still go. A tag can hold the same snapshot.

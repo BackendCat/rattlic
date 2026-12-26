@@ -12,7 +12,8 @@ import tempfile
 from compression import zstd
 
 from forge import Forged, name_of, node, seal, write_named
-from helpers import PASSWORD, contents, expect, expect_same, program, remove, restic
+from helpers import PASSWORD, PROGRAM, contents, expect, expect_same, program, remove, restic
+from watched import watched
 
 
 def files_in(folder):
@@ -301,6 +302,44 @@ def check_restic_repository(parent):
     print("a repository of restic's goes on after each prune")
 
 
+def check_listings(parent):
+    """A network folder can leave a name out of one listing. Each listing of the snapshots in turn lacks the newest."""
+    for command in (["prune"], ["forget", "--keep-last", "1"]):
+        shown = hidden = 1
+        while hidden <= shown:
+            place = parent / f"{command[0]} {hidden}"
+            repo = Forged(place, PASSWORD)
+            for day, more in enumerate(({}, {}, {"tags": ["incomplete"]}), 1):
+                text = f"day {day}".encode() if command == ["prune"] else b"the same"
+                tree = repo.tree([node("file", "file", content=[repo.blob("data", text)], size=len(text))])
+                repo.index([repo.close_pack()])
+                newest = place / "snapshots" / repo.snapshot(tree, time=f"2026-01-0{day}T00:00:00Z", program_version="rattlic 0.5.0", **more)
+            before = {name: entry for name, entry in contents(place).items() if entry[0] == "file"}
+            aside, reads = parent / "aside", 0
+
+            def look(process, folder, *_):
+                nonlocal reads
+                if os.readlink(f"/proc/{process}/fd/{folder}") == str(newest.parent):
+                    # The first call gives the names, and the second says that there are no more.
+                    reads += 1
+                    if reads == 2 * hidden - 1:
+                        newest.rename(aside)
+                    elif reads == 2 * hidden + 1:
+                        aside.rename(newest)
+
+            run = watched([PROGRAM, *command, place], 217, look, PASSWORD.encode())
+            if aside.exists():
+                aside.rename(newest)
+            shown = max(shown, reads // 2)
+            what = f"{command[0]}, listing {hidden}: {run.stderr.decode()}"
+            after = {name: entry for name, entry in contents(place).items() if entry[0] == "file"}
+            expect_same(what, after, before)
+            expect(what, (run.returncode, b"listed twice" in run.stderr) in ((2, True), (0, False), (1, False)), True)
+            hidden += 1
+        expect("listings", shown > 1, True)
+        print(f"{command[0]}: each of the {shown} listings of the snapshots lacked the newest once, and nothing went")
+
+
 def main():
     seed = int(sys.argv[1]) if len(sys.argv) > 2 else random.randrange(1 << 32)
     print("seed", seed)
@@ -308,6 +347,7 @@ def main():
     with tempfile.TemporaryDirectory() as folder:
         parent = pathlib.Path(folder)
         check_refusals(parent)
+        check_listings(parent)
         check_random(parent)
         check_growth(parent)
         check_restic_repository(parent)

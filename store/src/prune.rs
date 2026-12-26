@@ -130,8 +130,12 @@ impl Repository {
         let names = names(&self.folder.join("snapshots"))?;
         // What a killed program of this kind left is not among these, since it never said that there is a snapshot.
         first(names.unfinished.into_iter().map(Error::UnfinishedSnapshot).collect())?;
-        let Snapshots { found, faults, .. } = self.snapshots();
+        let Snapshots { found, ids, faults, .. } = self.snapshots();
         first(faults)?;
+        // What these need stays. A snapshot that only the other listing has would lose its packs.
+        if !names.ids.iter().map(|id| hex(id)).eq(ids) {
+            return Err(Error::UnsureSnapshots);
+        }
         if found.is_empty() {
             return Err(Error::NoSnapshots);
         }
@@ -201,7 +205,7 @@ impl Repository {
     fn clear(&self, survey: &mut Survey, gone: &[Id], lock: &Lock, watch: &Watch, pruned: &mut Pruned) -> Result<(), Error> {
         // Nobody should have made one, but a program that does not respect the lock may have.
         if names(&self.folder.join("snapshots"))?.ids != survey.snapshots {
-            return Err(Error::Changed);
+            return Err(Error::UnsureSnapshots);
         }
         let removals = survey.cleaning.drop_indexes(gone).ok_or(Error::Unsaid)?;
         self.remove(&removals, lock, watch, &mut pruned.index_files)?;

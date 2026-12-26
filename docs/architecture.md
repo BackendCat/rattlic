@@ -199,8 +199,9 @@ values a backup writes, so which name, time or right, is tested against restic's
    file names and whose headers have nothing needed. This writes nothing, so it makes room.
 5. For index files that name such packs and others, new ones are written, which say the same of the others. The folder is
    synced and listed, and only then the old ones go. After another sync and listing go the packs that nothing names now.
-6. A program that ignores the lock may still have made a snapshot. The names are compared again before 4 and 5, and if they
-   changed, it stops. That is a net with holes, and no part of the proof.
+6. A program that ignores the lock may still have made a snapshot, and a network share can leave a name out of one listing. The names
+   are listed twice in 3 and again before 4 and 5, and if they differ, it stops. `forget` lists them twice before it chooses. That is a
+   net with holes, and no part of the proof.
 
 **What is proved.** `steps` decides what goes. `Cleaning` in `steps/src/prune.rt` gives the lists of files to remove, and
 `forget.rt` those of snapshots. A `Removal` can be made nowhere else.

@@ -188,6 +188,7 @@ folder. An error at the root can stop the backup.
 | `prune` removes no snapshot | proof, and tests for `store` | `snapshots_stay`; `check_kills` in `stopping.py` |
 | If `prune` can't read all that decides, or index files contradict each other, it removes nothing, and names the file | tests | `check_refusals` in `pruning.py`, `check_index_files` in `strange.py` |
 | A pack that no index file names goes only if nothing in it is needed. If it can't be read, it stays, and the rest goes on | proof of the choice, tests | `unnamed_packs`; `check_unlisted_copies` and `check_stray_files` in `strange.py` |
+| If one listing of the snapshots lacks a name that another has, `prune` and `forget` remove nothing more | tests | `check_listings` in `pruning.py` |
 | Each pack goes that has nothing needed, if its header can be read | proof for the supplied unnamed packs with a complete index list and nonempty needs, tests for the rest | `unnamed_packs`; `check_random` in `pruning.py` |
 | The bytes that `prune` names as free, or as grown, are those on the disk | tests | `check_random` and `check_growth` in `pruning.py` |
 | A `forget` that stops names the snapshots that went | tests | `check_stopped_forget` in `stopping.py` |
@@ -276,6 +277,8 @@ disk are tested. A scan cannot protect against damage after the read.
   folder or write into it. Restore into a place that only you can write to.
 - **Owners, attributes, devices and hard links** after `restore`. Use restic.
 - **That others can read what root wrote.** It is root's. Run all commands as one user.
+- **Snapshots that the disk or network share leaves out of every listing.** `prune` and `forget` stop if two listings differ. If a
+  snapshot is missing in the same way each time, `prune` can remove what only it needs.
 - **A good copy of the repository made while a command writes.** Copy when nothing runs.
 - **That a tag keeps a snapshot forever.** Even an incomplete one can go after enough later backups that count and stay, if the other checks pass. Other tags only hold a snapshot on runs of `forget --keep-last` that name them with `--keep-tag`.
 - **`prune` on a full disk.** It needs room for its lock, and up to some megabytes for index files. Free some first.

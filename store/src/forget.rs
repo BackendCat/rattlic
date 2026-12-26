@@ -2,7 +2,7 @@
 
 use crate::error::{Error, hex};
 use crate::quoted::quoted;
-use crate::folder::{Found, Packs, Repository, Snapshots};
+use crate::folder::{Found, Packs, Repository, Snapshots, names};
 use crate::history::{Times, id_of, taken};
 use crate::lock::Sharing;
 use crate::loss::{Coverage, Disappearing, Measured};
@@ -79,9 +79,13 @@ impl Repository {
 
     /// Fails if any snapshot can't be read, since that one might be among the last.
     fn chosen(&self, unwanted: &Unwanted) -> Result<(Chosen, Vec<Removal>), Error> {
-        let Snapshots { found, faults, unfinished, .. } = self.snapshots();
+        let Snapshots { found, ids, faults, unfinished } = self.snapshots();
         if let Some(fault) = faults.into_iter().next() {
             return Err(fault);
+        }
+        // One that is left out can be the incomplete one that holds its group.
+        if !names(&self.folder.join("snapshots"))?.ids.iter().map(|id| hex(id)).eq(ids) {
+            return Err(Error::UnsureSnapshots);
         }
         let mut damaged = false;
         let mut tagged = BTreeSet::new();

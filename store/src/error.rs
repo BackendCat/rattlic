@@ -37,6 +37,8 @@ pub enum Error {
     TwoLengths(String),
     /// Files were added or removed while the repository was read.
     Changed,
+    /// Two listings of the snapshots differ, so either can lack one that is there.
+    UnsureSnapshots,
     /// The folder has no `config`.
     NoRepository(PathBuf),
     /// The folder has no key file, so no password can be right.
@@ -226,6 +228,11 @@ impl fmt::Display for Error {
             Error::Changed => {
                 write!(f, "the repository was changed while it was read, which may be the cause: try again when nothing else uses it")
             }
+            Error::UnsureSnapshots => write!(
+                f,
+                "the folder `snapshots` was listed twice, and the names differ: another program changed it, or its disk or network share leaves names out. \
+                 Try again when nothing else uses the repository"
+            ),
             Error::NoRepository(path) => write!(f, "{} is no repository: it has no file `config`", shown(path)),
             Error::NoKeys(path) => write!(f, "{} has no key file, so no password can open the repository", shown(path)),
             Error::WrongPassword => write!(f, "the password opens none of the repository's keys"),
