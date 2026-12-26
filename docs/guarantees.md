@@ -88,6 +88,10 @@ snapshots can expire under the usual rules.
   Another regular file at the same path can cost the old contents. Links and empty folders get no such protection.
   The check trusts the writer and tags in the snapshot. If rattlic 0.8 or older made it, replacing all tags with `restic tag --set` can erase
   `incomplete` and release a hold. Use [`tag --add`](commands.md#incomplete-snapshots) to add a label.
+- **Two copies of a repository merged file by file.** After `cp` or `rsync` of a repository, backups into both
+  copies, and then new files copied from one into the other, a snapshot can look as if it was compared with all that
+  is here. `forget --keep-last` can then remove the only snapshot with a file, with status 0. `restic copy` does not
+  do this.
 - **A disk whose folder vanishes when you unmount it.** If you save the folder above it, the files look deleted.
   Give a folder on that disk a [backup of its own](nightly.md).
 - **A file first saved with a date in the future.** Until the clock catches up, backups skip that snapshot

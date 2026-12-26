@@ -65,6 +65,9 @@ language like Rust whose compiler checks proofs about the code.
    `/mnt/new/restored/home/ada`. For just one file or folder, add `--path PATH` with its path from
    `find` or `list`. It goes directly under `/mnt/new/restored`.
    For your own files this also avoids asking for ownership of system folders above them.
+   Without root, a whole snapshot usually ends with status 1, since the folders above yours cannot go back
+   to their owner. The files are then under `/mnt/new/restored.incomplete`, behind closed folders. Open them
+   with `chmod -R u+rwX /mnt/new/restored.incomplete`, or restore with `--path /home/ada` to begin with.
 6. **Read the lines** that start with `missing:`, `fault:`, `left out:` and `not finished:`, and look whether your files
    are there. If not, keep what you have, and look in all snapshots for a part of the name:
 
@@ -222,6 +225,9 @@ With ids alone, `forget` skips the rule and that read, and can remove the named 
   missing regular file unless the same contents survive under another name in the group. Look for
   [`kept:` and the path](docs/commands.md#forget). The status is 1, even in a trial. A deliberate deletion can
   give the same result. Check the source before removing anything by id. `restic forget` has no such rule.
+- **Do not merge two copies of a repository file by file.** If a copy made with `cp` or `rsync` got backups
+  of its own, and so did the first one, copying new files from one into the other can let `forget --keep-last`
+  remove the only snapshot that has a file, with status 0. Use `restic copy` instead.
 - After **each** restic backup, even with status 0, run rattlic on that host with the same paths and read its report before cleanup.
   Restic alone leaves no warning when a disk goes missing and its folder is empty.
 - **[A script for each night](docs/nightly.md)** backs up, forgets and prunes in the right order.
