@@ -20,7 +20,7 @@ use store::{
     Repository, Restored, Room, Skipped, Snapshots, Unsaved, in_words, in_words_exactly, quoted,
 };
 
-const VERSION: &str = "0.6.0";
+const VERSION: &str = "0.7.0";
 
 const USAGE: &str = "\
 usage: rattlic init REPOSITORY
