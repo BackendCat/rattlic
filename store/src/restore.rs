@@ -106,7 +106,8 @@ struct Place {
 
 struct Folder {
     place: Place,
-    finish: Finish,
+    // Keep the planned number even if creation failed. No child of this folder may then be made.
+    finish: Option<Finish>,
 }
 
 /// A deep tree can have more levels than the process may hold open.
@@ -253,9 +254,10 @@ impl Repository {
         // On the way back up, one walk from the root then serves several levels.
         let mut open = RecentFolders::new(RECENT_FOLDERS);
         for folder in work.folders.iter().rev() {
+            let Some(finish) = &folder.finish else { continue };
             let parent = open.at(root, &work.folders, folder.place.parent)?;
             let child = parent.folder(&folder.place.name).map_err(|error| in_file(&root.path.join(folder.place.path(&work.folders)), error))?;
-            if let Err(error) = folder.finish.apply(child.as_file()) {
+            if let Err(error) = finish.apply(child.as_file()) {
                 restored.miss(root, &folder.place.path(&work.folders), error, Missing::Marks)?;
             }
         }
@@ -283,6 +285,9 @@ impl Repository {
         let mut first = Some((None, top));
         let mut waiting = Pending::new();
         while let Some((parent, top)) = first.take().or_else(|| waiting.next().map(|(i, tree)| (Some(i), Top::Tree(tree)))) {
+            if parent.is_some_and(|i| work.folders[i].finish.is_none()) {
+                continue;
+            }
             let folder = open.at(root, &work.folders, parent)?;
             let nodes = match top {
                 Top::One(node) => vec![node],
@@ -309,7 +314,8 @@ impl Repository {
                     }
                 },
             };
-            let jobs = waiting.expand(parent, nodes, index).ok_or_else(|| in_file(root.path, io::Error::other("too many entries")))?;
+            let jobs = waiting.expand(parent, nodes, index, work.folders.len())
+                .ok_or_else(|| in_file(root.path, io::Error::other("too many entries")))?;
             for node in jobs {
                 let name = Path::new(OsStr::from_bytes(&node.name));
                 let place = || Place { parent: node.parent, name: name.to_path_buf() };
@@ -324,10 +330,12 @@ impl Repository {
                         };
                         folder.new_file(name, 0o600).map(|_| work.add_file(place(), pieces, unplaced, size, finish))
                     }
-                    Action::Descend(tree) => folder.make_folder(name, 0o700).map(|()| {
-                        waiting.descend(work.folders.len(), tree);
+                    Action::Descend(_) => {
+                        let made = folder.make_folder(name, 0o700);
+                        let finish = made.as_ref().ok().map(|_| finish);
                         work.folders.push(Folder { place: place(), finish });
-                    }),
+                        made.map(|()| restored.folders += 1)
+                    }
                     Action::Symlink(leads_to) => {
                         work.links.push((place(), leads_to, node.modified));
                         Ok(())
@@ -340,7 +348,6 @@ impl Repository {
                 }
             }
         }
-        restored.folders = work.folders.len();
         Ok((work, waiting))
     }
 

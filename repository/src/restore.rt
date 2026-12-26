@@ -163,14 +163,20 @@ pub enum Action {
 }
 
 /// One batch per opened directory, or a singleton for --path. Keep the order even for duplicate names.
-fn prepare(parent: Option<usize>, nodes: Vec<Node>, index: &Index) -> Vec<Job>
-    ensures { specs.Prepared parent nodes result }
+fn prepare(parent: Option<usize>, nodes: Vec<Node>, index: &Index, first: usize, waiting: &mut Vec<(usize, Id)>) -> Vec<Job>
+    requires { first + length nodes < 2 ^ 64 }
+    ensures { specs.Prepared parent nodes result × specs.Scheduled first nodes waiting.old waiting.new }
 {
+    let mut folder = first;
     let mut jobs = Vec::with_capacity(nodes.len());
     for node in nodes {
         let action = match node.content {
             Content::File(blobs) => Action::Fill(node.size, plan(&blobs, index)),
-            Content::Folder(tree) => Action::Descend(tree),
+            Content::Folder(tree) => {
+                waiting.push((folder, tree));
+                folder += 1;
+                Action::Descend(tree)
+            }
             Content::Link(target) => Action::Symlink(target),
             Content::Special => Action::LeaveOut,
         };
@@ -202,29 +208,22 @@ impl Pending {
     }
 
     /// Count the inputs, before any system calls or filtering.
-    pub fn expand(&mut self, parent: Option<usize>, nodes: Vec<Node>, index: &Index) -> Option<Vec<Job>>
+    pub fn expand(&mut self, parent: Option<usize>, nodes: Vec<Node>, index: &Index, first: usize) -> Option<Vec<Job>>
         ensures batch {
             (jobs : _) → result ≡ Some jobs → specs.Prepared parent nodes jobs
+              × specs.Scheduled first nodes self.old.folders self.new.folders
               × (self.new.entries ≡ self.old.entries + length nodes) × (self.new.opened ≡ self.old.opened + 1)
         }
-        ensures waiting { self.new.folders ≡ self.old.folders }
         ensures full {
             result ≡ None → (2 ^ 64 ≤ self.old.entries + length nodes) ⊎ (2 ^ 64 ≤ self.old.opened + 1)
+              ⊎ (2 ^ 64 ≤ first + length nodes)
         }
     {
+        first.checked_add(nodes.len())?;
         let count = self.entries.checked_add(nodes.len())?;
         self.opened = self.opened.checked_add(1)?;
         self.entries = count;
-        Some(prepare(parent, nodes, index))
-    }
-
-    pub fn descend(&mut self, folder: usize, tree: Id)
-        ensures {
-            (self.new.folders ≡ self.old.folders ++ [ (folder, tree) ])
-            × (self.new.entries ≡ self.old.entries) × (self.new.opened ≡ self.old.opened)
-        }
-    {
-        self.folders.push((folder, tree));
+        Some(prepare(parent, nodes, index, first, &mut self.folders))
     }
 
     pub fn next(&mut self) -> Option<(usize, Id)>

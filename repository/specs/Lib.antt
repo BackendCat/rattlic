@@ -497,3 +497,13 @@ Prepared parent (node ∷ nodes) (job ∷ jobs) =
     (job.parent ≡ parent) × (job.name ≡ node.name)
     × (job.permissions ≡ node.permissions) × (job.modified ≡ node.modified) × (job.extras ≡ node.extras)
     × ForEntry node.content node.size job.action × Prepared parent nodes jobs
+
+-- A folder gets its own number before any system call. A failed creation still takes a slot.
+abbrev pub Scheduled : ℕ → List tree-Node → List (ℕ × List ℕ) → List (ℕ × List ℕ) → Type 0
+Scheduled _ [] before after = after ≡ before
+Scheduled first (node ∷ rest) before after = elim node.content [
+  | Folder tree ↦ Scheduled (suc first) rest (before ++ [ (first, tree) ]) after
+  | File _ ↦ Scheduled first rest before after
+  | Link _ ↦ Scheduled first rest before after
+  | Special ↦ Scheduled first rest before after
+]

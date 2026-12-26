@@ -15,7 +15,7 @@ from Rattle.repository.crate.given use
 from Rattle.repository.specs use
     AllReach, AreFromTrees, HasBlob, HasFolder, HasKey, HasTree, HasVersion, HavePlainNames,
     IsAmong, IsComplete, IsGiven, IsId, IsListed, IsMet, IsNamedBy, IsPlaceOf, IsPlan, IsSeen, Key,
-    LeadsToTree, Pairwise, ReadsEach, WritesHeader, Before, Filled, Marked, Partition, Prepared, SoundParts, ranges, path_values
+    LeadsToTree, Pairwise, ReadsEach, WritesHeader, Before, Filled, Marked, Partition, Prepared, Scheduled, SoundParts, ranges, path_values
 from Rattle.repository.specs.Lemmas.Paths use IsKept
 from Rattle.repository.types use
     Data, Folder, blob-Seen, index-Pack, index-Place, pack-Blob, plan-Piece, search-Reached,
@@ -346,7 +346,12 @@ restore-judge = record {
 
 abbrev pub restore-prepare {𝓁} : restore-prepare-given {𝓁, _}
 restore-prepare = record {
-  loop-node = λ now. (more : List restore-Job)
-      → Prepared now.parent now.node-iterator more
-      → Prepared now.parent now.args.nodes (now.jobs ++ more);
+  loop-node = λ now.
+      ((more : List restore-Job)
+        → Prepared now.parent now.node-iterator more
+        → Prepared now.parent now.args.nodes (now.jobs ++ more))
+      × ((after : List (ℕ × List ℕ))
+        → Scheduled now.folder now.node-iterator now.waiting.old after
+        → Scheduled now.first now.args.nodes now.args.waiting.old after)
+      × (now.folder + length now.node-iterator < 2 ^ 64);
 }

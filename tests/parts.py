@@ -24,7 +24,7 @@ def check_parts(root):
                        node("link", "symlink", linktarget="body")])
     long = "n" * 256
     repo.finish(repo.tree([
-        node("aa", "dir", subtree=child), node("bb", "dir", subtree=child),
+        node("aa", "dir", subtree=child), node(long, "dir", subtree=child), node("bb", "dir", subtree=child),
         node("both", "file", content=[lost, *many, last, lost]),
         node("begin", "file", content=[lost, *many, first]),
         node("end", "file", content=[first, *many, lost]),
@@ -33,7 +33,7 @@ def check_parts(root):
         node("bad", "file", content=[lost], size=9),
         node("gap", "file", content=[first, "0" * 64, last]),
         node("dup", "file", content=[first]), node("dup", "file", content=[last]),
-        node(long, "dir", subtree=child)]))
+        node("aa", "dir", subtree=repo.tree([node("other", "file", content=[first])]))]))
     repo.pack_path(pack).unlink()
     repo.pack_path(zero_pack).unlink()
     target = root / "out"
@@ -46,6 +46,7 @@ def check_parts(root):
         expect("empty", (out / folder / "empty").read_bytes(), b"")
         expect("link", os.readlink(out / folder / "link"), "body")
         expect("every byte", (out / folder / "body").read_bytes() == expected, True)
+    expect("no descent into duplicate", (out / "aa" / "other").exists(), False)
     expect("whole files only", b"6 files with " in run.stdout, True)
     expect("exact threshold", (out / "threshold").read_bytes() == zeros * 32, True)
     expect("unlisted tail", (out / "gap").read_bytes(), b"start")
@@ -53,7 +54,7 @@ def check_parts(root):
     expect("wrong size and lost pack", (out / "bad").read_bytes(), bytes(7))
     expect("two losses", (out / "both").read_bytes() == bytes(7) + zeros * 32 + b"last" + bytes(7), True)
     for part in ("2 of the 35 pieces of both", "1 of the 34 pieces of begin", "1 of the 34 pieces of end",
-                 "size of short", "size of bad", "1 of the 1 pieces of bad", "gap from byte 5", "dup:", long):
+                 "size of short", "size of bad", "1 of the 1 pieces of bad", "gap from byte 5", "dup:", "aa:", long):
         expect(part, ("missing: " + ("the " if part.startswith("size") else "") + part).encode() in run.stdout, True)
     target = root / "selected"
     expect_ends_well("ambiguous path", program("restore", "--path", "dup", repo.folder, "latest", target), {2})

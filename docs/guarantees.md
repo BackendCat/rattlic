@@ -74,7 +74,7 @@ snapshots can expire under the usual rules.
 
 | Promise | Held by | Where |
 |---|---|---|
-| Each readable node handed to the restore planner gives one job, in order, with its parent, name and action. A link keeps its target. A partial file plan stops before the named unplaced blob | proof | `Prepared`, `Before`, `Pending::expand` |
+| Each readable node handed to the restore planner gives one job, in order, with its parent, name and action. Each folder occurrence adds its tree to the stack once with the next folder number. A link keeps its target. A partial file plan stops before the named unplaced blob | proof | `Prepared`, `Scheduled`, `Before`, `Pending::expand` |
 | A file's parts cover its pieces once in order. Even an empty file has a final part. Given one checked write per piece, including the zeros of holes, the ranges cover exactly the file length and the bytes have the hashes in the tree | proof | `Partition`, `add_parts`, `Part::slice`, `write_of`, `size_of`, `whole-file` in `repository/lemmas/Ranges.antt` |
 | The file decision rejects missing, overlapping or misassigned ranges. It counts a file exactly when the plan is complete, any stated size agrees and all parts report successful reads and writes. Failed marks still require a line | proof | `judge`, `Filled`, `Marked` |
 | The final count check requires no pending folders, one batch for the root and each folder, and one outcome per planned entry in total. The status decision succeeds exactly when both missing and fault lists are empty | proof of the checks on the supplied counts | `Pending::accounted`, `success` |
@@ -87,8 +87,8 @@ snapshots can expire under the usual rules.
 | What `find` shows is in that snapshot, at that path | proof, and tests for what is printed | `HasAtPath`; `check_history` in `find.py` |
 | `find` misses nothing, or says what it could not search | tests | `check_history` and `check_damage` in `find.py` |
 
-The proofs start with the decoded entries and the selected parent. Rust opens the trees, assigns folder
-numbers and connects each job to a worker and its report. We test the hash constant for a 512 KiB hole.
+The proofs start with the decoded entries and the selected parent. Rust opens the trees, matches folder
+numbers to directories and connects each job to a worker and its report. We test the hash constant for a 512 KiB hole.
 We rely on the disk to keep the bytes written, supply zeros in unwritten ranges of a new file and keep
 distinct names distinct. The proofs do not cover permissions, times, or another writer changing the target.
 A fatal error can stop the command before it lists individual losses.
