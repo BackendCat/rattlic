@@ -4,7 +4,7 @@ use crate::listing::WholeIndex;
 use crate::open_folder::OpenFolder;
 use crate::room::{Extent, Free, Room};
 use crate::work::in_parallel;
-use repository::restore::{Action, Decision, Part, Receipt, add_parts, is_hole, judge, prepare, success, write_of};
+use repository::restore::{Action, Decision, Part, Pending, Receipt, add_parts, is_hole, judge, success, write_of};
 use repository::{Id, Index, Kind, Piece, Time, Tree, Unplaced, open_tree, size_of};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{OsStr, OsString};
@@ -227,7 +227,7 @@ impl Repository {
     /// Writes all, waits until it is on the disk, and lists what is missing.
     fn write(&self, index: &Index, top: Top, root: &Root, restored: &mut Restored) -> Result<(), Error> {
         let metadata = root.folder.as_file().metadata().map_err(|error| in_file(root.path, error))?;
-        let work = self.make_entries(index, top, root, (metadata.uid(), metadata.gid()), restored)?;
+        let (work, pending) = self.make_entries(index, top, root, (metadata.uid(), metadata.gid()), restored)?;
         self.fill(index, &work, root, restored)?;
 
         // No link is made before all files are written.
@@ -259,6 +259,12 @@ impl Repository {
                 restored.miss(root, &folder.place.path(&work.folders), error, Missing::Marks)?;
             }
         }
+        if restored.missing.is_empty() {
+            let special = restored.left_out.iter().filter(|(_, what)| *what == LeftOut::Special).count();
+            if !pending.accounted(restored.files, restored.folders, restored.links, special) {
+                return Err(in_file(root.path, io::Error::other("inconsistent restore counts")));
+            }
+        }
         root.folder.sync().map_err(|error| in_file(root.path, error))
     }
 
@@ -270,12 +276,13 @@ impl Repository {
         root: &Root,
         owner: (u32, u32),
         restored: &mut Restored,
-    ) -> Result<Work, Error> {
+    ) -> Result<(Work, Pending), Error> {
         let mut reader = Packs::new(self);
         let mut work = Work::default();
         let mut open = RecentFolders::new(RECENT_FOLDERS);
-        let mut waiting = vec![(None, top)];
-        while let Some((parent, top)) = waiting.pop() {
+        let mut first = Some((None, top));
+        let mut waiting = Pending::new();
+        while let Some((parent, top)) = first.take().or_else(|| waiting.next().map(|(i, tree)| (Some(i), Top::Tree(tree)))) {
             let folder = open.at(root, &work.folders, parent)?;
             let nodes = match top {
                 Top::One(node) => vec![node],
@@ -302,7 +309,8 @@ impl Repository {
                     }
                 },
             };
-            for node in prepare(parent, nodes, index) {
+            let jobs = waiting.expand(parent, nodes, index).ok_or_else(|| in_file(root.path, io::Error::other("too many entries")))?;
+            for node in jobs {
                 let name = Path::new(OsStr::from_bytes(&node.name));
                 let place = || Place { parent: node.parent, name: name.to_path_buf() };
                 let finish = Finish { permissions: node.permissions, modified: node.modified };
@@ -321,7 +329,7 @@ impl Repository {
                     }
                     Action::Descend(tree) => folder.make_folder(name, 0o700).map(|()| {
                         restored.folders += 1;
-                        waiting.push((Some(work.folders.len()), Top::Tree(tree)));
+                        waiting.descend(work.folders.len(), tree);
                         work.folders.push(Folder { place: place(), finish });
                     }),
                     Action::Symlink(leads_to) => {
@@ -336,7 +344,7 @@ impl Repository {
                 }
             }
         }
-        Ok(work)
+        Ok((work, waiting))
     }
 
     fn siblings(&self, found: &Found, from: &Path, index: &Index) -> Result<BTreeSet<Vec<u8>>, Error> {
