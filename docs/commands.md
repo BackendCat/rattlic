@@ -410,6 +410,18 @@ If at least half of the files or bytes would be lost, the snapshot stays, and th
 **Use that command only if you meant to delete these files.** A snapshot from the future has such a line too. There are five at most, and
 a count of the others.
 
+**After a restic backup.** If the last backup in the group, apart from future dates, has no gap check,
+`--keep-last` can print a line like this even for one small file, with status 1.
+
+    kept: 513da67c  2026-11-23T20:00:01+01:00  laptop  /home/ada/photos  No replacement for /home/ada/photos/trip.jpg. The latest backup has no gap check. Check the source before removing snapshot 513da67c...
+
+This counts toward the same five lines. The path is one example. Check all the files in that snapshot.
+The newest candidate with a missing regular file stays unless a snapshot outside the age selection has
+a regular file at the same stored path or the same pieces anywhere in the group. A move can still cost
+the old name. An intentional deletion can cause this message on every run. Check the mounts and access
+rights. If the files were meant to go, make a rattlic backup of the same paths on that host and read
+its report. If only restic makes the backups, review each held snapshot before removing it by id.
+
 **Remove only what you reviewed.** If a trial with `--keep-last` selects any snapshots, its last line gives
 `rattlic forget --keep-last N -- REPOSITORY ID ...` with the same tags and each full id. Check the ids and disappearing paths.
 The printed command applies the same rule again, with every check. It removes just those ids, also if a later backup
@@ -531,7 +543,7 @@ The same goes for copying: don't let `rsync` or a cloud client copy the reposito
 |---|---|---|
 | `fault:` | something in the repository is damaged or can't be read. For `backup` also: the clock looks wrong, or `--accept-missing` named no suitable snapshot | 1 |
 | `incomplete:` | a gap found by `backup` or one it could not rule out | 1 |
-| `kept:` | `forget --keep-last` left this snapshot, because the loss estimate reached half its files or bytes, or its date is in the future | 1 |
+| `kept:` | `forget --keep-last` left this snapshot, because of a missing file after an unchecked backup, a loss of at least half its files or bytes, or a future date | 1 |
 | `missing:` | this was in the snapshot, and is not in the target, or not whole. For `backup`: it is not in the snapshot, or not as it was | 1 |
 | `left out:` | a restore never makes this, such as owners or devices. For `backup`, see the exceptions above, including `lost+found` | |
 | `not finished:` | a file whose copy or backup was cut off. It is not looked at, and may be the last snapshot | |
@@ -554,8 +566,8 @@ Always check the status before cleanup. A signal after a completed backup leaves
 
 ## What it needs and refuses
 
-- The program reserves 256 MiB of addresses when it starts, though it uses little of them. A limit below about 300 MiB,
-  such as `ulimit -v 200000`, ends it with SIGSEGV before it opens anything.
+- The program reserves 64 MiB of addresses for tables at startup. Under a smaller address limit
+  Linux can end even `--version` with SIGSEGV before the program opens anything.
 - Index files are held in memory: 60 MB of them take about 430 MB. If memory runs out for a file, that is told as a
   fault. Elsewhere it ends the program.
 - rattlic skips a key file if its scrypt settings give `(N + 32) * r * p` above 2^24. This is a work limit per key file.

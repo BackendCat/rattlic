@@ -199,6 +199,11 @@ With ids alone, `forget` skips the rule and that read, and can remove the named 
   If a disk's folder vanishes when you unmount it, its files look deleted. Give it a [separate backup](docs/nightly.md).
 - **A candidate stays if the [loss estimate](docs/commands.md#forget) reaches half its files or bytes.** Look for `kept:`.
   [Less than half can still be lost](docs/guarantees.md#what-can-still-be-lost).
+- **If restic left out a file**, it can still report a saved snapshot. The snapshot does not say which files failed.
+  Ignore future dates. If the latest backup has no gap check, `forget --keep-last` keeps the newest copy of a
+  missing regular file unless the same contents survive under another name in the group. Look for
+  [`kept:` and the path](docs/commands.md#forget). The status is 1, even in a trial. A deliberate deletion can
+  give the same result. Check the source before removing anything by id. `restic forget` has no such rule.
 - After **each** restic backup, even with status 0, run rattlic on that host with the same paths and read its report before cleanup.
   Restic alone leaves no warning when a disk goes missing and its folder is empty.
 - **[A script for each night](docs/nightly.md)** backs up, forgets and prunes in the right order.

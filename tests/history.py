@@ -422,7 +422,11 @@ def older_last(parent):
         ours = [save(repository, home, status=1)[0] for _ in range(4)]
         run = program("forget", "--keep-last", 3, repository)
         left = {path.name for path in (repository / "snapshots").iterdir()}
-        expect(f"what stays: {run.stdout}", left, {*others, *nights, *ours[1:]} if is_older else {*others[17:], *nights[17:], *ours[1:]})
+        # Only the other host has a copy of file 7. Its fifth night is
+        # the newest one with the missing file, even with no writer name.
+        expected = {*others, *nights} if is_older else {others[4], *others[17:], *nights[17:]}
+        expect(f"what stays: {run.stdout}", left, expected | set(ours[1:]))
+        expect("last copy", run.returncode, 0 if is_older else 1)
         expect("why", run.stdout.count(b"none goes for "), 2 if is_older else 0)
         expect("by id", program("forget", repository, others[-1]).returncode, 0)
     print("nothing goes while rattlic 0.4 or older made the last snapshot of a host and its paths")

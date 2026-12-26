@@ -421,7 +421,7 @@ def check_holds(parent):
     first = it.snapshot(it.tree([a]), time="2020-01-01T00:00:00Z")
     tagged = it.snapshot(it.tree([a, b, c]), time="2020-01-02T00:00:00Z", tags=["reviewed", "x"])
     other = it.snapshot(it.tree([b, c]), time="2020-01-02T00:00:00Z", tags=["reviewed again"])
-    now = it.snapshot(it.tree([b, c]))
+    now = it.snapshot(it.tree([b, c]), program_version="rattlic 0.5.0")
     away = it.snapshot(it.tree([]), hostname="elsewhere", tags=["other host"])
     it.index([*it.packs, it.close_pack()])
     base = ["forget", "--keep-last", 1, repo]
@@ -819,6 +819,10 @@ def check_history(parent):
         last = {host: name for _, name, host in sorted((year, name, host) for name, (host, year, _, _) in live.items() if year < 2099)}
         old = {name for name in old if not live[last[live[name][0]]][2]}
         held = {name for name, (_, year, _, _) in live.items() if year == 2099}
+        # No writer in this model records a gap check. Track the latest
+        # occurrence independently of the program's tree cache.
+        latest = {(live[key][0], path): key
+                  for key in sorted(old, key=lambda k: (live[k][1], k)) for path in live[key][3]}
         for name in old:
             host, _, _, files = live[name]
             others = [f for other, (h, _, _, f) in live.items() if h == host and other not in old]
@@ -827,6 +831,8 @@ def check_history(parent):
                 if any(size in f.values() for f in others):
                     continue
                 copies = [f[path] for f in others if path in f]
+                if not copies and latest[host, path] == name:
+                    held.add(name)
                 missing += not copies
                 shorter += max(0, size - max(copies, default=0))
             if missing and 2 * missing >= len(files) or shorter and 2 * shorter >= sum(files.values()):

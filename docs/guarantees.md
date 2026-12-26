@@ -61,6 +61,13 @@ snapshots can expire under the usual rules.
 - Set aside future dates. If the newest snapshot in the group is incomplete or was made by rattlic 0.4 or older,
   the whole group stays. Older versions could leave files out without a mark. With each disk mounted, run a new
   backup on that host with the same paths and [read its report](commands.md#incomplete-snapshots).
+- **After a backup without a gap check**, even one small file can hold a snapshot. Ignore future dates when
+  choosing the last backup. A restic snapshot does not record whether restic returned 3 for unreadable files.
+  With no check on the last backup, take the snapshots old enough to go, newest first. At each missing regular
+  file path, keep the first snapshot with that path unless its contents survive elsewhere in the group.
+  Different files can keep different snapshots. This uses the stored path and the ordered list of piece ids.
+  Only snapshots outside the age selection can supply a replacement. A future or marked snapshot can do so.
+  A further hold, including a tag, cannot help another snapshot go.
 - The [last look](commands.md#forget) shows that at least half of its files or bytes would be lost. The report shows up to five `kept:` lines.
 - It is from the future. These snapshots also count toward the five lines.
 - Its parent has a later date. While the parent is present and not from the future,
@@ -70,11 +77,11 @@ snapshots can expire under the usual rules.
 ### What can still be lost
 
 - **Less than half, even with status 0.** 1,000 files with distinct contents of one size are saved each night, and one day 400 of them are deleted by mistake. The next
-  backups are not incomplete, since nobody can tell a mistake from a wish. After N of them the last snapshot with the 400 files goes. Check `disappearing:` in the trial run. If 500 were
+  rattlic backups are not incomplete, since nobody can tell a mistake from a wish. After N of them the last snapshot with the 400 files goes. Check `disappearing:` in the trial run. If 500 were
   gone, it would stay. Half is our choice, and nothing proves that it is the right one for you.
-- **A disk missing from a restic backup.** Even status 0 can end a hold with an empty folder in place of a disk.
-  A group saved only by restic gets no check for gaps. Before cleanup, back up each such group with rattlic
-  on the same host with the same paths and read the report.
+- **A name or an older version.** Even after a restic backup, a copy elsewhere can cost the name.
+  Another regular file at the same path can cost the old contents. Links and empty folders get no such protection.
+  The check trusts the writer and tags in the snapshot. Removing an `incomplete` tag can release a hold.
 - **A disk whose folder vanishes when you unmount it.** If you save the folder above it, the files look deleted.
   Give a folder on that disk a [backup of its own](nightly.md).
 - **A file first saved with a date in the future.** Until the clock catches up, backups skip that snapshot
@@ -167,6 +174,7 @@ folder. An error at the root can stop the backup.
 | [When the last copy of a path can go](#when-an-old-backup-goes), including files saved on marked nights | tests | `histories.py` and `check_history` in `years.py` |
 | The plan with tag holds is a subset of the original plan and excludes every held id | proof per removal given the original decision and hold flag. Tests for tag matching and the final set | `unless_held`, `only-unheld-go` in `steps/lemmas/Forgotten.antt`, `check_holds` and `check_reviewed` in `removing.py` |
 | With `--keep-last N`, each snapshot that goes has N later ones that count and stay, and loses less than half of its files and less than half of its bytes, or none | proof, for the dates, tags and sums that `store` hands over | `expire`, `gone-was-replaced` in `steps/lemmas/History.antt` |
+| Given a proposed removal and the two flags, the review returns that removal exactly if the last backup checked for gaps or the candidate has no newest uncovered file. Otherwise it returns none. | Proof for that decision. Tests for the flags, order, paths, tree cache, application and report. | `after_review`, `unchecked-copies-stay` in `steps/lemmas/Forgotten.antt`, `retention.py`, `check_history` in `removing.py` |
 | While the last snapshot of a host and paths that is not from the future is incomplete or by rattlic 0.4 or older, `--keep-last` removes none of them, and a line says so if one is due | tests | `first_night`, `older_last` and `one_bad_night` in `history.py`, `check_history` in `removing.py` |
 | A snapshot never named for removal stays if every expiry used at least N and fewer than N later backups ever qualified to replace it | proof, for the same | `last-good-ones-stay` in `steps/lemmas/History.antt` |
 | A backup made with the clock set back stays until one is made that is later than it and than the one before it, if that one is there and not from the future | proof, for the same | `parent-protects`, `tonight-stays` in `steps/lemmas/History.antt` |
@@ -271,7 +279,10 @@ disk are tested. A scan cannot protect against damage after the read.
 - **That a tag keeps a snapshot forever.** Even an incomplete one can go after enough later backups that count and stay, if the other checks pass. Other tags only hold a snapshot on runs of `forget --keep-last` that name them with `--keep-tag`.
 - **`prune` on a full disk.** It needs room for its lock, and up to some megabytes for index files. Free some first.
 - **That packs on a bind mount are only yours.** A symbolic link in the repository is refused, but a mount can't be told from a folder.
-- **A message if there is far too little memory.** A signal can end the program then, without a line. The status is not 0, and `backup` may leave its
+- **A message if there is far too little memory.** With a 220 MB address limit and one extra 300 MB index file,
+  `check` reports the failed read and exits with 1. Policy removal and pruning refuse with 2.
+  See `memory` in `tests/retention.py`. Smaller limits can prevent even `--version` from starting.
+  A signal can end the program then, without a line. The status is not 0, and `backup` may leave its
   lock and new packs. We limited `backup`, `forget` and `prune` to many sizes under 400 MB of addresses, with an index of 300,000 pieces.
   After each such end, all snapshots were whole, and the same command with enough memory did its work.
 - **Repairs.** Use restic.

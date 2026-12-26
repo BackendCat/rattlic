@@ -1,5 +1,22 @@
 # Changes
 
+## Unreleased
+
+- **After restic backups, check the new [hold for missing files](docs/commands.md#forget).**
+  Both a trial and a real `forget --keep-last` can now print `kept: ... No replacement for ...` on
+  standard output and return 1 instead of 0. Other snapshots can still go. A tag can hold the same snapshot.
+  The five-line limit and count of further holds include these lines. The help adds one line about the rule.
+- Fewer ids can appear in `would be removed:`, `removed:`, their totals and the command printed by a trial.
+  The warnings about shorter paths, `disappearing:`, `last in this group:`, counts and recovery advice follow
+  the revised list. With no removals there is no command to repeat, reminder to prune or full pack check.
+  For a previously selected id now held, the reviewed command stops with 2 and
+  ``nothing goes, since `--keep-last` does not choose ...`` on standard error. Ids alone still bypass the rule.
+- The program now reserves 64 MiB instead of 256 MiB for tables at startup. Under a 220 MB address limit
+  it can report a failed read of a 300 MB index file instead of dying before startup. In that case
+  `check`, `backup` and `restore` can report `fault:` on standard output with status 1.
+  `backup` can save a snapshot and `restore` can finish a target. Policy removal and pruning report
+  `nothing was removed:` on standard error with status 2.
+
 ## 0.8.0
 
 **If you use `forget --keep-last`, update before the next cleanup.**
