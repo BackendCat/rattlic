@@ -380,6 +380,12 @@ If at least half of the files or bytes would be lost, the snapshot stays, and th
 **Use that command only if you meant to delete these files.** A snapshot from the future has such a line too. There are five at most, and
 a count of the others.
 
+**Remove only what you reviewed.** If a trial with `--keep-last` selects any snapshots, its last line gives
+`rattlic forget -- REPOSITORY ID ...` with each full id. Another backup can change the list.
+Stop other writers and repeat the trial after any change. Check the ids and disappearing paths.
+The printed command removes just those ids. It does not check holds, tags or pack names again.
+If the list is too long for the shell, run the trial again with a larger number to keep.
+
 **When none goes.** Set aside snapshots from the future. If the newest of a host and its paths is incomplete or was made by
 rattlic 0.4 or older, the whole group stays. A line with `none goes for` explains the hold when a snapshot meets
 the age test. If the last snapshot is marked, that test counts marked snapshots too, just for this message.

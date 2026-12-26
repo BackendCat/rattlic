@@ -387,6 +387,26 @@ def check_reports(parent):
     expect("remaining copy", program("check", "--read-data", repo).returncode, 0)
 
 
+def check_exact_ids(parent):
+    it = Forged(parent / "daily copies", PASSWORD)
+    tree = it.tree([])
+    it.index([it.close_pack()])
+    def add(day, **more):
+        return it.snapshot(tree, time=f"2020-01-0{day}T00:00:00Z", **more)
+    first, held, second, latest = add(1), add(2, tags=["reviewed"]), add(3), add(4)
+    def trial(n):
+        run = program("forget", "--dry-run", "--keep-last", n, "--keep-tag", "reviewed", it.folder)
+        expect("trial", (run.returncode, b"until the next backup" in run.stdout), (0, True))
+        return [shlex.split(line) for line in run.stdout.decode().splitlines() if line.strip().startswith("rattlic forget ")]
+    expect("empty plan", trial(8), [])
+    command, = trial(1)
+    expect("exact command", command[:4], ["rattlic", "forget", "--", str(it.folder)])
+    expect("full ids", sorted(command[4:]), sorted([first, second]))
+    newer = add(5)
+    expect("remove as reviewed", program(*command[1:]).returncode, 0)
+    expect("no additional removal", names_in(it.folder / "snapshots"), {held, latest, newer})
+
+
 def check_holds(parent):
     it = Forged(parent / "tag holds", PASSWORD)
     repo = it.folder
@@ -759,6 +779,7 @@ def main():
         check_shrinking(parent)
         check_losses(parent)
         check_reports(parent)
+        check_exact_ids(parent)
         check_holds(parent)
         check_reviewed(parent)
         check_disappearing(parent)

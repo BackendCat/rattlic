@@ -108,6 +108,14 @@ pub fn forget(folder: &Path, ids: &[&Path], keep_last: Option<&[u8]>, tags: BTre
     }
     let end = format!("{} {what}", counted(found.len(), "snapshot"));
     lines.push(end.clone());
+    if is_trial && count.is_some() {
+        lines.push("This list holds only until the next backup. Check again after any change to the repository.".to_string());
+        if !found.is_empty() {
+            let ids: Vec<_> = found.iter().map(|one| one.id.as_str()).collect();
+            lines.push("To remove just these snapshots by id, without checking the retention rules again:".to_string());
+            lines.push(format!("    rattlic forget -- {} {}", shown(folder), ids.join(" ")));
+        }
+    }
     if !is_trial && !found.is_empty() {
         lines.push("what only they needed is still there: `rattlic prune` removes the packs that hold nothing else".to_string());
     }
