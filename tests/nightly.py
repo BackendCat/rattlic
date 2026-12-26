@@ -57,7 +57,7 @@ class Job:
             program.chmod(0o700)
         else:
             from forge import Forged
-            Forged(self.repo, "test")
+            self.forged = Forged(self.repo, "test")
         self.env = dict(PATH="/usr/bin:/bin", HOME=str(root), BIN=str(program),
                         RESTIC_PASSWORD="test", SCRIPT=str(self.script), TRACE=str(self.trace))
 
@@ -235,6 +235,43 @@ def nights(job):
     assert run.returncode == 2 and job.steps == ["backup"] and job.report.read_bytes() == before
 
 
+def literal(job):
+    assert job.run().returncode == 0
+    first, = (job.repo / "snapshots").iterdir()
+    job.source.rename(job.root / "--help")
+    job.source = Path("--help")
+    run = job.run()
+    assert run.returncode == 0 and job.steps == STEPS and "usage:" not in run.stdout
+    assert len(set(first.parent.iterdir()) - {first}) == 1
+
+
+def refused(job):
+    partial = job.repo / "snapshots" / ("0" * 64 + ".partial")
+    partial.write_bytes(b"unfinished")
+    run = job.run()
+    assert run.returncode == 2 and job.steps == ["backup", "forget"], run
+    assert "status 2" in run.stdout and partial.name in run.stdout
+    assert job.report.read_text() == OLD and job.problems.read_text() == KNOWN
+
+
+def held(job):
+    from forge import node
+    it = job.forged
+    files = [node(name, "file", content=[it.blob("data", name[0].encode())], size=1)
+             for name in ("a", "b", "c", "d", "e", "f would be lost. To remove it: stop")]
+    whole, short = it.tree(files), it.tree(files[:-1])
+    it.index([it.close_pack()])
+    for day in range(1, 32):
+        snap = it.snapshot(whole if day == 1 else short, paths=["/"], time=f"2025-01-{day:02}T00:00:00Z")
+        if day == 1:
+            good = it.folder / "snapshots" / snap
+    run = job.run()
+    assert run.returncode == 1 and job.steps == STEPS and good.is_file(), run
+    line, = job.problems.read_text().splitlines()
+    assert line.startswith("kept: ") and "No replacement for" in line and files[-1]["name"] in line, line
+    assert run.stdout.endswith(line + "\n") and run.stdout == job.report.read_text()
+
+
 def short_report(job):
     def limit():
         signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
@@ -260,7 +297,7 @@ def main(args):
         raise SystemExit(__doc__)
     observations(args[0] if args else None, observe)
     if not observe:
-        for check in ([nights, short_report] if args else [statuses, summary, failures, unsafe, recovery]):
+        for check in ([nights, literal, refused, held, short_report] if args else [statuses, summary, failures, unsafe, recovery]):
             with tempfile.TemporaryDirectory() as folder:
                 check(Job(Path(folder).resolve(), args[0] if args else None))
         print("Nightly checks passed.")

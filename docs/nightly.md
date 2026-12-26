@@ -1,6 +1,6 @@
 # Back up your files each night
 
-This is for one Linux computer, one backup disk, and rattlic 0.6 or later. **Upgrade before using [nightly.sh](nightly.sh) with 0.5.0 or older.**
+This is for one Linux computer, one backup disk, and rattlic 0.9 or later. **Update every writer and cleanup job before scheduling [nightly.sh](nightly.sh).**
 On 0.5.0 a missing pack can cost the last whole copy during cleanup. Before scheduling the job, update each computer and back up
 [each old set of paths](guarantees.md#when-an-old-backup-goes) once with the disks mounted. One disk can fail or be stolen, so keep a second
 copy of what you can't replace.
@@ -34,7 +34,7 @@ Keep enough room for the old report and the new one. The script uses GNU coreuti
 
 The job runs `backup`, `forget --keep-last 30` and `prune`. More folders
 to save go to the end of the line. Adding a path starts a new group. Each run can remove snapshots from **every group** in the repository, including old groups.
-**The script has no tag holds.** If you rely on a tag, add `--keep-tag NAME` to the `forget` step in every
+**The script has no tag holds.** If you rely on a tag, add `--keep-tag NAME` before the `--` in the `forget` step in every
 cleanup script before scheduling it. A trial with that option leaves no hold for the next run.
 If restic writes to it, pause the jobs until you have backed up each affected group again with rattlic
 and checked the report. Even a successful restic run can save an empty mount point.
@@ -48,7 +48,8 @@ The script prints its report after `prune` on a normal run. By then it can be to
 Read `disappearing:` and restore any files you need. The trial reserves nothing.
 The list holds only until the next backup. Run the trial again after any change.
 To remove just those snapshots, use the printed command with the full ids after you check them.
-It bypasses the retention rules. Read the result before running `prune`.
+Keep `--keep-last` and any tag rules in that command. It checks that each id still qualifies.
+Ids alone bypass the rules. Read the result before running `prune`.
 If files went by mistake, try `restic recover -r /mnt/backup/copies` before pruning.
 [Find the new id and path](commands.md#forget) to restore from. Keep the reports private.
 

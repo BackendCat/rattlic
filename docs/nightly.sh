@@ -64,13 +64,16 @@ END
     sync -d "$report" || fail "cannot record $1"
 }
 
-step backup "$repository" "$@"
-step forget --keep-last 30 "$repository"
-step prune "$repository"
+step backup -- "$repository" "$@"
+step forget --keep-last 30 -- "$repository"
+step prune -- "$repository"
 
 # Check each command separately. A pipeline could hide the first failure.
 summary() {
-    sed -nE 's/^kept: .* would be lost/kept: files would be lost/; s/\. To remove it: .*//
+    sed -nE '/^kept: .* would be lost, as from .*\. To remove it: rattlic forget -- / {
+        s/^kept: .* would be lost, as from /kept: files would be lost, as from /
+        s/\. To remove it: rattlic forget -- .*//
+    }
         /^(fault|incomplete|kept|missing):/p' "$report" >"$work/lines" &&
     sort -u "$work/lines" >"$work/problems" || return 1
     [ -s "$work/problems" ] || return 0
