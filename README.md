@@ -4,6 +4,9 @@ Gets files back from a [restic](https://restic.net) backup, checks whether a bac
 restic can read, and removes old ones. It needs no restic for that, though restic frees more room. A clean `check` means the index lists every piece.
 Use `check --read-data` to check the bytes too.
 
+A Rattle program can [browse snapshots and stream a file](docs/library.md) without taking a lock or changing the repository.
+[Build a reader](docs/first-use.md) in a separate folder.
+
 [![proved build](https://github.com/BackendCat/rattlic/actions/workflows/proved.yml/badge.svg)](https://github.com/BackendCat/rattlic/actions/workflows/proved.yml)
 [![release](https://img.shields.io/github/v/release/BackendCat/rattlic)](https://github.com/BackendCat/rattlic/releases/latest)
 [![Rattle at commit 3237c14](https://img.shields.io/badge/Rattle-3237c14-5cc8b8)](https://github.com/anthropics/rattle/tree/3237c1496bb7566637d2bacf51c67d8c984d4e56)

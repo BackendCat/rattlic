@@ -1,10 +1,31 @@
 # What rattlic promises
 
 *Proof* means that Rattle's checker accepted it for every input, of the values that `store` hands over. The tests in `tests/` cover
-the program and disk operations. In `store`, two wrappers for `versions` have proofs about which calls they make.
+the program and disk operations. In `store`, proofs cover the read answers below and two system call requests for `versions`.
 No proof covers the effect of a system call, reading names, sizes and times from disk, or how index files are read.
 These are promises of the program. Who calls its crates gets what their contracts say.
 [How the proofs fit together](architecture.md).
+
+## The read-only library
+
+[The reader](library.md) uses the same snapshot decoder, tree lookup, walk
+and piece transfer as the command line. A caller can use the postconditions
+in its own Rattle code. [One such caller](../examples/reading/src/checked.rt)
+checks the hash of each supplied piece and progress on each returned page.
+
+| What holds | Evidence | Where |
+| --- | --- | --- |
+| Constructing an answer from a value and faults accepts exactly the empty fault list. `require` gives a value exactly for `Complete`. It returns the original reasons for `Partial`. | Proof for the constructor and conversion, tests for which faults are supplied | `store/src/answers.rt`, `tests/reader.py` |
+| A page exists exactly for a positive limit and an offset inside the decoded nodes. It is the exact slice starting there, clipped to the remaining length. | Proof | `Pages::page`, `repository/src/reading.rt` |
+| The catalog comparison succeeds exactly for equal supplied byte lists, zero unfinished names and zero faults. | Proof for the predicate, tests for listing, fixed-width encoding, sorting and concurrent changes | `complete`, `tests/reader.py` |
+| A successful blob lookup gives the requested id. The bytes borrowed from a `Named` have its SHA-256. A size matches exactly when absent or equal to the supplied total. | Proof | `open_blob`, `Named::bytes`, `size_matches` |
+| Opening checks the config with either credential and prints neither. Reads request no writable file, lock or removal. Broken entries, interrupted walks, sink errors, missing pieces and size discrepancies cannot report complete results for the affected request. | Tests on synthetic repositories, including watched Linux calls | `tests/reader.py`, `tests/versions.py` |
+
+The proofs do not establish which names the OS returned, that the reader
+made every required call, or that a sink saved bytes. A successful inventory
+measures logical lengths. It does not verify each data pack. The tests also
+check delivery order, repeated pieces and faults after an accepted prefix.
+The reader has no atomic snapshot of a changing repository.
 
 ## When an old backup goes
 
