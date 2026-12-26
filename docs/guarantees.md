@@ -16,15 +16,23 @@ checks the hash of each supplied piece and progress on each returned page.
 | What holds | Evidence | Where |
 | --- | --- | --- |
 | Constructing an answer from a value and faults accepts exactly the empty fault list. `require` gives a value exactly for `Complete`. It returns the original reasons for `Partial`. | Proof for the constructor and conversion, tests for which faults are supplied | `store/src/answers.rt`, `tests/reader.py` |
-| A page exists exactly for a positive limit and an offset inside the decoded nodes. It is the exact slice starting there, clipped to the remaining length. | Proof | `Pages::page`, `repository/src/reading.rt` |
+| A page exists exactly for a positive limit and an offset inside the decoded nodes. It is the exact slice starting there, clipped to the remaining length. The next offset is the end of that slice, absent exactly at the last page. | Proof | `Pages::page`, `repository/src/reading.rt` |
 | The catalog comparison succeeds exactly for equal supplied byte lists, zero unfinished names and zero faults. | Proof for the predicate, tests for listing, fixed-width encoding, sorting and concurrent changes | `complete`, `tests/reader.py` |
 | A successful blob lookup gives the requested id. The bytes borrowed from a `Named` have its SHA-256. A size matches exactly when absent or equal to the supplied total. | Proof | `open_blob`, `Named::bytes`, `size_matches` |
+| If the fault list after a tree read is empty, its nodes are the entire decoded list in order. The tree bytes have the requested hash and the decoded listing has no malformed entries. | Proof on return | `readable` in `repository/src/search.rt` |
+| The walk starts with all supplied nodes. Entering adds the entire child list. A visit removes exactly the first pending sibling, leaving the other frames unchanged. Only an exhausted frame can be left. The walk reports done exactly on an empty stack. | Proof of each step | `Walk` in `store/src/progress.rt` |
+| Delivery starts at byte zero with the full supplied id list. Each successful piece consumes exactly the head id and adds its byte length. Failure leaves the cursor unchanged. Only an empty list gives successful end. | Proof of each step | `Delivery` in `store/src/progress.rt` |
+| An ignored answer or stream receipt fails to compile. | Compiler tests against a working caller | Run `python3 tests/rejected.py` at the repository root with Bazel configured. |
 | Opening checks the config with either credential and prints neither. Reads request no writable file, lock or removal. Broken entries, interrupted walks, sink errors, missing pieces and size discrepancies cannot report complete results for the affected request. | Tests on synthetic repositories, including watched Linux calls | `tests/reader.py`, `tests/versions.py` |
 
-The proofs do not establish which names the OS returned, that the reader
-made every required call, or that a sink saved bytes. A successful inventory
-measures logical lengths. It does not verify each data pack. The tests also
-check delivery order, repeated pieces and faults after an accepted prefix.
+The step proofs concern the supplied lists. They do not prove termination,
+which names the OS returned or what an application saved. The loops that
+select the root, enter a child, drive each step and call user code are
+tested. In `tests/reader.py`, `every occurrence` checks nested siblings and
+a shared subtree under two paths. `order without size` checks repeated
+pieces in order without a declared length to catch omissions. `corrupt`
+and `late loss` check failure after a prefix. `reported only` shows how an
+incorrect index length can pass an inventory and fail a stream.
 The reader has no atomic snapshot of a changing repository.
 
 ## When an old backup goes

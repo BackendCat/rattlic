@@ -270,7 +270,11 @@ pub fn readable<S: Store>(
     tree: &Id,
     faults: &mut Vec<(Id, Fault<S::Error>)>,
 ) -> Readable
-    ensures { (node : _) → specs.IsAmong node result.nodes → specs.IsNamedIn tree.now node.name node }
+    ensures whole {
+        faults.new ≡ [] → (listing : _) × (text : List ℕ) × (specs.sha256 text ≡ tree.now)
+          × (specs.ReadsTree listing text) × (listing.nodes ≡ result.nodes) × (listing.odd ≡ [])
+    }
+    ensures value { (node : _) → specs.IsAmong node result.nodes → specs.IsNamedIn tree.now node.name node }
 {
     match open_tree(store, index, tree) {
         Ok(Tree { nodes, odd }) => {

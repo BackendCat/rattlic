@@ -5,14 +5,15 @@ use crate::folder::{Found, Packs, Repository, Snapshots, Top, names};
 use crate::list::{Entry, children};
 use crate::listing::WholeIndex;
 use crate::transfer::{check_size, transfer};
-use repository::{Content, Keys, Named, complete};
+use repository::{Content, Keys, Named, Node, complete};
 use std::io;
 use std::ops::ControlFlow;
 use std::path::Path;
 
 pub struct Reader(Repository);
 
-pub use crate::answers::{Answer, Pages};
+pub use crate::answers::{Answer, Page, Pages, Receipt};
+pub use crate::read_error::ReadError;
 
 pub struct Catalog {
     /// Oldest first.
@@ -21,13 +22,17 @@ pub struct Catalog {
     pub ids: Vec<String>,
 }
 
+fn reasons(faults: Vec<Error>) -> Vec<ReadError> {
+    faults.into_iter().map(ReadError::new).collect()
+}
+
 impl Reader {
-    pub fn open(folder: &Path, password: &[u8]) -> Result<Reader, Error> {
-        Repository::open(folder, password).map(Reader)
+    pub fn open(folder: &Path, password: &[u8]) -> Result<Reader, ReadError> {
+        Repository::open(folder, password).map(Reader).map_err(ReadError::new)
     }
 
-    pub fn with_key(folder: &Path, keys: Keys) -> Result<Reader, Error> {
-        Repository::with_key(folder, keys).map(Reader)
+    pub fn with_key(folder: &Path, keys: Keys) -> Result<Reader, ReadError> {
+        Repository::with_key(folder, keys).map(Reader).map_err(ReadError::new)
     }
 
     pub fn snapshots(&self) -> Answer<Catalog> {
@@ -59,30 +64,38 @@ impl Reader {
             if faults.is_empty() {
                 faults.push(Error::Changed);
             }
-            Answer::Partial(catalog, faults)
+            Answer::Partial(catalog, reasons(faults))
         }
     }
 
     /// The immediate children only. Callers must choose a positive page size.
-    pub fn tree(&self, id: &str, path: &Path, limit: usize) -> Result<Answer<Pages>, Error> {
+    pub fn tree(&self, id: &str, path: &Path, limit: usize) -> Result<Answer<Pages>, ReadError> {
         if limit == 0 {
-            return Err(Error::Reading(path.to_path_buf(), "zero page size".to_string()));
+            return Err(ReadError::new(Error::Reading(path.to_path_buf(), "zero page size".to_string())));
         }
-        let found = self.0.snapshot(id)?;
+        Ok(match self.folder(id, path)? {
+            Answer::Complete(nodes) => Answer::Complete(Pages { nodes, limit }),
+            Answer::Partial(nodes, faults) => Answer::Partial(Pages { nodes, limit }, faults),
+        })
+    }
+
+    /// Every immediate child in stored order. A damaged listing can still have readable children.
+    pub fn folder(&self, id: &str, path: &Path) -> Result<Answer<Vec<Node>>, ReadError> {
+        let found = self.0.snapshot(id).map_err(ReadError::new)?;
         let mut faults = Vec::new();
         let WholeIndex { index, unread, .. } = self.0.whole_index(&mut faults);
-        let tree = match self.0.top(&found, path, &index)? {
+        let tree = match self.0.read_top(&found, path, &index).map_err(ReadError::new)? {
             Top::Tree(tree) => tree,
             Top::One(node) => match node.content {
                 Content::Folder(tree) => tree,
-                _ => return Err(Error::Reading(path.to_path_buf(), "expected a folder".to_string())),
+                _ => return Err(ReadError::new(Error::Reading(path.to_path_buf(), "expected a folder".to_string()))),
             },
         };
         let nodes = children(&mut Packs::new(&self.0), &index, &tree, path, &mut faults);
         if !faults.is_empty() {
             faults.extend(unread);
         }
-        Ok(Answer::new(Pages { nodes, limit }, faults))
+        Ok(Answer::new(nodes, reasons(faults)))
     }
 
     /// Logical file sizes from metadata. Breaking early always leaves a partial answer.
@@ -91,16 +104,16 @@ impl Reader {
         id: &str,
         from: &Path,
         mut tell: impl FnMut(Entry) -> ControlFlow<()>,
-    ) -> Result<Answer<()>, Error> {
-        let found = self.0.snapshot(id)?;
+    ) -> Result<Answer<()>, ReadError> {
+        let found = self.0.snapshot(id).map_err(ReadError::new)?;
         let faults = self.0.walk(&found, from, |path, node, index, faults| {
-            let step = tell(Entry::describe(path, node, index, Some(faults)));
+            let step = tell(Entry::new(path, node, index, faults));
             if step.is_break() {
                 faults.push(Error::Reading(path.to_path_buf(), "consumer stopped".to_string()));
             }
             step
-        })?;
-        Ok(Answer::new((), faults))
+        }).map_err(ReadError::new)?;
+        Ok(Answer::new((), reasons(faults)))
     }
 
     /// A prefix is provisional. On any error discard it, even if the byte count looks right.
@@ -109,16 +122,17 @@ impl Reader {
         id: &str,
         path: &Path,
         take: impl FnMut(&Named) -> io::Result<()>,
-    ) -> Result<u64, Error> {
-        let found = self.0.snapshot(id)?;
+    ) -> Result<Receipt, ReadError> {
+        let found = self.0.snapshot(id).map_err(ReadError::new)?;
         let index = self.0.whole_index(&mut Vec::new()).index;
-        if let Top::One(node) = self.0.top(&found, path, &index)?
+        if let Top::One(node) = self.0.read_top(&found, path, &index).map_err(ReadError::new)?
             && let Content::File(pieces) = node.content
         {
             transfer(&mut Packs::new(&self.0), &index, &pieces, |size| check_size(node.size, size), take)
-                .map_err(|why| Error::Reading(path.to_path_buf(), why))
+                .map(Receipt)
+                .map_err(|why| ReadError::new(Error::Reading(path.to_path_buf(), why)))
         } else {
-            Err(Error::Reading(path.to_path_buf(), "expected a regular file".to_string()))
+            Err(ReadError::new(Error::Reading(path.to_path_buf(), "expected a regular file".to_string())))
         }
     }
 }

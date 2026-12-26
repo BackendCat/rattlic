@@ -57,7 +57,7 @@ impl Repository {
             for version in versions {
                 let path = folder.join(OsStr::from_bytes(&version.node.name));
                 let hit = Hit {
-                    entry: Entry::new(&path, version.node, &index),
+                    entry: Entry::new(&path, version.node, &index, &mut faults),
                     files: if let Content::Folder(tree) = &version.node.content { search.files_below(tree) } else { None },
                     newest: newest_first[version.first],
                     others: Others { count: version.count - 1, is_exact: !version.is_twice },

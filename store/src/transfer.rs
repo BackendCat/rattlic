@@ -2,7 +2,8 @@
 
 use crate::error::{Error, hex};
 use crate::folder::Packs;
-use repository::{Id, Index, Kind, Named, open_blob, size_matches};
+use crate::progress::Delivery;
+use repository::{Id, Index, Named, size_matches};
 use std::io;
 
 pub(crate) fn check_size(expected: Option<u64>, size: u64) -> Result<u64, String> {
@@ -20,13 +21,15 @@ pub(crate) fn transfer(
     check: impl FnOnce(u64) -> Result<u64, String>,
     mut take: impl FnMut(&Named) -> io::Result<()>,
 ) -> Result<u64, String> {
-    let mut size = 0u64;
-    for id in pieces {
-        let piece = open_blob(reader, index, Kind::Data, id)
-            .map_err(|e| format!("piece {} at byte {size}: {}", hex(id), Error::from(e)))?;
-        let end = size.checked_add(piece.bytes().len() as u64).ok_or("file size overflow")?;
+    let mut delivery = Delivery::new(pieces);
+    loop {
+        let size = delivery.bytes;
+        let piece = match delivery.next(reader, index) {
+            Ok(Some(piece)) => piece,
+            Ok(None) => return check(size),
+            Err(Some((id, fault))) => return Err(format!("piece {} at byte {size}: {}", hex(&id), Error::from(fault))),
+            Err(None) => return Err("file size overflow".to_string()),
+        };
         take(&piece).map_err(|e| format!("consumer at byte {size}: {e}"))?;
-        size = end;
     }
-    check(size)
 }

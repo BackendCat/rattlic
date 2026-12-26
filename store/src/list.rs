@@ -3,6 +3,7 @@
 use crate::error::Error;
 use crate::folder::{Found, Packs, Repository, Top};
 use crate::listing::WholeIndex;
+use crate::progress::{Visit, Walk};
 use crate::transfer::check_size;
 use repository::{Content, Id, Index, Node, Readable, Time, plan, readable, size_of};
 use std::ffi::OsStr;
@@ -15,8 +16,8 @@ pub struct Entry<'a> {
     /// From the snapshot's root, and ready to be given to `restore`.
     pub path: &'a Path,
     pub kind: EntryKind,
-    /// A file's.
-    pub size: Option<u64>,
+    /// File length reported by the repository metadata. No payload check.
+    pub reported_size: Option<u64>,
     /// In UTC, to the second.
     pub modified: String,
 }
@@ -38,7 +39,19 @@ impl Repository {
         from: &Path,
         mut tell: impl FnMut(Entry) -> ControlFlow<()>,
     ) -> Result<Vec<Error>, Error> {
-        self.walk(found, from, |path, node, index, _| tell(Entry::new(path, node, index)))
+        self.walk(found, from, |path, node, index, faults| tell(Entry::new(path, node, index, faults)))
+    }
+
+    /// For read requests a trailing slash selects only a directory.
+    pub(crate) fn read_top(&self, found: &Found, path: &Path, index: &Index) -> Result<Top, Error> {
+        let top = self.top(found, path, index)?;
+        if path.as_os_str().as_bytes().ends_with(b"/")
+            && let Top::One(node) = &top
+            && !matches!(node.content, Content::Folder(_))
+        {
+            return Err(Error::Reading(path.to_path_buf(), "expected a folder after a trailing slash".to_string()));
+        }
+        Ok(top)
     }
 
     pub(crate) fn walk(
@@ -50,35 +63,39 @@ impl Repository {
         let mut faults = Vec::new();
         let WholeIndex { index, unread, .. } = self.whole_index(&mut faults);
         let mut reader = Packs::new(self);
-        let top = self.top(found, from, &index)?;
+        let top = self.read_top(found, from, &index)?;
         let mut folder: PathBuf = Path::new("/").join(from).components().collect();
-        if let Top::One(_) = top {
-            folder.pop();
-        }
-
-        let mut waiting = Vec::new();
-        let mut next = Some((folder, top));
+        let nodes = match top {
+            Top::One(node) => {
+                folder.pop();
+                vec![node]
+            }
+            Top::Tree(tree) => children(&mut reader, &index, &tree, &folder, &mut faults),
+        };
+        let mut walk = Walk::new(nodes);
         loop {
-            if let Some((folder, top)) = next.take() {
-                let nodes = match top {
-                    Top::One(node) => vec![node],
-                    Top::Tree(tree) => children(&mut reader, &index, &tree, &folder, &mut faults),
-                };
-                waiting.extend(nodes.into_iter().rev().map(|node| (folder.join(OsStr::from_bytes(&node.name)), node)));
-            }
-            let Some((path, node)) = waiting.pop() else {
-                if !faults.is_empty() {
-                    faults.extend(unread);
+            match walk.next() {
+                Visit::Done => break,
+                Visit::Leave => {
+                    folder.pop();
                 }
-                return Ok(faults);
-            };
-            if tell(&path, &node, &index, &mut faults).is_break() {
-                return Ok(faults);
-            }
-            if let Content::Folder(tree) = node.content {
-                next = Some((path, Top::Tree(tree)));
+                Visit::Entry(node) => {
+                    folder.push(OsStr::from_bytes(&node.name));
+                    if tell(&folder, &node, &index, &mut faults).is_break() {
+                        return Ok(faults);
+                    }
+                    if let Content::Folder(tree) = node.content {
+                        walk.enter(children(&mut reader, &index, &tree, &folder, &mut faults));
+                    } else {
+                        folder.pop();
+                    }
+                }
             }
         }
+        if !faults.is_empty() {
+            faults.extend(unread);
+        }
+        Ok(faults)
     }
 }
 
@@ -91,28 +108,18 @@ pub(crate) fn children(reader: &mut Packs, index: &Index, tree: &Id, folder: &Pa
 }
 
 impl<'a> Entry<'a> {
-    pub(crate) fn new(path: &'a Path, node: &Node, index: &Index) -> Entry<'a> {
-        Self::describe(path, node, index, None)
-    }
-
-    /// The CLI keeps its historical estimate. Inventory never reports a prefix as the size.
-    pub(crate) fn describe(path: &'a Path, node: &Node, index: &Index, faults: Option<&mut Vec<Error>>) -> Entry<'a> {
-        let (kind, size) = match &node.content {
+    pub(crate) fn new(path: &'a Path, node: &Node, index: &Index, faults: &mut Vec<Error>) -> Entry<'a> {
+        let (kind, reported_size) = match &node.content {
             Content::File(blobs) => {
-                let pieces = plan(blobs, index);
-                let size = if let Some(faults) = faults {
-                    let measured = pieces
-                        .map_err(|gap| format!("no position or length for piece {}", crate::error::hex(&gap.blob)))
-                        .and_then(|pieces| check_size(node.size, size_of(&pieces)));
-                    match measured {
-                        Ok(bytes) => Some(bytes),
-                        Err(why) => {
-                            faults.push(Error::Reading(path.to_path_buf(), why));
-                            None
-                        }
+                let reported = plan(blobs, index)
+                    .map_err(|gap| format!("no position or length for piece {}", crate::error::hex(&gap.blob)))
+                    .and_then(|pieces| check_size(node.size, size_of(&pieces)));
+                let size = match reported {
+                    Ok(bytes) => Some(bytes),
+                    Err(why) => {
+                        faults.push(Error::Reading(path.to_path_buf(), why));
+                        None
                     }
-                } else {
-                    Some(node.size.unwrap_or_else(|| size_of(&pieces.unwrap_or_else(|gap| gap.before))))
                 };
                 (EntryKind::File, size)
             }
@@ -120,7 +127,7 @@ impl<'a> Entry<'a> {
             Content::Link(_) => (EntryKind::Link, None),
             Content::Special => (EntryKind::Special, None),
         };
-        Entry { path, kind, size, modified: in_words(&node.modified) }
+        Entry { path, kind, reported_size, modified: in_words(&node.modified) }
     }
 }
 

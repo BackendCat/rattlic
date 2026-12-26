@@ -1,0 +1,90 @@
+//! The two cursors used by the IO loops. Equal nodes and equal ids are separate occurrences.
+
+use repository::{Fault, Id, Index, Kind, Named, Node, Store, open_blob};
+use std::vec::IntoIter;
+
+ghost { from native.List use get_elem? };
+
+#[derive(Drop)]
+pub(crate) struct Walk {
+    stack: Vec<IntoIter<Node>>,
+}
+
+pub(crate) enum Visit {
+    Done,
+    Leave,
+    Entry(Node),
+}
+
+impl Walk {
+    pub(crate) fn new(nodes: Vec<Node>) -> Self
+        ensures { result.stack ≡ [ nodes ] }
+    {
+        Self { stack: vec![nodes.into_iter()] }
+    }
+
+    pub(crate) fn enter(&mut self, nodes: Vec<Node>)
+        ensures { self.new.stack ≡ self.old.stack ++ [ nodes ] }
+    {
+        self.stack.push(nodes.into_iter());
+    }
+
+    /// Either take exactly the next sibling, leave an empty folder, or finish an empty walk.
+    pub(crate) fn next(&mut self) -> Visit
+        ensures done { result ≡ types.Done ↔ self.old.stack ≡ [] }
+        ensures finished { result ≡ types.Done → self.new.stack ≡ [] }
+        ensures leave {
+            result ≡ types.Leave
+            → (get_elem? self.old.stack (length self.old.stack - 1) ≡ Some [])
+              × (self.new.stack ≡ take (length self.old.stack - 1) self.old.stack)
+        }
+        ensures visit {
+            (node : _) (folder : _) → result ≡ types.Entry node
+            → get_elem? self.old.stack (length self.old.stack - 1) ≡ Some folder
+            → (folder ≡ [ node ] ++ drop 1 folder)
+              × (self.new.stack ≡ take (length self.old.stack - 1) self.old.stack ++ [ drop 1 folder ])
+        }
+    {
+        let Some(mut folder) = self.stack.pop() else { return Visit::Done };
+        let Some(node) = folder.next() else { return Visit::Leave };
+        self.stack.push(folder);
+        Visit::Entry(node)
+    }
+}
+
+#[derive(Drop)]
+pub(crate) struct Delivery<'a> {
+    remaining: &'a [Id],
+    pub(crate) bytes: u64,
+}
+
+impl<'a> Delivery<'a> {
+    pub(crate) fn new(pieces: &'a [Id]) -> Self
+        ensures { (result.remaining.now ≡ pieces.now) × (result.bytes ≡ 0) }
+    {
+        Self { remaining: pieces, bytes: 0 }
+    }
+
+    /// Ok(None) is the only successful end. Opening a piece does not imply that a sink accepted it.
+    pub(crate) fn next<S: Store>(&mut self, reader: &mut S, index: &Index)
+        -> Result<Option<Named>, Option<(Id, Fault<S::Error>)>>
+        ensures done { result ≡ Ok None ↔ self.old.remaining.now ≡ [] }
+        ensures end { result ≡ Ok None → self.new.bytes ≡ self.old.bytes }
+        ensures piece {
+            (piece : _) → result ≡ Ok (Some piece)
+            → (self.old.remaining.now ≡ [ piece.id ] ++ self.new.remaining.now)
+              × (self.new.bytes ≡ self.old.bytes + length piece.bytes)
+        }
+        ensures failure { (why : _) → result ≡ Err why → self.new ≡ self.old }
+    {
+        let Some((id, rest)) = self.remaining.split_first() else { return Ok(None) };
+        let piece = match open_blob(reader, index, Kind::Data, id) {
+            Ok(piece) => piece,
+            Err(fault) => return Err(Some((*id, fault))),
+        };
+        let Some(end) = self.bytes.checked_add(piece.bytes().len() as u64) else { return Err(None) };
+        self.bytes = end;
+        self.remaining = rest;
+        Ok(Some(piece))
+    }
+}

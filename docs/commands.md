@@ -259,6 +259,10 @@ refuses it, so restore the folder around it, or another snapshot. The number of 
 If nothing is found, the standard error says so and the status is 0, since all was searched. If something could not be
 read, it says that instead, with the first fault, and the status is 1.
 
+A file size comes from the repository metadata. A missing piece location
+or a conflicting length gives `unknown`, a warning and status 1, as in
+[`list`](#list). A numeric length does not guarantee a readable file.
+
 A name in many files takes memory: the entries that fit are held for each distinct folder listing. One that fits 20,000
 files in a folder with 32 versions took 270 MB, and one that fits a single file 80 MB. A longer `NAME` takes less.
 
@@ -272,7 +276,11 @@ to write one or all versions under new names. An unreadable snapshot gives statu
 ## `list`
 
 One line for each entry of the snapshot, or of `PATH` in it: kind, size, time in UTC, and path. A folder comes before
-what is in it.
+what is in it. A trailing slash requires a folder.
+
+File sizes come from metadata. A gap in the piece list or a disagreement
+with the recorded size gives `unknown`, a warning and status 1. The other
+entries are still listed. Use `check --read-data` to check the bytes.
 
 ## `check`
 

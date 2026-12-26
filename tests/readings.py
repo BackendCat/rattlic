@@ -267,9 +267,10 @@ def check_paths(parent):
     run = program("list", it.folder, "latest")
     usual = "2026-01-02T03:04:05Z"
     wanted = [(b"/top/" + raw, "file", str(len(raw)), day) for raw in names.values()]
-    wanted += [(b"/top", "folder", "-", "2100-03-01T00:00:00Z"), (b"/top/loose", "file", "77", "1969-12-31T23:59:59Z"),
+    wanted += [(b"/top", "folder", "-", "2100-03-01T00:00:00Z"), (b"/top/loose", "file", "unknown", "1969-12-31T23:59:59Z"),
                (b"/lost", "folder", "-", usual), (b"/link", "link", "-", usual), (b"/pipe", "special", "-", usual)]
     expect("the list", sorted(listed(run)), sorted(wanted))
+    expect("a file with a missing piece", b"fault: /top/loose: no position or length for piece " in run.stdout, True)
     expect("a folder that can't be read", (run.returncode, run.stdout.count(b"\nfault: what is in /lost can't be read: ")), (1, 1))
     lines = [unicodedata.normalize("NFC", line) for line in run.stdout.decode().splitlines()]
     expect("no two lines look the same", len(set(lines)), len(lines))

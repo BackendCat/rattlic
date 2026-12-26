@@ -412,7 +412,11 @@ fn details(entry: &Entry, size: &str) -> String {
 }
 
 fn size_of(entry: &Entry) -> String {
-    entry.size.map_or("-".to_string(), |size| size.to_string())
+    match (entry.kind, entry.reported_size) {
+        (_, Some(size)) => size.to_string(),
+        (EntryKind::File, None) => "unknown".to_string(),
+        _ => "-".to_string(),
+    }
 }
 
 /// Each path has a line, and below it one for each version, that of the newest snapshot first. So the first of them says
@@ -558,7 +562,10 @@ fn digits(ids: &[String], least: usize) -> usize {
 }
 
 fn print_snapshots(folder: &Path, least_digits: usize) -> Result<bool, Failure> {
-    let (Catalog { found, ids }, problems) = match Reader::open(folder, &password()?)?.snapshots() {
+    let (Catalog { found, ids }, problems) = match Reader::open(folder, &password()?).map_err(|error| {
+        let status = if error.no_repository() { NO_REPOSITORY } else if error.wrong_password() { WRONG_PASSWORD } else { NOT_DONE };
+        Failure { message: error.to_string(), status }
+    })?.snapshots() {
         Answer::Complete(catalog) => (catalog, Vec::new()),
         Answer::Partial(catalog, faults) => (catalog, faults),
     };
@@ -566,9 +573,9 @@ fn print_snapshots(folder: &Path, least_digits: usize) -> Result<bool, Failure> 
     let mut unfinished = Vec::new();
     let mut faults = Vec::new();
     for problem in problems {
-        match problem {
-            Error::UnfinishedSnapshot(path) => unfinished.push(path),
-            other => faults.push(other),
+        match problem.unfinished_snapshot() {
+            Some(path) => unfinished.push(path.to_path_buf()),
+            None => faults.push(problem),
         }
     }
     let digits = digits(&ids, least_digits);
@@ -585,7 +592,7 @@ fn counted(count: usize, what: &str) -> String {
 }
 
 /// Each on a line that starts in one way, whatever command was given.
-fn as_faults(faults: &[Error]) -> impl Iterator<Item = String> + '_ {
+fn as_faults<T: std::fmt::Display>(faults: &[T]) -> impl Iterator<Item = String> + '_ {
     faults.iter().map(|fault| format!("fault: {fault}"))
 }
 

@@ -403,6 +403,27 @@ def check_damage(parent):
     remove(it.folder)
 
 
+def check_sizes(parent):
+    """Files with a gap or contradictory size have no known length. Keep readable siblings."""
+    it = Forged(parent / "sizes", PASSWORD)
+    text = it.blob("data", b"first")
+    missing = "3" * 64
+    sub = it.tree([node("test-after", "file", content=[text, missing]),
+                   node("test-before", "file", content=[missing, text], size=5),
+                   node("test-ok", "file", content=[text]),
+                   node("test-size", "file", content=[text], size=7)])
+    it.finish(it.tree([node("d", "dir", subtree=sub)]))
+    for args in (("list", it.folder, "latest", "d/"), ("find", it.folder, "test")):
+        run = program(*args)
+        expect("partial", run.returncode, 1)
+        files = [line.split()[1] for line in run.stdout.splitlines() if line.lstrip().startswith(b"file ")]
+        expect("reported sizes", files, [b"unknown", b"unknown", b"5", b"unknown"])
+        expect("missing piece", missing.encode() in run.stdout, True)
+        expect("wrong size", b"7 bytes" in run.stdout, True)
+    expect("file with slash", program("list", it.folder, "latest", "d/test-ok/").returncode, 2)
+    remove(it.folder)
+
+
 def check_reads(parent):
     """A folder listing is read once, however many snapshots and folders have it."""
     it = Forged(parent / "repository", PASSWORD)
@@ -432,6 +453,7 @@ seed = int(sys.argv[1]) if len(sys.argv) > 2 else 1
 random.seed(seed)
 with tempfile.TemporaryDirectory() as folder:
     parent = pathlib.Path(folder)
+    check_sizes(parent)
     check_names(parent)
     check_case(parent)
     check_form(parent)

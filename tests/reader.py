@@ -76,6 +76,14 @@ def check(parent):
         expect(mode, invoke(folder, mode, watch=True), (key.encode() + b" false\n", b""))
     expect("require", invoke(folder, "require"), (b"", b""))
     expected = [b"page 0", shown("d"), shown("file"), b"page 2", shown("link"), shown("no-size"), b"page 4", shown("z")]
+    expect("all children", invoke(folder, "folder", key, "/", watch=True)[0].splitlines(),
+           [shown(x) for x in ("d", "file", "link", "no-size", "z")])
+    expect("empty folder", invoke(folder, "folder", key, "/z/"), (b"", b""))
+    for mode in ("folder", "inventory", "stream", "tree"):
+        limit = [1] if mode == "tree" else []
+        for path in ("/file/", "link//"):
+            expect("slash needs folder", invoke(folder, mode, key, path, *limit, status=2, why=b"folder")[0], b"")
+    expect("folder slash", invoke(folder, "folder", key, "d//")[0].splitlines(), [shown("empty")])
     expect("pages", invoke(folder, "tree", key, "/", 2, watch=True)[0].splitlines(), expected)
     expect("max", invoke(folder, "tree", key, "/", 2**64 - 1)[0].splitlines(), [x for x in expected if x not in (b"page 2", b"page 4")])
     expect("empty tree", invoke(folder, "tree", key, "z", 1), (b"", b""))
@@ -89,6 +97,8 @@ def check(parent):
     expect("inventory", lines, [shown(p) + b" " + size for p, size in (
         ("/d", b"None"), ("/d/empty", b"Some(0)"), ("/file", b"Some(21)"),
         ("/link", b"None"), ("/no-size", b"Some(6)"), ("/z", b"None"))])
+    expect("below folder", invoke(folder, "inventory", key, "d//")[0].splitlines(), lines[:2])
+    expect("one file", invoke(folder, "inventory", key, "d/empty")[0].splitlines(), lines[1:2])
     expect("stopped", invoke(folder, "stop", key, "/", status=1, why=b"consumer stopped")[0].splitlines(), lines[:1])
     expect("stream", invoke(folder, "stream", key, "/file", watch=True), (b"firstSECONDfirstfirst", b"complete 21\n"))
     # A short piece without a newline can stay buffered after write_all.
@@ -150,6 +160,9 @@ def check(parent):
     repo.index(repo.packs[-1:])
     wrong, twice = repo.snapshot(broken), repo.snapshot(duplicate)
     invoke(folder, "tree", twice, "/", 2, status=1)
+    invoke(folder, "folder", twice, "/", status=1)
+    expect("partial folder", invoke(folder, "folder", wrong, "/", status=1)[0].splitlines(),
+           [shown("bad"), shown("d"), shown("size")])
     invoke(folder, "stream", twice, "x", status=2)
     expect("readable siblings", invoke(folder, "tree", wrong, "/", 3, status=1)[0].splitlines(),
            [b"page 0", shown("bad"), shown("d"), shown("size")])
@@ -158,6 +171,20 @@ def check(parent):
     expect("size reason", b"7 bytes" in why, True)
     expect("wrong size", invoke(folder, "stream", wrong, "size", status=2, why=b"7 bytes")[0], b"first")
     expect("gap", invoke(folder, "stream", wrong, "bad", status=2, why=missing.encode())[0], b"first")
+    # No declared length to catch a skipped or repeated piece. Visit the shared tree once per path.
+    shared = repo.tree([node("item", "file", content=[b, a, b, b])])
+    nested = repo.tree([node("a", "dir", subtree=shared), node("b", "file", content=[], size=0)])
+    tree = repo.tree([node("x", "dir", subtree=nested), node("y", "dir", subtree=shared),
+                      node("z", "file", content=[a])])
+    repo.close_pack()
+    repo.index(repo.packs[-1:])
+    shared_id = repo.snapshot(tree)
+    expect("every occurrence", invoke(folder, "inventory", shared_id, "/")[0].splitlines(),
+           [shown(p) + b" " + size for p, size in (
+               ("/x", b"None"), ("/x/a", b"None"), ("/x/a/item", b"Some(23)"), ("/x/b", b"Some(0)"),
+               ("/y", b"None"), ("/y/item", b"Some(23)"), ("/z", b"Some(5)"))])
+    expect("order without size", invoke(folder, "stream", shared_id, "x/a/item"),
+           (b"SECONDfirstSECONDSECOND", b"complete 23\n"))
     # Detect damage before the second callback, even at the right stored length.
     data = pack.read_bytes()
     pack.write_bytes(bytes([data[0] ^ 1]) + data[1:])
@@ -174,6 +201,16 @@ def check(parent):
     (folder / "config").write_bytes(seal(b'{"version":42}'))
     for mode in ("catalog", "key"):
         invoke(folder, mode, status=2)
+    # With no stated size the index can give a plausible but false length.
+    other = Forged(parent / "estimate", PASSWORD.decode())
+    data = other.blob("data", b"first")
+    def short(blobs):
+        blobs[0]["length"] -= 1
+        return blobs
+    other.finish(other.tree([node("a", "file", content=[data])]), short)
+    only = next((other.folder / "snapshots").iterdir()).name
+    expect("reported only", invoke(other.folder, "inventory", only, "/")[0], shown("/a") + b" Some(4)\n")
+    invoke(other.folder, "stream", only, "a", status=2)
     print("reader passed for credentials, catalog, pages, inventory, stream, read-only calls and damage")
 
 
