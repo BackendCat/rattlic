@@ -1,0 +1,1 @@
+pub from Rattle.repository.specs use sha256

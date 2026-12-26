@@ -1,0 +1,17 @@
+//! A downstream consumer uses the facts that travel with a piece and a page.
+
+use reader::{Named, Node, Pages};
+
+ghost { from Rattle.reader.specs use sha256 };
+
+pub fn payload(piece: &Named) -> &[u8]
+    ensures { sha256 result.now ≡ piece.now.id }
+{
+    piece.bytes()
+}
+
+pub fn window(pages: &Pages, start: usize) -> Option<&[Node]>
+    ensures { (nodes : _) → result ≡ Some nodes → 0 < length nodes.now }
+{
+    pages.page(start)
+}
