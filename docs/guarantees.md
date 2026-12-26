@@ -155,6 +155,7 @@ folder. An error at the root can stop the backup.
 | Promise | Held by | Where |
 |---|---|---|
 | 0: all was done and no fault was found. 1: it was done as far as possible, and lines with `fault:`, `missing:`, `incomplete:` or `kept:` say what is wrong | tests | `check_changing_files` in `interrupted.py`, `try_damaged` in `damage.py`, `check_stray_files` in `strange.py` |
+| The command asks Linux to disable core dumps before reading credentials. If refused it warns and continues | test of process memory permissions and source inspection of the warning | `check_shield` in `terminal.py` |
 | 2: it was not done, or not all of it, and the standard error says why. Also for a failed report if the repository did not change | tests | `check_refusals` in `pruning.py`, `check_closed_output` in `trouble.py` |
 | 4: a repository change succeeded but the report could not be written | tests | `check_reports` in `removing.py` |
 | 10, 11 and 12: no repository, locked, wrong password, as for restic | tests | `check_password_sources` in `repositories.py`, `check_locks_after_restart` in `strange.py`, `check_refusals` in `backups.py` |

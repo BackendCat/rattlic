@@ -1,9 +1,15 @@
 # Changes
 
-## Unreleased
+## 0.7.0
 
-- AES-256 in counter mode now encrypts eight blocks at once with AVX2. This speeds up
-  backups, full data checks and restores. The repository format stays the same.
+- Backups, full data checks and restores use less processor time: AES-256 in counter mode now works on eight
+  blocks at once with AVX2, and the program is compiled for speed. The repository format stays the same.
+- The command asks Linux to disable core dumps before reading a password. If that fails it warns and continues.
+  Earlier dumps are unchanged and may contain keys.
+- Reading repository keys now avoids table lookups indexed by their Base64 characters.
+- New proofs: `backup` puts each name it was given into the snapshot or into a line of its report, and `restore`
+  plans each entry once, covers each file from start to end and counts every outcome before it says that all went well.
+- SHA-256 and scrypt come from the library passhash.
 
 ## 0.6.0
 
