@@ -9,7 +9,7 @@ copy of what you can't replace.
 
 1. Put `rattlic` and `nightly.sh` on your command path. Mount the backup disk, here at `/mnt/backup`.
 2. Put the password on one line in a file that only you can read. Keep it somewhere else too: without it nobody can open the backup.
-3. Run these as the user who owns the files:
+3. Make the first backup by hand as the user who owns the files.
 
        export RESTIC_PASSWORD_FILE=/path/to/private-file
        rattlic init /mnt/backup/copies

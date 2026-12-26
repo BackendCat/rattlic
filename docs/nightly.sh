@@ -8,6 +8,22 @@ mkdir -p -- "$notes" && : >"$notes/report" && touch "$notes/problems" || exit 2
 export LC_ALL=C
 worst=0
 
+# A cut backup can leave temporary files beside the snapshots and packs.
+has_id() {
+    for file do
+        id=${file##*/}
+        case $id in *[!0-9a-f]*) continue ;; esac
+        [ "${#id}" -eq 64 ] && [ -f "$file" ] && return 0
+    done
+    return 1
+}
+
+if ! has_id "$repository"/snapshots/* && has_id "$repository"/data/*/*; then
+    echo 'nightly: packs but no snapshot. Run restic recover -r REPOSITORY first.
+If the first backup was interrupted, run rattlic backup REPOSITORY PATH... once by hand instead.' | tee "$notes/report"
+    exit 2
+fi
+
 # The next step also follows a status 1. A file that changes while it is read gives that on most nights.
 step() {
     rattlic "$@" >>"$notes/report" 2>&1

@@ -19,8 +19,8 @@ import sys
 import tempfile
 
 from forge import Forged, name_of, seal, unseal, write_named
-from helpers import PASSWORD, PROGRAM
-from watched import watched_calls
+from helpers import PASSWORD, PROGRAM, expect
+from watched import watched, watched_calls
 
 READ, WRITE, POLL, NANOSLEEP, FSYNC, SYNCFS = 0, 1, 7, 35, 74, 306
 SCRIPT = Path(__file__).resolve().parents[1] / "docs/nightly.sh"
@@ -78,6 +78,40 @@ def deep_file(folder):
             f.write(b"keep me")
     finally:
         os.close(fd)
+
+
+def check_lost_snapshots(root):
+    repo, source = root / "backup disk", root / "my files"
+    Forged(repo, PASSWORD)
+    source.mkdir()
+    letter = source / "letter"
+    letter.write_bytes(b"old")
+    backup = [PROGRAM, "backup", repo, source]
+    (root / "rattlic").symlink_to(Path(PROGRAM).resolve())
+
+    def night():
+        return subprocess.run(["sh", SCRIPT, root / "my notes", repo, source], capture_output=True,
+                              env=os.environ | {"PATH": f"{root}:{os.environ['PATH']}"}, timeout=30)
+
+    def cut(pid, fd, *_):
+        if fd > 2 and os.readlink(f"/proc/{pid}/fd/{fd}").startswith(str(repo / "index") + "/"):
+            os.kill(pid, signal.SIGKILL)
+
+    expect("cut before the first snapshot", watched(backup, WRITE, cut).returncode, -signal.SIGKILL)
+    expect("packs left by the cut", any((repo / "data").glob("*/*")), True)
+    expect("no finished snapshot", night().returncode, 2)
+    subprocess.run(backup, check=True, capture_output=True, timeout=30)
+    night().check_returncode()
+    snapshots = list((repo / "snapshots").iterdir())
+    expect("manual retry and ordinary night", len(snapshots), 2)
+    for path in snapshots:
+        path.unlink()
+    letter.write_bytes(b"new")
+    before = files(repo)
+    run = night()
+    expect("lost snapshots", run.returncode, 2)
+    expect("how to recover", b"restic recover" in run.stdout and b"rattlic backup" in run.stdout, True)
+    expect("no backup or removal", files(repo) == before, True)
 
 
 class TwoYears:
@@ -442,5 +476,7 @@ if __name__ == "__main__":
         if variable.startswith("RESTIC_"):
             del os.environ[variable]
     os.environ.update(RESTIC_PASSWORD=PASSWORD, TZ="UTC", GOMAXPROCS="2")
+    with tempfile.TemporaryDirectory() as folder:
+        check_lost_snapshots(Path(folder).resolve())
     with tempfile.TemporaryDirectory() as folder:
         TwoYears(Path(folder).resolve()).play()
