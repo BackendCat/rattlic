@@ -68,6 +68,9 @@ def check(parent):
     repo.close_pack()
     repo.index(repo.packs)
     key = repo.snapshot(root)
+    for args in (("stream",), ("inventory",), ("unknown",), ("stream", key, "/file", "extra"),
+                 ("tree", key, "/"), ("tree", key, "/", 1, 2)):
+        expect("invalid request has no output", invoke(folder, *args, status=2, why=b"expected")[0], b"")
     before = contents(folder)
     for mode in ("catalog", "key"):
         expect(mode, invoke(folder, mode, watch=True), (key.encode() + b" false\n", b""))

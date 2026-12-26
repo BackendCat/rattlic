@@ -40,6 +40,15 @@ fn run() -> Result<bool, Error> {
     let bad = || Error::Reading(PathBuf::new(), "expected FOLDER MODE [ID PATH [LIMIT]]".to_string());
     let [folder, mode, rest @ ..] = &args[..] else { return Err(bad()) };
     let mode = mode.to_str().ok_or_else(bad)?;
+    let expected = match mode {
+        "catalog" | "ids" | "require" | "key" | "wrong-key" => 0,
+        "inventory" | "stop" | "stream" | "fail" => 2,
+        "tree" => 3,
+        _ => return Err(bad()),
+    };
+    if rest.len() != expected {
+        return Err(bad());
+    }
     let reader = if mode == "key" || mode == "wrong-key" {
         // The synthetic fixture from tests/forge.py.
         let first = if mode == "key" { b'e' } else { b'z' };
