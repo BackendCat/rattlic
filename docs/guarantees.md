@@ -74,7 +74,11 @@ snapshots can expire under the usual rules.
 
 | Promise | Held by | Where |
 |---|---|---|
-| A restored file has the bytes that were saved, or a line with `missing:` names it | proof for each piece, tests for the rest | `open_blob`; `check_damage` in `damage.py`, `check_with` in `restores.py` |
+| Each readable node handed to the restore planner gives one job, in order, with its parent, name and action. A link keeps its target. A partial file plan stops before the named unplaced blob | proof | `Prepared`, `Before`, `Pending::expand` |
+| A file's parts cover its pieces once in order. Even an empty file has a final part. Given one checked write per piece, including the zeros of holes, the ranges cover exactly the file length and the bytes have the hashes in the tree | proof | `Partition`, `add_parts`, `Part::slice`, `write_of`, `size_of`, `whole-file` in `repository/lemmas/Ranges.antt` |
+| The file decision rejects missing, overlapping or misassigned ranges. It counts a file exactly when the plan is complete, any stated size agrees and all parts report successful reads and writes. Failed marks still require a line | proof | `judge`, `Filled`, `Marked` |
+| The final count check requires no pending folders, one batch for the root and each folder, and one outcome per planned entry in total. The status decision succeeds exactly when both missing and fault lists are empty | proof of the checks on the supplied counts | `Pending::accounted`, `success` |
+| With status 0 every file, folder and symbolic link under the selected path is in `TARGET`, with the named contents. A partial restore names what is missing, including a whole subtree by its folder | proofs above, tests for traversal, workers, disk operations, report and exit status | `check_parts` in `parts.py`, `check_damage` and `check_missing_size` in `damage.py`, `check_failed_part` in `trouble.py`, `check_with` in `restores.py` |
 | A missing piece gets a separate file name, or the report says why the original name stayed | tests after a completed restore | `check_damaged_names` in `damage.py`, `check_damaged_stop` in `trouble.py` |
 | A damaged pack costs only the files that need it | tests | `try_damaged` in `damage.py` |
 | `TARGET` appears only when all is in it, and nothing that exists is replaced | tests | `check_stops` and `check_targets` in `trouble.py` |
@@ -82,6 +86,12 @@ snapshots can expire under the usual rules.
 | `restore`, `find` and `list` also work if a path in the snapshot is longer than the system takes | tests | `check_deep` and `check_deeper` in `deep.py` |
 | What `find` shows is in that snapshot, at that path | proof, and tests for what is printed | `HasAtPath`; `check_history` in `find.py` |
 | `find` misses nothing, or says what it could not search | tests | `check_history` and `check_damage` in `find.py` |
+
+The proofs start with the decoded entries and the selected parent. Rust opens the trees, assigns folder
+numbers and connects each job to a worker and its report. We test the hash constant for a 512 KiB hole.
+We rely on the disk to keep the bytes written, supply zeros in unwritten ranges of a new file and keep
+distinct names distinct. The proofs do not cover permissions, times, or another writer changing the target.
+A fatal error can stop the command before it lists individual losses.
 
 **Make a backup**
 
