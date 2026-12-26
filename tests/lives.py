@@ -1,6 +1,6 @@
 """Random local histories for years.py. Linux x86-64, seccomp, absolute program paths.
 
-Model the bytes from source events. Read only ids, group, tags, parent and
+Model the bytes from source events. Read only ids, group, tags, writer, parent and
 dates from snapshot metadata, never a retention plan or a restored baseline.
 All files are smaller than a chunk. Each history is private and disposable.
 """
@@ -66,6 +66,7 @@ class Save:
     parent: str | None
     marked: bool
     files: dict
+    writer: str = ""
 
 
 def expires(history, n):
@@ -75,7 +76,11 @@ def expires(history, n):
     for key in {s.group for s in history.values()}:
         group = {i: s for i, s in history.items() if s.group == key}
         past = [i for i in group if group[i].when <= now]
-        if not past or group[max(past, key=lambda i: (group[i].when, i))].marked:
+        if not past:
+            continue
+        newest = group[max(past, key=lambda i: (group[i].when, i))]
+        # Through 0.4 the writer recorded no version and did not check gaps.
+        if newest.marked or newest.writer == "rattlic":
             continue
         votes = sorted((group[i].when for i in past if not group[i].marked), reverse=True)
         if len(votes) < n:
@@ -87,9 +92,17 @@ def expires(history, n):
             parent = history.get(s.parent)
             if s.when < bound and not (parent and bound <= parent.when <= now):
                 candidates.add(i)
-        kept = [group[i].files for i in group.keys() - candidates]
+        kept = [group[i].files for i in past if i not in candidates and not group[i].marked]
         available = {v for files in kept for v in files.values()}
-        for i in candidates:
+        # After a foreign backup the newest candidate at each uncovered path stays.
+        held = set()
+        if not newest.writer.startswith("rattlic "):
+            paths = {path for i in candidates for path in group[i].files}
+            for path in paths:
+                last = max((i for i in candidates if path in group[i].files), key=lambda i: (group[i].when, i))
+                if group[last].files[path] not in available and not any(path in f for f in kept):
+                    held.add(last)
+        for i in candidates - held:
             files = group[i].files
             missing = short = 0
             for path, value in files.items():
@@ -180,11 +193,12 @@ class Life:
                 name = write_named(path.parent, seal(json.dumps(m).encode()))
                 path.unlink()
             assert m["paths"] == [str(src)]
-            marked = "incomplete" in (m.get("tags") or [])
+            version = m.get("program_version", "")
+            marked = "incomplete" in (m.get("tags") or []) or (version.startswith("rattlic ") and version.endswith(" incomplete"))
             if writer == "empty" and not marked:
                 raise Loss("empty source unmarked", result.returncode)
             self.books[disk][name] = Save((m["hostname"], tuple(m["paths"])), dt.datetime.fromisoformat(m["time"]),
-                                          m.get("parent"), marked, self.full(self.files))
+                                          m.get("parent"), marked, self.full(self.files), version)
             COUNTS["snapshots"] += 1
             COUNTS["marked"] += marked
         self.check()
@@ -194,7 +208,7 @@ class Life:
         gone = expires(book, count)
         r = call(self.exe, "forget", "--keep-last", str(count), self.repo)
         if ids(self.repo) != book.keys() - gone:
-            raise Loss("wrong expiry", r.returncode, len(gone), r.stderr[-240:])
+            raise Loss("wrong expiry", r.returncode, sorted(gone), sorted(book.keys() - ids(self.repo)), r.stderr[-240:])
         assert r.returncode in (0, 1), r
         for i in gone:
             del book[i]
