@@ -36,8 +36,8 @@ Once a week, at an hour when the other does not run:
 
     rattlic check --read-data /mnt/backup/copies
 
-This reads every byte, which takes about three hours for each terabyte at 100 MB a second. That is too long for each night, and
-neither line above finds bytes that went bad on the disk. Find them while older snapshots or a second copy still have the file.
+This reads every byte, which takes about three hours for each terabyte at 100 MB a second. The nightly job can miss a bad byte in
+a saved file. The weekly check finds it while you may still have another copy.
 
 Both lines need `RESTIC_PASSWORD_FILE`. Let the scheduler tell you of **any status that is not 0**, and of a night without a run.
 
@@ -64,12 +64,17 @@ were not there the night before come first.
       rattlic check --read-data /mnt/backup/copies
 
   Don't run `restic repair snapshots --forget` as restic suggests. It removes damaged data from old snapshots.
-  A backup can put the missing bytes back if the originals are still there.
+  If the last check still reports missing pieces, the originals may be gone or changed. Run
+  `rattlic restore REPOSITORY ID TARGET` with an affected snapshot's id and a new folder as `TARGET`.
+  It names the damaged files. If you have a second copy, back up those files from it.
 
 With status 1 all three steps ran. With a higher status the script stopped. Its last lines say why.
 
+**Backup interrupted?** If `forget` asks you to remove a temporary file, remove only the file it names,
+and only while neither rattlic nor restic is using the repository.
+
 **Disk full?** Both commands below need room for a lock. If no space is left, move other files off the disk first.
-Never delete files inside the repository. If you can give up backups older than the last 20 in each group, run
+Never delete repository files to make room. If you can give up backups older than the last 20 in each group, run
 
     rattlic forget --keep-last 20 /mnt/backup/copies
     rattlic prune /mnt/backup/copies
