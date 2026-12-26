@@ -10,11 +10,11 @@ from Rattle.repository.crate.given use
     search-folders_in-given, search-has_part-given, search-impl-Listings-entries-given,
     search-impl-Listings-read-given, search-impl-Search-a-next-given, search-kept-given,
     search-versions_in-given, time-digits-given, time-fraction-given, tree-hashes-given,
-    tree-is_plain_part-given, tree-read_tree-given, walk-impl-Walk-follow-given
+    snapshot-path_names-given, tree-is_plain_part-given, tree-read_tree-given, walk-impl-Walk-follow-given
 from Rattle.repository.specs use
     AllReach, AreFromTrees, HasBlob, HasFolder, HasKey, HasTree, HasVersion, HavePlainNames,
     IsAmong, IsComplete, IsGiven, IsId, IsListed, IsMet, IsNamedBy, IsPlaceOf, IsPlan, IsSeen, Key,
-    LeadsToTree, Pairwise, ReadsEach, WritesHeader
+    LeadsToTree, Pairwise, ReadsEach, WritesHeader, path_values
 from Rattle.repository.specs.Lemmas.Paths use IsKept
 from Rattle.repository.types use
     Data, Folder, blob-Seen, index-Pack, index-Place, pack-Blob, plan-Piece, search-Reached,
@@ -304,4 +304,10 @@ search-impl-Search-a-next = record {
       AllReach now.self.old.roots.now now.self.old.waiting
       × AllReach now.self.old.roots.now now.folders;
   loop-folders-measure = λ now. length now.folders;
+}
+
+
+abbrev pub snapshot-path_names {𝓁} : snapshot-path_names-given {𝓁, _}
+snapshot-path_names = record {
+  loop-path = λ now. path_values now.paths ++ now.path-iterator ≡ now.values.now;
 }

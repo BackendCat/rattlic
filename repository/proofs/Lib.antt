@@ -14,6 +14,7 @@ from Rattle.json.types use Text, value-Value, value-Value-list-back, value-Value
 from Rattle.kdf.specs.Scrypt use scrypt
 from Rattle.poly1305.specs use poly1305
 from Rattle.repository.crate.needs use
+    snapshot-path_names-loop-path-preserved-goal,
     fields-id-returns-goal, fields-items-returns-goal, index-impl-Index-find-returns-goal,
     index-impl-Index-new-invariant_of-result-goal, index-impl-Index-new-loop-blob-init-goal,
     index-impl-Index-new-loop-blob-preserved-goal, index-impl-Index-new-loop-pack-init-goal,
@@ -31,6 +32,7 @@ from Rattle.repository.crate.needs use
     walk-impl-Walk-add-returns-clause-met-goal, walk-impl-Walk-follow-loop-node-preserved-goal,
     walk-impl-Walk-next-returns-clause-some-goal
 from Rattle.repository.specs use
+    path_values,
     AreSettings, AreSplit, DerivesKeys, HasBlob, HasBytes, HasFolder, HasItems, HasMember,
     HavePlainNames, IsAmong, IsContent, IsGiven, IsId, IsMet, IsNamedBy, IsPlaceOf, IsPlainLength,
     IsPlainPart, IsSealed, IsSplit, Pairwise, ReadsEach, WritesHeader, code_of, compare_keys,
@@ -51,7 +53,7 @@ from native.List use
     take_of_length-le
 from native.Nat use min-eq_left
 from std.Bool use Bool, true
-from std.List use List, List-discrete, Permᴰ, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.List use List, List-discrete, Permᴰ, [], append-nil, append_assoc, map-append, ◌++◌, ◌∷◌
 use std.List.Permᴰ
 from std.Logic use inl, inr, ◌↔◌, ◌≢◌
 from std.Option use some, some_inj
@@ -928,3 +930,17 @@ index-impl-Index-find-returns known place =
           ap (λ (it : Bool × List ℕ). it.1) is_key),
       λ (among, is_kind, is_id).
         subst (IsAmong place) (sym result_is) (from (among, λ i. (is_tree (is_kind i), is_id i))))
+
+path-added : (paths : List (List ℕ)) (one : List ℕ) (rest : List value-Value)
+    → path_values (paths ++ [ one ]) ++ rest ≡ path_values paths ++ Text one ∷ rest
+path-added paths one rest =
+    ap (λ front. front ++ rest) (map-append Text paths [ one ])
+    ∙ append_assoc (path_values paths) [ Text one ] rest
+
+pub snapshot-path_names-loop-path-preserved {𝓁} : snapshot-path_names-loop-path-preserved-goal {𝓁}
+snapshot-path_names-loop-path-preserved known =
+    ap (λ paths. path_values paths ++ known.borrow-next.new) known.push.ensures.value
+    ∙ path-added known.loop-path.paths known.to_vec.result known.borrow-next.new
+    ∙ ap (λ now. path_values known.loop-path.paths ++ now)
+        (grind (with_elements, known.to_vec.ensures.value, (known.as_text.ensures.value known.in_ok-as_text.field-0).0 known.in_ok-as_text.is))
+    ∙ known.loop-path.invariant

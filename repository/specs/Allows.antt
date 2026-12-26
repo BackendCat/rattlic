@@ -70,6 +70,7 @@ allowances = [
   ("search::add_version", allocations),
   ("search::add_folder", allocations),
   ("snapshot::Snapshot::impl-Drop", fallible_allocations),
+  ("snapshot::path_names", allocations),
   ("snapshot::read_snapshot", allocations),
   ("snapshot::is_known_version", allocations),
   ("tree::Tree::impl-Drop", fallible_allocations),

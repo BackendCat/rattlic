@@ -19,7 +19,7 @@ from Rattle.repository.types use
 pub from Rattle.sha256.specs use sha256
 from native.List use get_elem?, length
 from std.Bool use Bool, false, true
-from std.List use List, [], ◌++◌, ◌∷◌
+from std.List use List, [], map, ◌++◌, ◌∷◌
 from std.Logic use ◌↔◌, ◌≢◌, ◌⊎◌
 from std.Option use Option, none, some
 from std.Path use refl, ◌≡◌
@@ -213,6 +213,15 @@ HasItems _ _ = ⊥
 abbrev pub HasList : (object : value-Value) (name : List ℕ) (items : List value-Value) → Type 0
 HasList object name items =
     (value : value-Value) × HasMember object name value × HasItems value items
+
+-- The member is `paths`, in the order saved.
+abbrev pub path_values : List (List ℕ) → List value-Value
+path_values paths = map Text paths
+
+abbrev pub NamesPaths : List (List ℕ) → List ℕ → Type 0
+NamesPaths paths text =
+    (object : value-Value) × WritesAll object text
+    × HasList object [ 112, 97, 116, 104, 115 ] (path_values paths)
 
 -- ---- "Snapshots". The member is `tree`.
 

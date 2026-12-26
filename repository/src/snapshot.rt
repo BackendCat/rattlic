@@ -24,15 +24,23 @@ pub struct Snapshot {
     pub has_judged: bool,
 }
 
+fn path_names(values: &[Value]) -> Option<Vec<Vec<u8>>>
+    ensures { (paths : _) → result ≡ Some paths → values.now ≡ specs.path_values paths }
+{
+    let mut paths = Vec::new();
+    for path in values {
+        paths.push(path.as_text()?.to_vec());
+    }
+    Some(paths)
+}
+
 pub fn read_snapshot(text: &[u8]) -> Option<Snapshot>
-    ensures { (snapshot : _) → result ≡ Some snapshot → specs.NamesTree snapshot.tree text.now }
+    ensures root { (snapshot : _) → result ≡ Some snapshot → specs.NamesTree snapshot.tree text.now }
+    ensures paths { (snapshot : _) → result ≡ Some snapshot → specs.NamesPaths snapshot.paths text.now }
 {
     let file = read(text)?;
     let written_time = field(&file, b"time")?.as_text()?;
-    let mut paths = Vec::new();
-    for path in items(field(&file, b"paths")?)? {
-        paths.push(path.as_text()?.to_vec());
-    }
+    let paths = path_names(items(field(&file, b"paths")?)?)?;
     let mut tags = Vec::new();
     if let Some(values) = optional_field(&file, b"tags")? {
         for tag in items(values)? {
