@@ -25,6 +25,7 @@ mod path_text;
 mod printable;
 mod prune;
 mod quoted;
+pub mod reader;
 mod remove;
 mod requests;
 mod restore;

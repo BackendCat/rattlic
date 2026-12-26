@@ -4,6 +4,7 @@ rattle_binary(
     name = "rattlic",
     o3 = True,
     deps = [
+        "//reader",
         "//store",
         "@rattle//library/std",
     ],

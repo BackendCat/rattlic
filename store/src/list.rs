@@ -3,7 +3,8 @@
 use crate::error::Error;
 use crate::folder::{Found, Packs, Repository, Top};
 use crate::listing::WholeIndex;
-use repository::{Content, Index, Node, Readable, Time, plan, readable, size_of};
+use crate::transfer::check_size;
+use repository::{Content, Id, Index, Node, Readable, Time, plan, readable, size_of};
 use std::ffi::OsStr;
 use std::ops::ControlFlow;
 use std::os::unix::ffi::OsStrExt;
@@ -37,6 +38,15 @@ impl Repository {
         from: &Path,
         mut tell: impl FnMut(Entry) -> ControlFlow<()>,
     ) -> Result<Vec<Error>, Error> {
+        self.walk(found, from, |path, node, index, _| tell(Entry::new(path, node, index)))
+    }
+
+    pub(crate) fn walk(
+        &self,
+        found: &Found,
+        from: &Path,
+        mut tell: impl FnMut(&Path, &Node, &Index, &mut Vec<Error>) -> ControlFlow<()>,
+    ) -> Result<Vec<Error>, Error> {
         let mut faults = Vec::new();
         let WholeIndex { index, unread, .. } = self.whole_index(&mut faults);
         let mut reader = Packs::new(self);
@@ -52,13 +62,7 @@ impl Repository {
             if let Some((folder, top)) = next.take() {
                 let nodes = match top {
                     Top::One(node) => vec![node],
-                    Top::Tree(tree) => {
-                        let mut in_tree = Vec::new();
-                        let Readable { nodes, .. } = readable(&mut reader, &index, &tree, &mut in_tree);
-                        let is_in_folder = |(_, fault)| Error::Unlistable(folder.clone(), Arc::new(Error::from(fault)));
-                        faults.extend(in_tree.into_iter().map(is_in_folder));
-                        nodes
-                    }
+                    Top::Tree(tree) => children(&mut reader, &index, &tree, &folder, &mut faults),
                 };
                 waiting.extend(nodes.into_iter().rev().map(|node| (folder.join(OsStr::from_bytes(&node.name)), node)));
             }
@@ -68,7 +72,7 @@ impl Repository {
                 }
                 return Ok(faults);
             };
-            if tell(Entry::new(&path, &node, &index)).is_break() {
+            if tell(&path, &node, &index, &mut faults).is_break() {
                 return Ok(faults);
             }
             if let Content::Folder(tree) = node.content {
@@ -78,12 +82,39 @@ impl Repository {
     }
 }
 
+pub(crate) fn children(reader: &mut Packs, index: &Index, tree: &Id, folder: &Path, faults: &mut Vec<Error>) -> Vec<Node> {
+    let mut in_tree = Vec::new();
+    let Readable { nodes, .. } = readable(reader, index, tree, &mut in_tree);
+    let is_in_folder = |(_, fault)| Error::Unlistable(folder.to_path_buf(), Arc::new(Error::from(fault)));
+    faults.extend(in_tree.into_iter().map(is_in_folder));
+    nodes
+}
+
 impl<'a> Entry<'a> {
     pub(crate) fn new(path: &'a Path, node: &Node, index: &Index) -> Entry<'a> {
+        Self::describe(path, node, index, None)
+    }
+
+    /// The CLI keeps its historical estimate. Inventory never reports a prefix as the size.
+    pub(crate) fn describe(path: &'a Path, node: &Node, index: &Index, faults: Option<&mut Vec<Error>>) -> Entry<'a> {
         let (kind, size) = match &node.content {
             Content::File(blobs) => {
-                let pieces = plan(blobs, index).unwrap_or_else(|unplaced| unplaced.before);
-                (EntryKind::File, Some(node.size.unwrap_or(size_of(&pieces))))
+                let pieces = plan(blobs, index);
+                let size = if let Some(faults) = faults {
+                    let measured = pieces
+                        .map_err(|gap| format!("no position or length for piece {}", crate::error::hex(&gap.blob)))
+                        .and_then(|pieces| check_size(node.size, size_of(&pieces)));
+                    match measured {
+                        Ok(bytes) => Some(bytes),
+                        Err(why) => {
+                            faults.push(Error::Reading(path.to_path_buf(), why));
+                            None
+                        }
+                    }
+                } else {
+                    Some(node.size.unwrap_or_else(|| size_of(&pieces.unwrap_or_else(|gap| gap.before))))
+                };
+                (EntryKind::File, size)
             }
             Content::Folder(_) => (EntryKind::Folder, None),
             Content::Link(_) => (EntryKind::Link, None),

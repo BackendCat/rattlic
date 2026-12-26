@@ -1,0 +1,11 @@
+load("@rattle//bazel:rules.bzl", "rattle_library")
+
+rattle_library(
+    name = "reader",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//repository",
+        "//store",
+        "@rattle//library/std",
+    ],
+)

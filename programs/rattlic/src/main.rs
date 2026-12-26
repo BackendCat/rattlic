@@ -5,6 +5,7 @@ mod removing;
 mod versions;
 
 use password::{new_password, password};
+use reader::{Answer, Catalog, Reader};
 use removing::{forget, prune};
 use std::collections::BTreeSet;
 use std::env;
@@ -236,8 +237,8 @@ fn run(arguments: &[OsString]) -> Result<bool, Failure> {
     match (command.as_bytes(), &given.flags[..], given.path, &given.places[..]) {
         (b"init", [], None, [folder]) => init(folder),
         (b"backup", [], None, [folder, paths @ ..]) if !paths.is_empty() => backup(folder, paths, given.accept_missing),
-        (b"snapshots", [], None, [folder]) => print_snapshots(&open(folder)?.snapshots(), LEAST_DIGITS),
-        (b"snapshots", [b"--full-ids"], None, [folder]) => print_snapshots(&open(folder)?.snapshots(), ID_DIGITS),
+        (b"snapshots", [], None, [folder]) => print_snapshots(folder, LEAST_DIGITS),
+        (b"snapshots", [b"--full-ids"], None, [folder]) => print_snapshots(folder, ID_DIGITS),
         (b"versions", flags @ ([] | [b"--read-data"]), None, [folder, path]) => {
             if given.also.iter().chain(given.to.iter()).any(|p| p.as_os_str().as_bytes().starts_with(b"--")) {
                 return Err("give a path after --also or --to. Use ./ for names starting with --".to_string().into());
@@ -556,13 +557,25 @@ fn digits(ids: &[String], least: usize) -> usize {
     ids.windows(2).map(|both| shared(both) + 1).fold(least, usize::max)
 }
 
-fn print_snapshots(snapshots: &Snapshots, least_digits: usize) -> Result<bool, Failure> {
-    let Snapshots { found, ids, unfinished, faults } = snapshots;
-    let digits = digits(ids, least_digits);
+fn print_snapshots(folder: &Path, least_digits: usize) -> Result<bool, Failure> {
+    let (Catalog { found, ids }, problems) = match Reader::open(folder, &password()?)?.snapshots() {
+        Answer::Complete(catalog) => (catalog, Vec::new()),
+        Answer::Partial(catalog, faults) => (catalog, faults),
+    };
+    // As before, the CLI warns about temporary files without changing its status.
+    let mut unfinished = Vec::new();
+    let mut faults = Vec::new();
+    for problem in problems {
+        match problem {
+            Error::UnfinishedSnapshot(path) => unfinished.push(path),
+            other => faults.push(other),
+        }
+    }
+    let digits = digits(&ids, least_digits);
     let mut lines: Vec<String> = found.iter().map(|found| described(found, digits)).collect();
     lines.push(counted(found.len(), "snapshot"));
-    lines.extend(as_unfinished(unfinished));
-    lines.extend(as_faults(faults));
+    lines.extend(as_unfinished(&unfinished));
+    lines.extend(as_faults(&faults));
     print(&lines)?;
     Ok(!faults.is_empty())
 }

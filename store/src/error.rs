@@ -47,6 +47,8 @@ pub enum Error {
     UnknownVersion,
     /// The snapshot has nothing at this path.
     NoSuchPath(PathBuf),
+    /// A read-only request could not be completed at this path.
+    Reading(PathBuf, String),
     /// The listing of this folder of the snapshot has this fault. Many folders may have one listing.
     Unlistable(PathBuf, Arc<Error>),
     /// This is so in the snapshot with this id, and in so many others.
@@ -228,6 +230,7 @@ impl fmt::Display for Error {
             Error::NoKeys(path) => write!(f, "{} has no key file, so no password can open the repository", shown(path)),
             Error::WrongPassword => write!(f, "the password opens none of the repository's keys"),
             Error::UnknownVersion => write!(f, "the repository has a version of the format other than 1 and 2"),
+            Error::Reading(path, why) => write!(f, "{}: {why}", shown(path)),
             Error::NoSuchPath(path) => write!(f, "the snapshot has no {}: `list` prints what it has", shown(path)),
             Error::Unlistable(folder, error) if hides_nothing(error) => write!(f, "in {}, {error}", shown(folder)),
             Error::Unlistable(folder, error) => write!(f, "what is in {} can't be read: {error}", shown(folder)),

@@ -17,7 +17,7 @@ fi
 library=(core os access heap global alloc std)
 # In the order in which they use each other.
 crates=(third_party/zstd_decoder "$passhash/hashing/sha256" "$passhash/hashing/kdf" hashing/cost
-        encoding json sealing/poly1305 sealing/aes chunking repository unpacking steps store)
+        encoding json sealing/poly1305 sealing/aes chunking repository unpacking steps store reader)
 out=.scratch/unproved
 mkdir -p $out
 
