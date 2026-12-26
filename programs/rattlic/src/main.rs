@@ -255,7 +255,9 @@ fn backup(folder: &Path, paths: &[&Path], accept_missing: Option<&str>) -> Resul
     let progress = |files, bytes| on_line(&format!("{} with {bytes} bytes read so far", counted(files, "file")));
     let backup = repository.backup(&paths, accept_missing, Duration::from_secs(LOCK_RENEWAL_SECONDS), progress);
     on_line("");
-    let Backup { id, saved, clock, mark, added, faults, zone_fault } = backup?;
+    let backup = backup?;
+    let has_problem = backup.has_problem();
+    let Backup { id, saved, clock, mark, added, faults, zone_fault } = backup;
     let mut lines: Vec<String> = zone_fault.iter().map(Error::to_string).collect();
     if let Some(last) = &clock {
         lines.push(format!("fault: the clock looks wrong: snapshot {last} of this host and paths is as new as this backup or newer"));
@@ -314,7 +316,7 @@ fn backup(folder: &Path, paths: &[&Path], accept_missing: Option<&str>) -> Resul
     lines.push(end.clone());
     // The snapshot is there by now, so whoever reads only the error must learn how it ended.
     print(&lines).map_err(|error| Failure::report(format!("{error}\nthis is about the report. The backup ended: {end}"), true))?;
-    Ok(mark.is_some() || clock.is_some() || !saved.missing.is_empty() || !faults.is_empty())
+    Ok(has_problem)
 }
 
 /// What to do about an incomplete snapshot. The command accepts the gaps of the one with this id.

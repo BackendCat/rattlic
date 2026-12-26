@@ -7,11 +7,13 @@ use crate::open_folder::{Identity, OpenFolder, done};
 use crate::packer::Packer;
 use crate::path_text::path_text;
 use crate::requests::{Requests, Thing};
-use crate::texts::{self, FIRST_SECOND, LAST_SECOND, NewContent, NewNode, S_IFBLK, S_IFCHR, S_IFDIR, S_IFIFO, S_IFLNK, S_IFMT, S_IFREG, S_IFSOCK};
+use crate::texts::{self, FIRST_SECOND, LAST_SECOND, S_IFBLK, S_IFCHR, S_IFDIR, S_IFIFO, S_IFLNK, S_IFMT, S_IFREG, S_IFSOCK};
 use crate::work::in_parallel;
 use crate::zone::Zone;
 use chunking::{Cutter, LARGEST, Uncut};
-use repository::{Content, Id, Kind, Time, read_tree};
+use repository::{Id, Kind, Time};
+use steps::saved::{Answer, NewContent, NewNode, account, reads_back};
+pub use steps::saved::{Skipped, Unsaved};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
 use std::fs::{self, File, Metadata};
@@ -100,29 +102,6 @@ fn folder_now(path: &Path) -> io::Result<Metadata> {
     folder.as_file().metadata()
 }
 
-#[derive(Debug)]
-pub enum Unsaved {
-    /// Nothing of it is in the snapshot.
-    Entry(io::Error),
-    /// The file is there, but may be a mix of what it was at several moments.
-    Changed,
-    /// It was asked for, and nothing of it is in the snapshot.
-    LeftOut,
-    /// It was asked for, and something else got its name while the backup ran. One of the two is in the snapshot.
-    Replaced,
-    /// It is there without its extended attributes, or without some of them.
-    Attributes(io::Error),
-}
-
-#[derive(Debug, Clone, Copy)]
-pub enum Skipped {
-    Socket,
-    /// Linux makes up what is in there.
-    System,
-    Recovery,
-    Repository,
-}
-
 pub(crate) struct Source<'a> {
     pub(crate) packer: &'a Packer<'a>,
     pub(crate) watch: &'a Watch,
@@ -168,9 +147,8 @@ impl From<Error> for Failure {
 
 /// What was found under a name.
 enum Entry {
-    Node(NewNode),
-    Folder,
-    Nothing,
+    Done(Answer),
+    Folder(Vec<u8>),
 }
 
 impl<'a> Source<'a> {
@@ -231,14 +209,16 @@ impl<'a> Source<'a> {
     }
 
     fn leading_to(&self, above: &Path, places: &[Vec<Vec<u8>>]) -> Result<Id, Error> {
-        let mut nodes = Vec::new();
+        let mut names = Vec::new();
+        let mut answers = Vec::new();
         for group in places.chunk_by(|one, other| one[0] == other[0]) {
             let name = &group[0][0];
+            names.push(name.clone());
             let path = above.join(OsStr::from_bytes(name));
             let failed = |error| Error::File(path.clone(), error);
             if group[0].len() == 1 {
                 let folder = OpenFolder::on_the_way(above).map_err(failed)?;
-                nodes.extend(self.entries(&folder, above, vec![name.clone()], 0)?);
+                answers.extend(self.entries(&folder, above, std::slice::from_ref(name), 0)?);
                 continue;
             }
             // A link that leads to the place is saved as the folder that it stands for.
@@ -246,9 +226,9 @@ impl<'a> Source<'a> {
             let tree = self.leading_to(&path, &below)?;
             let metadata = fs::metadata(&path).map_err(failed)?;
             let attributes = self.attributes(&path, &path);
-            nodes.push(self.node(&path, NewContent::Folder(tree), &metadata, attributes));
+            answers.push(Answer::Keep(self.node(&path, NewContent::Folder(tree), &metadata, attributes)));
         }
-        self.save_tree(&nodes)
+        self.save_tree(above, &names, answers)
     }
 
     /// Saves all that lies in the folder, and gives its tree.
@@ -262,39 +242,37 @@ impl<'a> Source<'a> {
         if names.is_empty() {
             self.saved.lock().unwrap().empty.push(path.to_path_buf());
         }
-        let nodes = self.entries(folder, path, names, depth)?;
+        let answers = self.entries(folder, path, &names, depth)?;
         self.saved.lock().unwrap().observed.push((path.to_path_buf(), modified(before), changed(before)));
-        Ok(self.save_tree(&nodes)?)
+        Ok(self.save_tree(path, &names, answers)?)
     }
 
-    /// The names are in order.
-    fn entries(&self, folder: &OpenFolder, path: &Path, names: Vec<Vec<u8>>, depth: usize) -> Result<Vec<NewNode>, Error> {
-        let entries = in_parallel(&names, || (), |(), name| {
-            let path = path.join(OsStr::from_bytes(name));
+    /// Resolve folders on the walking thread, keeping the name that went to the worker.
+    fn entries(&self, folder: &OpenFolder, path: &Path, names: &[Vec<u8>], depth: usize) -> Result<Vec<Answer>, Error> {
+        let entries = in_parallel(names, || (), |(), name| {
             self.watch.go_on()?;
-            self.or_missing(&path, self.entry(folder, name, &path)).map(|entry| entry.unwrap_or(Entry::Nothing))
+            let child = path.join(OsStr::from_bytes(name));
+            match self.entry(folder, name, &child) {
+                Ok(entry) => Ok(entry),
+                Err(Failure::Here(error)) => Ok(Entry::Done(Answer::Miss(name.clone(), error))),
+                Err(Failure::Everywhere(error)) => Err(error),
+            }
         });
-        let mut nodes = Vec::new();
-        for (name, entry) in names.iter().zip(entries) {
-            let path = path.join(OsStr::from_bytes(name));
-            match entry? {
-                Entry::Node(node) => nodes.push(node),
-                Entry::Folder => nodes.extend(self.or_missing(&path, self.folder(folder, name, &path, depth))?.flatten()),
-                Entry::Nothing => {}
-            }
+        let mut answers = Vec::with_capacity(entries.len());
+        for entry in entries {
+            answers.push(match entry? {
+                Entry::Done(answer) => answer,
+                Entry::Folder(name) => {
+                    let child = path.join(OsStr::from_bytes(&name));
+                    match self.folder(folder, &name, &child, depth) {
+                        Ok(answer) => answer,
+                        Err(Failure::Here(error)) => Answer::Miss(name, error),
+                        Err(Failure::Everywhere(error)) => return Err(error),
+                    }
+                }
+            });
         }
-        Ok(nodes)
-    }
-
-    fn or_missing<T>(&self, path: &Path, result: Result<T, Failure>) -> Result<Option<T>, Error> {
-        match result {
-            Ok(it) => Ok(Some(it)),
-            Err(Failure::Here(error)) => {
-                self.miss(path, Unsaved::Entry(error));
-                Ok(None)
-            }
-            Err(Failure::Everywhere(error)) => Err(error),
-        }
+        Ok(answers)
     }
 
     /// Saves whatever has this name, unless it is a folder.
@@ -302,14 +280,11 @@ impl<'a> Source<'a> {
         let entry = folder.entry(Path::new(OsStr::from_bytes(name)))?;
         let metadata = entry.metadata()?;
         let content = match metadata.mode() & S_IFMT {
-            S_IFDIR => return Ok(Entry::Folder),
-            S_IFSOCK => {
-                self.skip(path, Skipped::Socket);
-                return Ok(Entry::Nothing);
-            }
+            S_IFDIR => return Ok(Entry::Folder(name.to_vec())),
+            S_IFSOCK => return Ok(Entry::Done(Answer::Skip(name.to_vec(), Skipped::Socket))),
             S_IFREG => {
                 let file = folder.file_to_read(Path::new(OsStr::from_bytes(name)))?;
-                return self.file(file, path).map(Entry::Node);
+                return Ok(Entry::Done(Answer::Keep(self.file(file, path)?)));
             }
             S_IFLNK => {
                 self.saved.lock().unwrap().links += 1;
@@ -323,7 +298,7 @@ impl<'a> Source<'a> {
             self.saved.lock().unwrap().specials += 1;
         }
         let attributes = self.attributes(&through(&entry), path);
-        Ok(Entry::Node(self.node(path, content, &metadata, attributes)))
+        Ok(Entry::Done(Answer::Keep(self.node(path, content, &metadata, attributes))))
     }
 
     fn file(&self, mut file: File, path: &Path) -> Result<NewNode, Failure> {
@@ -376,8 +351,7 @@ impl<'a> Source<'a> {
         Ok(self.node(path, NewContent::File(pieces, size), &before, attributes))
     }
 
-    /// `None` if it is left out.
-    fn folder(&self, above: &OpenFolder, name: &[u8], path: &Path, depth: usize) -> Result<Option<NewNode>, Failure> {
+    fn folder(&self, above: &OpenFolder, name: &[u8], path: &Path, depth: usize) -> Result<Answer, Failure> {
         let child = Path::new(OsStr::from_bytes(name));
         let folder = match above.folder(child) {
             Ok(folder) => folder,
@@ -393,17 +367,15 @@ impl<'a> Source<'a> {
         };
         let metadata = folder.as_file().metadata()?;
         if self.repository.contains(&Identity::of(&metadata)) {
-            self.skip(path, Skipped::Repository);
-            return Ok(None);
+            return Ok(Answer::Skip(name.to_vec(), Skipped::Repository));
         }
         if metadata.dev() != above.as_file().metadata()?.dev() && is_made_up(&folder)? {
-            self.skip(path, Skipped::System);
-            return Ok(None);
+            return Ok(Answer::Skip(name.to_vec(), Skipped::System));
         }
         let tree = self.listing(&folder, path, depth + 1, &metadata)?;
         self.saved.lock().unwrap().folders += 1;
         let attributes = self.attributes(&through(folder.as_file()), path);
-        Ok(Some(self.node(path, NewContent::Folder(tree), &metadata, attributes)))
+        Ok(Answer::Keep(self.node(path, NewContent::Folder(tree), &metadata, attributes)))
     }
 
     /// The entry for what is all saved now.
@@ -426,20 +398,14 @@ impl<'a> Source<'a> {
     }
 
     /// Saves a listing, after the reader that a restore uses found each entry in it.
-    fn save_tree(&self, nodes: &[NewNode]) -> Result<Id, Error> {
-        let text = texts::tree(nodes, self.zone);
-        let read = read_tree(&text).filter(|tree| tree.odd.is_empty() && tree.nodes.len() == nodes.len());
-        let is_same = |(read, node): (&repository::Node, &NewNode)| {
-            let is_content = match (&read.content, &node.content) {
-                (Content::File(read), NewContent::File(pieces, _)) => read == pieces,
-                (Content::Folder(read), NewContent::Folder(tree)) => read == tree,
-                (Content::Link(read), NewContent::Link(leads_to)) => read == leads_to,
-                (Content::Special, NewContent::Device(_) | NewContent::Pipe) => true,
-                _ => false,
-            };
-            is_content && read.name == node.name && read.permissions == node.mode & 0o777 && read.modified == node.modified
+    fn save_tree(&self, path: &Path, names: &[Vec<u8>], answers: Vec<Answer>) -> Result<Id, Error> {
+        let nodes = {
+            let mut saved = self.saved.lock().unwrap();
+            let Saved { missing, left_out, .. } = &mut *saved;
+            account(path, names, answers, missing, left_out).ok_or(Error::Unreadable("the listing of a folder"))?
         };
-        if !read.is_some_and(|tree| tree.nodes.iter().zip(nodes).all(is_same)) {
+        let text = texts::tree(&nodes, self.zone);
+        if !reads_back(&text, &nodes) {
             return Err(Error::Unreadable("the listing of a folder"));
         }
         self.packer.add(Kind::Tree, &text)
@@ -474,10 +440,6 @@ impl<'a> Source<'a> {
 
     fn miss(&self, path: &Path, what: Unsaved) {
         self.saved.lock().unwrap().missing.push((path.to_path_buf(), what));
-    }
-
-    fn skip(&self, path: &Path, what: Skipped) {
-        self.saved.lock().unwrap().left_out.push((path.to_path_buf(), what));
     }
 }
 

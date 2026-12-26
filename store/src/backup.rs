@@ -14,7 +14,7 @@ use crate::source::{Saved, Source};
 use crate::texts::{self, Maker};
 use crate::work::in_parallel;
 use chunking::Cutter;
-use repository::{Id, Pack, read_snapshot};
+use repository::{Id, Pack};
 use std::collections::BTreeSet;
 use std::mem::take;
 use std::os::unix::ffi::OsStrExt;
@@ -35,6 +35,13 @@ pub struct Backup {
     pub faults: Vec<Error>,
     /// Why the times in the snapshot are in UTC, if the time zone can't be read.
     pub zone_fault: Option<Error>,
+}
+
+impl Backup {
+    /// The CLI returns 1 for a completed backup with any of these problems.
+    pub fn has_problem(&self) -> bool {
+        steps::saved::has_problem(&self.saved.missing, self.mark.is_some(), self.clock.is_some(), !self.faults.is_empty())
+    }
 }
 
 impl Repository {
@@ -95,10 +102,10 @@ impl Repository {
             lock.expect_held()?;
             let text = texts::snapshot(&started, &top, &named, &maker, parent, mark.is_some());
             let matches = |snapshot: repository::Snapshot| {
-                snapshot.tree == top && snapshot.time == started && snapshot.has_judged
+                snapshot.time == started && snapshot.has_judged
                     && snapshot.parent.map(|id| hex(&id)).as_deref() == parent && incomplete(&snapshot) == mark.is_some()
             };
-            if !read_snapshot(&text).is_some_and(matches) {
+            if !steps::saved::checked_snapshot(&text, &top, &named).is_some_and(matches) {
                 return Err(Error::Unreadable("the snapshot"));
             }
             let id = self.save_sealed("snapshots", &text).map_err(|error| Error::UnsureSnapshot(Box::new(error)))?;

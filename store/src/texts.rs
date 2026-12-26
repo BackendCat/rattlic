@@ -10,6 +10,7 @@ use crate::zone::Zone;
 use encoding::{to_base64, to_hex};
 use json::{Member, Value};
 use repository::{Blob, Id, Keys, Kind, Pack, Time};
+use steps::saved::{NewContent, NewNode};
 
 /// What each snapshot says of its maker. The test `versions` compares it with what `--version` prints.
 const PROGRAM_VERSION: &str = "rattlic 0.6.0";
@@ -38,32 +39,6 @@ pub(crate) const S_IFIFO: u32 = 0o010000;
 /// The first and the last second of the years 0 to 9999, which are those that Go can write.
 pub(crate) const FIRST_SECOND: i64 = -62_167_219_200;
 pub(crate) const LAST_SECOND: i64 = 253_402_300_799;
-
-/// An entry of a folder as it goes into the folder's listing.
-pub(crate) struct NewNode {
-    pub(crate) name: Vec<u8>,
-    pub(crate) content: NewContent,
-    /// As `stat` gives it.
-    pub(crate) mode: u32,
-    pub(crate) modified: Time,
-    pub(crate) changed: Time,
-    pub(crate) user: (u32, Vec<u8>),
-    pub(crate) group: (u32, Vec<u8>),
-    pub(crate) inode: u64,
-    pub(crate) file_system: u64,
-    pub(crate) links: u64,
-    pub(crate) attributes: Vec<(String, Vec<u8>)>,
-}
-
-pub(crate) enum NewContent {
-    /// Its pieces, and how many bytes they have together.
-    File(Vec<Id>, u64),
-    Folder(Id),
-    Link(Vec<u8>),
-    /// The number of the device.
-    Device(u64),
-    Pipe,
-}
 
 /// Who makes a snapshot or a lock, and where.
 pub(crate) struct Maker {
