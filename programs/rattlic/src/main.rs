@@ -165,7 +165,8 @@ struct Given<'a> {
     keep_last: Option<&'a [u8]>,
     keep_tags: BTreeSet<Vec<u8>>,
     places: Vec<&'a Path>,
-    has_end_of_options: bool,
+    // Every place stands after the `--`.
+    has_only_places_after_end: bool,
 }
 
 impl<'a> Given<'a> {
@@ -175,7 +176,7 @@ impl<'a> Given<'a> {
         while let Some(argument) = arguments.next() {
             match argument.as_bytes() {
                 b"--" => {
-                    given.has_end_of_options = true;
+                    given.has_only_places_after_end = given.places.is_empty();
                     given.places.extend(arguments.by_ref().map(Path::new));
                 }
                 b"--also" => given.also.push(Path::new(arguments.next()?)),
@@ -254,9 +255,9 @@ fn run(arguments: &[OsString]) -> Result<bool, Failure> {
             let room = if flags.is_empty() { Room::Checked } else { Room::BytesUnchecked };
             restore(folder, snapshot, given.host, path.unwrap_or(Path::new("/")), target, room)
         }
-        // Up to 0.7 ids beside --keep-last were refused. So this needs the `--` that a trial prints, and an old mistake removes nothing.
+        // Up to 0.7 ids beside --keep-last were refused. So this needs the `--` before them that a trial prints, and an old mistake removes nothing.
         (b"forget", flags @ ([] | [b"--dry-run"]), None, [folder, ids @ ..])
-            if ids.is_empty() == given.keep_last.is_some() || !ids.is_empty() && given.has_end_of_options =>
+            if ids.is_empty() == given.keep_last.is_some() || !ids.is_empty() && given.has_only_places_after_end =>
         {
             forget(folder, ids, given.keep_last, given.keep_tags, !flags.is_empty())
         }

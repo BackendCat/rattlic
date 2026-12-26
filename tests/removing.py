@@ -83,7 +83,8 @@ def check_forget(parent):
     expect_refused("the latest", folder, "name each snapshot by the first 8 digits", "forget", folder, "latest")
     expect_refused("an unknown id", folder, "there is no snapshot", "forget", folder, ids[0][:8], "0" * 64)
     expect_refused("none to keep", folder, "takes a number from 1 on", "forget", "--keep-last", 0, folder)
-    for arguments in (["forget", folder], ["forget", "--keep-last", 1, folder, ids[0]], ["snapshots", "--keep-last", 1, folder],
+    for arguments in (["forget", folder], ["forget", "--keep-last", 1, folder, ids[0]],
+                      ["forget", "--keep-last", 1, folder, ids[0], "--"], ["forget", "--keep-last", 1, folder, "--", ids[0]], ["snapshots", "--keep-last", 1, folder],
                       ["forget", "--keep-last", 1, "--keep-last", 1, folder], ["forget", "--host", "h", folder, ids[0]]):
         expect("a wrong call", program(*arguments).returncode, 2)
     for arguments, option in ((["forget", "--keep-last=1", folder], "'--keep-last=1'"), (["forget", "--dryrun", folder, ids[0]], "--dryrun"),
