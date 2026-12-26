@@ -154,8 +154,10 @@ So only complete backups count. Proxmox Backup Server and Kopia did that before 
 - **That the status tells more than that.** `forget` and `prune` also end with 0 if there was nothing to remove, or if something
   stays for later, such as a snapshot whose group is not sure or a second copy that a killed backup left. Only the lines say so.
 - **That every gap is noticed.** A disk that is not mounted is only noticed if its folder is empty now, had something in it, and was a `PATH`
-  itself or on another device than the folder around it. A bind mount on the same disk is not. A file that is deleted before its folder is
-  read looks like any deleted file. A file that nobody could ever read marks nothing.
+  itself or had a recorded device with no matching device recorded for its parent. A bind mount with the same device recorded for both
+  goes unnoticed. Since `/` has no recorded device, a folder just below it that you emptied on purpose can also cause a mark, so check
+  all the gaps before using the printed `--accept-missing` command. A file that is deleted before its folder is read looks like any
+  deleted file. A file that nobody could ever read marks nothing.
 - **That `kept:` only comes when it matters.** If most of a backup was one large file that you made much smaller, the old snapshot stays too.
 - **That a copy of the repository is whole.** If all files in `snapshots` are missing but the folder is there, it looks like a repository from which
   all was removed. Compare the ids with those of the original before you run `prune` on a copy.

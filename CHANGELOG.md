@@ -5,7 +5,8 @@
 An old backup goes only when good ones have taken its place. [What that means, and what can still be lost](docs/guarantees.md#when-an-old-backup-goes).
 
 - `backup` gives a snapshot the tag `incomplete` if it lacks what an earlier one has, because that can't be read any more or a disk is not
-  mounted. It names the files, the snapshot that has them, and the command that accepts the loss: `backup --accept-missing ID`.
+  mounted, including a disk directly under `/` such as `/photos`. It names the files, the snapshot that has them, and the command
+  that accepts the loss: `backup --accept-missing ID`.
 - `forget --keep-last N` counts neither incomplete snapshots nor those from the future. **Before, a few bad nights could remove the last good
   copy of a file.** A script that ran it only after status 0 can now run it after 1 too. Backups of 0.4 have no tag, whatever they lack:
   [what to do before the first `forget`](docs/guarantees.md#what-can-still-be-lost).

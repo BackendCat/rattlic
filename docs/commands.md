@@ -167,7 +167,11 @@ hide the loss, and the next `prune` would remove what the lost snapshots need. B
 A snapshot gets the tag `incomplete`, which restic shows too, if the snapshot before it has something at a path that now
 
 - can't be read, vanished while the backup ran, or was replaced meanwhile, or
-- is an empty folder that had something in it, and was a `PATH` or on another device than the folder around it. So looks a disk that is not mounted.
+- is an empty folder that had something in it and was either a `PATH` or a possible mount point (the snapshot records a device
+  for the folder and a different device or none for its parent).
+
+Since the snapshot has no device for `/`, emptying `/srv` or `/tmp` on purpose can mark a backup of `/` too, so use the printed
+`--accept-missing` command only if you accept all the gaps.
 
 A file that changed while it was read is saved, and marks nothing. Nor does one that no earlier snapshot has.
 
