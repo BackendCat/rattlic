@@ -87,9 +87,11 @@ snapshots can expire under the usual rules.
 | What `find` shows is in that snapshot, at that path | proof, and tests for what is printed | `HasAtPath`; `check_history` in `find.py` |
 | `find` misses nothing, or says what it could not search | tests | `check_history` and `check_damage` in `find.py` |
 
-The proofs start with the decoded entries and the selected parent. Rust opens the trees, matches folder
-numbers to directories and connects each job to a worker and its report. Equal totals alone cannot
-detect counting one entry twice and skipping another. We test the hash constant for a 512 KiB hole.
+The proofs start with the decoded entries and the selected parent. For a partial file plan they identify
+the prefix and the next piece. Tests check that the planner uses the right index entries and stops only
+when it has to. Rust opens the trees, matches folder numbers to directories and connects each job to
+a worker and its report. Equal totals alone cannot detect counting one entry twice and skipping another.
+We test the hash constant for a 512 KiB hole.
 We rely on the disk to keep the bytes written, supply zeros in unwritten ranges of a new file and keep
 distinct names distinct. The proofs do not cover permissions, times, or another writer changing the target.
 A fatal error can stop the command before it lists individual losses.
