@@ -1,65 +1,59 @@
-# Back up your home each night
+# Back up your files each night
 
-Use [nightly.sh](nightly.sh) with **rattlic 0.5** on Linux. Never use
-this script with 0.4. It can remove your last good copy. Keep another
-copy of anything irreplaceable. A single disk can fail.
+This is for one Linux computer, one backup disk, and rattlic 0.5 or later. **Never use [nightly.sh](nightly.sh) with 0.4**: there
+it can remove the last good copy of a file. One disk can fail or be stolen, so keep a second copy of what you can't replace.
 
 ## Set up once
 
-1. Put `rattlic` on your command path. Mount the backup disk, here at
-   `/mnt/backup`. Choose a new folder on it. Keep the disk outside the
-   folders you save.
-2. Put the password on one line in a file only you can read, outside
-   the backup. Keep it somewhere else too. You need it after a loss.
-3. As the user who owns the files, run these commands. Replace the
-   paths with yours. Skip `init` for an existing repository.
+1. Put `rattlic` and `nightly.sh` on your command path. Mount the backup disk, here at `/mnt/backup`.
+2. Put the password on one line in a file that only you can read. Keep it somewhere else too: without it nobody can open the backup.
+3. Run these as the user who owns the files:
 
        export RESTIC_PASSWORD_FILE=/path/to/private-file
        rattlic init /mnt/backup/copies
        rattlic backup /mnt/backup/copies "$HOME"
-       rattlic forget --dry-run --keep-last 30 /mnt/backup/copies
-       rattlic prune --dry-run /mnt/backup/copies
 
-Check what would go. Try a restore below before you automate removal.
+4. Get a file back as shown below, before you rely on it.
 
-## Each night
+## Two lines for your scheduler
 
-Close programs that write your files. Export databases first. Have
-your scheduler run these lines, keep the output and alert you on
-**any nonzero status** or a missed run.
+Each night:
 
-    export RESTIC_PASSWORD_FILE=/path/to/private-file
-    /path/to/nightly.sh /mnt/backup/copies "$HOME"
+    nightly.sh "$HOME/.local/state/nightly-home" /mnt/backup/copies "$HOME"
 
-Add another folder after `"$HOME"` to save both. Each computer and
-set of folders keeps its own last 30. The old set keeps its copies.
-This job checks all stored data before removing anything. Allow time
-for that. Keep other jobs off the disk while it runs. After a failed
-manual restic backup, stop the job and check what was missed.
+It runs `backup`, `forget --keep-last 30` and `prune`. The first folder is for its notes, and each job needs its own. More folders
+to save go to the end of the line. If you add one, the older snapshots become a group of their own and all stay, up to 30.
 
-- **Status 1** means read the log. A changing file may be a mix.
-  Cleanup still runs after a partial backup. A failed check stops it.
-  Read every `missing:` line. Reconnect a missing disk or fix access
-  and run again. A gap can hold up removal until you fix it. Only
-  after rescuing what you need, use the suggested `--accept-missing ID`
-  command if you mean to let those older copies go. Check the clock
-  if dates look wrong. Choose by id when restoring.
-- **`kept:`** means a large loss may be about to become permanent.
-  Stop and check. The safeguard looks for at least half the files
-  or half the bytes gone. Smaller deletions can expire silently.
-  Only remove a snapshot by id if you know you no longer need it.
-- **Other failures** stop the job. Check the mount, clock and free
-  space. On a full disk move unrelated files off first. Never delete
-  files inside the repository. Shared packs can keep old data even
-  after cleanup. Check free space regularly.
+Once a week, at an hour when the other does not run:
+
+    rattlic check --read-data /mnt/backup/copies
+
+This reads every byte, which takes about three hours for each terabyte at 100 MB a second. That is too long for each night, and
+neither line above finds bytes that went bad on the disk. Find them while older snapshots or a second copy still have the file.
+
+Both lines need `RESTIC_PASSWORD_FILE`. Let the scheduler tell you of **any status that is not 0**, and of a night without a run.
+
+**Put the few files that you can't replace into a backup of their own**, with a line of its own for just their folder, so that a busy
+log can't stand in their way.
+
+## What it tells you
+
+The whole report comes first, and stays in the notes until the next night. At the end are up to three problems, and those that
+were not there the night before come first.
+
+- `missing:` something could not be saved, or changed while it was read. A log that is written at night gives this each time.
+- `incomplete:` something that an earlier snapshot has is not in this one. Older snapshots stay until you act, and the disk fills up.
+  Mount the disk or allow the reading again. If you don't need the file any more, the report has the command that says so.
+- `kept:` an old snapshot has files that are nowhere else, and they are half of it or more. Get them back with `restore`, or remove
+  the snapshot with the command in the report. A loss under half goes through without a word: [an example](guarantees.md#what-can-still-be-lost).
+- `fault:` the repository is damaged, or the clock looks wrong. Run `check --read-data`, and look at the clock.
+
+With status 1 all three steps ran. With any other the script stopped at that step, and its last lines say why. If the disk
+is full, move other files away from it. Never delete a file inside the repository.
 
 ## Get a file back
 
-Stop the job. Set the password file as above. Pick an id that had
-the file. Restore into a new folder on a sound disk.
-
     rattlic find /mnt/backup/copies 'part of the name'
-    rattlic restore /mnt/backup/copies ID /path/to/new-folder
+    rattlic restore --path '/home/me/letter' /mnt/backup/copies ID /path/to/new-folder
 
-Open the files. Even a successful restore can only return what was
-saved that night. Try an earlier id if necessary.
+`find` prints the ids. Take one from before the trouble, and open the file to see that it is the right one.

@@ -33,7 +33,7 @@ QUIET = {*range(1, 6), 45, 70, 90, 91, 122, 127, *range(130, 140), 140, 158, 159
 
 class Reader:
     """I look at three lines of a failure. After 14 nights the same news is old.
-    Counts, dates and random ids changing do not make a message new.
+    Counts, dates and random ids changing do not make a message new. A file or folder of mine that it did not name before does.
     """
 
     def __init__(self):
@@ -43,10 +43,8 @@ class Reader:
     def see(self, status, lines):
         messages = set()
         for line in lines[-3:] if status else []:
-            if line.startswith("kept:"):
-                messages.add("kept")
-            if line.startswith("missing:"):
-                for name in ("busy", "week", "only-on-90", "forever", "late"):
+            if line.startswith(("missing:", "incomplete:", "kept:")):
+                for name in ("busy", "week", "only-on-90", "forever", "late", "drafts", "letters"):
                     if "/" + name in line:
                         messages.add(name)
         self.streak = collections.Counter({m: self.streak[m] + 1 for m in messages})
@@ -259,7 +257,7 @@ class TwoYears:
         """
         os.environ.update(BIN=str(Path(PROGRAM).resolve()), SCRIPT=str(SCRIPT), OUT=str(output), TRACE=str(trace))
         self.changed = self.interrupted = False
-        run = self.call(["sh", "-c", command, "nightly.sh", self.repo, *self.paths], night=True)
+        run = self.call(["sh", "-c", command, "nightly.sh", self.root / "notes", self.repo, *self.paths], night=True)
         lines = output.read_text().splitlines()
         codes = {name: int(rc) for name, rc in (line.split() for line in trace.read_text().splitlines())}
         if "backup" not in codes:
@@ -311,7 +309,9 @@ class TwoYears:
                 continue
 
             self.require(status in (0, 1), "backup did not resume")
-            self.require(codes.get("check") == 0, "stored data failed the check")
+            if day % 7 == 0:
+                # My second line in the scheduler. Reading all of a large disk takes hours, so not each night.
+                self.require(self.program("check", "--read-data", self.repo).returncode == 0, "stored data failed the check")
             self.require(codes.get("forget") in (0, 1) and codes.get("prune") in (0, 1),
                          "cleanup stopped on a busy night")
             if day not in QUIET:
@@ -379,7 +379,7 @@ class TwoYears:
             if day in (250, 479):
                 self.require(len(after) <= 65, "ordinary busy nights or moving photos blocked expiry")
             if day in (285, 345):
-                self.require(codes.get("forget") == 1 and "kept" in heard,
+                self.require(codes.get("forget") == 1 and {285: "drafts", 345: "letters"}[day] in heard,
                              "no visible warning when the last copies of a folder would go")
                 self.restore(day - 31)
             if day == 286:
