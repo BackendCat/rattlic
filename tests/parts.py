@@ -49,10 +49,10 @@ def check_parts(root):
     expect("no descent into duplicate", (out / "aa" / "other").exists(), False)
     expect("whole files only", b"6 files with " in run.stdout, True)
     expect("exact threshold", (out / "threshold").read_bytes() == zeros * 32, True)
-    expect("unlisted tail", (out / "gap").read_bytes(), b"start")
+    expect("unlisted tail", (out / "gap.damaged").read_bytes(), b"start")
     expect("wrong size", (out / "short").read_bytes(), b"last")
-    expect("wrong size and lost pack", (out / "bad").read_bytes(), bytes(7))
-    expect("two losses", (out / "both").read_bytes() == bytes(7) + zeros * 32 + b"last" + bytes(7), True)
+    expect("wrong size and lost pack", (out / "bad.damaged").read_bytes(), bytes(7))
+    expect("two losses", (out / "both.damaged").read_bytes() == bytes(7) + zeros * 32 + b"last" + bytes(7), True)
     for part in ("2 of the 35 pieces of both", "1 of the 34 pieces of begin", "1 of the 34 pieces of end",
                  "size of short", "size of bad", "1 of the 1 pieces of bad", "gap from byte 5", "dup:", "aa:", long):
         expect(part, ("missing: " + ("the " if part.startswith("size") else "") + part).encode() in run.stdout, True)
