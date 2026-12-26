@@ -137,6 +137,9 @@ def check(parent):
     (folder / "snapshots" / bad).unlink()
     tagged = repo.snapshot(root, tags=["incomplete"], time="2025-01-01T01:02:03Z")
     expect("oldest first", invoke(folder, "catalog")[0].splitlines(), [tagged.encode() + b" true", key.encode() + b" false"])
+    middle = repo.snapshot(root, time="2025-06-01T01:02:03Z")
+    expect("all three", invoke(folder, "catalog")[0].splitlines(),
+           [tagged.encode() + b" true", middle.encode() + b" false", key.encode() + b" false"])
 
     missing = "3" * 64
     broken = repo.tree([node("bad", "file", content=[a, missing]), node("d", "dir", subtree=missing),
