@@ -13,7 +13,8 @@ const EXAMPLES: usize = 3;
 
 #[derive(Default)]
 pub(crate) struct Coverage {
-    paths: BTreeSet<PathBuf>,
+    // A truncated file covers only an empty file.
+    nonempty: BTreeMap<PathBuf, bool>,
     contents: BTreeSet<Vec<Id>>,
     // Equal trees at different paths can lose different files.
     measured: BTreeMap<(PathBuf, Id), Measured>,
@@ -61,9 +62,6 @@ impl Coverage {
             total = Measured::empty();
             for node in listing.nodes {
                 let path = folder.join(OsStr::from_bytes(&node.name));
-                if stays {
-                    self.paths.insert(path.clone());
-                }
                 match node.content {
                     Content::Folder(child) => waiting.push(Work::Enter(path, child)),
                     Content::Link(_) | Content::Special => {}
@@ -73,11 +71,15 @@ impl Coverage {
                         if node.size.is_some_and(|written| written != size) {
                             return Err(Fault::WrongSize(tree, node.name).into());
                         }
-                        let lost = !stays && !self.paths.contains(&path) && !self.contents.contains(&blobs);
-                        total.file(path, size, lost)?;
-                        if stays {
+                        let lost = if stays {
+                            *self.nonempty.entry(path.clone()).or_default() |= size > 0;
                             self.contents.insert(blobs);
-                        }
+                            false
+                        } else {
+                            let covered = self.nonempty.get(&path).is_some_and(|&has_bytes| has_bytes || size == 0);
+                            !covered && !self.contents.contains(&blobs)
+                        };
+                        total.file(path, size, lost)?;
                     }
                 }
             }

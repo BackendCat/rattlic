@@ -246,6 +246,24 @@ def check_deletions(parent):
     print("moved files count across relative and absolute layouts, half lost or an empty replacement needs a name")
 
 
+def check_truncated(parent):
+    it = Forged(parent / "truncated", PASSWORD)
+    source = parent / "originals"
+    source.mkdir()
+    files = [source / name for name in "abc"]
+    for file in files:
+        file.write_bytes(file.name.encode())
+    expect("the full files", program("backup", it.folder, source).returncode, 0)
+    full, = names_in(it.folder / "snapshots")
+    for file in files:
+        file.write_bytes(b"")
+    for _ in range(2):
+        restic(it.folder, "backup", source)
+    line, = retention(it.folder, 2, set(), [full])
+    expect("all bytes lost", b"3 of 3 files (3 of 3 bytes)" in line, True)
+    print("two backups of truncated files cannot displace the originals")
+
+
 def check_losses(parent):
     it = Forged(parent / "loss", PASSWORD)
     a, b, c = [it.blob("data", text) for text in (b"a", b"b", b"cc")]
@@ -256,11 +274,12 @@ def check_losses(parent):
     it.snapshot(it.tree(files[:2]))
     empty = it.tree([])
     no_files = it.snapshot(empty, time="2019-01-01T00:00:00Z")
-    # Each path counts, even though the entry at a is now a directory.
+    # A directory at the old name does not cover the file.
     changed = it.snapshot(it.tree(files[:2]), time="2018-01-01T00:00:00Z", hostname="changed")
     it.snapshot(it.tree([node("a", "dir", subtree=empty), files[1]]), hostname="changed")
     it.index([data, it.close_pack()])
-    lines = retention(it.folder, 1, {no_files, changed}, old)
+    changed_line, *lines = retention(it.folder, 1, {no_files}, [changed, *old])
+    expect("a directory", b"1 of 2 files" in changed_line, True)
     expect("exactly half the bytes", all(b"2 of 4 bytes" in line for line in lines), True)
     print("the byte threshold, changed types, empty snapshots and many held at once")
 
@@ -274,6 +293,9 @@ def check_unreadable(parent):
     it.index([it.close_pack()])
     for trial in (["--dry-run"], []):
         expect_refused("a missing listing in another group", it.folder, "folder listing", "forget", *trial, "--keep-last", 1, it.folder)
+    unfinished = it.folder / "snapshots" / (old + "-tmp-12345")
+    unfinished.touch()
+    expect_refused("an unfinished copy", it.folder, "-tmp-12345", "forget", "--keep-last", 1, it.folder)
     expect("naming still works", program("forget", it.folder, broken, old).returncode, 0)
     print("a missing listing stops every automatic removal")
 
@@ -311,7 +333,7 @@ def check_history(parent):
         for name in old:
             host, _, _, files = live[name]
             others = [f for other, (h, _, _, f) in live.items() if h == host and other not in old]
-            lost = [size for path, size in files.items() if not any(path in f or size in f.values() for f in others)]
+            lost = [size for path, size in files.items() if not any((path in f and (not size or f[path])) or size in f.values() for f in others)]
             if lost and (2 * len(lost) >= len(files) or sum(lost) and 2 * sum(lost) >= sum(files.values())):
                 held.add(name)
         gone = old - held
@@ -347,6 +369,7 @@ def main():
         check_parent(parent)
         check_partial(parent)
         check_deletions(parent)
+        check_truncated(parent)
         check_losses(parent)
         check_unreadable(parent)
         check_keep_last(parent)
