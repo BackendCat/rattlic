@@ -58,8 +58,15 @@ were not there the night before come first.
   status can be 0. Run the command below it there, or the disk fills up.
 - `fault:` the repository is damaged, or the clock looks wrong. Run `check --read-data`, and look at the clock.
 
-With status 1 all three steps ran. With any other the script stopped at that step, and its last lines say why. If the disk
-is full, move other files away from it. Never delete a file inside the repository.
+With status 1 all three steps ran. With a higher status the script stopped. Its last lines say why.
+
+**Disk full?** Both commands below need room for a lock. If no space is left, move other files off the disk first.
+Never delete files inside the repository. If you can give up backups older than the last 20 in each group, run
+
+    rattlic forget --keep-last 20 /mnt/backup/copies
+    rattlic prune /mnt/backup/copies
+
+Then try the nightly job again.
 
 ## Get a file back
 
