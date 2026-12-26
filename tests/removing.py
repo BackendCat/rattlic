@@ -226,6 +226,31 @@ def check_partial(parent):
     print("a successful remote backup after a partial local save cannot displace the local file")
 
 
+def check_selection(parent):
+    for empty in (False, True):
+        it = Forged(parent / f"selection {empty}", PASSWORD)
+        source = parent / f"source {empty}"
+        source.mkdir()
+        keep = source / "keep"
+        keep.write_bytes(b"only copy")
+        expect("original selection", program("backup", it.folder, source).returncode, 0)
+        good, = names_in(it.folder / "snapshots")
+        if empty:
+            source.rename(parent / "unmounted")
+            source.mkdir()
+            expect("empty source", program("backup", it.folder, source).returncode in (0, 1), True)
+        else:
+            (source / "other").write_bytes(b"other")
+            restic(it.folder, "backup", "--exclude", "keep", source.name, cwd=parent)
+        marked = any("incomplete" in (s.get("tags") or []) for s in json.loads(restic(it.folder, "snapshots", "--json")))
+        for _ in range(2):
+            retention(it.folder, 1, set(), [] if marked else [good])
+        expect("prune after a changed selection", program("prune", it.folder).returncode, 0)
+        restic(it.folder, "check", "--read-data")
+        expect("the old file", restic(it.folder, "dump", good, keep), "only copy")
+    print("an empty mount point and a changed selection both leave the old file recoverable")
+
+
 def check_deletions(parent):
     it = Forged(parent / "intended deletion", PASSWORD)
     source = parent / "photos"
@@ -388,6 +413,7 @@ def main():
         check_clock(parent)
         check_parent(parent)
         check_partial(parent)
+        check_selection(parent)
         check_deletions(parent)
         check_truncated(parent)
         check_losses(parent)
