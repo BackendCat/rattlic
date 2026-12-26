@@ -1,5 +1,11 @@
 # Changes
 
+## 0.8.0
+
+- New command [`versions`](docs/versions.md): lists each different content of one file in all snapshots, with the first and
+  last snapshot that has it, and with `--save` writes one or all of them under new names. It checks each piece as it
+  writes, and replaces no file. `--also` adds the names that the file had before a move.
+
 ## 0.7.0
 
 - Backups, full data checks and restores used less processor time in a [2 GB comparison](README.md#speed).

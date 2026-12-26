@@ -13,7 +13,7 @@ use repository::{Blob, Id, Keys, Kind, Pack, Time};
 use steps::saved::{NewContent, NewNode};
 
 /// What each snapshot says of its maker. The test `versions` compares it with what `--version` prints.
-const PROGRAM_VERSION: &str = "rattlic 0.7.0";
+const PROGRAM_VERSION: &str = "rattlic 0.8.0";
 
 /// Go's bits for what Linux says with others.
 const GO_KINDS: [(u32, u32); 7] = [

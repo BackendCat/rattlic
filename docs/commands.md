@@ -540,6 +540,8 @@ Always check the status before cleanup. A signal after a completed backup leaves
 
 ## What it needs and refuses
 
+- The program reserves 256 MiB of addresses when it starts, though it uses little of them. A limit below about 300 MiB,
+  such as `ulimit -v 200000`, ends it with SIGSEGV before it opens anything.
 - Index files are held in memory: 60 MB of them take about 430 MB. If memory runs out for a file, that is told as a
   fault. Elsewhere it ends the program.
 - rattlic skips a key file if its scrypt settings give `(N + 32) * r * p` above 2^24. This is a work limit per key file.

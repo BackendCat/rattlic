@@ -31,19 +31,19 @@ language like Rust whose compiler checks proofs about the code.
 
    <!-- script -->
    ```sh
-   curl -fLO --fail-early "https://github.com/BackendCat/rattlic/releases/download/v0.7.0/rattlic-0.7.0-linux-x86_64.tar.gz{,.sha256}" &&
-     sha256sum -c rattlic-0.7.0-linux-x86_64.tar.gz.sha256 &&
-     test ! -e rattlic-0.7.0-linux-x86_64 && tar -xf rattlic-0.7.0-linux-x86_64.tar.gz &&
-     cd rattlic-0.7.0-linux-x86_64
+   curl -fLO --fail-early "https://github.com/BackendCat/rattlic/releases/download/v0.8.0/rattlic-0.8.0-linux-x86_64.tar.gz{,.sha256}" &&
+     sha256sum -c rattlic-0.8.0-linux-x86_64.tar.gz.sha256 &&
+     test ! -e rattlic-0.8.0-linux-x86_64 && tar -xf rattlic-0.8.0-linux-x86_64.tar.gz &&
+     cd rattlic-0.8.0-linux-x86_64
    ```
    <!-- output -->
    ```text
-   rattlic-0.7.0-linux-x86_64.tar.gz: OK
+   rattlic-0.8.0-linux-x86_64.tar.gz: OK
    ```
 
    The checksum checks the download. To check [which workflow built it](.github/workflows/release.yml)
    before unpacking, use [gh](https://cli.github.com) 2.68 or later with `gh auth login` and run
-   `gh attestation verify rattlic-0.7.0-linux-x86_64.tar.gz --repo BackendCat/rattlic --signer-workflow BackendCat/rattlic/.github/workflows/release.yml --source-ref refs/tags/v0.7.0`.
+   `gh attestation verify rattlic-0.8.0-linux-x86_64.tar.gz --repo BackendCat/rattlic --signer-workflow BackendCat/rattlic/.github/workflows/release.yml --source-ref refs/tags/v0.8.0`.
 
 3. **Give the password** without leaving it in the shell's history. This line waits for it and shows nothing:
 
@@ -82,6 +82,27 @@ language like Rust whose compiler checks proofs about the code.
 If a piece of `trip.jpg` is missing, look for `trip.jpg.damaged`. The `missing:` line gives the actual name.
 The folder stays `TARGET.incomplete`. **Never copy that folder over your files.** A long name or an interruption
 can leave a partial file under its original name.
+
+## Get one good file back
+
+A document no longer opens, and last night's backup may already hold the broken one. `versions` lists each
+different content of that file once, with the first and last snapshot that has it. It writes nothing.
+
+    $ ./rattlic versions /mnt/backup /home/ada/thesis/thesis.docx
+    list based on pack headers only. Use --read-data to verify or --save to recover
+    bb9112be...  first 2026-12-08T21:00:00Z  last 2026-12-09T21:00:00Z  4096 bytes  present (unchecked)  /home/ada/thesis/thesis.docx in 717aa598 on laptop
+    bb685f36...  first 2026-12-04T21:00:00Z  last 2026-12-07T21:00:00Z  61540 bytes  present (unchecked)  /home/ada/thesis/thesis.docx in 102b4b68 on laptop
+    78b4bc30...  first 2026-12-01T21:00:00Z  last 2026-12-03T21:00:00Z  48213 bytes  present (unchecked)  /home/ada/thesis/thesis.docx in f6b5ac09 on laptop
+
+Here the file shrank to 4096 bytes on 8 December. (The ids are cut short here. The program prints 64 digits.)
+Save every version into a new folder on a healthy disk, and open them, newest first:
+
+    $ ./rattlic versions --save all --to /mnt/new/copies /mnt/backup /home/ada/thesis/thesis.docx
+    ...
+    saved: bb685f36...  /mnt/new/copies/bb685f36064c9566-thesis.docx
+
+Each piece is checked as it is written, and no existing file is replaced. The program can't tell which version is
+the good one. That is for you to see. [Moved files, one version only, and what the words mean](docs/versions.md).
 
 ## Make a backup
 
@@ -215,6 +236,7 @@ cost of opening the repository can change the result.
     rattlic backup [--accept-missing ID] REPOSITORY PATH...
     rattlic snapshots [--full-ids] REPOSITORY
     rattlic find REPOSITORY NAME
+    rattlic versions [--also PATH]... [--read-data] [--save ID|all --to FOLDER] REPOSITORY PATH
     rattlic list [--host HOST] REPOSITORY SNAPSHOT [PATH]
     rattlic check [--read-data] REPOSITORY
     rattlic restore [--host HOST] [--skip-space-check] [--path PATH] REPOSITORY SNAPSHOT TARGET
