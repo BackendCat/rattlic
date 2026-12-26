@@ -44,7 +44,7 @@ The password is public. Use only the sample file.
 
 ```bash
 program="$PWD/bazel-bin/reading"
-restic_program=$(command -v restic)
+restic_program=${RESTIC_PROGRAM:-$(command -v restic)}
 (
   cd "$(mktemp -d)"
   export RESTIC_REPOSITORY="$PWD/example"
