@@ -2,7 +2,6 @@
 
 use repository::{Id, Time};
 use std::collections::BTreeSet;
-pub type RecoveryFolders = BTreeSet<PathBuf>;
 use std::ffi::OsStr;
 use std::io;
 use std::os::unix::ffi::OsStrExt;
@@ -111,7 +110,7 @@ pub fn account(
     if !correspond(names, &answers) {
         return None;
     }
-    let mut nodes = Vec::new();
+    let mut nodes = Vec::with_capacity(answers.len());
     for answer in answers {
         match answer {
             Answer::Keep(node) => nodes.push(node),
@@ -123,8 +122,9 @@ pub fn account(
 }
 
 pub const EACCES: i32 = 13;
+pub type RecoveryFolders = BTreeSet<PathBuf>;
 
-fn recovery_folder(recovery: &BTreeSet<PathBuf>, line: &(PathBuf, Unsaved)) -> bool
+fn recovery_folder(recovery: &RecoveryFolders, line: &(PathBuf, Unsaved)) -> bool
     ensures { result ≡ specs.recovery_folder recovery.now line.now }
 {
     let Unsaved::Entry(error) = &line.1 else { return false };
@@ -133,7 +133,7 @@ fn recovery_folder(recovery: &BTreeSet<PathBuf>, line: &(PathBuf, Unsaved)) -> b
 
 /// The history check may allow an unreadable lost+found. Move its line, keeping all others.
 pub fn report_recovery(
-    recovery: &BTreeSet<PathBuf>, missing: Vec<(PathBuf, Unsaved)>, left_out: &mut Vec<(PathBuf, Skipped)>,
+    recovery: &RecoveryFolders, missing: Vec<(PathBuf, Unsaved)>, left_out: &mut Vec<(PathBuf, Skipped)>,
 ) -> Vec<(PathBuf, Unsaved)>
     ensures {
         (result ≡ specs.still_missing recovery.now missing)
