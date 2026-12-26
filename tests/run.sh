@@ -1,13 +1,13 @@
 #!/bin/bash
 # Builds the program without proofs, runs its tests, and removes all that they wrote, also when one fails or is interrupted.
-# Usage: tests/run.sh [TEST]..., where a test is readings, find, deep, trouble, damage, repositories, terminal, backups, history, interrupted, removing, pruning, stopping, strange, renewal, mounts, zones, commands, compare, restores or years. Without one, all are run.
+# Usage: tests/run.sh [TEST]..., where a test is readings, find, deep, trouble, damage, repositories, terminal, backups, history, histories, interrupted, removing, pruning, stopping, strange, renewal, mounts, zones, commands, compare, restores or years. Without one, all are run.
 # They need Python 3.14, restic, and 2 GB in TMPDIR, or 500 MB without `restores`. If RATTLIC_0_3 names the released program of version
 # 0.3.0, `stopping` tries its backup beside a prune. RATTLIC_PROGRAM names a built program to test, such as that of a release.
-# Without it, one is built without proofs.
+# Without it, one is built without proofs. Set RATTLIC_0_4 to the path of rattlic 0.4.0 to include it in histories.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
-[ $# -gt 0 ] || set -- readings find deep trouble damage repositories terminal backups history interrupted removing pruning stopping strange renewal mounts zones commands compare restores years
+[ $# -gt 0 ] || set -- readings find deep trouble damage repositories terminal backups history histories interrupted removing pruning stopping strange renewal mounts zones commands compare restores years
 [ -n "${RATTLIC_PROGRAM:-}" ] || tools/unproved.sh programs/rattlic
 tools/unproved.sh tests/driver
 tools/unproved.sh tests/renewing
@@ -26,6 +26,7 @@ trap 'exit 130' INT TERM HUP
 
 for name; do
   case $name in
+    histories) python3 tests/histories.py 2612 9 "$program" ;;
     compare) python3 tests/compare.py "$driver" ;;
     renewal) python3 tests/renewal.py "$renewing" ;;
     repositories) python3 tests/repositories.py "$driver" "$program" ;;

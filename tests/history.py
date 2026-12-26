@@ -427,6 +427,32 @@ def older_last(parent):
     print("nothing goes while rattlic 0.4 or older made the last snapshot of a host and its paths")
 
 
+def disk_on_a_marked_night(parent):
+    repo, home, usb = parent / "copies", parent / "home", parent / "usb"
+    home.mkdir()
+    usb.mkdir()
+    Forged(repo, PASSWORD)
+    for i in range(10):
+        (home / f"home{i}").write_text(f"home{i}")
+    expect("start without the disk", program("backup", repo, home, usb).returncode, 0)
+
+    photo = usb / "photo"
+    photo.write_text("only copy")
+    file = home / "home7"
+    file.chmod(0)
+    second, lines = check_save(repo, home, program("backup", repo, home, usb), 1, True)
+    expect("unreadable at home", f"incomplete: {file} ".encode() in lines, True)
+
+    file.chmod(0o600)
+    photo.unlink()
+    third, lines = check_save(repo, usb, program("backup", repo, home, usb), 1, True)
+    expect("where to recover the disk", f"incomplete: {usb} is empty, and had something in it in snapshot {second}".encode() in lines, True)
+    expire(repo, 1, [], held=True)
+    expect("accept the disk", program("backup", "--accept-missing", third, repo, home, usb).returncode, 0)
+    expect("still accepted", program("backup", repo, home, usb).returncode, 0)
+    print("a disk first saved on a marked night stays until its absence is accepted")
+
+
 def one_bad_night(parent):
     repository, source = parent / "one bad night", parent / "nightly"
     source.mkdir()
@@ -638,6 +664,7 @@ if __name__ == "__main__":
         first_night(parent)
         vouching(parent)
         older_last(parent)
+        disk_on_a_marked_night(parent)
         one_bad_night(parent)
         restic_in_between(parent)
         many_gaps(parent)
