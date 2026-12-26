@@ -1,0 +1,27 @@
+//! Decisions for read-only callers. No system calls and no allocation.
+
+use super::Node;
+
+/// A nonempty slice starting at this entry, or no page. Do not add before clipping.
+pub fn page(nodes: &[Node], start: usize, limit: usize) -> Option<&[Node]>
+    ensures exists { result ≢ None ↔ (start < length nodes.now) × (0 < limit) }
+    ensures exact {
+        (part : _) → result ≡ Some part
+        → (part.now ≡ drop start (take (min (start + limit) (length nodes.now)) nodes.now))
+          × (length part.now ≡ min limit (length nodes.now - start))
+          × (0 < length part.now)
+    }
+{
+    if limit == 0 || start >= nodes.len() {
+        return None;
+    }
+    let end = if limit < nodes.len() - start { start + limit } else { nodes.len() };
+    Some(&nodes[start..end])
+}
+
+/// A missing size is allowed. A present one must agree even for an empty file.
+pub fn size_matches(expected: Option<u64>, actual: u64) -> bool
+    ensures { result ≡ true ↔ (expected ≡ None) ⊎ (expected ≡ Some actual) }
+{
+    expected.unwrap_or(actual) == actual
+}
