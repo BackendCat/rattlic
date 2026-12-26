@@ -5,6 +5,7 @@ Usage: tests/removing.py [SEED] PROGRAM. It needs about 100 MB in TMPDIR.
 
 import datetime
 import json
+import os
 import pathlib
 import random
 import shlex
@@ -598,6 +599,17 @@ def check_missing_pack(parent):
     expect("healthy names", warning in program("forget", "--dry-run", repo, ids[0]).stdout, False)
     path = it.pack_path(pack)
     saved = path.read_bytes()
+    mode = path.stat().st_mode & 0o777
+    path.chmod(0)
+    try:
+        if not os.access(path, os.R_OK):
+            run = program("forget", "--keep-last", 1, repo)
+            expect("unreadable data pack", (run.returncode, os.fsencode(path) in run.stderr), (2, True))
+            expect("kept both snapshots", names_in(repo / "snapshots"), set(ids))
+    finally:
+        path.chmod(mode)
+    path.write_bytes(saved[:pack["blobs"][0]["length"] - 1])
+    expect_refused("cut data pack", repo, "shorter", "forget", "--keep-last", 1, repo)
     path.write_bytes(b"")
     for flags in (["--dry-run"], []):
         expect_refused("empty data pack", repo, "shorter", "forget", *flags, "--keep-last", 1, repo)
