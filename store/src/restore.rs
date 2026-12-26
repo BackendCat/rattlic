@@ -6,7 +6,7 @@ use crate::open_folder::{Identity, OpenFolder, done};
 use crate::room::{Extent, Free, Room};
 use crate::work::in_parallel;
 use repository::restore::{Action, Part, Pending, Receipt, add_parts, is_hole, judge, share_write, success, write_of};
-use repository::{Content, Id, Index, Kind, Piece, Time, Tree, Unplaced, open_tree, size_of};
+use repository::{Content, Id, Index, Kind, Named, Piece, Time, Tree, Unplaced, open_tree, size_of};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{OsStr, OsString};
 use std::fs::{File, Permissions};
@@ -812,11 +812,20 @@ impl FileToFill {
 
         let mut end = PartEnd::default();
         let pieces = part.slice(&self.pieces).ok_or_else(|| in_file(&path(), io::Error::other("invalid part range")))?;
+        // Keep at most one verified small blob within this part.
+        let mut previous: Option<Named> = None;
         for piece in pieces {
             if is_hole(piece) {
                 continue;
             }
-            match reader.piece(index, piece) {
+            let opened = match previous.take() {
+                Some(blob) if blob.id() == &piece.blob => {
+                    reader.repository.go_on()?;
+                    Ok(blob)
+                }
+                _ => reader.piece(index, piece),
+            };
+            match opened {
                 Ok(blob) => {
                     let Some((offset, bytes)) = write_of(piece, &blob) else {
                         end.unread += 1;
@@ -827,6 +836,9 @@ impl FileToFill {
                         end.unwritten = Some(if_it_is_the_file(error)?);
                         end.failed_before_last = part.end < self.pieces.len();
                         break;
+                    }
+                    if bytes.len() <= 1 << 20 {
+                        previous = Some(blob);
                     }
                 }
                 Err(error) => {
