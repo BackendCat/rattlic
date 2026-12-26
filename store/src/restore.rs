@@ -72,6 +72,8 @@ pub enum Missing {
     Content(Error),
     /// This entry of the folder could not be read. The others don't depend on it.
     Skipped(String),
+    /// An earlier part could not be written. A later part may be intact.
+    Part(io::Error),
     /// The file could not be written to its end.
     End(io::Error),
     /// The file has zeros in place of so many pieces out of so many. The error is that of the first one.
@@ -144,6 +146,7 @@ struct PartEnd {
     unread: usize,
     first: Option<Error>,
     unwritten: Option<io::Error>,
+    failed_before_last: bool,
     unmarked: Option<io::Error>,
 }
 
@@ -477,6 +480,7 @@ impl FileToFill {
                 Ok(blob) => {
                     if let Err(error) = file.write_all_at(blob.bytes(), piece.offset) {
                         end.unwritten = Some(if_it_is_the_file(error)?);
+                        end.failed_before_last = part.end < self.pieces.len();
                         break;
                     }
                 }
@@ -504,6 +508,7 @@ impl PartEnd {
         self.unread += next.unread;
         self.first = self.first.take().or(next.first);
         self.unwritten = self.unwritten.take().or(next.unwritten);
+        self.failed_before_last |= next.failed_before_last;
         self.unmarked = self.unmarked.take().or(next.unmarked);
     }
 }
@@ -566,7 +571,7 @@ impl Restored {
             self.add_missing(&path(), Missing::Pieces(end.unread, file.pieces.len(), error));
         }
         if let Some(error) = end.unwritten {
-            self.add_missing(&path(), Missing::End(error));
+            self.add_missing(&path(), if end.failed_before_last { Missing::Part(error) } else { Missing::End(error) });
         }
         if let Some(error) = end.unmarked {
             self.add_missing(&path(), Missing::Marks(error));

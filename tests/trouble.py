@@ -64,6 +64,30 @@ def check_failing_calls(repository, parent):
         remove(parent / "target.incomplete")
 
 
+def check_failed_part(parent):
+    """A failure in one part must survive another part finishing and setting the length."""
+    repo = Forged(parent / "parts", PASSWORD)
+    data = repo.blob("data", b"test")
+    hole = repo.blob("data", bytes(512 << 10))
+    size = (16 << 20) + 8
+    repo.finish(repo.tree([node("split", "file", size=size, content=[data, *([hole] * 32), data])]))
+    for offset in (0, size - 4):
+        def fail(process, *arguments):
+            return errno.EFBIG if arguments[3] == offset else None
+        run = restore_watched(repo.folder, parent / "out", PWRITE64, fail)
+        expect("one write failed", run.returncode, 1)
+        message = b"missing: part of split:" if offset == 0 else b"missing: the end of split:"
+        expect("failed part named", message in run.stdout, True)
+        expect("no whole file", b"0 files with 0 bytes" in run.stdout, True)
+        expect("no target", (parent / "out").exists(), False)
+        with (parent / "out.incomplete" / "split").open("rb") as file:
+            for at in (0, size - 4):
+                file.seek(at)
+                expect("the other write survived", file.read(4), bytes(4) if at == offset else b"test")
+        remove(parent / "out.incomplete")
+    remove(repo.folder)
+
+
 def check_moves(repository, parent):
     """Another program renames folders while the restore writes. What was restored must not be mistaken for something else."""
     target, incomplete, aside = parent / "target", parent / "target.incomplete", parent / "aside"
@@ -333,6 +357,7 @@ with tempfile.TemporaryDirectory() as folder:
     parent = folder / "parent"
     parent.mkdir()
     check_failing_calls(repository, parent)
+    check_failed_part(parent)
     check_moves(repository, parent)
     check_link_swap(parent)
     check_small_disks(repository, parent)

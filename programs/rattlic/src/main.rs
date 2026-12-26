@@ -565,10 +565,10 @@ fn print_restored(restored: &Restored) -> Result<bool, Failure> {
     let mut partial = BTreeSet::new();
     let mut unwritten = BTreeSet::new();
     for (path, what) in &restored.missing {
-        if matches!(what, Missing::End(_)) {
+        if matches!(what, Missing::Part(_) | Missing::End(_)) {
             unwritten.insert(path);
         }
-        if matches!(what, Missing::End(_) | Missing::Pieces(..) | Missing::Rest(..)) {
+        if matches!(what, Missing::Part(_) | Missing::End(_) | Missing::Pieces(..) | Missing::Rest(..)) {
             partial.insert(path);
         }
     }
@@ -594,6 +594,7 @@ fn print_restored(restored: &Restored) -> Result<bool, Failure> {
             Missing::Entry(error) => format!("missing: {path}: {error}"),
             Missing::Content(error) => format!("missing: what was in {path}: {error}"),
             Missing::Skipped(entry) => format!("missing: {entry}, in {path}: it is {ODD_ENTRY}"),
+            Missing::Part(error) => format!("missing: part of {path}: {error}"),
             Missing::End(error) => format!("missing: the end of {path}: {error}"),
             Missing::Pieces(count, all, error) if failed => {
                 format!("missing: {count} of the {all} pieces of {path} could not be read: {error}")
