@@ -1,5 +1,8 @@
 from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
+from Rattle.repository.crate.given use restore-prepare-given
+from Rattle.repository.specs use Before, Prepared
+from Rattle.repository.types use restore-Job
 from Rattle.repository.crate.given use restore-judge-given
 from Rattle.repository.specs use Filled, Marked, SoundParts, ranges
 from Rattle.repository.crate.given use restore-add_parts-given
@@ -72,9 +75,12 @@ time-fraction = record {
 abbrev pub plan-plan {𝓁} : plan-plan-given {𝓁, _}
 plan-plan = record {
   loop-blob = λ now.
-      (more : List plan-Piece)
-      → IsPlan now.offset now.blob-iterator more
-      → IsPlan 0 now.content.now (now.pieces ++ more);
+      ((more : List plan-Piece)
+        → IsPlan now.offset now.blob-iterator more
+        → IsPlan 0 now.content.now (now.pieces ++ more))
+      × ((more : List plan-Piece) (missing : List ℕ)
+          → Before now.offset now.blob-iterator more missing
+          → Before 0 now.content.now (now.pieces ++ more) missing);
 }
 
 abbrev pub tree-read_tree {𝓁} : tree-read_tree-given {𝓁, _}
@@ -338,9 +344,16 @@ restore-judge = record {
             ⊎ Partition now.file now.start now.pieces (ranges now.end-iterator))
       × (now.pieces ≡ 0 → length now.end-iterator ≤ 1)
       × (((now.count ≡ true) × SoundParts now.end-iterator)
-          ↔ Filled now.ends.now now.placed now.size now.written)
+          ↔ Filled now.ends.now now.placed now.args.size now.args.written)
       × (((now.marked ≡ true) × Marked now.end-iterator) ↔ Marked now.ends.now)
       × ((now.end-iterator ≡ [] → now.start ≡ now.pieces → Partition now.file 0 now.pieces (ranges now.ends.now))
           × (Partition now.file now.start now.pieces (ranges now.end-iterator)
              → Partition now.file 0 now.pieces (ranges now.ends.now)));
+}
+
+abbrev pub restore-prepare {𝓁} : restore-prepare-given {𝓁, _}
+restore-prepare = record {
+  loop-node = λ now. (more : List restore-Job)
+      → Prepared now.parent now.node-iterator more
+      → Prepared now.parent now.args.nodes (now.jobs ++ more);
 }

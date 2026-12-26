@@ -1,5 +1,7 @@
 -- What restic's format document says of its files. A reader has to trust this file.
 
+from Rattle.repository.types use Descend, Fill, LeaveOut, Symlink, plan-Unplaced, restore-Action, restore-Job
+from RattleGenerated.Prelude use Err, Ok
 from Rattle.repository.types use restore-Receipt
 from Rattle.repository.types use restore-Part
 from Prim.Native.Nat use ◌<◌
@@ -464,3 +466,29 @@ Marked (r ∷ rest) = (r.marked ≡ true) × Marked rest
 abbrev pub Filled : List restore-Receipt → Bool → Option ℕ → ℕ → Type 0
 Filled ends placed size written =
     (placed ≡ true) × ((size ≡ none) ⊎ (size ≡ some written)) × SoundParts ends
+
+-- On a partial plan only the prefix up to the first unknown offset may be used.
+abbrev pub Before : ℕ → List (List ℕ) → List plan-Piece → List ℕ → Type 0
+Before _ [] _ _ = ⊥
+Before _ (blob ∷ _) [] missing = blob ≡ missing
+Before offset (blob ∷ more) (piece ∷ rest) missing =
+    (piece.blob ≡ blob) × (piece.offset ≡ offset) × Before (offset + piece.length) more rest missing
+
+abbrev pub PrefixPlan : List (List ℕ) → plan-Unplaced → Type 0
+PrefixPlan blobs missing = Before 0 blobs missing.before missing.blob
+
+abbrev pub ForEntry : tree-Content → Option ℕ → restore-Action → Type 0
+ForEntry (File blobs) size (Fill expected (Ok pieces)) = (size ≡ expected) × IsPlan 0 blobs pieces
+ForEntry (File blobs) size (Fill expected (Err missing)) = (size ≡ expected) × PrefixPlan blobs missing
+ForEntry (Folder tree) _ (Descend child) = child ≡ tree
+ForEntry (Link bytes) _ (Symlink target) = target ≡ bytes
+ForEntry Special _ LeaveOut = Unit {0}
+ForEntry _ _ _ = ⊥
+
+abbrev pub Prepared : Option ℕ → List tree-Node → List restore-Job → Type 0
+Prepared _ [] jobs = jobs ≡ []
+Prepared _ (_ ∷ _) [] = ⊥
+Prepared parent (node ∷ nodes) (job ∷ jobs) =
+    (job.parent ≡ parent) × (job.name ≡ node.name)
+    × (job.permissions ≡ node.permissions) × (job.modified ≡ node.modified) × (job.extras ≡ node.extras)
+    × ForEntry node.content node.size job.action × Prepared parent nodes jobs

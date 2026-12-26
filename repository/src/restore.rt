@@ -1,5 +1,6 @@
 //! Pure steps of a restore. Part numbers refer to occurrences, even when two pieces have the same name.
 
+use super::{Content, Extras, Index, Node, Time, Unplaced, plan};
 use super::{Id, Named, Piece};
 
 const PART_BYTES: u64 = 16 << 20;
@@ -56,7 +57,7 @@ impl Part {
         ensures exact {
             (part : _) → result ≡ Some part
             → (self.now.start ≤ self.now.end) × (self.now.end ≤ length pieces.now)
-              × (part.now ≡ take (self.now.end - self.now.start) (drop self.now.start pieces.now))
+              × (part.now ≡ drop self.now.start (take self.now.end pieces.now))
         }
         ensures valid {
             self.now.start ≤ self.now.end → self.now.end ≤ length pieces.now → result ≢ None
@@ -140,4 +141,47 @@ pub fn success(missing: usize, faults: usize) -> bool
     ensures { result ≡ true ↔ (missing ≡ 0) × (faults ≡ 0) }
 {
     missing == 0 && faults == 0
+}
+
+/// An occurrence in one opened tree. Two names for the same tree require two separate descents.
+#[derive(Drop)]
+pub struct Job {
+    pub parent: Option<usize>,
+    pub name: Vec<u8>,
+    pub permissions: u32,
+    pub modified: Time,
+    pub extras: Extras,
+    pub action: Action,
+}
+
+#[derive(Drop)]
+pub enum Action {
+    Fill(Option<u64>, Result<Vec<Piece>, Unplaced>),
+    Descend(Id),
+    Symlink(Vec<u8>),
+    LeaveOut,
+}
+
+/// One batch per opened directory, or a singleton for --path. Keep the order even for duplicate names.
+pub fn prepare(parent: Option<usize>, nodes: Vec<Node>, index: &Index) -> Vec<Job>
+    ensures { specs.Prepared parent nodes result }
+{
+    let mut jobs = Vec::with_capacity(nodes.len());
+    for node in nodes {
+        let action = match node.content {
+            Content::File(blobs) => Action::Fill(node.size, plan(&blobs, index)),
+            Content::Folder(tree) => Action::Descend(tree),
+            Content::Link(target) => Action::Symlink(target),
+            Content::Special => Action::LeaveOut,
+        };
+        jobs.push(Job {
+            parent,
+            name: node.name,
+            permissions: node.permissions,
+            modified: node.modified,
+            extras: node.extras,
+            action,
+        });
+    }
+    jobs
 }

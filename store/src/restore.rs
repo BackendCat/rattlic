@@ -4,8 +4,8 @@ use crate::listing::WholeIndex;
 use crate::open_folder::OpenFolder;
 use crate::room::{Extent, Free, Room};
 use crate::work::in_parallel;
-use repository::restore::{Decision, Part, Receipt, add_parts, is_hole, judge, success, write_of};
-use repository::{Content, Id, Index, Kind, Piece, Time, Tree, Unplaced, open_tree, plan, size_of};
+use repository::restore::{Action, Decision, Part, Receipt, add_parts, is_hole, judge, prepare, success, write_of};
+use repository::{Id, Index, Kind, Piece, Time, Tree, Unplaced, open_tree, size_of};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{OsStr, OsString};
 use std::fs::{File, Permissions};
@@ -302,33 +302,33 @@ impl Repository {
                     }
                 },
             };
-            for node in nodes {
+            for node in prepare(parent, nodes, index) {
                 let name = Path::new(OsStr::from_bytes(&node.name));
-                let place = || Place { parent, name: name.to_path_buf() };
+                let place = || Place { parent: node.parent, name: name.to_path_buf() };
                 let finish = Finish { permissions: node.permissions, modified: node.modified };
                 let extras = node.extras;
-                let is_special = match node.content {
-                    Content::Special => true,
+                let is_special = match node.action {
+                    Action::LeaveOut => true,
                     _ => false,
                 };
-                let made = match node.content {
-                    Content::File(blobs) => {
-                        let (pieces, unplaced) = match plan(&blobs, index) {
+                let made = match node.action {
+                    Action::Fill(size, planned) => {
+                        let (pieces, unplaced) = match planned {
                             Ok(pieces) => (pieces, None),
                             Err(Unplaced { blob, before }) => (before, Some(blob)),
                         };
-                        folder.new_file(name, 0o600).map(|_| work.add_file(place(), pieces, unplaced, node.size, finish))
+                        folder.new_file(name, 0o600).map(|_| work.add_file(place(), pieces, unplaced, size, finish))
                     }
-                    Content::Folder(tree) => folder.make_folder(name, 0o700).map(|()| {
+                    Action::Descend(tree) => folder.make_folder(name, 0o700).map(|()| {
                         restored.folders += 1;
                         waiting.push((Some(work.folders.len()), Top::Tree(tree)));
                         work.folders.push(Folder { place: place(), finish });
                     }),
-                    Content::Link(leads_to) => {
+                    Action::Symlink(leads_to) => {
                         work.links.push((place(), leads_to, node.modified));
                         Ok(())
                     }
-                    Content::Special => Ok(()),
+                    Action::LeaveOut => Ok(()),
                 };
                 match made {
                     Ok(()) => restored.list(|| place().path(&work.folders), extras, is_special, owner),

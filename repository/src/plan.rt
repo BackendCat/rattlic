@@ -23,6 +23,7 @@ pub struct Unplaced {
 
 /// The pieces of a file with this content, one behind the other. Fails with the first blob that is not in the index.
 pub fn plan(content: &[Id], index: &Index) -> Result<Vec<Piece>, Unplaced>
+    ensures prefix { (missing : _) → result ≡ Err missing → specs.PrefixPlan content.now missing }
     ensures { (pieces : _) → result ≡ Ok pieces → specs.IsPlan 0 content.now pieces }
 {
     let mut pieces = Vec::new();
@@ -32,8 +33,8 @@ pub fn plan(content: &[Id], index: &Index) -> Result<Vec<Piece>, Unplaced>
             return Err(Unplaced { blob, before: pieces });
         };
         let length = place.blob.opened_length();
-        pieces.push(Piece { blob, offset, length });
         let Some(end) = offset.checked_add(length as u64) else { return Err(Unplaced { blob, before: pieces }) };
+        pieces.push(Piece { blob, offset, length });
         offset = end;
     }
     Ok(pieces)

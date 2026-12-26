@@ -15,7 +15,10 @@ from Rattle.kdf.specs.Scrypt use scrypt
 from Rattle.poly1305.specs use poly1305
 from Rattle.repository.crate.needs use
     snapshot-path_names-loop-path-preserved-goal,
-    fields-id-returns-goal, fields-items-returns-goal, index-impl-Index-find-returns-goal,
+
+    plan-plan-returns-else-first-clause-prefix-goal,
+    plan-plan-returns-else-checked_add-clause-prefix-goal,
+    restore-prepare-returns-goal, fields-id-returns-goal, fields-items-returns-goal, index-impl-Index-find-returns-goal,
     index-impl-Index-new-invariant_of-result-goal, index-impl-Index-new-loop-blob-init-goal,
     index-impl-Index-new-loop-blob-preserved-goal, index-impl-Index-new-loop-pack-init-goal,
     index-impl-Index-new-loop-pack-preserved-goal, index-impl-Index-new-returns-goal,
@@ -33,7 +36,8 @@ from Rattle.repository.crate.needs use
     walk-impl-Walk-next-returns-clause-some-goal
 from Rattle.repository.specs use
     path_values,
-    AreSettings, AreSplit, DerivesKeys, HasBlob, HasBytes, HasFolder, HasItems, HasMember,
+
+    Prepared, AreSettings, AreSplit, DerivesKeys, HasBlob, HasBytes, HasFolder, HasItems, HasMember,
     HavePlainNames, IsAmong, IsContent, IsGiven, IsId, IsMet, IsNamedBy, IsPlaceOf, IsPlainLength,
     IsPlainPart, IsSealed, IsSplit, Pairwise, ReadsEach, WritesHeader, code_of, compare_keys,
     is_tree, key_of
@@ -944,3 +948,20 @@ snapshot-path_names-loop-path-preserved known =
     ∙ ap (λ now. path_values known.loop-path.paths ++ now)
         (grind (with_elements, known.to_vec.ensures.value, (known.as_text.ensures.value known.in_ok-as_text.field-0).0 known.in_ok-as_text.is))
     ∙ known.loop-path.invariant
+
+pub restore-prepare-returns {𝓁} : restore-prepare-returns-goal {𝓁}
+restore-prepare-returns known =
+    let end : known.loop-node.node-iterator ≡ [] =
+      grind (known.next.ensures.value, known.in-None.is) in
+    subst (Prepared known.args.parent known.args.nodes) (append-nil known.loop-node.jobs)
+      (known.loop-node.invariant [] (subst (λ nodes. Prepared known.args.parent nodes []) (sym end) refl))
+
+pub plan-plan-returns-else-first-clause-prefix {𝓁} : plan-plan-returns-else-first-clause-prefix-goal {𝓁}
+plan-plan-returns-else-first-clause-prefix known missing eq =
+    grind (known.loop-blob.invariant.1 [] known.in-Some.field-0.now,
+      known.next.ensures.value, known.in-Some.is, append-nil known.loop-blob.pieces, eq)
+
+pub plan-plan-returns-else-checked_add-clause-prefix {𝓁} : plan-plan-returns-else-checked_add-clause-prefix-goal {𝓁}
+plan-plan-returns-else-checked_add-clause-prefix known missing eq =
+    grind (known.loop-blob.invariant.1 [] known.in-Some.field-0.now,
+      known.next.ensures.value, known.in-Some.is, append-nil known.loop-blob.pieces, eq)
