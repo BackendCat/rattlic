@@ -5,7 +5,7 @@ use crate::open_folder::OpenFolder;
 use crate::room::{Extent, Free, Room};
 use crate::work::in_parallel;
 use repository::restore::{Action, Decision, Part, Pending, Receipt, add_parts, is_hole, judge, success, write_of};
-use repository::{Id, Index, Kind, Piece, Time, Tree, Unplaced, open_tree, size_of};
+use repository::{Content, Id, Index, Kind, Piece, Time, Tree, Unplaced, open_tree, size_of};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{OsStr, OsString};
 use std::fs::{File, Permissions};
