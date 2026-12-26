@@ -73,18 +73,25 @@ def check_deeper(parent):
     it.finish(tree)
     expect("check very deep folders", program("check", "--read-data", it.folder).returncode, 0)
 
-    target = parent / "all"
-    run = program("restore", it.folder, "latest", target, before=LIMIT)
-    expect("more than a shell argument", (run.returncode, run.stderr), (0, b""))
-    folder = os.open(target, os.O_DIRECTORY)
-    for _ in range(3000):
-        below = os.open(name, os.O_DIRECTORY, dir_fd=folder)
+    # Linux refuses this as a single argument before the program even starts.
+    wanted = ("/" + name).encode() * 3000 + b"/end"
+    found = program("find", it.folder, "end")
+    expect("find the last file", (found.returncode, found.stdout.splitlines()[0] == wanted), (0, True))
+
+    # Taking an ancestor brings back even a name that cannot be passed to --path.
+    for selection, depth in [([], 3000), (["--path", ("/" + name) * 21], 2980)]:
+        target = parent / "all"
+        run = program("restore", *selection, it.folder, "latest", target, before=LIMIT)
+        expect("more than a shell argument", (run.returncode, run.stderr), (0, b""))
+        folder = os.open(target, os.O_DIRECTORY)
+        for _ in range(depth):
+            below = os.open(name, os.O_DIRECTORY, dir_fd=folder)
+            os.close(folder)
+            folder = below
+        with open(os.open("end", os.O_RDONLY, dir_fd=folder), "rb") as file:
+            expect("below 3000 folders", file.read(), b"found")
         os.close(folder)
-        folder = below
-    with open(os.open("end", os.O_RDONLY, dir_fd=folder), "rb") as file:
-        expect("below 3000 folders", file.read(), b"found")
-    os.close(folder)
-    remove(target)
+        remove(target)
     print("1200 folders from restic and 3000 with long names restored")
 
 
