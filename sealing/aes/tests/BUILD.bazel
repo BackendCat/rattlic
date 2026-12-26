@@ -1,0 +1,9 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+rattle_binary(
+    name = "ctr",
+    deps = [
+        "//sealing/aes",
+        "@rattle//library/std",
+    ],
+)
