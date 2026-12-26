@@ -7,6 +7,10 @@ the last whole copy. This release includes [both 0.5.1 fixes](#051). Check the r
 `rattlic check --read-data REPOSITORY` before cleanup. No conversion is needed. If you go back,
 use at least 0.5.1 and pause cleanup jobs that rely on `--keep-tag`.
 
+- **An empty, cut or unreadable pack could cost the last whole copy too**, also with 0.5.1. Before expiry `forget --keep-last`
+  opens each pack that an index names and checks that it is long enough, or stops with status 2. Allow time for it on a slow disk.
+  Only `check --read-data` finds changed bytes. A snapshot that a folder lists twice counts once.
+
 - `init` refuses a new password of 4095 bytes or more typed at a terminal, which can cut it short.
   Use `RESTIC_PASSWORD_FILE`. This typing limit does not apply when opening a repository.
 
