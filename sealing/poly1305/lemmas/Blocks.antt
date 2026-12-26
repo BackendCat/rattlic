@@ -2,7 +2,7 @@
 
 from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
 from Rattle.core.specs.Numbers.Bits use of_little_endian
-from Rattle.poly1305.specs use absorbed, prime
+from Rattle.rattlic_poly1305.specs use absorbed, prime
 from native.List use
     drop, drop-append, drop-replicate, drop_of_length-le, length, length-drop, lengths, replicate,
     set, set-eq-take-append-cons-drop, take, take-append_of_le, take_of_length-le

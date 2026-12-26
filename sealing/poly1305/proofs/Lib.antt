@@ -3,13 +3,13 @@ mod proofs ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use bit_and, bit_or, bit_xor, suc, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
 from Rattle.core.specs.Lemmas.Auto use with_elements
 from Rattle.core.specs.Numbers.Bits use little_endian, of_little_endian
-from Rattle.poly1305.crate.needs use
+from Rattle.rattlic_poly1305.crate.needs use
     absorb-returns-goal, clamped-returns-clause-small-goal, poly1305-loop-rest-preserved-goal,
     poly1305-returns-goal, tag-returns-goal, verify-returns-goal
-from Rattle.poly1305.specs use absorbed, clamped, number2, number3, poly1305, prime
-from Rattle.poly1305.specs.Lemmas.Blocks use
+from Rattle.rattlic_poly1305.specs use absorbed, clamped, number2, number3, poly1305, prime
+from Rattle.rattlic_poly1305.specs.Lemmas.Blocks use
     absorbed-last, absorbed-next, absorbed-none, padded, reduced_before, with_one
-from Rattle.poly1305.specs.Lemmas.Limbs use
+from Rattle.rattlic_poly1305.specs.Lemmas.Limbs use
     clamped_limbs, folded, low_two, mask_is_ones, mask_is_zero, product, reduced, side_by_side,
     without_low_two
 from native.Bits use bit_xor-eq-zero_iff

@@ -12,7 +12,7 @@ from Rattle.rattlic_encoding.specs use AreBytes, to_base64, to_hex
 from Rattle.json.specs use IsLastNamed, WritesAll, members_of
 from Rattle.json.types use Text, value-Value, value-Value-list-back, value-Value-list-view
 from Rattle.kdf.specs.Scrypt use scrypt
-from Rattle.poly1305.specs use poly1305
+from Rattle.rattlic_poly1305.specs use poly1305
 from Rattle.repository.crate.needs use
     snapshot-path_names-loop-path-preserved-goal,
     fields-id-returns-goal, fields-items-returns-goal, index-impl-Index-find-returns-goal,

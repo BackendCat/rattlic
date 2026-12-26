@@ -1,8 +1,8 @@
 from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use ◌%◌, ◌+◌, ◌/◌
-from Rattle.poly1305.crate.given use poly1305-given
-from Rattle.poly1305.specs use IsReduced, absorbed, number2, number3, prime
+from Rattle.rattlic_poly1305.crate.given use poly1305-given
+from Rattle.rattlic_poly1305.specs use IsReduced, absorbed, number2, number3, prime
 from native.List use length
 from std.Path use ◌≡◌
 

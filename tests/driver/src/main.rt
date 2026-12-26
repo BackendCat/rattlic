@@ -7,7 +7,7 @@ use rattlic_encoding::{from_base64, from_hex, to_hex};
 use json::Value;
 use cost::{ScryptParams, scrypt};
 use kdf::{hmac_sha256, pbkdf2_hmac_sha256};
-use poly1305::{poly1305, verify};
+use rattlic_poly1305::{poly1305, verify};
 use repository::{Blob, KeyError, Keys, Kind, open_header, open_key_file, read_index, unseal, without_case};
 use sha256::{sha256, sha256_after};
 use std::io;

@@ -24,7 +24,7 @@ pub fn unseal(keys: &Keys, sealed: &[u8]) -> Option<Vec<u8>>
     let mut one_time_key = [0; 32];
     one_time_key[..16].copy_from_slice(&keys.r);
     one_time_key[16..].copy_from_slice(&aes128_block(&keys.nonce, nonce));
-    if poly1305::verify(&one_time_key, encrypted, tag) {
+    if rattlic_poly1305::verify(&one_time_key, encrypted, tag) {
         Some(aes256_ctr(&keys.encryption, nonce, encrypted))
     } else {
         None

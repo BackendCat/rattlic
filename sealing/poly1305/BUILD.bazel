@@ -3,6 +3,12 @@ load("@rattle//bazel:rules.bzl", "rattle_library")
 package(default_visibility = ["//visibility:public"])
 
 rattle_library(
-    name = "poly1305",
+    name = "rattlic_poly1305",
     deps = ["@rattle//library/std"],
+)
+
+alias(
+    name = "poly1305",
+    actual = ":rattlic_poly1305",
+    visibility = ["//visibility:public"],
 )

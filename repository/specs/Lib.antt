@@ -10,7 +10,7 @@ from Rattle.json.specs use IsLastNamed, IsWhole, members_of
 pub from Rattle.json.specs use WritesAll
 from Rattle.json.types use Array, Null, Text, value-Value, value-Value-list-view
 from Rattle.kdf.specs.Scrypt use IsPowerOfTwo, scrypt
-from Rattle.poly1305.specs use poly1305
+from Rattle.rattlic_poly1305.specs use poly1305
 from Rattle.repository.types use
     Data, Descend, File, Fill, Folder, LeaveOut, Link, Special, Symlink, Tree, blob-Seen,
     index-Index, index-Pack, index-Place, plan-Unplaced, restore-Action, restore-Job, restore-Part, restore-Receipt,

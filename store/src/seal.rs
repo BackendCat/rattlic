@@ -2,7 +2,7 @@
 
 use crate::error::Error;
 use aes::{aes128_block, aes256_ctr};
-use poly1305::poly1305;
+use rattlic_poly1305::poly1305;
 use repository::{Keys, unseal};
 use std::io;
 use std::os::linux;
