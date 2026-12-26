@@ -10,6 +10,7 @@
     rattlic restore [--host HOST] [--skip-space-check] [--path PATH] REPOSITORY SNAPSHOT TARGET
     rattlic forget [--dry-run] REPOSITORY SNAPSHOT...
     rattlic forget [--dry-run] --keep-last N [--keep-tag NAME]... REPOSITORY
+    rattlic forget [--dry-run] --keep-last N [--keep-tag NAME]... -- REPOSITORY SNAPSHOT...
     rattlic prune [--dry-run] REPOSITORY
     rattlic --version
 

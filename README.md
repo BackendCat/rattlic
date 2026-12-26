@@ -246,7 +246,8 @@ cost of opening the repository can change the result.
     rattlic list [--host HOST] REPOSITORY SNAPSHOT [PATH]
     rattlic check [--read-data] REPOSITORY
     rattlic restore [--host HOST] [--skip-space-check] [--path PATH] REPOSITORY SNAPSHOT TARGET
-    rattlic forget [--dry-run] REPOSITORY SNAPSHOT... | --keep-last N [--keep-tag NAME]... [--] REPOSITORY [SNAPSHOT...]
+    rattlic forget [--dry-run] REPOSITORY SNAPSHOT... | --keep-last N [--keep-tag NAME]... REPOSITORY
+    rattlic forget [--dry-run] --keep-last N [--keep-tag NAME]... -- REPOSITORY SNAPSHOT...
     rattlic prune [--dry-run] REPOSITORY
 
 `SNAPSHOT` is the start of an id, or `latest`, the last one of all hosts and paths, or of `HOST`. `NAME` is a
