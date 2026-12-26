@@ -106,6 +106,30 @@ def check_moves(repository, parent):
         remove(parent / name)
 
 
+def check_link_swap(parent):
+    """An intermediate name becomes a link after creation and before a worker opens the file."""
+    it = Forged(parent / "repository", PASSWORD)
+    files = it.tree([node("letter", "file", content=[it.blob("data", b"saved")])])
+    it.finish(it.tree([node("box", "dir", subtree=files)]))
+    target, outside = parent / "target", parent / "outside"
+    box = parent / "target.incomplete" / "box"
+    outside.mkdir()
+    (outside / "letter").write_bytes(b"unchanged")
+    before = contents(outside)
+
+    def swap(process, folder, path, flags, *_):
+        if flags & os.O_WRONLY and not flags & os.O_CREAT and text_at(process, path).endswith(b"letter"):
+            box.rename(box.with_name("moved"))
+            box.symlink_to(outside)
+
+    run = restore_watched(it.folder, target, OPENAT, swap)
+    expect("the folder was exchanged", box.is_symlink(), True)
+    expect("no write through the link", contents(outside), before)
+    expect("no publication after the exchange", (target.exists(), run.returncode), (False, 2))
+    for name in names(parent):
+        remove(parent / name)
+
+
 def check_small_disks(repository, parent):
     def on_disk(options, *flags):
         script = f'mount -t tmpfs -o {options} none "{parent}" && "$@"; status=$?; ls "{parent}"; exit $status'
@@ -306,6 +330,7 @@ with tempfile.TemporaryDirectory() as folder:
     parent.mkdir()
     check_failing_calls(repository, parent)
     check_moves(repository, parent)
+    check_link_swap(parent)
     check_small_disks(repository, parent)
     check_targets(repository, parent)
     check_pipes(parent)

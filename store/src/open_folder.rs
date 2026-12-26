@@ -114,9 +114,15 @@ impl OpenFolder {
         opened(linux::openat(self.descriptor(), &path_text(path.as_os_str().as_bytes())?, flags, mode))
     }
 
-    /// A file that was made before, to write to it.
-    pub(crate) fn file(&self, path: &Path) -> io::Result<File> {
-        opened(linux::openat(self.descriptor(), &path_text(path.as_os_str().as_bytes())?, O_WRONLY | O_NOFOLLOW | O_NOCTTY | O_CLOEXEC, 0))
+    /// A file that was made before, to write to it. With another hard link, the bytes would show up outside this folder too.
+    /// Some mounts count no links at all. A pipe in its place must not hold up the restore.
+    pub(crate) fn file(&self, name: &Path) -> io::Result<File> {
+        let flags = O_WRONLY | O_NONBLOCK | O_NOFOLLOW | O_NOCTTY | O_CLOEXEC;
+        let file = opened(linux::openat(self.descriptor(), &path_text(name.as_os_str().as_bytes())?, flags, 0))?;
+        if file.metadata()?.nlink() > 1 {
+            return Err(io::Error::other("the restored file has another name too, by a hard link"));
+        }
+        Ok(file)
     }
 
     /// A file to read. It does not wait, as opening a pipe would.

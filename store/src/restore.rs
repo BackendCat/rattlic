@@ -15,6 +15,9 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, UNIX_EPOCH};
 
+/// Reopening a branch should not take one descriptor per level, or one walk from the root per level.
+const RECENT_FOLDERS: usize = 32;
+
 /// A thread takes about this many bytes of a file at once.
 const PART_BYTES: u64 = 16 << 20;
 
@@ -97,8 +100,25 @@ struct Finish {
     modified: Time,
 }
 
+/// Only the name goes to the system. The parent is a position in Work::folders, or None at the root.
+struct Place {
+    parent: Option<usize>,
+    name: PathBuf,
+}
+
+struct Folder {
+    place: Place,
+    finish: Finish,
+}
+
+/// A deep tree can have more levels than the process may hold open.
+struct RecentFolders {
+    keep: usize,
+    folders: Vec<(usize, OpenFolder)>,
+}
+
 struct FileToFill {
-    path: PathBuf,
+    place: Place,
     pieces: Vec<Piece>,
     /// The blob behind the pieces, if nothing says how long it is.
     unplaced: Option<Id>,
@@ -128,8 +148,8 @@ struct PartEnd {
 struct Work {
     files: Vec<FileToFill>,
     parts: Vec<Part>,
-    folders: Vec<(PathBuf, Finish)>,
-    links: Vec<(PathBuf, Vec<u8>, Time)>,
+    folders: Vec<Folder>,
+    links: Vec<(Place, Vec<u8>, Time)>,
 }
 
 /// Where the restored folder will be. Its names are looked up in the folder that was open from the start, so nothing is made
@@ -213,21 +233,28 @@ impl Repository {
         let work = self.make_entries(index, top, root, (metadata.uid(), metadata.gid()), restored)?;
         self.fill(index, &work, root, restored)?;
 
-        // No link is there before all files are written, so none can lead a write out of the folder.
-        for (path, leads_to, modified) in work.links {
-            if let Err(error) = root.folder.make_link(&leads_to, &path) {
-                restored.miss(root, &path, error, Missing::Entry)?;
+        // No link is made before all files are written.
+        let mut open = RecentFolders::new(1);
+        for (place, leads_to, modified) in work.links {
+            let folder = open.at(root, &work.folders, place.parent)?;
+            if let Err(error) = folder.make_link(&leads_to, &place.name) {
+                restored.miss(root, &place.path(&work.folders), error, Missing::Entry)?;
                 continue;
             }
             restored.links += 1;
-            if let Err(error) = root.folder.entry(&path).and_then(|link| set_modified(&link, modified)) {
-                restored.miss(root, &path, error, Missing::Marks)?;
+            if let Err(error) = folder.entry(&place.name).and_then(|link| set_modified(&link, modified)) {
+                restored.miss(root, &place.path(&work.folders), error, Missing::Marks)?;
             }
         }
-        // The last were made inside the first, and their times change with what is made in them.
-        for (path, finish) in work.folders.into_iter().rev() {
-            if let Err(error) = root.folder.folder(&path).and_then(|folder| finish.apply(folder.as_file())) {
-                restored.miss(root, &path, error, Missing::Marks)?;
+
+        // Look up each name again, even if the folder is still open, so a link in its place is noticed before publication.
+        // On the way back up, one walk from the root then serves several levels.
+        let mut open = RecentFolders::new(RECENT_FOLDERS);
+        for folder in work.folders.iter().rev() {
+            let parent = open.at(root, &work.folders, folder.place.parent)?;
+            let child = parent.folder(&folder.place.name).map_err(|error| in_file(&root.path.join(folder.place.path(&work.folders)), error))?;
+            if let Err(error) = folder.finish.apply(child.as_file()) {
+                restored.miss(root, &folder.place.path(&work.folders), error, Missing::Marks)?;
             }
         }
         root.folder.sync().map_err(|error| in_file(root.path, error))
@@ -244,8 +271,10 @@ impl Repository {
     ) -> Result<Work, Error> {
         let mut reader = Packs::new(self);
         let mut work = Work::default();
-        let mut waiting = vec![(PathBuf::new(), top)];
-        while let Some((folder, top)) = waiting.pop() {
+        let mut open = RecentFolders::new(RECENT_FOLDERS);
+        let mut waiting = vec![(None, top)];
+        while let Some((parent, top)) = waiting.pop() {
+            let folder = open.at(root, &work.folders, parent)?;
             let nodes = match top {
                 Top::One(node) => vec![node],
                 Top::Tree(tree) => match open_tree(&mut reader, index, &tree) {
@@ -255,18 +284,19 @@ impl Repository {
                             Extent::of(&Top::Tree(tree), index, &mut reader, &mut BTreeSet::new()).fits(free, root.room)?;
                         }
                         for odd in &odd {
-                            restored.add_missing(&folder, Missing::Skipped(entry(odd)));
+                            restored.add_missing(&folder_path(&work.folders, parent), Missing::Skipped(entry(odd)));
                         }
                         nodes
                     }
                     Err(fault) => {
-                        restored.add_missing(&folder, Missing::Content(Error::from(fault)));
+                        restored.add_missing(&folder_path(&work.folders, parent), Missing::Content(Error::from(fault)));
                         continue;
                     }
                 },
             };
             for node in nodes {
-                let path = folder.join(OsStr::from_bytes(&node.name));
+                let name = Path::new(OsStr::from_bytes(&node.name));
+                let place = || Place { parent, name: name.to_path_buf() };
                 let finish = Finish { permissions: node.permissions, modified: node.modified };
                 let extras = node.extras;
                 let is_special = match node.content {
@@ -279,22 +309,22 @@ impl Repository {
                             Ok(pieces) => (pieces, None),
                             Err(Unplaced { blob, before }) => (before, Some(blob)),
                         };
-                        root.folder.new_file(&path, 0o600).map(|_| work.add_file(&path, pieces, unplaced, node.size, finish))
+                        folder.new_file(name, 0o600).map(|_| work.add_file(place(), pieces, unplaced, node.size, finish))
                     }
-                    Content::Folder(tree) => root.folder.make_folder(&path, 0o700).map(|()| {
+                    Content::Folder(tree) => folder.make_folder(name, 0o700).map(|()| {
                         restored.folders += 1;
-                        work.folders.push((path.clone(), finish));
-                        waiting.push((path.clone(), Top::Tree(tree)));
+                        waiting.push((Some(work.folders.len()), Top::Tree(tree)));
+                        work.folders.push(Folder { place: place(), finish });
                     }),
                     Content::Link(leads_to) => {
-                        work.links.push((path.clone(), leads_to, node.modified));
+                        work.links.push((place(), leads_to, node.modified));
                         Ok(())
                     }
                     Content::Special => Ok(()),
                 };
                 match made {
-                    Ok(()) => restored.list(&path, extras, is_special, owner),
-                    Err(error) => restored.miss(root, &path, error, Missing::Entry)?,
+                    Ok(()) => restored.list(|| place().path(&work.folders), extras, is_special, owner),
+                    Err(error) => restored.miss(root, &place().path(&work.folders), error, Missing::Entry)?,
                 }
             }
         }
@@ -303,11 +333,14 @@ impl Repository {
 
     fn fill(&self, index: &Index, work: &Work, root: &Root, restored: &mut Restored) -> Result<(), Error> {
         let has_failed = AtomicBool::new(false);
-        let ends = in_parallel(&work.parts, || Packs::new(self), |reader, part| {
+        let ends = in_parallel(&work.parts, || (Packs::new(self), RecentFolders::new(1)), |(reader, open), part| {
             if has_failed.load(Ordering::Relaxed) {
                 return Ok(PartEnd::default());
             }
-            let end = work.files[part.file].fill(reader, index, root, part);
+            let file = &work.files[part.file];
+            let end = open.at(root, &work.folders, file.place.parent).and_then(|folder| {
+                file.fill(reader, index, folder, part, || root.path.join(file.place.path(&work.folders)))
+            });
             if end.is_err() {
                 has_failed.store(true, Ordering::Relaxed);
             }
@@ -321,7 +354,7 @@ impl Repository {
             while let Some((_, end)) = ends.next_if(|(part, _)| part.file == i) {
                 whole.add(end?);
             }
-            restored.add_file(file, whole);
+            restored.add_file(file, whole, &work.folders);
         }
         Ok(())
     }
@@ -351,9 +384,59 @@ fn name_of(path: &Path) -> &Path {
     Path::new(path.file_name().unwrap_or_default())
 }
 
+/// Paths are for messages only. Keeping a copy for each entry would cost the square of the depth.
+fn folder_path(folders: &[Folder], mut at: Option<usize>) -> PathBuf {
+    let mut names = Vec::new();
+    while let Some(i) = at {
+        names.push(&folders[i].place.name);
+        at = folders[i].place.parent;
+    }
+    names.into_iter().rev().collect()
+}
+
+impl Place {
+    fn path(&self, folders: &[Folder]) -> PathBuf {
+        folder_path(folders, self.parent).join(&self.name)
+    }
+}
+
+impl RecentFolders {
+    fn new(keep: usize) -> RecentFolders {
+        RecentFolders { keep, folders: Vec::new() }
+    }
+
+    /// Start at the nearest open ancestor. A folder number belongs to a single path, even for repeated trees.
+    fn at<'a>(&'a mut self, root: &'a Root, folders: &[Folder], mut at: Option<usize>) -> Result<&'a OpenFolder, Error> {
+        let mut below = Vec::new();
+        let mut start = None;
+        while let Some(i) = at {
+            if let Some(index) = self.folders.iter().rposition(|(number, _)| *number == i) {
+                start = Some(index);
+                break;
+            }
+            below.push(i);
+            at = folders[i].place.parent;
+        }
+        for i in below.into_iter().rev() {
+            let parent = self.get(&root.folder, start);
+            let folder = parent.folder(&folders[i].place.name).map_err(|error| in_file(&root.path.join(folder_path(folders, Some(i))), error))?;
+            if self.folders.len() == self.keep {
+                self.folders.remove(0);
+            }
+            start = Some(self.folders.len());
+            self.folders.push((i, folder));
+        }
+        Ok(self.get(&root.folder, start))
+    }
+
+    fn get<'a>(&'a self, root: &'a OpenFolder, index: Option<usize>) -> &'a OpenFolder {
+        index.map_or(root, |i| &self.folders[i].1)
+    }
+}
+
 impl Work {
     /// A file without content has one part too, since a part's end is where a file is finished.
-    fn add_file(&mut self, path: &Path, pieces: Vec<Piece>, unplaced: Option<Id>, size: Option<u64>, finish: Finish) {
+    fn add_file(&mut self, place: Place, pieces: Vec<Piece>, unplaced: Option<Id>, size: Option<u64>, finish: Finish) {
         let file = self.files.len();
         let mut parts = 0;
         let mut start = 0;
@@ -366,16 +449,17 @@ impl Work {
         }
         self.parts.push(Part { file, start, end: pieces.len() });
         let parts_left = AtomicUsize::new(parts + 1);
-        self.files.push(FileToFill { path: path.to_path_buf(), pieces, unplaced, size, finish, parts_left });
+        self.files.push(FileToFill { place, pieces, unplaced, size, finish, parts_left });
     }
 }
 
 impl FileToFill {
-    fn fill(&self, reader: &mut Packs, index: &Index, root: &Root, part: &Part) -> Result<PartEnd, Error> {
+    fn fill(&self, reader: &mut Packs, index: &Index, folder: &OpenFolder, part: &Part, path: impl Fn() -> PathBuf) -> Result<PartEnd, Error> {
         let if_it_is_the_file = |error: io::Error| {
-            if is_about_one_entry(&error) { Ok(error) } else { Err(in_file(&root.path.join(&self.path), error)) }
+            if is_about_one_entry(&error) { Ok(error) } else { Err(in_file(&path(), error)) }
         };
-        let file = root.folder.file(&self.path).map_err(|error| in_file(&root.path.join(&self.path), error))?;
+        let file = folder.file(&self.place.name).map_err(|error| in_file(&path(), error))?;
+
         let mut end = PartEnd::default();
         for piece in &self.pieces[part.start..part.end] {
             if is_hole(piece) {
@@ -456,7 +540,8 @@ impl Restored {
         self.missing.push((path.to_path_buf(), what));
     }
 
-    fn add_file(&mut self, file: &FileToFill, end: PartEnd) {
+    fn add_file(&mut self, file: &FileToFill, end: PartEnd, folders: &[Folder]) {
+        let path = || file.place.path(folders);
         let written = size_of(&file.pieces);
         let size = file.size.unwrap_or(written);
         let is_filled = end.first.is_none() && end.unwritten.is_none() && file.unplaced.is_none() && size == written;
@@ -465,22 +550,22 @@ impl Restored {
             self.bytes += written;
         }
         if let Some(blob) = &file.unplaced {
-            self.add_missing(&file.path, Missing::Rest(written, Error::unlisted(Kind::Data, blob)));
+            self.add_missing(&path(), Missing::Rest(written, Error::unlisted(Kind::Data, blob)));
         } else if size != written {
-            self.add_missing(&file.path, Missing::Size(size, written));
+            self.add_missing(&path(), Missing::Size(size, written));
         }
         if let Some(error) = end.first {
-            self.add_missing(&file.path, Missing::Pieces(end.unread, file.pieces.len(), error));
+            self.add_missing(&path(), Missing::Pieces(end.unread, file.pieces.len(), error));
         }
         if let Some(error) = end.unwritten {
-            self.add_missing(&file.path, Missing::End(error));
+            self.add_missing(&path(), Missing::End(error));
         }
         if let Some(error) = end.unmarked {
-            self.add_missing(&file.path, Missing::Marks(error));
+            self.add_missing(&path(), Missing::Marks(error));
         }
     }
 
-    fn list(&mut self, path: &Path, extras: repository::Extras, is_special: bool, owner: (u32, u32)) {
+    fn list(&mut self, path: impl Fn() -> PathBuf, extras: repository::Extras, is_special: bool, owner: (u32, u32)) {
         for (is_there, what) in [
             (is_special, LeftOut::Special),
             (extras.attributes && !is_special, LeftOut::Attributes),
@@ -488,7 +573,7 @@ impl Restored {
             (extras.special_bits && !is_special, LeftOut::SpecialBits),
         ] {
             if is_there {
-                self.left_out.push((path.to_path_buf(), what));
+                self.left_out.push((path(), what));
             }
         }
         if let Some(other) = extras.owner

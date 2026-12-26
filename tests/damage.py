@@ -226,12 +226,7 @@ def hostile_trees():
     yield "a file twice", 1, lambda it: (it.tree([node("a", "file", content=[])] * 2), same)
     yield "links that lead out", 0, lambda it: (it.tree([link, node("b", "symlink", linktarget="/etc")]), same)
 
-    def nested(it):
-        tree = it.tree([])
-        for _ in range(3000):
-            tree = it.tree([node("d" * 200, "dir", subtree=tree)])
-        return tree, same
-    yield "a path that is too long", 1, nested
+    yield "a name that is too long", 1, lambda it: (it.tree([node("x" * 256, "dir", subtree=it.tree([]))]), same)
 
     file = lambda **more: lambda it: (it.tree([node("a", "file", **({"content": [it.blob("data", b"x" * 100)]} | more))]), same)
     yield "a file without content", 0, file(content=None)
@@ -272,7 +267,7 @@ def check_hostile(parent):
         it = Forged(folder / "repository", PASSWORD)
         it.finish(*write(it))
         before, outputs = contents(folder), (b"target", b"target.incomplete")
-        # Whether a path is too long only shows when it is made.
+        # Whether a name is too long only shows when it is made.
         is_seen = code == 1 and "too long" not in what
         expect_ends_well(f"check of {what}", program("check", "--read-data", it.folder), {int(is_seen)})
         run = program("restore", it.folder, "latest", folder / "target")
