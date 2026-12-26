@@ -304,8 +304,40 @@ def check_truncated(parent):
     for _ in range(2):
         restic(it.folder, "backup", source)
     line, = retention(it.folder, 2, set(), [full])
-    expect("all bytes lost", b"3 of 3 files (3 of 3 bytes)" in line, True)
+    expect("all bytes lost", b"0 of 3 files (3 of 3 bytes)" in line, True)
     print("two backups of truncated files cannot displace the originals")
+
+
+def check_shrinking(parent):
+    it = Forged(parent / "smaller", PASSWORD)
+    pieces = {size: it.blob("data", b"x" * size) for size in [1, 7, 9, 16]}
+    data = it.close_pack()
+
+    def file(name, size):
+        return node(name, "file", size=size, content=[pieces[size]])
+
+    def save(host, day, nodes):
+        return it.snapshot(it.tree(nodes), time=f"2020-01-0{day}T00:00:00Z", hostname=host)
+
+    dump = save("dump", 1, [file("dump", 16)])
+    save("dump", 2, [file("dump", 1)])
+    save("dump", 3, [file("dump", 1)])
+    # A small log among many files can rotate without holding up expiry.
+    unchanged = [file(str(i), 7) for i in range(10)]
+    log = save("log", 1, [file("log", 16), *unchanged])
+    save("log", 2, [file("log", 1), *unchanged])
+    save("log", 3, [file("log", 1), *unchanged])
+    # Use the largest replacement, even when it is the earlier one.
+    older = save("two", 1, [file("a", 16)])
+    save("two", 2, [file("a", 9)])
+    save("two", 3, [file("a", 7)])
+    moved = save("move", 1, [file("a", 16)])
+    save("move", 2, [file("a", 1), file("b", 16)])
+    save("move", 3, [file("a", 1)])
+    it.index([data, it.close_pack()])
+    line, = retention(it.folder, 2, {log, older, moved}, [dump])
+    expect("shortened dump", b"0 of 1 files (15 of 16 bytes)" in line and b"/dump" in line, True)
+    print("a dump cut to one byte stays, a small rotated log goes, the largest file or identical content counts")
 
 
 def check_losses(parent):
@@ -377,8 +409,14 @@ def check_history(parent):
         for name in old:
             host, _, _, files = live[name]
             others = [f for other, (h, _, _, f) in live.items() if h == host and other not in old]
-            lost = [size for path, size in files.items() if not any((path in f and (not size or f[path])) or size in f.values() for f in others)]
-            if lost and (2 * len(lost) >= len(files) or sum(lost) and 2 * sum(lost) >= sum(files.values())):
+            missing = shorter = 0
+            for path, size in files.items():
+                if any(size in f.values() for f in others):
+                    continue
+                copies = [f[path] for f in others if path in f]
+                missing += not copies
+                shorter += max(0, size - max(copies, default=0))
+            if missing and 2 * missing >= len(files) or shorter and 2 * shorter >= sum(files.values()):
                 held.add(name)
         gone = old - held
         retention(it.folder, count, gone, sorted(held, key=lambda name: (live[name][1], name)))
@@ -416,6 +454,7 @@ def main():
         check_selection(parent)
         check_deletions(parent)
         check_truncated(parent)
+        check_shrinking(parent)
         check_losses(parent)
         check_unreadable(parent)
         check_keep_last(parent)

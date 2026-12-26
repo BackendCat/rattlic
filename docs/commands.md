@@ -211,11 +211,14 @@ status 1 from a rattlic backup that marks gaps. After restic use it only after s
 
 **What would be lost?** Before removing anything, rattlic reads the folder listings. If a listing can't be read or a
 snapshot file is unfinished, automatic removal stops. Each candidate is compared with all the snapshots its group
-keeps by the count above. A file is covered by a file at the same path, with bytes if the old one had bytes, or by
-the same sequence of data pieces anywhere. That also finds moved files. Each hard link counts as a separate name.
+keeps by the count above. Each hard link counts as a separate name.
+
+- If the same sequence of data pieces is still there anywhere, nothing is lost, even if the file moved.
+- Otherwise, look at the largest file still at that path. If it is smaller, the difference counts as lost bytes.
+- If there is no such file, the file and all its bytes count as lost. A directory or link in its place does not count.
 
 If at least half the files or at least half their bytes would be lost, the snapshot stays. A snapshot with no files
-has nothing to lose. A `kept:` line gives the counts, a few missing names and the command to remove that snapshot by
+has nothing to lose. A `kept:` line gives the counts, a few missing or shortened files and the command to remove that snapshot by
 id. **Run it only if you meant the loss.** The next run checks again. A future date also gets a `kept:` line.
 After five lines there is a count of the rest. Either reason gives status 1, even if other snapshots went.
 `--dry-run` gives the same warnings and status for the same state of the repository and clock.

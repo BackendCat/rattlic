@@ -5,7 +5,7 @@
 - `forget --keep-last` counts only later backups without the tag `incomplete`. Future snapshots stay and do not
   count. A replacement must also be later than the parent if it is still there and its date has passed.
 - A snapshot that would lose at least half its files or bytes stays. Read the `kept:` lines and check the missing
-  files before removing it by id. Future dates and these losses give status 1, also with `--dry-run`.
+  or shortened files before removing it by id. Future dates and these losses give status 1, also with `--dry-run`.
   If a folder listing can't be read, no snapshot goes automatically.
 
 ## 0.4.0

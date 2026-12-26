@@ -44,7 +44,7 @@ program turns into lines and a status.
 | In a history of saves and removals each unnamed snapshot that went had N later counting survivors and lost less than half by each measure with a nonzero total | proof for the supplied snapshots, dates and counts | `expire`, `gone-was-replaced` |
 | An unnamed save stays if every expiry asked for at least N and fewer than N later saves could count at each such clock | proof | `last-good-ones-stay` in `steps/lemmas/History.antt` |
 | A new save with a present parent dated no later than now stays until a replacement is later than both | proof | `parent-protects`, `tonight-stays` |
-| Tags, parent times, groups, file names and pieces give the inputs to those decisions | tests | `check_counting`, `check_parent`, `check_history`, `check_deletions`, `check_truncated` in `removing.py` |
+| Tags, parent times, groups, file names and pieces give the inputs to those decisions | tests | `check_counting`, `check_parent`, `check_history`, `check_deletions`, `check_truncated`, `check_shrinking` in `removing.py` |
 | An unreadable folder listing stops all automatic removals | tests | `check_unreadable` in `removing.py` |
 | A snapshot whose host or paths are not UTF-8 goes only if it is named, since its group is not sure | proof, tests | `unclear-ones-stay`; `check_unclear_names` in `strange.py` |
 | If an id is unknown or a snapshot can't be read, none goes | tests | `check_forget` in `removing.py` |
@@ -107,8 +107,11 @@ program turns into lines and a status.
   even after status 1. Restic can save a partial backup without a mark. Run `forget` after restic only on status 0.
   Check any earlier partial backups too. Restic's own `forget` ignores these safeguards.
 - **That half is a safe threshold for your files.** We chose half. Suppose 400 of 1,000 equal-sized files disappear
-  by mistake and the next N backups have no mark. The last copy of those 400 can go. A file overwritten with other
-  bytes at the same name also counts as present, even if malware wrote those bytes. Keep a separate copy.
+  by mistake and the next N backups have no mark. The last copy of those 400 can go. A file overwritten by malware
+  with as many bytes at the same path counts as fully present. Keep a separate copy.
+- **That every intended change passes.** A file that shrinks counts the difference as lost bytes unless its old
+  content remains elsewhere. If most of the backup was one large dump that you made much smaller, the old backup
+  may stay. Check it before using the command on the `kept:` line.
 - **The right order after a wrong clock.** A future snapshot stays out of the count. A backdated save can go too soon
   if its parent is absent or in the future. A restic backup made with the clock set back can go at once.
 - **That `check` alone finds changed bytes.** Run `check --read-data` before `forget`. The file comparison uses the

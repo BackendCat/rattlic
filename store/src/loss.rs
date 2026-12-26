@@ -13,8 +13,7 @@ const EXAMPLES: usize = 3;
 
 #[derive(Default)]
 pub(crate) struct Coverage {
-    // A truncated file covers only an empty file.
-    nonempty: BTreeMap<PathBuf, bool>,
+    largest: BTreeMap<PathBuf, u64>,
     contents: BTreeSet<Vec<Id>>,
     // Equal trees at different paths can lose different files.
     measured: BTreeMap<(PathBuf, Id), Measured>,
@@ -71,15 +70,17 @@ impl Coverage {
                         if node.size.is_some_and(|written| written != size) {
                             return Err(Fault::WrongSize(tree, node.name).into());
                         }
-                        let lost = if stays {
-                            *self.nonempty.entry(path.clone()).or_default() |= size > 0;
+                        let replacement = if stays {
+                            let largest = self.largest.entry(path.clone()).or_default();
+                            *largest = (*largest).max(size);
                             self.contents.insert(blobs);
-                            false
+                            Some(size)
+                        } else if self.contents.contains(&blobs) {
+                            Some(size)
                         } else {
-                            let covered = self.nonempty.get(&path).is_some_and(|&has_bytes| has_bytes || size == 0);
-                            !covered && !self.contents.contains(&blobs)
+                            self.largest.get(&path).copied()
                         };
-                        total.file(path, size, lost)?;
+                        total.file(path, size, replacement)?;
                     }
                 }
             }
@@ -93,15 +94,16 @@ impl Measured {
         Measured { loss: Loss { files: 0, bytes: 0, lost_files: 0, lost_bytes: 0 }, examples: Vec::new() }
     }
 
-    fn file(&mut self, path: PathBuf, size: u64, lost: bool) -> Result<(), Error> {
+    fn file(&mut self, path: PathBuf, size: u64, replacement: Option<u64>) -> Result<(), Error> {
         increase(&mut self.loss.files, 1)?;
         increase(&mut self.loss.bytes, size)?;
-        if lost {
+        let missing = size.saturating_sub(replacement.unwrap_or(0));
+        if replacement.is_none() {
             increase(&mut self.loss.lost_files, 1)?;
-            increase(&mut self.loss.lost_bytes, size)?;
-            if self.examples.len() < EXAMPLES {
-                self.examples.push(path);
-            }
+        }
+        increase(&mut self.loss.lost_bytes, missing)?;
+        if (replacement.is_none() || missing > 0) && self.examples.len() < EXAMPLES {
+            self.examples.push(path);
         }
         Ok(())
     }
