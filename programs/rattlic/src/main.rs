@@ -235,6 +235,9 @@ fn run(arguments: &[OsString]) -> Result<bool, Failure> {
         (b"snapshots", [], None, [folder]) => print_snapshots(&open(folder)?.snapshots(), LEAST_DIGITS),
         (b"snapshots", [b"--full-ids"], None, [folder]) => print_snapshots(&open(folder)?.snapshots(), ID_DIGITS),
         (b"versions", flags @ ([] | [b"--read-data"]), None, [folder, path]) => {
+            if given.also.iter().chain(given.to.iter()).any(|p| p.as_os_str().as_bytes().starts_with(b"--")) {
+                return Err("give a path after --also or --to. Use ./ for names starting with --".to_string().into());
+            }
             let mut paths = vec![*path];
             paths.extend(given.also);
             versions::run(folder, &paths, !flags.is_empty(), given.save.zip(given.to))

@@ -294,6 +294,15 @@ def output(root):
         run(r, FILE, "--save", "all", "--to", target, status=2)
     for options in (["--save", "all"], ["--save", key[:16], "--to", dest], ["--also", ""], ["--to", dest], ["--save", "0" * 64, "--to", dest]):
         run(r, FILE, *options, status=2)
+    for options in (["--also", "--read-data"], ["--save", "all", "--to", "--read-data"]):
+        answer = subprocess.run([P, "versions", *options, r, FILE], cwd=root,
+                                input=PASSWORD.encode(), capture_output=True, timeout=30)
+        expect_ends_well("missing path before --read-data", answer, [2])
+        assert not (root / "--read-data").exists()
+    literal = subprocess.run([P, "versions", "--also", "./--old", "--save", key, "--to", "./--new", r, FILE],
+                             cwd=root, input=PASSWORD.encode(), capture_output=True, timeout=30)
+    expect_ends_well("literal paths beginning with dashes", literal, [0])
+    assert (root / "--new" / final.name).exists()
     with open("/dev/full", "wb") as full:
         result = subprocess.run(command, input=PASSWORD.encode(), stdout=full, stderr=subprocess.PIPE, timeout=30)
         expect("output failure", result.returncode, 2)

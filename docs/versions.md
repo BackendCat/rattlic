@@ -53,7 +53,8 @@ a leading slash. Both start at the root of each snapshot. A link leads to
 a path in that snapshot only. Relative links start in the containing folder.
 Going above the root, following more than 40 links, or finding a broken link
 gives a warning. Put `--` before the repository and path if either starts with
-a dash. [Quoting](commands.md#the-commands) preserves spaces and newlines.
+a dash. After `--also` or `--to`, write a name like `--draft` as `./--draft`.
+[Quoting](commands.md#the-commands) preserves spaces and newlines.
 
 Two sightings share a line only when their ordered lists of restic piece ids
 match exactly. This uses restic's identification of a piece by its content.
