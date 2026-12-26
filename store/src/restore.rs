@@ -315,10 +315,7 @@ impl Repository {
                 let place = || Place { parent: node.parent, name: name.to_path_buf() };
                 let finish = Finish { permissions: node.permissions, modified: node.modified };
                 let extras = node.extras;
-                let is_special = match node.action {
-                    Action::LeaveOut => true,
-                    _ => false,
-                };
+                let is_special = matches!(node.action, Action::LeaveOut);
                 let made = match node.action {
                     Action::Fill(size, planned) => {
                         let (pieces, unplaced) = match planned {
@@ -328,7 +325,6 @@ impl Repository {
                         folder.new_file(name, 0o600).map(|_| work.add_file(place(), pieces, unplaced, size, finish))
                     }
                     Action::Descend(tree) => folder.make_folder(name, 0o700).map(|()| {
-                        restored.folders += 1;
                         waiting.descend(work.folders.len(), tree);
                         work.folders.push(Folder { place: place(), finish });
                     }),
@@ -344,6 +340,7 @@ impl Repository {
                 }
             }
         }
+        restored.folders = work.folders.len();
         Ok((work, waiting))
     }
 

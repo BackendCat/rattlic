@@ -1,7 +1,8 @@
 //! Pure steps of a restore. Part numbers refer to occurrences, even when two pieces have the same name.
 
-use super::{Content, Extras, Index, Node, Time, Unplaced, plan};
-use super::{Id, Named, Piece};
+use super::{Content, Extras, Id, Index, Named, Node, Piece, Time, Unplaced, plan};
+
+ghost { from native.List use get_elem? };
 
 const PART_BYTES: u64 = 16 << 20;
 
@@ -50,7 +51,6 @@ pub fn write_of<'a>(piece: &Piece, blob: &'a Named) -> Option<(u64, &'a [u8])>
         None
     }
 }
-
 
 impl Part {
     pub fn slice<'a>(&self, pieces: &'a [Piece]) -> Option<&'a [Piece]>
@@ -191,32 +191,38 @@ fn prepare(parent: Option<usize>, nodes: Vec<Node>, index: &Index) -> Vec<Job>
 pub struct Pending {
     folders: Vec<(usize, Id)>,
     entries: usize,
+    opened: usize,
 }
-
-ghost { from native.List use get_elem? };
 
 impl Pending {
     pub fn new() -> Pending
-        ensures { (result.folders ≡ []) × (result.entries ≡ 0) }
+        ensures { (result.folders ≡ []) × (result.entries ≡ 0) × (result.opened ≡ 0) }
     {
-        Pending { folders: Vec::new(), entries: 0 }
+        Pending { folders: Vec::new(), entries: 0, opened: 0 }
     }
 
     /// Count the inputs, before any system calls or filtering.
     pub fn expand(&mut self, parent: Option<usize>, nodes: Vec<Node>, index: &Index) -> Option<Vec<Job>>
         ensures batch {
             (jobs : _) → result ≡ Some jobs → specs.Prepared parent nodes jobs
-              × (self.new.entries ≡ self.old.entries + length nodes)
+              × (self.new.entries ≡ self.old.entries + length nodes) × (self.new.opened ≡ self.old.opened + 1)
         }
         ensures waiting { self.new.folders ≡ self.old.folders }
-        ensures full { result ≡ None → 2 ^ 64 ≤ self.old.entries + length nodes }
+        ensures full {
+            result ≡ None → (2 ^ 64 ≤ self.old.entries + length nodes) ⊎ (2 ^ 64 ≤ self.old.opened + 1)
+        }
     {
-        self.entries = self.entries.checked_add(nodes.len())?;
+        let count = self.entries.checked_add(nodes.len())?;
+        self.opened = self.opened.checked_add(1)?;
+        self.entries = count;
         Some(prepare(parent, nodes, index))
     }
 
     pub fn descend(&mut self, folder: usize, tree: Id)
-        ensures { (self.new.folders ≡ self.old.folders ++ [ (folder, tree) ]) × (self.new.entries ≡ self.old.entries) }
+        ensures {
+            (self.new.folders ≡ self.old.folders ++ [ (folder, tree) ])
+            × (self.new.entries ≡ self.old.entries) × (self.new.opened ≡ self.old.opened)
+        }
     {
         self.folders.push((folder, tree));
     }
@@ -225,20 +231,21 @@ impl Pending {
         ensures last { result ≡ get_elem? self.old.folders (length self.old.folders - 1) }
         ensures rest { self.new.folders ≡ take (length self.old.folders - 1) self.old.folders }
         ensures done { result ≡ None → length self.old.folders ≡ 0 }
-        ensures count { self.new.entries ≡ self.old.entries }
+        ensures count { (self.new.entries ≡ self.old.entries) × (self.new.opened ≡ self.old.opened) }
     {
         self.folders.pop()
     }
 
-    /// A second check before publication. Anything other than these four outcomes needs a missing line.
+    /// One batch for the selected root (also for a singleton), then one per created folder.
+    /// Each input must have an outcome before publication.
     pub fn accounted(&self, files: usize, folders: usize, links: usize, special: usize) -> bool
         ensures {
-            result ≡ true ↔ (length self.now.folders ≡ 0)
+            result ≡ true ↔ (length self.now.folders ≡ 0) × (self.now.opened ≡ folders + 1)
               × (self.now.entries ≡ files + folders + links + special)
         }
     {
         let Some(rest) = self.entries.checked_sub(files) else { return false };
         let Some(rest) = rest.checked_sub(folders) else { return false };
-        self.folders.is_empty() && rest.checked_sub(links) == Some(special)
+        self.folders.is_empty() && self.opened.checked_sub(1) == Some(folders) && rest.checked_sub(links) == Some(special)
     }
 }

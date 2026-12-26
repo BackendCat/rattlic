@@ -15,17 +15,15 @@ from Rattle.kdf.specs.Scrypt use scrypt
 from Rattle.poly1305.specs use poly1305
 from Rattle.repository.crate.needs use
     snapshot-path_names-loop-path-preserved-goal,
-
-    plan-plan-returns-else-first-clause-prefix-goal,
-    plan-plan-returns-else-checked_add-clause-prefix-goal,
-    restore-prepare-returns-goal, fields-id-returns-goal, fields-items-returns-goal, index-impl-Index-find-returns-goal,
+    fields-id-returns-goal, fields-items-returns-goal, index-impl-Index-find-returns-goal,
     index-impl-Index-new-invariant_of-result-goal, index-impl-Index-new-loop-blob-init-goal,
     index-impl-Index-new-loop-blob-preserved-goal, index-impl-Index-new-loop-pack-init-goal,
     index-impl-Index-new-loop-pack-preserved-goal, index-impl-Index-new-returns-goal,
     key_file-key-returns-goal, key_file-open_key_file-returns-else-unseal-clause-refused-goal,
     key_file-open_key_file-split-keys-requires-goal, key_file-settings-returns-goal,
     pack-read_header-loop-rest-preserved-goal, pack-read_header-returns-goal,
-    sealed-unseal-returns-clause-read-goal, sealed-unseal-returns-clause-refused-goal,
+    plan-plan-returns-else-checked_add-clause-prefix-goal, plan-plan-returns-else-first-clause-prefix-goal,
+    restore-prepare-returns-goal, sealed-unseal-returns-clause-read-goal, sealed-unseal-returns-clause-refused-goal,
     sealed-unseal-returns-in_err-encrypted-clause-refused-goal, tree-content-returns-goal,
     tree-content-returns-then-eq-2-goal, tree-content-returns-then-eq-3-goal,
     tree-content-returns-then-eq-goal, tree-hashes-loop-name-preserved-goal,
@@ -35,11 +33,9 @@ from Rattle.repository.crate.needs use
     walk-impl-Walk-add-returns-clause-met-goal, walk-impl-Walk-follow-loop-node-preserved-goal,
     walk-impl-Walk-next-returns-clause-some-goal
 from Rattle.repository.specs use
-    path_values,
-
-    Prepared, AreSettings, AreSplit, DerivesKeys, HasBlob, HasBytes, HasFolder, HasItems, HasMember,
+    path_values, AreSettings, AreSplit, DerivesKeys, HasBlob, HasBytes, HasFolder, HasItems, HasMember,
     HavePlainNames, IsAmong, IsContent, IsGiven, IsId, IsMet, IsNamedBy, IsPlaceOf, IsPlainLength,
-    IsPlainPart, IsSealed, IsSplit, Pairwise, ReadsEach, WritesHeader, code_of, compare_keys,
+    IsPlainPart, IsSealed, IsSplit, Pairwise, Prepared, ReadsEach, WritesHeader, code_of, compare_keys,
     is_tree, key_of
 from Rattle.repository.specs.Lemmas.Among use
     added, among-append, among-back, among-behind, among-cons, among-front, among-none,

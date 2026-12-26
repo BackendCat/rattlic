@@ -1,20 +1,13 @@
 from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
-from Rattle.repository.crate.given use restore-prepare-given
-from Rattle.repository.specs use Before, Prepared
-from Rattle.repository.types use restore-Job
-from Rattle.repository.crate.given use restore-judge-given
-from Rattle.repository.specs use Filled, Marked, SoundParts, ranges
-from Rattle.repository.crate.given use restore-add_parts-given
-from Rattle.repository.types use restore-Part
-from Rattle.repository.specs use Partition
 from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
 from Rattle.json.types use value-Value
 from Rattle.repository.crate.given use
     check-add_faults-given, check-add_wrong_sizes-given, check-blobs_of-given, check-check-given,
     check-names_of-given, check-open_blob-given, find-first-given, index-impl-Index-new-given,
     name-hexadecimal-given, name-unquoted-given, needs-add_blobs-given, needs-needs-given,
-    pack-read_header-given, plan-plan-given, search-add_version-given, search-distinct-given,
+    pack-read_header-given, plan-plan-given, restore-add_parts-given, restore-judge-given,
+    restore-prepare-given, search-add_version-given, search-distinct-given,
     search-folders_in-given, search-has_part-given, search-impl-Listings-entries-given,
     search-impl-Listings-read-given, search-impl-Search-a-next-given, search-kept-given,
     search-versions_in-given, time-digits-given, time-fraction-given, tree-hashes-given,
@@ -22,11 +15,11 @@ from Rattle.repository.crate.given use
 from Rattle.repository.specs use
     AllReach, AreFromTrees, HasBlob, HasFolder, HasKey, HasTree, HasVersion, HavePlainNames,
     IsAmong, IsComplete, IsGiven, IsId, IsListed, IsMet, IsNamedBy, IsPlaceOf, IsPlan, IsSeen, Key,
-    LeadsToTree, Pairwise, ReadsEach, WritesHeader, path_values
+    LeadsToTree, Pairwise, ReadsEach, WritesHeader, Before, Filled, Marked, Partition, Prepared, SoundParts, ranges, path_values
 from Rattle.repository.specs.Lemmas.Paths use IsKept
 from Rattle.repository.types use
     Data, Folder, blob-Seen, index-Pack, index-Place, pack-Blob, plan-Piece, search-Reached,
-    search-Version, snapshot-Snapshot, tree-Node, tree-Odd, walk-Walk
+    search-Version, snapshot-Snapshot, tree-Node, tree-Odd, walk-Walk, restore-Job, restore-Part
 from Rattle.std.contracts use
     collections-btree_map-BTreeMap-read-Hidden,
     collections-btree_set-BTreeSet-kept_invariants-Hidden,
