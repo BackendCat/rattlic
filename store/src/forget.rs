@@ -1,14 +1,15 @@
 //! Forgetting snapshots.
 
-use crate::error::Error;
+use crate::error::{Error, hex};
 use crate::folder::{Found, Packs, Repository, Snapshots};
 use crate::history::{Times, id_of, taken};
 use crate::lock::Sharing;
 use crate::loss::{Coverage, Measured};
 use crate::maker::now;
 use crate::remove::Removed;
+use crate::search::Others;
 use crate::texts::Maker;
-use repository::Id;
+use repository::{Id, Pack};
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 use steps::{Removal, Taken, expire, is_later, is_old, is_unclear, these};
@@ -80,7 +81,7 @@ impl Repository {
                 if let Some(path) = unfinished.into_iter().next() {
                     return Err(Error::UnfinishedSnapshot(path));
                 }
-                self.expiring(*count, &found, &mut reasons)?
+                self.expiring(*count, &found, &mut reasons).map_err(with_way_out)?
             }
         };
         let gone: BTreeSet<Id> = removals.iter().map(|removal| *removal.id()).collect();
@@ -96,6 +97,15 @@ impl Repository {
             }
         }
         Ok((chosen, removals))
+    }
+
+    /// The loss estimate never opens packs that hold only file data, so a missing one has to be noticed by its name.
+    fn check_pack_names(&self, packs: &[Pack]) -> Result<(), Error> {
+        let present: BTreeSet<_> = self.present_packs()?.into_iter().collect();
+        if let Some(pack) = packs.iter().find(|pack| !present.contains(&pack.id)) {
+            return Err(Error::Gone(self.pack_path(&pack.id)));
+        }
+        Ok(())
     }
 
     fn expiring(&self, count: usize, found: &[Found], held: &mut BTreeMap<Id, Held>) -> Result<Vec<Removal>, Error> {
@@ -119,6 +129,7 @@ impl Repository {
         if let Some(fault) = faults.into_iter().next() {
             return Err(fault);
         }
+        self.check_pack_names(&packs)?;
 
         let mut reader = Packs::new(self);
         let mut removals = Vec::new();
@@ -144,10 +155,12 @@ impl Repository {
             // A candidate saved by the last look must not help another candidate go.
             let mut coverage = Coverage::default();
             for one in &staying {
-                coverage.measure(&mut reader, &index, snapshots[&one.id].tree, true)?;
+                let measured = coverage.measure(&mut reader, &index, snapshots[&one.id].tree, true);
+                measured.map_err(|error| in_snapshot(&one.id, error))?;
             }
             for one in &candidates {
-                let measured = coverage.measure(&mut reader, &index, snapshots[&one.id].tree, false)?;
+                let measured = coverage.measure(&mut reader, &index, snapshots[&one.id].tree, false);
+                let measured = measured.map_err(|error| in_snapshot(&one.id, error))?;
                 match expire(count, dates(one), one, &staying, measured.loss) {
                     Some(removal) => removals.push(removal),
                     None => {
@@ -157,5 +170,26 @@ impl Repository {
             }
         }
         Ok(removals)
+    }
+}
+
+/// How a job that runs every night gets on again after a loss that nobody can undo.
+fn with_way_out(error: Error) -> Error {
+    let advice = match &error {
+        Error::Gone(_) => "None expires until this is repaired. If another copy of the repository has this pack, put it back. If not, run \
+            `restic repair index`, then `rattlic backup` for each set of paths, which saves again what the sources still have",
+        Error::InSnapshots(..) => "None expires until this is repaired. `restic repair index` helps if an index file was lost, and a new \
+            `rattlic backup` of the same paths saves again what the sources still have. If this stays, that snapshot can't be whole any more: \
+            restore what is left of it, then remove it with `rattlic forget REPOSITORY ID`",
+        _ => return error,
+    };
+    Error::Advised(Box::new(error), advice.to_string())
+}
+
+/// Says which snapshot can't be whole, since only its id lets it be removed.
+fn in_snapshot(id: &Id, error: Error) -> Error {
+    match error {
+        Error::Unlisted(..) => Error::InSnapshots(hex(id), Others { count: 0, is_exact: true }, Box::new(error)),
+        _ => error,
     }
 }

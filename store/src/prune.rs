@@ -229,7 +229,7 @@ impl Repository {
     }
 
     /// The packs that are where a reader looks for them.
-    fn present_packs(&self) -> Result<Vec<Id>, Error> {
+    pub(crate) fn present_packs(&self) -> Result<Vec<Id>, Error> {
         let mut present = Vec::new();
         for folder in paths_in(&self.folder.join("data"))? {
             if is_folder(&folder)? {

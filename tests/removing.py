@@ -361,6 +361,87 @@ def check_losses(parent):
     print("the byte threshold, changed types, empty snapshots and many held at once")
 
 
+def check_missing_pack(parent):
+    it = Forged(parent / "missing data", PASSWORD)
+    repo = it.folder
+    ids = []
+    for year in (2020, 2021):
+        blob = it.blob("data", bytes([year % 10]))
+        pack = it.close_pack()
+        tree = it.tree([node("a", "file", content=[blob], size=1)])
+        ids.append(it.snapshot(tree, paths=["/a"], time=f"{year}-01-01T00:00:00Z"))
+        it.close_pack()
+    it.index(it.packs)
+    path = it.pack_path(pack)
+    saved = path.read_bytes()
+    path.unlink()
+    # The older snapshot is the only whole one.
+    for flags in (["--dry-run"], []):
+        expect_refused("a missing data pack", repo, "restic repair index", "forget", *flags, "--keep-last", 1, repo)
+    path.write_bytes(saved)
+    expect("the pack is back", program("forget", "--keep-last", 1, repo).returncode, 0)
+    expect("expiry goes on", names_in(repo / "snapshots"), {ids[1]})
+    print("a missing pack stops expiry until it is back")
+
+
+def check_way_out(parent):
+    """A pack is gone for good. What `forget` prints each night has to lead to a night when old snapshots go again."""
+    source, repo = parent / "way out source", parent / "way out"
+    source.mkdir()
+    for number in range(5):
+        (source / f"kept {number}").write_bytes(random.randbytes(1000))
+    program("init", repo)
+
+    def back_up(status=0):
+        before = names_in(repo / "snapshots")
+        run = program("backup", repo, source)
+        expect("backup", (run.returncode, b"fault: " in run.stdout), (status, status == 1))
+        return (names_in(repo / "snapshots") - before).pop()
+
+    def lose_data_of(snapshot):
+        file = json.loads(restic(repo, "ls", "--json", snapshot).splitlines()[-1])["path"]
+        tree = json.loads(restic(repo, "cat", "tree", f"{snapshot}:{pathlib.Path(file).parent}"))
+        needed = {blob for entry in tree["nodes"] for blob in entry["content"]}
+        for name in names_in(repo / "index"):
+            for pack in json.loads(restic(repo, "cat", "index", name))["packs"]:
+                if needed & {blob["id"] for blob in pack["blobs"]}:
+                    (repo / "data" / pack["id"][:2] / pack["id"]).unlink(missing_ok=True)
+
+    def expire(expected):
+        run = program("forget", "--keep-last", 1, repo)
+        expect("expiry", (run.returncode, names_in(repo / "snapshots")), (0, expected))
+
+    def refused(what, reason):
+        expect_refused(what, repo, reason, "forget", "--keep-last", 1, repo)
+
+    # All files are still in the source, so one more backup makes every snapshot whole again.
+    lose_data_of(back_up())
+    for _ in range(2):
+        back_up(status=1)
+        refused("each night", "restic repair index")
+    restic(repo, "repair", "index")
+    expire({back_up()})
+
+    # A file that only an old snapshot has can't come back. That snapshot has to go by its id.
+    (source / "only then").write_bytes(random.randbytes(1000))
+    old = back_up()
+    (source / "only then").unlink()
+    lose_data_of(old)
+    refused("gone for good", "restic repair index")
+    restic(repo, "repair", "index")
+    back_up()
+    latest = back_up()
+    refused("the snapshot that can't be whole is named", f"in snapshot {old}")
+    refused("and how it goes", "`rattlic forget REPOSITORY ID`")
+    expect("named removal", program("forget", repo, old).returncode, 0)
+    expire({latest})
+    expect("prune", program("prune", repo).returncode, 0)
+    expect("nothing is missing", program("check", "--read-data", repo).returncode, 0)
+    restic(repo, "check", "--read-data")
+    restic(repo, "forget", "--keep-last", "1")
+    print("what a refused expiry prints leads to one that works")
+
+
 def check_unreadable(parent):
     it = Forged(parent / "unreadable", PASSWORD)
     empty = it.tree([])
@@ -460,6 +541,8 @@ def main():
         check_truncated(parent)
         check_shrinking(parent)
         check_losses(parent)
+        check_missing_pack(parent)
+        check_way_out(parent)
         check_unreadable(parent)
         check_keep_last(parent)
         check_moments(parent)
