@@ -126,7 +126,8 @@ def check_places(repository, parent):
     back_up("three paths", repository, *paths)
     ours = snapshot(repository)
     restic(repository, "backup", *paths[:2])
-    expect("the tree of several paths", ours["tree"], snapshot(repository)["tree"])
+    trees = [tree_of(repository, name, top) for name in (ours["id"], snapshot(repository)["id"])]
+    expect("the tree of several paths", *trees)
     expect("the paths", ours["paths"], sorted(map(str, paths)))
 
     back_up("a path behind a link", repository, top / "way" / "one")
