@@ -20,6 +20,8 @@ pub struct Snapshot {
     pub hostname: Vec<u8>,
     /// A missing requested entry is conclusive only if the writer always used full paths.
     pub by_rattlic: bool,
+    /// Made by rattlic 0.5 or later, so it has the tag if it lacks what it was compared with. Before, rattlic wrote no version.
+    pub has_judged: bool,
 }
 
 pub fn read_snapshot(text: &[u8]) -> Option<Snapshot>
@@ -37,6 +39,11 @@ pub fn read_snapshot(text: &[u8]) -> Option<Snapshot>
             tags.push(tag.as_text()?.to_vec());
         }
     }
+    let version = match optional_field(&file, b"program_version")? {
+        Some(version) => version.as_text()?,
+        None => b"",
+    };
+    let has_judged = version.starts_with(b"rattlic ");
     Some(Snapshot {
         tree: id(field(&file, b"tree")?)?,
         parent: match optional_field(&file, b"parent")? {
@@ -47,10 +54,8 @@ pub fn read_snapshot(text: &[u8]) -> Option<Snapshot>
         written_time: written_time.to_vec(),
         paths,
         tags,
-        by_rattlic: match optional_field(&file, b"program_version")? {
-            Some(version) => version.as_text()? == b"rattlic",
-            None => false,
-        },
+        by_rattlic: has_judged || version == b"rattlic",
+        has_judged,
         hostname: match optional_field(&file, b"hostname")? {
             Some(name) => name.as_text()?.to_vec(),
             None => Vec::new(),

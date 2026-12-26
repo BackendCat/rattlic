@@ -8,7 +8,7 @@ import socket
 import subprocess
 import tempfile
 
-from forge import Forged, node, unseal
+from forge import Forged, node, seal, unseal, write_named
 from helpers import PASSWORD, PROGRAM, expect, program, restic
 from watched import watched
 
@@ -84,7 +84,7 @@ def rollback(parent):
         before = made.tree([node(name, "dir", subtree=before)])
         later = made.tree([node(name, "dir", subtree=later)])
     made.index([made.close_pack()])
-    group = dict(hostname=socket.gethostname(), paths=[str(source)], program_version="rattlic")
+    group = dict(hostname=socket.gethostname(), paths=[str(source)], program_version="rattlic 0.5.0")
     first = made.snapshot(before, time="2001-01-02T00:00:00Z", **group)
     second = made.snapshot(later, time="2001-01-01T00:00:00Z", parent=first, **group)
     file.chmod(0)
@@ -278,12 +278,123 @@ def stale_approval(parent):
     print("a standing option cannot excuse the loss of a new or recovered file")
 
 
+def rewritten(repository, name, **changes):
+    """Writes a snapshot anew. A member that gets None goes."""
+    old = repository / "snapshots" / name
+    text = json.loads(unseal(old.read_bytes())) | changes
+    old.unlink()
+    return write_named(old.parent, seal(json.dumps({key: value for key, value in text.items() if value is not None}).encode()))
+
+
+def versions(parent):
+    repository, source = parent / "versions", parent / "small"
+    source.mkdir()
+    Forged(repository, PASSWORD)
+    name, _ = save(repository, source)
+    written = json.loads(unseal((repository / "snapshots" / name).read_bytes()))["program_version"]
+    expect("the version in a snapshot", written, program("--version").stdout.decode().strip())
+    print("a snapshot names the program and its version as `--version` does")
+
+
+# What rattlic wrote up to 0.4, and what restic writes. Neither tells if something is lacking.
+UNMARKING = ("rattlic", "restic 0.18.1", None)
+
+
+def nights_without_marks(parent, name, version, good, bad, year=2020):
+    """Snapshots as others write them. After the good ones, one file of ten can't be read any more."""
+    repository, source = parent / f"{name} {version}", parent / f"source {name} {version}"
+    source.mkdir()
+    Forged(repository, PASSWORD)
+    for number in range(10):
+        (source / f"file {number}").write_text(str(number))
+    file = source / "file 7"
+    whole, _ = save(repository, source)
+    whole = json.loads(unseal((repository / "snapshots" / whole).read_bytes()))
+    file.chmod(0)
+    lacking, _ = save(repository, source, status=1, marked=True)
+    lacking = json.loads(unseal((repository / "snapshots" / lacking).read_bytes()))
+    for snapshot in (repository / "snapshots").iterdir():
+        snapshot.unlink()
+    nights = []
+    for night in range(good + bad):
+        text = whole if night < good else lacking
+        kept = {name: text[name] for name in ("tree", "paths", "hostname", "username")}
+        said = {"program_version": version} if version else {}
+        time = f"{year}-{1 + night // 28:02}-{1 + night % 28:02}T00:00:00Z"
+        nights.append(write_named(repository / "snapshots", seal(json.dumps(kept | said | {"time": time}).encode())))
+    return repository, source, file, nights
+
+
 def expire(repository, count, gone, held=False):
     before = {path.name for path in (repository / "snapshots").iterdir()}
     run = program("forget", "--keep-last", count, repository)
     after = {path.name for path in (repository / "snapshots").iterdir()}
     expect(f"what goes: {run.stdout} {run.stderr}", (run.returncode, before - after), (0, set(gone)))
     expect("whether it says that marks hold it", b"none goes for " in run.stdout, held)
+
+
+def first_night(parent):
+    for version in UNMARKING:
+        repository, source, file, nights = nights_without_marks(parent, "first", version, 5, 35)
+        for night in range(3):
+            marked, lines = save(repository, source, status=1, marked=True)
+            expect("the newest that has it", b"was in snapshot " + nights[4].encode() in lines, True)
+            expire(repository, 3, [], held=True)
+        accepted, _ = save(repository, source, status=1, accept=marked)
+        later, _ = save(repository, source, status=1)
+        expire(repository, 3, nights[:39])
+        file.chmod(0o600)
+        save(repository, source)
+        file.chmod(0)
+        save(repository, source, status=1, marked=True)
+        file.chmod(0o600)
+    print("the first backup finds what 35 nights without marks lacked, and nothing goes until that is accepted")
+
+
+def vouching(parent):
+    """A snapshot of ours vouches for those that are older, and for nothing else."""
+    for version in UNMARKING:
+        repository, source, file, nights = nights_without_marks(parent, "judged", version, 5, 0)
+        file.unlink()  # on purpose
+        first, _ = save(repository, source)
+        file.write_text("another")
+        file.chmod(0)
+        save(repository, source, status=1)
+        file.unlink()
+
+        # On its first night the clock was set back, so it was compared with nothing.
+        repository, source, file, nights = nights_without_marks(parent, "clock", version, 5, 5, year=2100)
+        first, lines = save(repository, source, status=1)
+        expect("a clock set back", b"the clock looks wrong" in lines, True)
+        nights = [rewritten(repository, name, time=f"2020-01-{day:02}T00:00:00Z") for day, name in enumerate(nights, 1)]
+        rewritten(repository, first, time="2001-01-01T00:00:00Z", parent=nights[-1])
+        for night in range(2):
+            _, lines = save(repository, source, status=1, marked=True)
+            expect("the newest that has it", b"was in snapshot " + nights[4].encode() in lines, True)
+        file.chmod(0o600)
+
+        # Ours was tried once, and then the others went on. The first of them has a file that is new.
+        repository, source, file, nights = nights_without_marks(parent, "tried", version, 1, 9)
+        file.unlink()
+        first, _ = save(repository, source)
+        rewritten(repository, first, time="2001-01-01T00:00:00Z")
+        file.write_text("as in the first of them")
+        file.chmod(0)
+        _, lines = save(repository, source, status=1, marked=True)
+        expect("the one that has it", b"was in snapshot " + nights[0].encode() in lines, True)
+        file.chmod(0o600)
+
+    repository, source = parent / "beside restic", parent / "deleting"
+    source.mkdir()
+    Forged(repository, PASSWORD)
+    for name in ("one", "two"):
+        (source / name).write_text(name)
+    save(repository, source)
+    restic(repository, "backup", source)
+    (source / "one").unlink()
+    restic(repository, "backup", source)
+    save(repository, source)
+    print("a snapshot of ours vouches only for older ones, and what was deleted on purpose marks nothing")
 
 
 def one_bad_night(parent):
@@ -324,32 +435,39 @@ def restic_in_between(parent):
 
 
 def many_gaps(parent):
-    repository, source = parent / "many", parent / "deep" / "one folder"
-    source.mkdir(parents=True)
-    Forged(repository, PASSWORD)
-    files = [source / f"{number:04}" for number in range(5000)]
-    for file in files:
-        file.write_bytes(b"")
-    save(repository, source)
-    for file in files:
-        file.chmod(0)
-    # The program has a minute. Looking up each file from the top takes several.
-    _, lines = save(repository, source, status=1, marked=True)
-    expect("five gaps and a count", (lines.count(b"\nincomplete: "), b"\nand 4995 more paths like these\n" in lines), (5, True))
-    print("5000 unreadable files in one folder are compared at once")
+    for name, folders in (("one folder", False), ("many folders", True)):
+        repository, source = parent / f"gaps in {name}", parent / "deep" / name
+        source.mkdir(parents=True)
+        Forged(repository, PASSWORD)
+        files = [source / f"{number:04}" / "file" if folders else source / f"{number:04}" for number in range(5000)]
+        for file in files:
+            file.parent.mkdir(exist_ok=True)
+            file.write_bytes(b"")
+        save(repository, source)
+        for file in files:
+            file.chmod(0)
+        # The program has a minute. Looking up each file from the top takes several.
+        _, lines = save(repository, source, status=1, marked=True)
+        expect("five gaps and a count", (lines.count(b"\nincomplete: "), b"\nand 4995 more paths like these\n" in lines), (5, True))
+    print("5000 unreadable files, in one folder or each in its own, are compared at once")
 
 
 def unreadable_listing(parent):
-    repository, source = parent / "damaged", parent / "trees"
-    source.mkdir()
-    made = Forged(repository, PASSWORD)
-    broken = "a" * 64
-    old = made.snapshot(broken, hostname=socket.gethostname(), paths=[str(source)])
-    for night in range(5):
-        marked, lines = save(repository, source, status=1, marked=True)
-        expect(f"old listing on night {night}", all(word in lines for word in [b"fault:", old.encode(), broken.encode()]), True)
-    (source / "keep").write_text("present")
-    save(repository, source)
+    for version in ("restic 0.18.1", "rattlic 0.5.0"):
+        repository, source = parent / f"damaged {version}", parent / f"trees {version}"
+        (source / "below").mkdir(parents=True)
+        file = source / "below" / "keep"
+        file.write_text("present")
+        file.chmod(0)
+        made = Forged(repository, PASSWORD)
+        broken = "a" * 64
+        old = made.snapshot(broken, hostname=socket.gethostname(), paths=[str(source)], program_version=version)
+        for night in range(5):
+            _, lines = save(repository, source, status=1, marked=True)
+            expect(f"old listing on night {night}", all(word in lines for word in [b"fault:", old.encode(), broken.encode()]), True)
+            expect("told once", lines.count(b"fault:"), 1)
+        file.chmod(0o600)
+        save(repository, source)
     print("a needed listing that cannot be read marks and gives a fault")
 
 
@@ -468,6 +586,9 @@ if __name__ == "__main__":
         unreadable(parent)
         named_gaps(parent)
         stale_approval(parent)
+        versions(parent)
+        first_night(parent)
+        vouching(parent)
         one_bad_night(parent)
         restic_in_between(parent)
         many_gaps(parent)

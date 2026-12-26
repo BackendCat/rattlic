@@ -94,7 +94,7 @@ impl Repository {
             lock.expect_held()?;
             let text = texts::snapshot(&started, &top, &named, &maker, parent, mark.is_some());
             let matches = |snapshot: repository::Snapshot| {
-                snapshot.tree == top && snapshot.time == started && snapshot.by_rattlic
+                snapshot.tree == top && snapshot.time == started && snapshot.has_judged
                     && snapshot.parent.map(|id| hex(&id)).as_deref() == parent && incomplete(&snapshot) == mark.is_some()
             };
             if !read_snapshot(&text).is_some_and(matches) {

@@ -1,7 +1,7 @@
 //! What the earlier snapshots of the same host and paths have that this one lacks.
 
 use crate::error::Error;
-use crate::folder::{Found, Packs, Repository, Snapshots, Top};
+use crate::folder::{Found, Packs, Repository, Snapshots};
 use crate::requests::Requests;
 use crate::source::{Saved, Unsaved};
 use encoding::from_hex;
@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use steps::backup::{Earlier, accepts, needs_mark};
-use steps::{Dates, Taken, counts, later_ones, same_group};
+use steps::{Dates, Taken, counts, is_later, later_ones, same_group};
 
 pub struct Mark {
     pub gaps: Vec<Gap>,
@@ -67,7 +67,8 @@ impl Times {
 pub(crate) struct History<'a> {
     /// The last snapshot of this host and paths by time, whatever it lacks.
     pub(crate) last: Option<&'a Found>,
-    /// Those that count and have no later one: two after a backup with the clock set back, since each may be the only one with a file.
+    /// Of those that count and have judged themselves, the ones without a later one: two after a backup with the clock set back, since each
+    /// may be the only one with a file. And all that count and are later than those but have not: they can lack something and not say so.
     previous: Vec<&'a Found>,
     accept: Option<&'a Found>,
     expired: Option<&'a Found>,
@@ -81,14 +82,11 @@ impl<'a> History<'a> {
         let uncertain = !faults.is_empty();
         let group: Vec<_> = snapshots.found.iter().map(|found| (found, taken(found))).filter(|(_, one)| same_group(one, this)).collect();
         let mut previous: Vec<_> = group.iter().filter(|(_, one)| counts(one, &this.time)).collect();
-        // A partial backup by another writer can lack a mark.
-        if previous.iter().any(|(found, _)| found.snapshot.by_rattlic) {
-            previous.retain(|(found, _)| found.snapshot.by_rattlic);
-        }
         let times = Times::of(&snapshots.found);
-        // If any of them is later than one, so is the last.
-        let newest: Vec<Taken> = previous.last().map(|(found, _)| taken(found)).into_iter().collect();
-        let is_replaced = |one: &Taken| later_ones(times.dates(this.time, one), one, &newest) > 0;
+        // One that has judged itself vouches for those that are older. If any of these is later than one, so is the last of them.
+        let judged = previous.iter().rfind(|(found, _)| found.snapshot.has_judged).map(|(found, _)| taken(found));
+        let judged = judged.as_slice();
+        let is_replaced = |one: &Taken| later_ones(times.dates(this.time, one), one, judged) > 0;
 
         let mut named = accept.and_then(|start| {
             let mut ids = snapshots.ids.iter().filter(|id| id.starts_with(start));
@@ -100,15 +98,35 @@ impl<'a> History<'a> {
             named
         });
         // Otherwise an option that stays in a script could hide the loss of a file that was added later.
-        let by_rattlic = previous.last().is_some_and(|(found, _)| found.snapshot.by_rattlic);
-        let expired = named.take_if(|(_, one)| by_rattlic && is_replaced(one));
-        previous.retain(|(_, one)| !is_replaced(one));
+        let expired = named.take_if(|(_, one)| is_replaced(one));
+        previous.retain(|(found, one)| {
+            if found.snapshot.has_judged { !is_replaced(one) } else { judged.iter().all(|last| is_later(&one.time, &last.time)) }
+        });
         History {
             last: group.last().map(|(found, _)| *found),
             previous: previous.into_iter().map(|(found, _)| *found).collect(),
             accept: named.map(|(found, _)| *found),
             expired: expired.map(|(found, _)| *found),
             uncertain,
+        }
+    }
+}
+
+/// What this snapshot lacks, or has empty.
+struct Asked<'a> {
+    path: &'a PathBuf,
+    empty: bool,
+    requested: bool,
+    accepted: bool,
+    gap: Option<Gap>,
+}
+
+impl Asked<'_> {
+    /// What one earlier snapshot says of it. Only one that surely has it takes the place of an answer that is there.
+    fn answer(&mut self, earlier: Earlier, found: Option<&Found>) {
+        let uncertain = matches!(earlier, Earlier::Unknown);
+        if needs_mark(earlier, self.empty, self.requested, self.accepted) && (self.gap.is_none() || !uncertain) {
+            self.gap = Some(Gap { previous: found.map(|found| found.id.clone()), path: self.path.clone(), empty: self.empty, uncertain });
         }
     }
 }
@@ -123,13 +141,13 @@ struct Folder {
     otherwise: Earlier,
 }
 
-/// Looks up gaps in one earlier snapshot. The last folder is kept, since many gaps can lie in one.
+/// Looks up gaps in one earlier snapshot. The last folder and those around it are kept, since the next gap often lies in one of them.
 struct Lookup<'a> {
     repository: &'a Repository,
     index: &'a Index,
     requests: &'a Requests,
     found: &'a Found,
-    folder: Option<Folder>,
+    folders: Vec<Folder>,
 }
 
 impl Repository {
@@ -146,26 +164,25 @@ impl Repository {
         candidates.peek()?;
 
         let index = &Index::new(packs);
-        let lookup = |found| Lookup { repository: self, index, requests, found, folder: None };
+        let lookup = |found| Lookup { repository: self, index, requests, found, folders: Vec::new() };
         let mut accept = accept.map(lookup);
-        let mut previous: Vec<_> = previous.into_iter().rev().map(lookup).collect();
-        let mut gaps = Vec::new();
+        let mut asked = Vec::new();
         for (path, empty) in candidates {
-            let requested = requests.contains_key(path);
             let accepted = accept.as_mut().is_some_and(|named| accepts(named.earlier(path, empty, true, faults), empty));
-            let mut gap = None;
-            for last in &mut previous {
-                let earlier = last.earlier(path, empty, false, faults);
-                let unknown = matches!(earlier, Earlier::Unknown);
-                if needs_mark(earlier, empty, requested, accepted) && (gap.is_none() || !unknown) {
-                    gap = Some(Gap { previous: Some(last.found.id.clone()), path: path.clone(), empty, uncertain: unknown });
-                }
-            }
-            if uncertain && gap.is_none() && needs_mark(Earlier::Unknown, empty, requested, accepted) {
-                gap = Some(Gap { previous: None, path: path.clone(), empty, uncertain: true });
-            }
-            gaps.extend(gap);
+            asked.push(Asked { path, empty, requested: requests.contains_key(path), accepted, gap: None });
         }
+        // The newest first, and one after the other, so that the memory holds a folder of only one of them.
+        for found in previous.into_iter().rev() {
+            let mut earlier = lookup(found);
+            for one in asked.iter_mut().filter(|one| one.gap.as_ref().is_none_or(|gap| gap.uncertain)) {
+                let answer = earlier.earlier(one.path, one.empty, false, faults);
+                one.answer(answer, Some(found));
+            }
+        }
+        if uncertain {
+            asked.iter_mut().for_each(|one| one.answer(Earlier::Unknown, None));
+        }
+        let gaps: Vec<_> = asked.into_iter().filter_map(|one| one.gap).collect();
         if gaps.is_empty() { None } else { Some(Mark { gaps, expired: expired.map(|named| named.id.clone()) }) }
     }
 }
@@ -173,29 +190,23 @@ impl Repository {
 impl Lookup<'_> {
     /// `accepting` also asks of a folder below the requested ones whether it was empty.
     fn earlier(&mut self, path: &Path, empty: bool, accepting: bool, faults: &mut Vec<Error>) -> Earlier {
+        if let Some(above) = path.parent() {
+            self.enter(above, faults);
+        }
         let mut or_unknown = |answer: Result<Earlier, Error>| {
             answer.unwrap_or_else(|fault| {
                 faults.push(fault);
                 Earlier::Unknown
             })
         };
-        let (Some(above), Some(name)) = (path.parent(), path.file_name()) else {
+        let Some(name) = path.file_name() else {
             return or_unknown(self.content(&self.found.snapshot.tree, false));
         };
         let requested = self.requests.contains_key(path);
-        if self.folder.as_ref().is_none_or(|folder| folder.path != above) {
-            let mut folder = Folder { path: above.to_path_buf(), device: None, entries: BTreeMap::new(), otherwise: Earlier::Absent };
-            // The fault is told once, and not for each name in the folder.
-            folder.otherwise = or_unknown(self.read(&mut folder));
-            self.folder = Some(folder);
-        }
-        let Some(folder) = &self.folder else { return Earlier::Unknown };
+        let Some(folder) = self.folders.last() else { return Earlier::Unknown };
         let node = match folder.entries.get(name.as_bytes()) {
             Some(Some(node)) => node,
-            Some(None) => return Earlier::Unknown,
-            // Only rattlic always saves the full path. Another program may have saved the same folder as `photos`.
-            None if requested && !self.found.snapshot.by_rattlic => return Earlier::Unknown,
-            None => return folder.otherwise,
+            other => return self.without(path, other.is_some(), folder.otherwise),
         };
         if !empty {
             return Earlier::Present;
@@ -205,40 +216,57 @@ impl Lookup<'_> {
         if accepting || requested || mount { or_unknown(self.content(tree, mount)) } else { Earlier::Present }
     }
 
+    /// What it means that there is no entry for this path that can be read.
+    fn without(&self, path: &Path, is_odd: bool, otherwise: Earlier) -> Earlier {
+        // Only rattlic always saves the full path. Another program may have saved the same folder as `photos`.
+        let is_elsewhere = self.requests.contains_key(path) && !self.found.snapshot.by_rattlic;
+        if is_odd || is_elsewhere { Earlier::Unknown } else { otherwise }
+    }
+
     fn content(&self, tree: &Id, mount: bool) -> Result<Earlier, Error> {
         let Tree { nodes, odd } = open_tree(&mut Packs::new(self.repository), self.index, tree)?;
         Ok(if nodes.is_empty() && odd.is_empty() { Earlier::Empty } else { Earlier::Nonempty(mount) })
     }
 
-    /// Gives what it means if a name is not in the folder.
-    fn read(&self, folder: &mut Folder) -> Result<Earlier, Error> {
-        let tree = match self.top(&folder.path)? {
-            Some(Top::Tree(tree)) => tree,
-            Some(Top::One(Node { content: Content::Folder(tree), device_id, .. })) => {
-                folder.device = device_id;
-                tree
-            }
-            _ => {
-                for root in folder.path.ancestors().filter(|root| self.requests.contains_key(*root)) {
-                    if !self.found.snapshot.by_rattlic && self.top(root)?.is_none() {
-                        return Ok(Earlier::Unknown);
-                    }
+    /// Makes this folder the last one.
+    fn enter(&mut self, path: &Path, faults: &mut Vec<Error>) {
+        while self.folders.last().is_some_and(|last| !path.starts_with(&last.path)) {
+            self.folders.pop();
+        }
+        if self.folders.last().is_none_or(|last| last.path != path) {
+            let folder = self.read(path, faults);
+            self.folders.push(folder);
+        }
+    }
+
+    /// A fault is told once, and not for each name in the folder.
+    fn read(&mut self, path: &Path, faults: &mut Vec<Error>) -> Folder {
+        let mut folder = Folder { path: path.to_path_buf(), device: None, entries: BTreeMap::new(), otherwise: Earlier::Absent };
+        let mut tree = self.found.snapshot.tree;
+        if let (Some(above), Some(name)) = (path.parent(), path.file_name()) {
+            self.enter(above, faults);
+            let Some(above) = self.folders.last() else { return folder };
+            match above.entries.get(name.as_bytes()) {
+                Some(Some(Node { content: Content::Folder(below), device_id, .. })) => (tree, folder.device) = (*below, *device_id),
+                Some(Some(_)) => return folder,
+                other => {
+                    folder.otherwise = self.without(path, other.is_some(), above.otherwise);
+                    return folder;
                 }
-                return Ok(Earlier::Absent);
+            }
+        }
+        let Tree { nodes, odd } = match open_tree(&mut Packs::new(self.repository), self.index, &tree) {
+            Ok(tree) => tree,
+            Err(fault) => {
+                faults.push(fault.into());
+                folder.otherwise = Earlier::Unknown;
+                return folder;
             }
         };
-        let Tree { nodes, odd } = open_tree(&mut Packs::new(self.repository), self.index, &tree)?;
         for node in nodes {
             folder.entries.entry(node.name.clone()).and_modify(|other| *other = None).or_insert(Some(node));
         }
         folder.entries.extend(odd.into_iter().filter_map(|odd| Some((odd.name?, None))));
-        Ok(Earlier::Absent)
-    }
-
-    fn top(&self, path: &Path) -> Result<Option<Top>, Error> {
-        match self.repository.top(self.found, path, self.index) {
-            Err(Error::NoSuchPath(_)) => Ok(None),
-            top => top.map(Some),
-        }
+        folder
     }
 }

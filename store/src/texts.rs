@@ -11,6 +11,9 @@ use encoding::{to_base64, to_hex};
 use json::{Member, Value};
 use repository::{Blob, Id, Keys, Kind, Pack, Time};
 
+/// What each snapshot says of its maker. The test `versions` compares it with what `--version` prints.
+const PROGRAM_VERSION: &str = "rattlic 0.5.0";
+
 /// Go's bits for what Linux says with others.
 const GO_KINDS: [(u32, u32); 7] = [
     (S_IFDIR, 1 << 31),
@@ -190,7 +193,7 @@ pub(crate) fn snapshot(moment: &Time, top: &Id, paths: &[Vec<u8>], maker: &Maker
     if incomplete {
         members.push(("tags", Value::Array(vec![text(repository::INCOMPLETE.as_bytes())])));
     }
-    members.push(("program_version", text(b"rattlic")));
+    members.push(("program_version", text(PROGRAM_VERSION.as_bytes())));
     written(object(members))
 }
 
