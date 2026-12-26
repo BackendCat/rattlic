@@ -585,14 +585,14 @@ impl Repository {
             if end.is_err() {
                 has_failed.store(true, Ordering::Relaxed);
             }
-            end.map(Some)
+            end.map(|(identity, part, result)| Some((identity, part, result.trouble()))).map_err(Box::new)
         });
 
         // A cancelled part cannot stand for success. Return the original error even if it sorted after a cancellation.
         let inconsistent = || in_file(root.path, io::Error::other("inconsistent restore results"));
         if has_failed.load(Ordering::Relaxed) {
             for end in ends {
-                end?;
+                end.map_err(|error| *error)?;
             }
             return Err(inconsistent());
         }
@@ -611,11 +611,12 @@ impl Repository {
             let mut whole = PartEnd::default();
             receipts.clear();
             while let Some(expected) = parts.next_if(|part| part.file == i) {
-                let result = ends.next().ok_or_else(inconsistent)??;
-                let (identity, part, end) = result.ok_or_else(inconsistent)?;
+                let result = ends.next().ok_or_else(inconsistent)?.map_err(|error| *error)?;
+                let (identity, part, trouble) = result.ok_or_else(inconsistent)?;
                 if identity != file.identity || (part.file, part.start, part.end) != (expected.file, expected.start, expected.end) {
                     return Err(inconsistent());
                 }
+                let end = trouble.map_or_else(PartEnd::default, |end| *end);
                 receipts.push(Receipt {
                     part,
                     read: end.first.is_none() && end.unread == 0,
@@ -859,6 +860,17 @@ impl FileToFill {
 }
 
 impl PartEnd {
+    // Workers return one result per part, even for empty files. Keep the
+    // details only on failure. A cancellation still has no part at all.
+    fn trouble(self) -> Option<Box<PartEnd>> {
+        match self {
+            PartEnd {
+                unread: 0, first: None, unwritten: None, failed_before_last: false, unmarked: None,
+            } => None,
+            other => Some(Box::new(other)),
+        }
+    }
+
     fn add(&mut self, next: PartEnd) {
         self.unread += next.unread;
         self.first = self.first.take().or(next.first);
