@@ -147,7 +147,8 @@ before your first `forget`. [Check for missing files](docs/guarantees.md#what-ca
 Read `disappearing:` **before** removal with `--dry-run`. It lists every regular file path that will disappear from a group,
 with the newest snapshot that has it. A real run shows the count and up to five paths after removal.
 A file with changed contents at the same path does not appear here. If the count is unknown,
-check the snapshots before removal. Keep the log private.
+check the snapshots before removal. If you used `restic backup .`, [check the paths yourself](docs/commands.md#forget)
+even at zero. A single child named like its parent can hide a loss. Keep the log private.
 
 If a trial with `--keep-last` finds snapshots to remove, it prints a command with just those ids.
 Check them before you use it. Named removal bypasses the holds below.

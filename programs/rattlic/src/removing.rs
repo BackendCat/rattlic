@@ -32,6 +32,9 @@ pub fn forget(folder: &Path, ids: &[&Path], keep_last: Option<&[u8]>, tags: BTre
     for id in tagged {
         lines.push(format!("held by tag: {}", &id[..digits]));
     }
+    if disappearing.iter().any(|group| group.matched_short_paths) {
+        lines.push("warning: matched shorter paths. If you used restic backup ., check the original paths. Even a zero count can miss files".to_string());
+    }
     let mut lost = false;
     let mut uncertain = false;
     for group in disappearing {

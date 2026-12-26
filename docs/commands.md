@@ -358,7 +358,8 @@ For a backup by another program, a missing full path may have a shorter spelling
 for `/home/ada/photos` the list tries `/ada/photos` before `/photos`. Only the list uses this match.
 If two paths lead to the same name or the matches leave part of the tree unexplained,
 `names differ` names the snapshot. The count is unknown and the list can miss files or include ones that stay.
-Check backups made with `restic backup .` yourself. A single child named like its parent can look
+A warning says when the count assumes shorter paths refer to the same files.
+Check backups made with `restic backup .` yourself even at zero. A single child named like its parent can look
 exactly like a backup of the parent from one level up.
 
 Each `last in this group:` line gives the newest snapshot with the file and its path as in `list`.

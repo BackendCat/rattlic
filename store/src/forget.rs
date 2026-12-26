@@ -167,6 +167,7 @@ impl Repository {
     ) -> Result<Disappearing, Error> {
         let mut coverage = Coverage::default();
         let mut unreadable = Vec::new();
+        let mut matched_short_paths = false;
         let mut differing = Vec::new();
         // First collect the newest removed copy. Then cross off every surviving name.
         for stays in [false, true] {
@@ -177,6 +178,7 @@ impl Repository {
                     differing.push(one.id.clone());
                     Vec::new()
                 });
+                matched_short_paths |= !aliases.is_empty();
                 let seen = visited.entry(aliases.clone()).or_default();
                 if coverage.paths(reader, index, one.snapshot.tree, id_of(&one.id), stays, seen, &aliases).is_err() {
                     self.go_on()?;
@@ -186,6 +188,7 @@ impl Repository {
         }
         let mut report = coverage.report(host, paths);
         report.unreadable = unreadable;
+        report.matched_short_paths = matched_short_paths;
         report.differing = differing;
         Ok(report)
     }
