@@ -58,6 +58,7 @@ pub enum Error {
     NoRoom(u64, u64),
     /// The same for files, folders and links.
     TooManyEntries(u64, u64),
+    TooMuchToCount,
     /// The restore ended because of the error, and what it had written is in this folder.
     Stopped(PathBuf, Box<Error>),
     /// All was restored into the first folder, and that could not get the second name.
@@ -238,6 +239,7 @@ impl fmt::Display for Error {
             Error::NoRoom(needed, free) => {
                 write!(f, "the snapshot needs {needed} bytes, and the target's file system has {free} free")
             }
+            Error::TooMuchToCount => write!(f, "the files or bytes in one snapshot are too many to count"),
             Error::TooManyEntries(needed, free) => {
                 write!(f, "the snapshot has {needed} files, folders and links, and the target's file system has room for {free}")
             }

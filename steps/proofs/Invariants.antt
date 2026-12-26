@@ -3,13 +3,13 @@ mod invariants ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use ℕ, ◌+◌, ◌≤◌
 from Rattle.repository.types use index-Pack, pack-Blob
 from Rattle.steps.crate.given use
-    forget-all_but_last-given, forget-has_mark-given, forget-is_unclear-given,
+    forget-has_mark-given, forget-is_unclear-given,
     forget-later_ones-given, forget-these-given, impl-Steps-lists_all-given, list-given,
     prune-add_entries-given, prune-are_files-given, prune-are_known-given, prune-are_listed-given,
     prune-has_needed-given, prune-holds_needed-given, prune-impl-Cleaning-drop_indexes-given,
     prune-impl-Cleaning-may_write-given, prune-impl-Cleaning-unnamed_packs-given,
     prune-keeps_needed-given
-from Rattle.steps.specs use HasBlob, IsAmong, Key, all_but_last, later_ones, these
+from Rattle.steps.specs use HasBlob, IsAmong, Key, later_ones, these
 from Rattle.steps.specs.Forget use any_mark, has_mark
 from Rattle.steps.specs.Lemmas.Loops use
     AreAsked, AreDone, AreEntries, AreHolding, AreOthersDone, AreSorted, IsKnown, Stays
@@ -49,18 +49,11 @@ list = record {
 abbrev pub forget-these {𝓁} : forget-these-given {𝓁, _}
 forget-these = record { loop-id = λ now. now.removals ++ these now.id-iterator ≡ these now.ids.now }
 
-abbrev pub forget-all_but_last {𝓁} : forget-all_but_last-given {𝓁, _}
-forget-all_but_last = record {
-  loop-snapshot = λ now.
-      now.removals ++ all_but_last now.count now.snapshots.now now.snapshot-iterator
-      ≡ all_but_last now.count now.snapshots.now now.snapshots.now;
-}
-
 abbrev pub forget-later_ones {𝓁} : forget-later_ones-given {𝓁, _}
 forget-later_ones = record {
   loop-other = λ now.
-      (now.count + later_ones now.this.now now.other-iterator
-        ≡ later_ones now.this.now now.snapshots.now)
+      (now.count + later_ones now.now now.this.now now.other-iterator
+        ≡ later_ones now.now now.this.now now.snapshots.now)
       × (now.count + length now.other-iterator ≤ length now.snapshots.now);
 }
 

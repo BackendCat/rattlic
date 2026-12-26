@@ -106,8 +106,9 @@ def check_kills(it, forgotten, parent):
                 there = {path.name for path in (copy / "snapshots").iterdir()}
                 expect(what, {it.kept} <= there, True)
                 expect_whole(what, copy, there, wanted % 3 == 0)
-                if command == "forget":
-                    expect(what, program("forget", "--keep-last", 1, copy).returncode, 0)
+                if command == "forget" and it.old in there:
+                    # The interrupted request named a snapshot that would lose most of its files.
+                    expect(what, program("forget", copy, it.old).returncode, 0)
                 expect_goes_on(what, copy, it.kept, it.staying)
                 calls += 1
                 remove(copy)

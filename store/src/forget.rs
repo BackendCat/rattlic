@@ -1,15 +1,17 @@
 //! Forgetting snapshots.
 
 use crate::error::Error;
-use crate::folder::{Found, Repository, Snapshots};
+use crate::folder::{Found, Packs, Repository, Snapshots};
 use crate::lock::Sharing;
+use crate::loss::{Coverage, Measured};
+use crate::maker::now;
 use crate::remove::Removed;
 use crate::texts::Maker;
 use encoding::from_hex;
 use repository::{INCOMPLETE, Id};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
-use steps::{Removal, Taken, all_but_last, is_unclear, these};
+use steps::{Removal, Taken, expire, is_later, is_old, is_unclear, these};
 
 /// Which snapshots shall go.
 pub enum Unwanted {
@@ -25,6 +27,12 @@ pub struct Chosen {
     pub going: Vec<Found>,
     /// Those of which nobody can say what group they are in. They stay, unless they were named.
     pub unclear: Vec<Found>,
+    pub held: Vec<(Found, Held)>,
+}
+
+pub enum Held {
+    Future,
+    Missing(Measured),
 }
 
 impl Repository {
@@ -53,10 +61,11 @@ impl Repository {
 
     /// Fails if any snapshot can't be read, since that one might be among the last.
     fn chosen(&self, unwanted: &Unwanted) -> Result<(Chosen, Vec<Removal>), Error> {
-        let Snapshots { found, faults, .. } = self.snapshots();
+        let Snapshots { found, faults, unfinished, .. } = self.snapshots();
         if let Some(fault) = faults.into_iter().next() {
             return Err(fault);
         }
+        let mut reasons = BTreeMap::new();
         let removals = match unwanted {
             Unwanted::These(ids) => {
                 if let Some(id) = ids.iter().find(|id| !found.iter().any(|found| found.id == **id)) {
@@ -64,13 +73,70 @@ impl Repository {
                 }
                 these(&ids.iter().map(|id| id_of(id)).collect::<Vec<Id>>())
             }
-            Unwanted::AllButLast(count) => all_but_last(*count, &found.iter().map(taken).collect::<Vec<Taken>>()),
+            Unwanted::AllButLast(count) => {
+                if let Some(path) = unfinished.into_iter().next() {
+                    return Err(Error::UnfinishedSnapshot(path));
+                }
+                self.expiring(*count, &found, &mut reasons)?
+            }
         };
         let gone: BTreeSet<Id> = removals.iter().map(|removal| *removal.id()).collect();
-        let (going, staying): (Vec<Found>, Vec<Found>) = found.into_iter().partition(|found| gone.contains(&id_of(&found.id)));
-        let is_grouped = matches!(unwanted, Unwanted::AllButLast(_));
-        let unclear = staying.into_iter().filter(|found| is_grouped && is_unclear(&taken(found))).collect();
-        Ok((Chosen { going, unclear }, removals))
+        let mut chosen = Chosen { going: Vec::new(), unclear: Vec::new(), held: Vec::new() };
+        for one in found {
+            let id = id_of(&one.id);
+            if gone.contains(&id) {
+                chosen.going.push(one);
+            } else if let Some(reason) = reasons.remove(&id) {
+                chosen.held.push((one, reason));
+            } else if matches!(unwanted, Unwanted::AllButLast(_)) && is_unclear(&taken(&one)) {
+                chosen.unclear.push(one);
+            }
+        }
+        Ok((chosen, removals))
+    }
+
+    fn expiring(&self, count: usize, found: &[Found], held: &mut BTreeMap<Id, Held>) -> Result<Vec<Removal>, Error> {
+        let now = now();
+        let mut groups: BTreeMap<_, Vec<Taken>> = BTreeMap::new();
+        let mut trees = BTreeMap::new();
+        for snapshot in found {
+            let one = taken(snapshot);
+            if is_later(&one.time, &now) {
+                held.insert(one.id, Held::Future);
+            }
+            trees.insert(one.id, snapshot.snapshot.tree);
+            groups.entry((one.host.clone(), one.paths.clone())).or_default().push(one);
+        }
+
+        let mut faults = Vec::new();
+        let packs = self.readable_packs(&mut faults);
+        let index = self.index(&packs, &mut faults);
+        if let Some(fault) = faults.into_iter().next() {
+            return Err(fault);
+        }
+
+        let mut reader = Packs::new(self);
+        let mut removals = Vec::new();
+        for group in groups.into_values() {
+            let old: BTreeSet<Id> = group.iter().filter(|one| is_old(count, now, one, &group)).map(|one| one.id).collect();
+            let (candidates, staying): (Vec<_>, Vec<_>) = group.into_iter().partition(|one| old.contains(&one.id));
+
+            // A candidate saved by the last look must not help another candidate go.
+            let mut coverage = Coverage::default();
+            for one in &staying {
+                coverage.measure(&mut reader, &index, trees[&one.id], true)?;
+            }
+            for one in &candidates {
+                let measured = coverage.measure(&mut reader, &index, trees[&one.id], false)?;
+                match expire(count, now, one, &staying, measured.loss) {
+                    Some(removal) => removals.push(removal),
+                    None => {
+                        held.insert(one.id, Held::Missing(measured));
+                    }
+                }
+            }
+        }
+        Ok(removals)
     }
 }
 

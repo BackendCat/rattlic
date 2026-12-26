@@ -1,12 +1,13 @@
 -- Which snapshots go when somebody asks for it.
 
-from Prim.Native.Nat use suc, ℕ
+from Prim.Native.Nat use suc, ℕ, ◌+◌
 from Rattle.core.specs.Traits.Cmp use list_eq, text_eq
 from Rattle.repository.types use time-Time
-from Rattle.steps.types use Snapshot, forget-Taken, removal-Removal
+from Rattle.steps.types use Snapshot, forget-Loss, forget-Taken, removal-Removal
 from RattleIntegers.Integer use eqb_ℤ, ltb_ℤ
 from native.Bool use eqb, leb, ltb
 from std.Bool use Bool, cond, false, not, ◌&&◌, ◌||◌
+from std.Option use Option, none, some
 from std.List use List, [], ◌∷◌
 
 abbrev pub snapshot : (id : List ℕ) → removal-Removal
@@ -43,17 +44,29 @@ is_later_of_group other this =
     is_later other.time this.time
     && (text_eq other.host this.host && list_eq text_eq other.paths this.paths)
 
-abbrev pub later_ones : (this : forget-Taken) (snapshots : List forget-Taken) → ℕ
-later_ones this [] = 0
-later_ones this (other ∷ more) =
-    cond (is_later_of_group other this) (suc (later_ones this more)) (later_ones this more)
+abbrev pub counts : (now : time-Time) (other this : forget-Taken) → Bool
+counts now other this =
+    not other.marked && (not (is_later other.time now) && is_later_of_group other this)
 
-abbrev pub is_old : (count : ℕ) (all : List forget-Taken) (this : forget-Taken) → Bool
-is_old count all this = not (is_unclear this) && leb count (later_ones this all)
+abbrev pub later_ones : (now : time-Time) (this : forget-Taken) (all : List forget-Taken) → ℕ
+later_ones now this [] = 0
+later_ones now this (other ∷ more) =
+    cond (counts now other this) (suc (later_ones now this more)) (later_ones now this more)
 
--- Those of `some` that are clear and for which `count` others in `all` are of the same group and later.
-abbrev pub all_but_last : (count : ℕ) (all some : List forget-Taken) → List removal-Removal
-all_but_last count all [] = []
-all_but_last count all (this ∷ more) =
-    cond (is_old count all this) (snapshot this.id ∷ all_but_last count all more)
-      (all_but_last count all more)
+abbrev pub is_old : ℕ → time-Time → forget-Taken → List forget-Taken → Bool
+is_old count now this all =
+    not (is_unclear this) && (not (is_later this.time now) && leb count (later_ones now this all))
+
+abbrev pub little_lost : (total lost : ℕ) → Bool
+little_lost total lost = eqb lost 0 || ltb (lost + lost) total
+
+abbrev pub replaced : (files bytes lost_files lost_bytes : ℕ) → Bool
+replaced files bytes lost_files lost_bytes =
+    little_lost files lost_files && little_lost bytes lost_bytes
+
+abbrev pub expire : (count : ℕ) (now : time-Time) (this : forget-Taken)
+    (staying : List forget-Taken) (loss : forget-Loss) → Option removal-Removal
+expire count now this staying loss =
+    cond (is_old count now this staying
+        && replaced loss.files loss.bytes loss.lost_files loss.lost_bytes)
+      (some (snapshot this.id)) none

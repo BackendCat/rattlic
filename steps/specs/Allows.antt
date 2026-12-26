@@ -33,7 +33,8 @@ allowances = [
   ("prune::are_known", allocations),
   ("forget::Taken::impl-Drop", fallible_allocations),
   ("forget::these", allocations),
-  ("forget::all_but_last", allocations),
+  ("forget::expire", allocations),
+  ("forget::is_old", allocations),
   -- Comparing two `Vec`s names their allocator, though it allocates nothing.
   ("forget::later_ones", allocations),
 ]
