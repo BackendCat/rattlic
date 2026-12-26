@@ -71,7 +71,7 @@ jobs:
           tar -xf "$old.tar.gz" -C "$RUNNER_TEMP"
           rm "$old.tar.gz"
           echo "RATTLIC_0_3=$RUNNER_TEMP/$old/rattlic" >> "$GITHUB_ENV"
-          python -m pip install cryptography==51.0.1
+          python -m pip install --require-hashes -r tests/requirements.txt
           # The test on NTFS maps more than one id.
           sudo apt-get install -y --no-install-recommends ntfs-3g uidmap
           # Some tests mount a small tmpfs in a user namespace, which Ubuntu 24.04 refuses by default.
