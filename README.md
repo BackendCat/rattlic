@@ -54,13 +54,17 @@ language like Rust whose compiler checks proofs about the code.
    IFS= read -rs RESTIC_PASSWORD && export RESTIC_PASSWORD
    ```
 
-   If `RESTIC_PASSWORD_FILE` is set, that file is taken instead.
+   If `RESTIC_PASSWORD_FILE` is set, that file is taken instead. Use `unset RESTIC_PASSWORD_FILE` to use what you typed.
 
-4. **Find the snapshot.** Run `./rattlic snapshots /mnt/backup`. Compare host, folder and time, and note the id.
+4. **Find the snapshot.** Replace `/mnt/backup` throughout with the folder that holds `config`. For the
+   [nightly job](docs/nightly.md) this is `/mnt/backup/copies`. If it is missing, check that the right disk is mounted.
+   Leave `init` for a new backup. Run `./rattlic snapshots /mnt/backup`. Compare host, folder and time, and note the id.
 5. **Restore to another disk** than the one that lost the files, into a folder that does not exist yet.
    Run `./rattlic restore /mnt/backup ID /mnt/new/restored`.
-   For a part, add `--path PATH`, as `find` or `list` prints it. For your own files this also
-   avoids asking for ownership of system folders above them.
+   Look under `/mnt/new/restored` for the path in the snapshot. For instance, `/home/ada` becomes
+   `/mnt/new/restored/home/ada`. For just one file or folder, add `--path PATH` with its path from
+   `find` or `list`. It goes directly under `/mnt/new/restored`.
+   For your own files this also avoids asking for ownership of system folders above them.
 6. **Read the lines** that start with `missing:`, `fault:`, `left out:` and `not finished:`, and look whether your files
    are there. If not, keep what you have, and look in all snapshots for a part of the name:
 
@@ -132,13 +136,16 @@ The demo password stays in the subshell. The file `found` shows the path to give
 hello
 ```
 
-For your own files, choose a new password and keep it somewhere safe.
+For your own files, choose a new password. **Could you get it if this computer were gone?**
+If you keep it in a password file, keep a copy you can open without restoring the backup first.
+For example, put an encrypted copy beside the repository and keep another copy off that disk.
+Try opening it with just what you would have left, including any key file.
 
     $ ./rattlic.sh init /mnt/backup
     password:
     the new password once more:
     made: repository 5513db7c in /mnt/backup
-    without this password nobody can open the backup, so keep it somewhere else too
+    Without this password nobody can open the backup. Keep it where you can get it even if this computer is gone and the backup is still locked.
     $ ./rattlic.sh backup /mnt/backup ~/photos
     password:
     2 files with 3000035 bytes, 1 folder, 0 links saved, and the repository grew by 3004146 bytes
@@ -152,7 +159,17 @@ again what the other has saved.
 - **A new copy relies on what the repository already has**, and looks only at headers and sizes there. So run
   `rattlic check --read-data` now and then, and before you delete originals.
 - Read `missing:` for what could not be saved as it was and `incomplete:` for gaps found by comparing snapshots.
+  **The first backup can miss a file without an `[incomplete]` mark.** Even `check --read-data` can then say
+  `no faults`. Fix the cause, back up again and [restore](#if-you-have-just-lost-your-files) the file from the new snapshot.
+  Open it before giving up another copy.
 - After a killed backup, the next one goes on, but restic's `forget` and others ask for `restic unlock`.
+
+**To switch to restic**, keep the repository as it is. Stop all jobs that use it. With the password set as in
+[step 3](#if-you-have-just-lost-your-files),
+run `restic -r /mnt/backup snapshots`, then `restic -r /mnt/backup restore ID --verify --target /mnt/new/copy`
+with the id you chose and a new folder. On a read-only disk, use `restic --no-lock` for both commands
+only while no job can change the repository. Repeat with a different folder for each older version you need.
+Keep the repository for the other snapshots.
 
 [More about `backup`](docs/commands.md#backup).
 

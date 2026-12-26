@@ -12,7 +12,9 @@ especially tag holds, before the next run. Check the notes folder and its conten
 ## Set up once
 
 1. Put `rattlic` and `nightly.sh` on your command path. Mount the backup disk, here at `/mnt/backup`.
-2. Put the password on one line in a file that only you can read. Keep it somewhere else too: without it nobody can open the backup.
+2. Put the password on one line in a file that only you can read on the computer. This is plain text.
+   A KeePass file cannot serve as `RESTIC_PASSWORD_FILE`. Keep the password [where you can get it after losing
+   the computer](../README.md#make-a-backup) too.
 3. Make the first backup by hand as the user who owns the files.
 
        export RESTIC_PASSWORD_FILE=/path/to/private-file

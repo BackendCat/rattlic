@@ -257,6 +257,29 @@ def check_many_pieces(parent):
     print("60000 tiny files are in packs that restic can read, and a header that is too long for it is named")
 
 
+def check_first_backup(parent):
+    repository, source = parent / "first", parent / "letters"
+    source.mkdir()
+    letter = source / "letter"
+    letter.write_text("Sunday")
+    run = program("backup", repository, source)
+    expect("a disk that is away", (run.returncode, run.stderr, repository.exists()), (
+        10, os.fsencode(repository) + b" is no repository: it has no file `config`. Check that the disk is mounted and the folder is right. Do not run `init` to open a backup.\n", False))
+    expect("init", program("init", repository).returncode, 0)
+    letter.chmod(0)
+    try:
+        run = program("backup", repository, source)
+        expect("the first backup missed a letter", (run.returncode, b"missing:" in run.stdout), (1, True))
+    finally:
+        letter.chmod(0o600)
+    for options in ([], ["--read-data"]):
+        run = program("check", *options, repository)
+        expect("a sound backup can lack a file", (run.returncode, run.stdout.splitlines()[-2:]), (
+            0, [b"This checks what was saved. It cannot tell which files the backup missed.", b"no faults"]))
+    remove(repository)
+    remove(source)
+
+
 def check_refusals(repository, parent):
     file = parent / "file"
     file.write_text("x")
@@ -371,6 +394,7 @@ def check_damaged_packs(parent):
 random.seed(int(sys.argv[1]) if len(sys.argv) > 2 else 1)
 with tempfile.TemporaryDirectory() as parent:
     parent = pathlib.Path(parent)
+    check_first_backup(parent)
     remove(check_beside_restic(parent, made_by_restic=True))
     repository = check_beside_restic(parent, made_by_restic=False)
     check_places(repository, parent)

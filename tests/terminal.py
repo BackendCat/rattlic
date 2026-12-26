@@ -134,7 +134,7 @@ with tempfile.TemporaryDirectory() as parent:
         expect(what, (status == (-signal.SIGINT if what.startswith("Ctrl+C") else 2), is_made, wanted in shown, b"secr" in shown), (True, False, True, False))
 
     status, is_made, shown = init(b"secret\n", b"secret\n")
-    last = b"without this password nobody can open the backup, so keep it somewhere else too"
+    last = b"Without this password nobody can open the backup. Keep it where you can get it even if this computer is gone and the backup is still locked."
     expect("init", (status, is_made, shown.splitlines()[-1], b"secret" in shown), (0, True, last, False))
     restic(repository, "check", password="secret")
     expect("one question for the others", on_terminal([WRAPPER, "snapshots", repository], [b"secret\n"])[0], 0)

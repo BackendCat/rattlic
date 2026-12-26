@@ -279,7 +279,7 @@ fn is_empty(path: &Path) -> bool {
 fn init(folder: &Path) -> Result<bool, Failure> {
     let id = Repository::create(folder, &new_password()?)?;
     let made = format!("made: repository {} in {}", &id[..LEAST_DIGITS], shown(folder));
-    let advice = "without this password nobody can open the backup, so keep it somewhere else too";
+    let advice = "Without this password nobody can open the backup. Keep it where you can get it even if this computer is gone and the backup is still locked.";
     print(&[made.clone(), advice.to_string()])
         .map_err(|error| Failure::report(format!("{error}\n{made}\n{advice}"), true))?;
     Ok(false)
@@ -619,6 +619,9 @@ fn print_report(report: &Report, is_deep: bool) -> Result<bool, Failure> {
         lines.push("the data of the files was not read: `--read-data` does that".to_string());
     }
     let is_sound = report.faults.is_empty();
+    if is_sound {
+        lines.push("This checks what was saved. It cannot tell which files the backup missed.".to_string());
+    }
     lines.push(if is_sound { "no faults".to_string() } else { counted(report.faults.len(), "fault") });
     // This comes last, since it can be better news than the number of faults.
     if let Some(still_missing) = &report.still_missing {

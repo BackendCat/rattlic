@@ -233,7 +233,7 @@ impl fmt::Display for Error {
                 "the folder `snapshots` was listed twice, and the names differ: another program changed it, or its disk or network share leaves names out. \
                  Try again when nothing else uses the repository"
             ),
-            Error::NoRepository(path) => write!(f, "{} is no repository: it has no file `config`", shown(path)),
+            Error::NoRepository(path) => write!(f, "{} is no repository: it has no file `config`. Check that the disk is mounted and the folder is right. Do not run `init` to open a backup.", shown(path)),
             Error::NoKeys(path) => write!(f, "{} has no key file, so no password can open the repository", shown(path)),
             Error::WrongPassword => write!(f, "the password opens none of the repository's keys"),
             Error::UnknownVersion => write!(f, "the repository has a version of the format other than 1 and 2"),
