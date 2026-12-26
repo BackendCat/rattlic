@@ -125,10 +125,11 @@ def expect_right_or_missing(what, backup, name, run, target):
                 offset += len(piece)
             expect(f"{what}: {line}", (len(zeros), len(pieces), len(content)), (int(match[1]), int(match[2]), offset))
             lacking |= zeros
-            # The bytes were compared, and what remains is the rest of the entry.
+            # Only whole files get their saved permissions, owner and timestamp.
             disk = path + b".damaged"
             expect("both names", b"on disk: " + disk[1:] in line, True)
-            wanted[disk] = (*wanted.pop(path)[:-1], found[disk][-1])
+            expect("restore owner", os.lstat(os.fsencode(folder) + disk).st_uid, os.geteuid())
+            wanted[disk] = ("file", 0o600, found[disk][2], wanted.pop(path)[3], found[disk][-1])
         else:
             sys.exit(f"{what}: no damage should give the line {line}")
     expect_same(what, found, wanted)
@@ -303,7 +304,9 @@ def check_damaged_names(parent):
             expect("actual name", ("on disk: " + actual).encode() in line, True)
             path = folder / disk
             expect("contents", path.read_bytes(), b"safe" + bytes(4))
-            expect("marks", (path.stat().st_mode & 0o777, path.stat().st_mtime_ns), (0o440, 1767323045000000000))
+            marks = path.stat()
+            expect("private", (marks.st_mode & 0o7777, marks.st_uid, marks.st_nlink), (0o600, os.geteuid(), 1))
+            expect("no saved time", marks.st_mtime_ns == 1767323045000000000, False)
             expect("old name", (folder / name).exists(), False)
         if not more:
             expect("whole sibling", (folder / "a.damaged").read_bytes(), b"safe")
