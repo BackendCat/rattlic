@@ -225,6 +225,8 @@ With ids alone, `forget` skips the rule and that read, and can remove the named 
   missing regular file unless the same contents survive under another name in the group. Look for
   [`kept:` and the path](docs/commands.md#forget). The status is 1, even in a trial. A deliberate deletion can
   give the same result. Check the source before removing anything by id. `restic forget` has no such rule.
+- **Upgrade every backup and cleanup job together.** `forget` of rattlic 0.8 or older can remove the only
+  good copy, also one that a newer version has marked.
 - **Do not merge two copies of a repository file by file.** If a copy made with `cp` or `rsync` got backups
   of its own, and so did the first one, copying new files from one into the other can let `forget --keep-last`
   remove the only snapshot that has a file, with status 0. Use `restic copy` instead.
