@@ -10,7 +10,7 @@ mod forget;
 mod prune;
 mod removal;
 
-pub use forget::{Loss, Taken, expire, is_later, is_old, is_unclear, these};
+pub use forget::{Dates, Loss, Taken, expire, is_later, is_old, is_unclear, these};
 pub use prune::{Cleaning, IndexFile};
 pub use removal::{Removal, Stored};
 

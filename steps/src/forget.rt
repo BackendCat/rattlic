@@ -8,6 +8,7 @@ use repository::{Id, Time};
 pub struct Taken {
     pub id: Id,
     pub time: Time,
+    pub parent: Option<Id>,
     pub marked: bool,
     pub host: Vec<u8>,
     /// In the order of their bytes, so that the same paths are one group in whatever order they were given.
@@ -25,6 +26,13 @@ pub fn these(ids: &[Id]) -> Vec<Removal>
     removals
 }
 
+/// The clock at the start of the command and the time of this snapshot's parent, if still present.
+#[derive(Clone, Copy)]
+pub struct Dates {
+    pub now: Time,
+    pub parent: Option<Time>,
+}
+
 /// Files and bytes in one snapshot, and how many are absent from all its replacements.
 #[derive(Clone, Copy)]
 pub struct Loss {
@@ -35,10 +43,10 @@ pub struct Loss {
 }
 
 /// Count again among the snapshots that stay even if the command stops between two removals.
-pub fn expire(count: usize, now: Time, this: &Taken, staying: &[Taken], loss: Loss) -> Option<Removal>
-    ensures { result ≡ specs.expire count now this.now staying.now loss }
+pub fn expire(count: usize, dates: Dates, this: &Taken, staying: &[Taken], loss: Loss) -> Option<Removal>
+    ensures { result ≡ specs.expire count dates this.now staying.now loss }
 {
-    if is_old(count, now, this, staying) && replaced(loss.files, loss.bytes, loss.lost_files, loss.lost_bytes) {
+    if is_old(count, dates, this, staying) && replaced(loss.files, loss.bytes, loss.lost_files, loss.lost_bytes) {
         Some(Removal::new(Stored::Snapshot, this.id))
     } else {
         None
@@ -59,10 +67,10 @@ fn little_lost(total: u64, lost: u64) -> bool
 }
 
 /// Only strictly later snapshots count. Those made at one moment have the same age.
-pub fn is_old(count: usize, now: Time, this: &Taken, snapshots: &[Taken]) -> bool
-    ensures { result ≡ specs.is_old count now this.now snapshots.now }
+pub fn is_old(count: usize, dates: Dates, this: &Taken, snapshots: &[Taken]) -> bool
+    ensures { result ≡ specs.is_old count dates this.now snapshots.now }
 {
-    !is_unclear(this) && !is_later(&this.time, &now) && later_ones(now, this, snapshots) >= count
+    !is_unclear(this) && !is_later(&this.time, &dates.now) && later_ones(dates, this, snapshots) >= count
 }
 
 /// Whether its host or a path has U+FFFD. That stands for any bytes that were no UTF-8, so what looks like one group may be several.
@@ -95,18 +103,29 @@ fn has_mark(text: &[u8]) -> bool
 }
 
 /// How many of these were made later than this one, of the same host and paths.
-fn later_ones(now: Time, this: &Taken, snapshots: &[Taken]) -> usize
-    ensures { result ≡ specs.later_ones now this.now snapshots.now }
+fn later_ones(dates: Dates, this: &Taken, snapshots: &[Taken]) -> usize
+    ensures { result ≡ specs.later_ones dates this.now snapshots.now }
 {
     let mut count = 0;
     for other in snapshots {
-        if !other.marked && !is_later(&other.time, &now) && is_later(&other.time, &this.time)
+        if !other.marked && !is_later(&other.time, &dates.now)
+            && after_parent(dates, &other.time) && is_later(&other.time, &this.time)
             && other.host == this.host && other.paths == this.paths
         {
             count += 1;
         }
     }
     count
+}
+
+/// After a clock rollback, old snapshots can be ahead of the new one.
+fn after_parent(dates: Dates, time: &Time) -> bool
+    ensures { result ≡ specs.after_parent dates time.now }
+{
+    match dates.parent {
+        None => true,
+        Some(parent) => is_later(&parent, &dates.now) || is_later(time, &parent),
+    }
 }
 
 pub fn is_later(one: &Time, other: &Time) -> bool

@@ -11,7 +11,7 @@ use encoding::from_hex;
 use repository::{INCOMPLETE, Id};
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
-use steps::{Removal, Taken, expire, is_later, is_old, is_unclear, these};
+use steps::{Dates, Removal, Taken, expire, is_later, is_old, is_unclear, these};
 
 /// Which snapshots shall go.
 pub enum Unwanted {
@@ -99,15 +99,18 @@ impl Repository {
         let now = now();
         let mut groups: BTreeMap<_, Vec<Taken>> = BTreeMap::new();
         let mut trees = BTreeMap::new();
+        let mut times = BTreeMap::new();
         for snapshot in found {
             let one = taken(snapshot);
             if is_later(&one.time, &now) {
                 held.insert(one.id, Held::Future);
             }
+            times.insert(one.id, one.time);
             trees.insert(one.id, snapshot.snapshot.tree);
             groups.entry((one.host.clone(), one.paths.clone())).or_default().push(one);
         }
 
+        let dates = |one: &Taken| Dates { now, parent: one.parent.and_then(|id| times.get(&id).copied()) };
         let mut faults = Vec::new();
         let packs = self.readable_packs(&mut faults);
         let index = self.index(&packs, &mut faults);
@@ -118,7 +121,7 @@ impl Repository {
         let mut reader = Packs::new(self);
         let mut removals = Vec::new();
         for group in groups.into_values() {
-            let old: BTreeSet<Id> = group.iter().filter(|one| is_old(count, now, one, &group)).map(|one| one.id).collect();
+            let old: BTreeSet<Id> = group.iter().filter(|one| is_old(count, dates(one), one, &group)).map(|one| one.id).collect();
             let (candidates, staying): (Vec<_>, Vec<_>) = group.into_iter().partition(|one| old.contains(&one.id));
 
             // A candidate saved by the last look must not help another candidate go.
@@ -128,7 +131,7 @@ impl Repository {
             }
             for one in &candidates {
                 let measured = coverage.measure(&mut reader, &index, trees[&one.id], false)?;
-                match expire(count, now, one, &staying, measured.loss) {
+                match expire(count, dates(one), one, &staying, measured.loss) {
                     Some(removal) => removals.push(removal),
                     None => {
                         held.insert(one.id, Held::Missing(measured));
@@ -145,7 +148,7 @@ fn taken(found: &Found) -> Taken {
     let mut paths = snapshot.paths.clone();
     paths.sort();
     let marked = snapshot.tags.iter().any(|tag| tag.as_slice() == INCOMPLETE.as_bytes());
-    Taken { id: id_of(&found.id), time: snapshot.time, marked, host: snapshot.hostname.clone(), paths }
+    Taken { id: id_of(&found.id), time: snapshot.time, parent: snapshot.parent, marked, host: snapshot.hostname.clone(), paths }
 }
 
 /// The id of a snapshot that was found, whose digits are therefore right.

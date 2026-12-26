@@ -3,6 +3,7 @@
 Usage: tests/removing.py [SEED] PROGRAM. It needs about 100 MB in TMPDIR.
 """
 
+import datetime
 import json
 import pathlib
 import random
@@ -157,6 +158,30 @@ def check_clock(parent):
     print("a future date neither counts nor goes, past dates still order the saves")
 
 
+def check_parent(parent):
+    it = Forged(parent / "nights", PASSWORD)
+    tree = it.tree([])
+    it.index([it.close_pack()])
+    nights = []
+    for day in range(1, 92):
+        date = datetime.date(2020, 1, 1) + datetime.timedelta(days=day - 1)
+        if day == 90:
+            date = date.replace(year=2019)
+        previous = nights[min(day - 2, 88)] if nights else None
+        nights.append(it.snapshot(tree, time=f"{date}T00:00:00Z", parent=previous))
+        if day == 90:
+            retention(it.folder, 2, set(nights[:87]), [])
+    retention(it.folder, 2, {nights[87]}, [])
+    expect("the night the clock was wrong", nights[89] in names_in(it.folder / "snapshots"), True)
+    bad = it.snapshot(tree, parent="bad")
+    expect_refused("a damaged parent", it.folder, "nothing was removed", "forget", "--keep-last", 2, it.folder)
+    (it.folder / "snapshots" / bad).unlink()
+    future = it.snapshot(tree, time="2099-01-01T00:00:00Z")
+    ignored = {it.snapshot(tree, time="2010-01-01T00:00:00Z", parent=id) for id in [future, nights[0]]}
+    retention(it.folder, 2, ignored, [future])
+    print("night 90 survives both expiries despite a clock a year behind, absent and future parents do not count")
+
+
 def check_partial(parent):
     it = Forged(parent / "partial", PASSWORD)
     source = parent / "export"
@@ -259,6 +284,7 @@ def check_history(parent):
     pieces = {size: it.blob("data", bytes(size)) for size in [1, 2, 3, 9]}
     it.index([it.close_pack()])
     live = {}
+    parents = {}
 
     def save():
         host = random.choice(["here", "here", "away"])
@@ -268,13 +294,17 @@ def check_history(parent):
         nodes = [node(name, "file", content=[pieces[size]] if size else [], size=size) for name, size in files.items()]
         tree = it.tree(nodes)
         it.index([it.close_pack()])
-        name = it.snapshot(tree, time=f"{year}-01-01T00:00:00Z", hostname=host, tags=["incomplete"] if marked else None)
+        previous = random.choice([None, *[id for id, (h, *_) in live.items() if h == host]])
+        name = it.snapshot(tree, parent=previous, time=f"{year}-01-01T00:00:00Z", hostname=host, tags=["incomplete"] if marked else None)
         live[name] = (host, year, marked, files)
+        parents[name] = previous
 
     def expire(count):
         old = set()
         for name, (host, year, _, _) in live.items():
-            later = sum(h == host and year < y < 2099 and not marked for h, y, marked, _ in live.values())
+            previous = parents[name]
+            start = max(year, live[previous][1]) if previous in live and live[previous][1] < 2099 else year
+            later = sum(h == host and start < y < 2099 and not marked for h, y, marked, _ in live.values())
             if later >= count:
                 old.add(name)
         held = {name for name, (_, year, _, _) in live.items() if year == 2099}
@@ -314,6 +344,7 @@ def main():
         parent = pathlib.Path(folder)
         check_counting(parent)
         check_clock(parent)
+        check_parent(parent)
         check_partial(parent)
         check_deletions(parent)
         check_losses(parent)

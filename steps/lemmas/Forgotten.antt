@@ -2,10 +2,9 @@
 
 from Prim.Native.Nat use ℕ
 from Rattle.repository.specs.Lemmas.Among use among-behind, among-cons, among-none, first-among
-from Rattle.repository.types use time-Time
 from Rattle.steps.specs use IsAmong
 from Rattle.steps.specs.Forget use expire, is_later, is_unclear, later_ones, little_lost, snapshot, these
-from Rattle.steps.types use Snapshot, forget-Loss, forget-Taken, removal-Removal
+from Rattle.steps.types use Snapshot, forget-Dates, forget-Loss, forget-Taken, removal-Removal
 from native.Bool use leb
 from std.Bool use false, true
 from std.List use List, [], ◌∷◌
@@ -27,21 +26,21 @@ only-named-ones-go (id ∷ more) removal there =
           (is, among-behind removal.id id more among)
     ]
 
-pub only-old-ones-go : (count : ℕ) (now : time-Time) (one : forget-Taken)
+pub only-old-ones-go : (count : ℕ) (dates : forget-Dates) (one : forget-Taken)
     (staying : List forget-Taken) (loss : forget-Loss) (removal : removal-Removal)
-    → expire count now one staying loss ≡ some removal
+    → expire count dates one staying loss ≡ some removal
     → (removal ≡ snapshot one.id)
       × (is_unclear one ≡ false)
-      × (is_later one.time now ≡ false)
-      × (leb count (later_ones now one staying) ≡ true)
+      × (is_later one.time dates.now ≡ false)
+      × (leb count (later_ones dates one staying) ≡ true)
       × (little_lost loss.files loss.lost_files ≡ true)
       × (little_lost loss.bytes loss.lost_bytes ≡ true)
-only-old-ones-go count now one staying loss removal goes = grind only goes
+only-old-ones-go count dates one staying loss removal goes = grind only goes
 
-pub unclear-ones-stay : (count : ℕ) (now : time-Time) (one : forget-Taken)
+pub unclear-ones-stay : (count : ℕ) (dates : forget-Dates) (one : forget-Taken)
     (staying : List forget-Taken) (loss : forget-Loss) (removal : removal-Removal)
     → is_unclear one ≡ true
-    → ¬ (expire count now one staying loss ≡ some removal)
-unclear-ones-stay count now one staying loss removal unclear goes =
-    let (_, clear, _, _, _, _) = only-old-ones-go count now one staying loss removal goes in
+    → ¬ (expire count dates one staying loss ≡ some removal)
+unclear-ones-stay count dates one staying loss removal unclear goes =
+    let (_, clear, _, _, _, _) = only-old-ones-go count dates one staying loss removal goes in
     absurd (cc only (unclear, clear))

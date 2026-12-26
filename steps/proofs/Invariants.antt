@@ -52,8 +52,8 @@ forget-these = record { loop-id = λ now. now.removals ++ these now.id-iterator 
 abbrev pub forget-later_ones {𝓁} : forget-later_ones-given {𝓁, _}
 forget-later_ones = record {
   loop-other = λ now.
-      (now.count + later_ones now.now now.this.now now.other-iterator
-        ≡ later_ones now.now now.this.now now.snapshots.now)
+      (now.count + later_ones now.dates now.this.now now.other-iterator
+        ≡ later_ones now.dates now.this.now now.snapshots.now)
       × (now.count + length now.other-iterator ≤ length now.snapshots.now);
 }
 

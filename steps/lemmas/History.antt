@@ -3,54 +3,54 @@
 from Prim.Native.Nat use ℕ, ◌<◌, ◌≤◌
 from Rattle.repository.specs.Lemmas.Among use
     among-append, among-back, among-behind, among-cons, among-front, among-none, first-among
-from Rattle.repository.types use time-Time
 from Rattle.steps.specs use IsAmong
-from Rattle.steps.specs.Forget use later_ones, snapshot
+from Rattle.steps.specs.Forget use after_parent, is_later, is_later_of_group, later_ones, snapshot
 from Rattle.steps.specs.History use
-    Added, Change, Expired, History, Inventory, Named, NeverNamed, Part, Replaced, Saved, empty,
+    Added, Change, Changes, Expired, History, Inventory, Named, NeverNamed, Part, Replaced, Saved, empty,
     keep, saved, skip
 from Rattle.steps.specs.Lemmas.Forgotten use only-named-ones-go, only-old-ones-go
-from Rattle.steps.types use forget-Loss, forget-Taken
+from Rattle.steps.types use forget-Dates, forget-Loss, forget-Taken
 from RattleIntegers.Integer use pos
-from std.Bool use false
+from std.Bool use false, ◌&&◌
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Logic use inl, inr, ◌⊎◌
+from std.Option use none, some
 from std.Path use ap, refl, subst, sym, ◌≡◌
 
 -- Inserting one item anywhere has the same effect on a count as putting it first.
-mod _ (now : time-Time) (one : forget-Taken) where
+mod _ (dates : forget-Dates) (one : forget-Taken) where
   inserting : (other : forget-Taken) (front back : Inventory)
-      → later_ones now one (front ++ other ∷ back) ≡ later_ones now one (other ∷ (front ++ back))
+      → later_ones dates one (front ++ other ∷ back) ≡ later_ones dates one (other ∷ (front ++ back))
   inserting other [] back = refl
   inserting other (head ∷ rest) back = grind only (inserting other rest back)
 
   added-count : (other : forget-Taken) (small big : Inventory)
       → Added other small big
-      → later_ones now one big ≡ later_ones now one (other ∷ small)
+      → later_ones dates one big ≡ later_ones dates one (other ∷ small)
   added-count other small big (front, back, was, is) =
-      grind only (ap (later_ones now one) is,
-        ap (λ xs. later_ones now one (other ∷ xs)) was, inserting other front back)
+      grind only (ap (later_ones dates one) is,
+        ap (λ xs. later_ones dates one (other ∷ xs)) was, inserting other front back)
 
   part-count : {small big : Inventory} → Part small big
-      → later_ones now one small ≤ later_ones now one big
+      → later_ones dates one small ≤ later_ones dates one big
   part-count empty = omega
   part-count (skip other part) = grind only (part-count part)
   part-count (keep other part) = grind only (part-count part)
 
   saved-count : (events : List Change) (live : Inventory)
       → History events live
-      → later_ones now one live ≤ later_ones now one (saved events)
-  saved-count [] live start = grind only (ap (later_ones now one) start)
+      → later_ones dates one live ≤ later_ones dates one (saved events)
+  saved-count [] live start = grind only (ap (later_ones dates one) start)
   saved-count (Saved other ∷ past) live (before, history, (added, _)) =
       grind only (added-count other before live added, saved-count past before history)
   saved-count (Named ids ∷ past) live (before, history, (other, removed, _)) =
       grind only (added-count other live before removed, saved-count past before history)
   saved-count (Expired n time other staying loss after ∷ past) live
-      (before, history, (removed, _, _, _)) =
+      (before, history, (removed, _, _, _, _)) =
       grind only (added-count other live before removed, saved-count past before history)
 
   one-more : (event : Change) (past : List Change)
-      → later_ones now one (saved past) ≤ later_ones now one (saved (event ∷ past))
+      → later_ones dates one (saved past) ≤ later_ones dates one (saved (event ∷ past))
   one-more (Saved other) past = grind
   one-more (Named ids) past = omega
   one-more (Expired n time other staying loss after) past = omega
@@ -59,10 +59,10 @@ mod _ (now : time-Time) (one : forget-Taken) where
 mod _ (one : forget-Taken) where
   carried : (event : Change) (past : List Change)
       → Replaced one past → Replaced one (event ∷ past)
-  carried event past (n, now, staying, loss, after, there, part, enough, bound, files, bytes) =
-      (n, now, staying, loss, after,
-        among-behind (Expired n now one staying loss after) event past there,
-        part, enough, grind only (bound, one-more now one event past), files, bytes)
+  carried event past (n, dates, staying, loss, after, there, part, enough, bound, files, bytes) =
+      (n, dates, staying, loss, after,
+        among-behind (Expired n dates one staying loss after) event past there,
+        part, enough, grind only (bound, one-more dates one event past), files, bytes)
 
   apart : (other : forget-Taken) (small big : Inventory)
       → Added other small big → IsAmong one big → (one ≡ other) ⊎ IsAmong one small
@@ -91,18 +91,18 @@ mod _ (one : forget-Taken) where
       → NeverNamed one (event ∷ past) → NeverNamed one past
   earlier event past never ids there = never ids (among-behind (Named ids) event past there)
 
-  replaced-here : (n : ℕ) (now : time-Time) (staying : Inventory) (loss : forget-Loss)
+  replaced-here : (n : ℕ) (dates : forget-Dates) (staying : Inventory) (loss : forget-Loss)
       (after : Inventory) (past : List Change) (live : Inventory)
-      → History (Expired n now one staying loss after ∷ past) live
-      → Replaced one (Expired n now one staying loss after ∷ past)
-  replaced-here n now staying loss after past live history =
-      let event = Expired n now one staying loss after in
-      let (_, _, (_, same, part, goes)) = history in
+      → History (Expired n dates one staying loss after ∷ past) live
+      → Replaced one (Expired n dates one staying loss after ∷ past)
+  replaced-here n dates staying loss after past live history =
+      let event = Expired n dates one staying loss after in
+      let (_, _, (_, same, part, _, goes)) = history in
       let (_, _, _, enough, files, bytes) =
-        only-old-ones-go n now one staying loss (snapshot one.id) goes in
-      (n, now, staying, loss, after, first-among event past,
+        only-old-ones-go n dates one staying loss (snapshot one.id) goes in
+      (n, dates, staying, loss, after, first-among event past,
         subst (Part staying) (sym same) part, grind only enough,
-        grind only (part-count now one part, saved-count now one (event ∷ past) live history),
+        grind only (part-count dates one part, saved-count dates one (event ∷ past) live history),
         files, bytes)
 
   follows : (events : List Change) (live : Inventory)
@@ -129,16 +129,16 @@ mod _ (one : forget-Taken) where
                 (only-named-ones-go ids (snapshot other.id) named).1))
         ]
       ]
-  follows (Expired n now other staying loss after ∷ past) live run there never =
-      let event = Expired n now other staying loss after in
-      let (before, history, (removed, _, _, _)) = run in
+  follows (Expired n dates other staying loss after ∷ past) live run there never =
+      let event = Expired n dates other staying loss after in
+      let (before, history, (removed, _, _, _, _)) = run in
       elim (follows past before history there (earlier event past never)) [
         | inr gone ↦ inr (carried event past gone)
         | inl present ↦ elim (apart other live before removed present) [
           | inr stays ↦ inl stays
-          | inl same ↦ inr (subst (λ it. Replaced one (Expired n now it staying loss after ∷ past)) same
-              (replaced-here n now staying loss after past live
-              (subst (λ it. History (Expired n now it staying loss after ∷ past) live)
+          | inl same ↦ inr (subst (λ it. Replaced one (Expired n dates it staying loss after ∷ past)) same
+              (replaced-here n dates staying loss after past live
+              (subst (λ it. History (Expired n dates it staying loss after ∷ past) live)
                 (sym same) run)))
         ]
       ]
@@ -155,26 +155,51 @@ mod _ (one : forget-Taken) where
   -- Use the clock of each expiry. It may have gone back since.
   pub last-good-ones-stay : (n : ℕ) (events : List Change) (live : Inventory)
       → History events live → IsAmong one (saved events) → NeverNamed one events
-      → ((count : ℕ) (now : time-Time) (other : forget-Taken) (staying : Inventory)
+      → ((count : ℕ) (dates : forget-Dates) (other : forget-Taken) (staying : Inventory)
           (loss : forget-Loss) (after : Inventory)
-          → IsAmong (Expired count now other staying loss after) events
-          → (n ≤ count) × (later_ones now one (saved events) < n))
+          → IsAmong (Expired count dates other staying loss after) events
+          → (n ≤ count) × (other.parent ≡ one.parent → later_ones dates one (saved events) < n))
       → IsAmong one live
   last-good-ones-stay n events live history there never few =
       elim (follows events live history there never) [
         | inl present ↦ present
         | inr replaced ↦
-            let (count, now, staying, loss, after, when, _, enough, bound, _, _) = replaced in
-            let (at_least, fewer) = few count now one staying loss after when in
-            absurd (grind only (at_least, fewer, enough, bound))
+            let (count, dates, staying, loss, after, when, _, enough, bound, _, _) = replaced in
+            let (at_least, fewer) = few count dates one staying loss after when in
+            absurd (grind only (at_least, fewer refl, enough, bound))
       ]
+
+-- Before the next save above the parent's time, no snapshot in the group
+-- can witness a replacement, even if the new snapshot has a very early date.
+mod _ (dates : forget-Dates) (one parent : forget-Taken) where
+  no-later : (all : Inventory)
+      → dates.parent ≡ some parent.time → is_later parent.time dates.now ≡ false
+      → ((other : forget-Taken) → IsAmong other all
+          → (is_later_of_group other one && is_later other.time parent.time) ≡ false)
+      → later_ones dates one all ≡ 0
+  no-later [] known past last = refl
+  no-later (head ∷ more) known past last =
+      let tail = no-later more known past (λ other there. last other (among-behind other head more there)) in
+      let check = ap (λ p. after_parent (record dates { parent = p }) head.time) known in
+      grind only (check, past, last head (first-among head more), tail)
+
+  pub tonight-stays : (n : ℕ) (staying : Inventory) (loss : forget-Loss) (before after : Inventory)
+      → 0 < n → one.parent ≡ some parent.id → IsAmong parent before
+      → is_later parent.time dates.now ≡ false
+      → ((other : forget-Taken) → IsAmong other before
+          → (is_later_of_group other one && is_later other.time parent.time) ≡ false)
+      → ¬ Changes (Expired n dates one staying loss after) before after
+  tonight-stays n staying loss before after positive id here past last (removed, _, part, knows, goes) =
+      let none = no-later before (knows parent here id) past last in
+      let (_, _, _, enough, _, _) = only-old-ones-go n dates one staying loss (snapshot one.id) goes in
+      absurd (grind only (none, positive, enough, added-count dates one one after before removed, part-count dates one part))
 
 -- The premises admit a removal. A second save covers two of three files and bytes.
 mod _ (first second : List ℕ) (distinct : ¬ (second ≡ first)) where
   abbrev old : forget-Taken
   old = record {
     id = first; time = record { seconds = pos 1; nanoseconds = 0 };
-    host = [ 104 ]; paths = [ [ 47 ] ]; marked = false
+    parent = none; host = [ 104 ]; paths = [ [ 47 ] ]; marked = false
   }
 
   abbrev recent : forget-Taken
@@ -190,10 +215,10 @@ mod _ (first second : List ℕ) (distinct : ¬ (second ≡ first)) where
   ]
 
   pub two-saves : History
-      [ Expired 1 recent.time old [ recent ] loss [ recent ], Saved recent, Saved old ] [ recent ]
+      [ Expired 1 (record { now = recent.time; parent = none }) old [ recent ] loss [ recent ], Saved recent, Saved old ] [ recent ]
   two-saves =
       ([ old, recent ],
         ([ old ],
           ([], refl, (([], [], refl, refl), λ other there. absurd (among-none other there))),
           (([ old ], [], refl, refl), fresh)),
-        (([], [ recent ], refl, refl), refl, keep recent empty, refl))
+        (([], [ recent ], refl, refl), refl, keep recent empty, λ parent there is. absurd (cc only is), refl))
