@@ -1,6 +1,8 @@
 //! Accounting for a folder, including the synthetic folders above the requested paths.
 
 use repository::{Id, Time};
+use std::collections::BTreeSet;
+pub type RecoveryFolders = BTreeSet<PathBuf>;
 use std::ffi::OsStr;
 use std::io;
 use std::os::unix::ffi::OsStrExt;
@@ -118,6 +120,35 @@ pub fn account(
         }
     }
     Some(nodes)
+}
+
+pub const EACCES: i32 = 13;
+
+fn recovery_folder(recovery: &BTreeSet<PathBuf>, line: &(PathBuf, Unsaved)) -> bool
+    ensures { result ≡ specs.recovery_folder recovery.now line.now }
+{
+    let Unsaved::Entry(error) = &line.1 else { return false };
+    recovery.contains(&line.0) && error.raw_os_error() == Some(EACCES)
+}
+
+/// The history check may allow an unreadable lost+found. Move its line, keeping all others.
+pub fn report_recovery(
+    recovery: &BTreeSet<PathBuf>, missing: Vec<(PathBuf, Unsaved)>, left_out: &mut Vec<(PathBuf, Skipped)>,
+) -> Vec<(PathBuf, Unsaved)>
+    ensures {
+        (result ≡ specs.still_missing recovery.now missing)
+        × (left_out.new ≡ left_out.old ++ specs.reclassified recovery.now missing)
+    }
+{
+    let mut other = Vec::new();
+    for line in missing {
+        if recovery_folder(recovery, &line) {
+            left_out.push((line.0, Skipped::Recovery));
+        } else {
+            other.push(line);
+        }
+    }
+    other
 }
 
 /// Called on the final report, after the checks for changed files and requested paths.

@@ -23,11 +23,11 @@ from std.List use List, [], ◌++◌
 from std.Logic use ◌⊎◌
 from std.Path use ◌≡◌
 
-from Rattle.steps.crate.given use saved-account-given, saved-correspond-given
+from Rattle.steps.crate.given use
+    saved-account-given, saved-correspond-given, saved-report_recovery-given, saved-same_nodes-given
 from Rattle.steps.specs.Saved use names_of, nodes_of, missed, skipped
 from std.Logic use ◌↔◌
-from Rattle.steps.crate.given use saved-same_nodes-given
-from Rattle.steps.specs.Saved use SameNodes
+from Rattle.steps.specs.Saved use SameNodes, still_missing, reclassified
 
 abbrev pub impl-Steps-lists_all {𝓁} : impl-Steps-lists_all-given {𝓁, _}
 impl-Steps-lists_all = record {
@@ -230,7 +230,6 @@ prune-impl-Cleaning-drop_indexes = record {
           now.args.self.old.files now.file-iterator;
 }
 
-
 abbrev pub saved-correspond {𝓁} : saved-correspond-given {𝓁, _}
 saved-correspond = record {
   loop-answer = λ now.
@@ -247,9 +246,16 @@ saved-account = record {
         ≡ now.args.left_out.old ++ skipped now.path.bytes.now now.args.answers);
 }
 
-
 abbrev pub saved-same_nodes {𝓁} : saved-same_nodes-given {𝓁, _}
 saved-same_nodes = record {
   loop-entry = λ now.
     SameNodes now.entry-iterator now.left.now ↔ SameNodes now.read.now now.nodes.now;
+}
+
+abbrev pub saved-report_recovery {𝓁} : saved-report_recovery-given {𝓁, _}
+saved-report_recovery = record {
+  loop-line = λ now.
+    (now.other ++ still_missing now.recovery.now now.line-iterator ≡ still_missing now.recovery.now now.args.missing)
+    × (now.left_out.old ++ reclassified now.recovery.now now.line-iterator
+        ≡ now.args.left_out.old ++ reclassified now.recovery.now now.args.missing);
 }

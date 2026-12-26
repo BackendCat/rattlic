@@ -12,7 +12,7 @@ use crate::work::in_parallel;
 use crate::zone::Zone;
 use chunking::{Cutter, LARGEST, Uncut};
 use repository::{Id, Kind, Time};
-use steps::saved::{Answer, NewContent, NewNode, account, reads_back};
+use steps::saved::{Answer, EACCES, NewContent, NewNode, account, reads_back};
 pub use steps::saved::{Skipped, Unsaved};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
@@ -32,7 +32,6 @@ const READ_BYTES: u64 = 1 << 20;
 const LINK_BYTES: usize = 4096;
 /// The most that Linux allows for the names of a file's attributes together, and for the value of each.
 const ATTRIBUTE_BYTES: usize = 64 << 10;
-const EACCES: i32 = 13;
 const ENOTSUP: i32 = 95;
 /// Each of the folders that lie in each other is open meanwhile, and Linux gives a program 1024 open files.
 const DEEPEST: usize = 900;
@@ -50,7 +49,7 @@ pub struct Saved {
     pub changed_folders: usize,
     observed: Vec<(PathBuf, Time, Time)>,
     /// Until the comparison with earlier snapshots, these still count as missing.
-    pub(crate) recovery: BTreeSet<PathBuf>,
+    pub(crate) recovery: steps::saved::RecoveryFolders,
     pub(crate) empty: Vec<PathBuf>,
     pub links: usize,
     pub specials: usize,
@@ -68,13 +67,7 @@ impl Saved {
         if self.recovery.is_empty() {
             return;
         }
-        self.missing.retain(|(path, what)| {
-            if self.recovery.contains(path) && matches!(what, Unsaved::Entry(error) if error.raw_os_error() == Some(EACCES)) {
-                self.left_out.push((path.clone(), Skipped::Recovery));
-                return false;
-            }
-            true
-        });
+        self.missing = steps::saved::report_recovery(&self.recovery, std::mem::take(&mut self.missing), &mut self.left_out);
         self.left_out.sort_by(|one, other| one.0.cmp(&other.0));
     }
 

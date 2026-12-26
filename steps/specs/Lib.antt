@@ -16,6 +16,7 @@ pub mod Lemmas
 pub mod Disk
 pub mod Protocol
 pub mod Saved
+pub from Rattle.steps.specs.Saved use recovery_folder, still_missing, reclassified
 pub from Rattle.steps.specs.Saved use name_of, names_of, nodes_of, missed, skipped
 pub from Rattle.steps.specs.Saved use SameContent, SameNode, SameNodes, ReadsBack
 pub from Rattle.repository.specs use NamesPaths, NamesTree

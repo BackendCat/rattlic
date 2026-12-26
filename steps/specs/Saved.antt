@@ -1,11 +1,14 @@
-from Prim.Native.Nat use ℕ
+from Prim.Native.Nat use bit_and, ℕ
 from Rattle.steps.types use Keep, Miss, Skip, saved-Answer, saved-NewNode, saved-Skipped
 from std.List use List, [], ◌∷◌
 
 from Rattle.std.specs.System.Path.Parts use joined
 from Rattle.std.types use path-buffer-PathBuf
-from Rattle.steps.types use saved-Unsaved, Entry
-from Prim.Native.Nat use bit_and
+from Rattle.steps.types use saved-Unsaved, Entry, Recovery
+from Rattle.std.specs.Collections.BTree use has
+from Rattle.std.specs.System.Path use order
+from native.Bool use eqb
+from std.Bool use Bool, cond, false, ◌&&◌
 from Rattle.repository.specs use Pairwise, ReadsTree
 from Rattle.repository.types use File, Folder, Link, Special, tree-Content, tree-Node, tree-Tree
 from Rattle.steps.types use
@@ -26,8 +29,7 @@ nodes_of [] = []
 nodes_of (Keep node ∷ rest) = node ∷ nodes_of rest
 nodes_of (_ ∷ rest) = nodes_of rest
 
-
--- As in std::io::Error, the model sees errno or zero for a custom message.
+-- The standard library models an IO error by a number, without its message.
 abbrev pub missed : List ℕ → List saved-Answer → List (path-buffer-PathBuf × saved-Unsaved)
 missed parent [] = []
 missed parent (Miss name error ∷ rest) = (record { bytes = joined parent name }, Entry error) ∷ missed parent rest
@@ -38,6 +40,28 @@ skipped parent [] = []
 skipped parent (Skip name why ∷ rest) = (record { bytes = joined parent name }, why) ∷ skipped parent rest
 skipped parent (_ ∷ rest) = skipped parent rest
 
+abbrev Missing : Type 0
+Missing = path-buffer-PathBuf × saved-Unsaved
+
+abbrev Folders : Type 0
+Folders = List (path-buffer-PathBuf × Unit {0})
+
+abbrev pub recovery_folder : Folders → Missing → Bool
+recovery_folder folders (path, Entry number) =
+    has (λ other. order path.bytes other.bytes) folders && eqb number 13
+recovery_folder _ _ = false
+
+abbrev pub still_missing : Folders → List Missing → List Missing
+still_missing folders [] = []
+still_missing folders (line ∷ rest) =
+    let more = still_missing folders rest in
+    cond (recovery_folder folders line) more (line ∷ more)
+
+abbrev pub reclassified : Folders → List Missing → List (path-buffer-PathBuf × saved-Skipped)
+reclassified folders [] = []
+reclassified folders (line ∷ rest) =
+    let more = reclassified folders rest in
+    cond (recovery_folder folders line) ((line.0, Recovery) ∷ more) more
 
 abbrev pub restored : saved-NewContent → tree-Content
 restored (NewFile ids _) = File ids
