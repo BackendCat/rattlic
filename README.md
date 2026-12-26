@@ -128,7 +128,7 @@ again what the other has saved.
 
 ## Remove old backups
 
-If you used rattlic 0.4 or older or restic, mount your disks and run a backup with 0.5 on each host with the same paths
+If you used rattlic 0.4 or older or restic, mount your disks and run a backup with this version on each host with the same paths
 before your first `forget`. [Check for missing files](docs/guarantees.md#what-can-still-be-lost) in each group.
 
     $ ./rattlic forget --keep-last 2 /mnt/backup
@@ -145,7 +145,8 @@ before your first `forget`. [Check for missing files](docs/guarantees.md#what-ca
 
 Read `disappearing:` **before** removal with `--dry-run`. It lists every regular file path that will disappear from a group,
 with the newest snapshot that has it. A real run shows the count and up to five paths after removal.
-A file with changed contents at the same path does not appear here.
+A file with changed contents at the same path does not appear here. If the count is unknown,
+check the snapshots before removal. Keep the log private.
 
 Here `--keep-last 2` checks every group in the repository. Each removal needs two later snapshots of the same host and paths that count and stay.
 Add `--keep-tag reviewed` to spare snapshots tagged `reviewed`. Repeat it for other tags.

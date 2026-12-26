@@ -575,11 +575,20 @@ def check_recover(parent):
             expect("recovery only after loss", run.stdout.count(b"restic recover -r "), int(real_loss))
             expect("how many hidden", b"and 2 more" in run.stdout, real_loss and count > 5)
         if count == 7:
-            restic(it.folder, "recover")
+            # Follow the two commands in the guide. Neither the old id nor the old path works now.
+            guide = (pathlib.Path(__file__).resolve().parents[1] / "docs/commands.md").read_text()
+            example = "    restic recover -r REPOSITORY\n    rattlic find REPOSITORY NAME"
+            expect("recovery example", example in guide, True)
+            restic(it.folder, "recover", "-r", it.folder)
             found = json.loads(restic(it.folder, "snapshots", "--json"))
             expect("recovery snapshot", len(found), 1)
             listing = program("list", it.folder, found[0]["id"])
             expect("all names recovered", sum(line.startswith(b"file ") for line in listing.stdout.splitlines()), count)
+            result = program("find", it.folder, "6")
+            path, = [line for line in result.stdout.decode().splitlines() if line.endswith("/6")]
+            target = parent / "recovered"
+            expect("use the new path", program("restore", "--path", path, it.folder, found[0]["id"], target).returncode, 0)
+            expect("restored from recovery snapshot", (target / "6").read_bytes(), b"")
 
 
 def check_quiet_groups(parent):

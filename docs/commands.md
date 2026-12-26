@@ -311,6 +311,9 @@ with `--dry-run` first, which says what would go and changes nothing.
 
 - `forget REPOSITORY SNAPSHOT...` removes those that you name, each by 8 digits of its id or more, as `snapshots` prints
   them. This bypasses all retention checks, even for the last copy. `latest` is refused.
+  Since 0.6 even one id reads the listings of every snapshot in its group. On a warm SSD, a million files in
+  30 snapshots took about 10 seconds. A slow disk can take much longer. The real run holds an exclusive lock
+  while it reads them. A trial takes no lock.
 - `forget --keep-last N REPOSITORY` checks every group. A snapshot can go only if N later snapshots of the same host and paths
   count and stay. [Incomplete snapshots](#incomplete-snapshots) can go but do not count. Future snapshots stay and do
   not count. Snapshots made at the same moment cannot replace each other.
@@ -338,11 +341,27 @@ in the group (host and sorted backup paths). Even an empty file counts. A rename
 even if every byte stays. A regular file at the same path with different contents hides that change.
 Links and folders do not cover regular files. This list says nothing about which bytes `prune` can free.
 
+Groups with no disappearing files are silent. A single zero means none disappear in any group.
+For a backup by another program, a missing full path may have a shorter spelling. For example,
+for `/home/ada/photos` the list tries `/ada/photos` before `/photos`. Only the list uses this match.
+If two paths lead to the same name, or no spelling matches (as with `restic backup .`),
+`names differ` names the snapshot. The count is unknown and the list can miss files or include ones that stay.
+
 Each `last in this group:` line gives the newest snapshot with the file and its path as in `list`.
 Use `--dry-run` to see them all and restore before removal. The real run shows the first five per group
-in path order, after removal. Keep the log private. These lines do not change the exit status.
+in path order, after removal, and says how many more there are. Keep the log private. These lines do not change the exit status.
 A named removal still works with damaged trees. An unreadable listing makes the count unknown.
 The report names the affected snapshot and says whether paths might be missing or might still survive.
+
+**After an accidental removal**, stop cleanup jobs. The removed ids no longer work.
+Before `prune`, try the following with restic and look for the file again.
+
+    restic recover -r REPOSITORY
+    rattlic find REPOSITORY NAME
+
+Restic can rebuild the index and save unreferenced trees in a new snapshot.
+Use the id and full path from `find`, including the tree id at the front, with `restore --path`.
+Recovery cannot replace missing bytes. A tree already in use may only appear in another snapshot.
 
 **A last look.** For each candidate, count regular files and their bytes. Only snapshots in the same
 group outside the candidate set provide cover, including marked and future snapshots. A candidate
@@ -379,7 +398,10 @@ once you have checked every group.
 If a host or a path of a snapshot is not UTF-8, several names may look the same in it. Nobody can tell its group then, so `--keep-last`
 keeps it, and says so.
 
-If an index or pack stops `--keep-last`, read the repair advice and run `check --read-data` before repair.
+A missing pack named by the index stops `--keep-last` with status 2, even for a pack outside the group.
+Read the repair advice and run `rattlic check --read-data REPOSITORY` before repair.
+Naming ids still works despite an index or pack warning. The real run prints it **after removal**.
+Check the trial first. Comparing pack names does not detect damaged bytes inside a pack.
 An unfinished snapshot file stops `--keep-last`. If `forget` is interrupted during removal, it reports which snapshots went.
 
 Rules like restic's `--keep-daily` are missing. `restic forget` knows none of these rules: for it an

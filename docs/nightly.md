@@ -28,13 +28,30 @@ to save go to the end of the line. Adding a path starts a new group. Each run ca
 If restic writes to it, pause the jobs until you have backed up each affected group again with rattlic
 and checked the report. Even a successful restic run can save an empty mount point.
 
+**To review before removal**, schedule just `rattlic backup` and run cleanup separately.
+The script prints its report after `prune` on a normal run. By then it can be too late to use
+`restic recover`. The final problem list omits disappearing paths. Pause all cleanup jobs first.
+
+    rattlic forget --dry-run --keep-last 30 /mnt/backup/copies
+
+Read `disappearing:` and restore any files you need. The trial reserves nothing.
+Run the same command without `--dry-run` only when ready. Read the result before running `prune`.
+If files went by mistake, try `restic recover -r /mnt/backup/copies` before pruning.
+[Find the new id and path](commands.md#forget) to restore from. Keep the reports private.
+
 Give a disk that is sometimes away its own job and notes. Run it at a different hour.
-Save a folder on the disk because rattlic cannot exclude an unreadable `lost+found` at the top of an ext4 disk.
+Back up a folder on that disk so its absence stops the job.
 
     nightly.sh "$HOME/.local/state/nightly-disk" /mnt/backup/copies "/media/NAME/DISK/files"
 
 When the disk is away and `files` is missing, this job stops with status 2 and the home job still runs.
 If you back up `/media/NAME` and the mount point itself vanishes, the files look deleted.
+
+From 0.6, check `left out:` even after status 0. If permission is denied on a root-only
+`lost+found` at the filesystem root or a change of device, rattlic can report it under `left out:`.
+This applies only if you did not request it directly and it is absent from every snapshot
+checked for gaps in this group. Even an earlier empty folder counts as present.
+Check the folder as root for files recovered by fsck. The short problem list omits this line.
 
 Once a week, at an hour when the other does not run:
 

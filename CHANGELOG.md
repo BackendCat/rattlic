@@ -3,12 +3,16 @@
 ## 0.6.0
 
 - `forget` reports regular file paths disappearing from each group and the newest snapshot with each file.
-  Try `--dry-run` for every path. After removal the report shows at most five per group. Status is unchanged.
+  Try `--dry-run` for every path. The list matches relative restic paths when possible and flags uncertain counts.
+  After removal it shows at most five paths per group and how to try `restic recover` before `prune`.
+  Even `forget REPOSITORY ID` now reads listings for the whole group. A real removal holds an exclusive lock
+  during that work. Allow about 10 seconds on a warm SSD for a million files in 30 snapshots. Slow disks take longer.
 
 - `forget --keep-last N` accepts repeated `--keep-tag NAME` to spare matching snapshots.
   Any requested tag missing from the repository stops removal with status 2.
 
-- When a damaged index or pack stops automatic expiry, `forget` gives repair advice as `prune` does.
+- A missing indexed pack now stops `forget --keep-last` with status 2. Read the repair advice.
+  Naming ids still removes them despite damage. Check the warning in a trial and run `check --read-data` first.
 
 - `backup` reports a disk's inaccessible root-only `lost+found` as `left out:` with status 0
   if absent from all snapshots compared and not requested itself. Check it for files recovered by fsck.
