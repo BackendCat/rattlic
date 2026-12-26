@@ -113,6 +113,9 @@ again what the other has saved.
 
 ## Remove old backups
 
+If you have backups made by rattlic 0.4 or restic, run a backup with rattlic 0.5 before your first `forget`
+and [check what the older backups may lack](docs/guarantees.md#what-can-still-be-lost).
+
     $ ./rattlic forget --keep-last 2 /mnt/backup
     removed: e5874bb4  2026-12-21T20:00:01+01:00  laptop  /home/ada/photos
     removed: 86c9a53c  2026-12-22T20:00:01+01:00  laptop  /home/ada/photos
