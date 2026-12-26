@@ -64,7 +64,9 @@ snapshots can expire under the usual rules.
 - Read the lines with `incomplete:` and `kept:`. Also look for `none goes for`, which can leave the status at 0 while the disk fills up.
 - If you miss a file, look with `find` before N more nights have passed. The loss estimate alone gives no warning below half.
 - Give files that you can't replace a backup of their own with a larger N, and keep a second copy on another disk.
-- Run `check --read-data` once a week. Only that finds a byte that went bad on the disk.
+- Run `check --read-data` once a week. A planned policy removal also checks indexed bytes.
+  Before any such removal the real run flushes the repository under lock. A failed read or flush stops it with 2.
+  Named removal bypasses both protections.
 - `restic forget` knows none of these rules. Use only one of the two.
 
 ## Promises
@@ -164,6 +166,20 @@ folder. An error at the root can stop the backup.
 | 2: it was not done, or not all of it, and the standard error says why. Also for a failed report if the repository did not change | tests | `check_refusals` in `pruning.py`, `check_closed_output` in `trouble.py` |
 | 4: a repository change succeeded but the report could not be written | tests | `check_reports` in `removing.py` |
 | 10, 11 and 12: no repository, locked, wrong password, as for restic | tests | `check_password_sources` in `repositories.py`, `check_locks_after_restart` in `strange.py`, `check_refusals` in `backups.py` |
+
+## The deletion step
+
+**Proof.** From a sound start under the disk rules, any step that does not
+forget a reported, still owed snapshot leaves it owed and durable with a
+durable index entry and pack for every piece it needs.
+See `kept_after_step` in `steps/lemmas/Model/Promise.antt`.
+
+The model assumes fixed contents for each name, correct dependencies, flushes
+and lock discipline. It allows any order of unsynced name changes at a cut.
+It cannot tell whether the user wanted a deletion, whether the system calls
+follow these rules or whether media still return those bytes. The expiry
+decision has separate proofs above. The scan, status and restored bytes on
+disk are tested. A scan cannot protect against damage after the read.
 
 ## Together
 

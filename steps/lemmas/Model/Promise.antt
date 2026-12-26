@@ -10,7 +10,7 @@ from Rattle.steps.specs.Disk use
 from Rattle.steps.specs.Lemmas.Model.Invariant use Good, Holds, not_both
 from Rattle.steps.specs.Lemmas.Model.Steps use always_good, is_never
 from Rattle.steps.specs.Protocol use
-    Notes, Reachable, Rules, State, Step, World, all_rules, busy, create, find, idle, power_cut,
+    Notes, Reachable, Rules, State, Step, World, all_rules, busy, create, find, goes_on, idle, power_cut,
     remove, report, seize, set_owed, share, stop, survey, sync
 from native.Bool use eqb
 from std.Bool use Bool, false, true
@@ -156,3 +156,29 @@ mod _ (w : World) (r : Rules) where
       go true e = rw e refl
       go false e = rw e it
   owed_until_forgotten (power_cut _ _) z it = inl it
+
+-- Even for a removal interrupted before the next step we get durable
+-- witnesses, not just the entries visible in the current directory.
+mod _ (w : World) where
+  pub kept_after_step : {from s t : State}
+      → Good w from → Reachable w all_rules from s
+      → (step : Step w all_rules s t) (z : Name)
+      → Holds (s.owed z) → ¬ Forgets w all_rules step z
+      → Holds (t.owed z) × Holds (sure (t.folders snapshot z))
+        × ((b : Key) → w.needs z b
+          → (x : Name) × (p : Name)
+            × Holds (sure (t.folders index x)) × w.lists x b p
+            × Holds (sure (t.folders pack p)) × w.holds p b)
+  kept_after_step {t = t} good run step z owed kept =
+      elim (owed_until_forgotten w all_rules step z owed) [
+        | inr forgot ↦ absurd (kept forgot)
+        | inl stays ↦
+            let disk = (always_good w good (goes_on run step)).sound in
+            let safe = disk.owed_are_sure z stays in
+            (stays, safe, λ b need.
+              let (x, p, stable, lists) = disk.snapshots z b
+                (seen_may (t.folders snapshot z) (sure_seen (t.folders snapshot z) safe)) need in
+              let (present, holds) = disk.indexes x b p
+                (seen_may (t.folders index x) (sure_seen (t.folders index x) stable)) lists in
+              (x, p, stable, lists, present, holds))
+      ]
