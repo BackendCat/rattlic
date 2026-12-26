@@ -5,7 +5,7 @@ use crate::folder::{Packs, Repository, Snapshots, names};
 use crate::open_folder::OpenFolder;
 use crate::quoted;
 use repository::{Blob, Content, Id, Index, Kind, Node, Tree, account, complete, matching, open_blob, open_tree};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::fs::File;
 use std::io::{self, Write};
@@ -22,6 +22,7 @@ pub struct FileVersion {
     pub id: String,
     pub problem: Option<String>,
     pieces: Vec<Id>,
+    stated_sizes: BTreeSet<u64>,
 }
 
 pub struct Versions {
@@ -148,14 +149,16 @@ impl Repository {
                     let row = account(&mut rows, pieces.clone());
                     if row == copies.len() {
                         copies.push(FileVersion {
-                            first: i, last: i, path: path.to_path_buf(), size: node.size,
+                            first: i, last: i, path: path.to_path_buf(), size: None, stated_sizes: BTreeSet::new(),
                             id: hex(&sha256::sha256(&pieces.iter().flatten().copied().collect::<Vec<_>>())), problem: None, pieces: Vec::new(),
                         });
                     }
                     let copy = &mut copies[row];
-                    if let (Some(a), Some(b)) = (copy.size, node.size) && a != b {
-                        faults.push(format!("{} in {}: sizes {a} and {b} for the same pieces", copy.id, found.id));
-                        copy.size = None;
+                    if let Some(size) = node.size && copy.stated_sizes.insert(size) {
+                        if let Some(first) = copy.size {
+                            faults.push(format!("{} in {}: sizes {first} and {size} for the same pieces", copy.id, found.id));
+                        }
+                        copy.size = (copy.stated_sizes.len() == 1).then_some(size);
                     }
                     copy.last = i;
                     copy.path = path.to_path_buf();
@@ -233,6 +236,10 @@ fn inspect(
 }
 
 fn check_size(copy: &FileVersion, size: u64) -> Result<u64, String> {
+    // If snapshots disagree, keep a recoverable version only when a stated size fits.
+    if copy.stated_sizes.len() > 1 && !copy.stated_sizes.contains(&size) {
+        return Err(format!("no snapshot size agrees with the {size} bytes in the pieces"));
+    }
     if let Some(expected) = copy.size && expected != size {
         return Err(format!("snapshot says {expected} bytes, pieces give {size}"));
     }

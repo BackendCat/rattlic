@@ -1,4 +1,4 @@
-"""One path across snapshots. Run versions.py [real1|real2|damage|output|paths|large] PROGRAM."""
+"""One path across snapshots. Run versions.py [real1|real2|damage|output|paths|sizes|large] PROGRAM."""
 
 import errno
 import json
@@ -172,6 +172,31 @@ def damage(root):
     print("damage: snapshot, unfinished, payload, truncation, header, lost pack, lost index, lost tree")
 
 
+def sizes(root):
+    """An omitted or conflicting size must not erase the other sightings' lengths."""
+    for i, (lengths, status, recover) in enumerate([
+        ([None, 9], 1, False), ([9, 8], 1, False), ([None, 3], 0, True),
+        ([None, None], 0, True), ([3, 9], 1, True), ([9, 8, 3], 1, True),
+    ]):
+        repo = Forged(root / f"repo{i}", PASSWORD)
+        piece = repo.blob("data", b"abc")
+        for day, size in enumerate(lengths, 1):
+            entry = node(FILE, "file", content=[piece])
+            if size is not None:
+                entry["size"] = size
+            repo.snapshot(repo.tree([entry]), time=f"2026-01-{day:02}T00:00:00Z")
+        repo.close_pack()
+        repo.index(repo.packs)
+        for flags in [(), ("--read-data",)]:
+            target = root / f"out{i}-{len(flags)}"
+            result = run(repo.folder, FILE, *flags, "--save", "all", "--to", target, status=status)
+            expect("copies with a supported size", [p.read_bytes() for p in target.iterdir()], [b"abc"] if recover else [])
+            if status:
+                assert b"fault:" in result
+            if not recover:
+                assert b"missing:" in result and b"verified" not in result and b"present (unchecked)" not in result
+
+
 def paths(root):
     repo = Forged(root / "repo", PASSWORD)
     text = repo.blob("data", b"right")
@@ -318,9 +343,9 @@ def large(root):
 
 
 def main():
-    cases = {"paths": paths, "output": output, "damage": damage, "large": large,
+    cases = {"paths": paths, "output": output, "damage": damage, "sizes": sizes, "large": large,
              "real1": lambda root: real(root, 1), "real2": lambda root: real(root, 2)}
-    for name in sys.argv[1:-1] or ["real1", "real2", "paths", "damage", "output"]:
+    for name in sys.argv[1:-1] or ["real1", "real2", "paths", "damage", "output", "sizes"]:
         with tempfile.TemporaryDirectory() as temporary:
             cases[name](Path(temporary))
 
