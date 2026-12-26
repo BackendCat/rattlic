@@ -6,10 +6,12 @@ Usage: tests/removing.py [SEED] PROGRAM. It needs about 100 MB in TMPDIR.
 import json
 import pathlib
 import random
+import shlex
 import sys
 import tempfile
+import time
 
-from forge import Forged
+from forge import Forged, node
 from helpers import PASSWORD, contents, expect, expect_same, program, restic
 
 
@@ -101,15 +103,225 @@ def check_forget(parent):
     print("forget removes the named snapshots, and refuses what is not clear")
 
 
+def retention(folder, count, gone, held):
+    before = names_in(folder / "snapshots")
+    trial = program("forget", "--dry-run", "--keep-last", count, folder)
+    expect("a preview changes nothing", names_in(folder / "snapshots"), before)
+    run = program("forget", "--keep-last", count, folder)
+    expect(f"retention: {run.stdout} {run.stderr}", before - names_in(folder / "snapshots"), gone)
+    expect("status", (trial.returncode, run.returncode), (int(bool(held)),) * 2)
+    warnings = [line for line in run.stdout.splitlines() if line.startswith(b"kept: ")]
+    expect("the same warnings", [line for line in trial.stdout.splitlines() if line.startswith(b"kept: ")], warnings)
+    expect("held snapshots", {line.split()[-1].decode() for line in warnings}, set(held[:5]))
+    expect("the rest", b"more kept" in run.stdout, len(held) > 5)
+    return warnings
+
+
+def check_counting(parent):
+    it = Forged(parent / "counting", PASSWORD)
+    source = parent / "one"
+    source.write_bytes(b"one")
+    expect("a complete backup", program("backup", it.folder, source).returncode, 0)
+    first, = names_in(it.folder / "snapshots")
+    restic(it.folder, "backup", "--tag", "night,incomplete", source)
+    marked, = names_in(it.folder / "snapshots") - {first}
+    retention(it.folder, 1, set(), [])
+    restic(it.folder, "backup", "--tag", "not-incomplete", source)
+    retention(it.folder, 1, {first, marked}, [])
+
+    tree = it.tree([])
+    it.index([it.close_pack()])
+    for tags in ("incomplete", ["night", 3], [None]):
+        bad = it.snapshot(tree, tags=tags)
+        expect_refused("unreadable tags", it.folder, "nothing was removed", "forget", "--keep-last", 1, it.folder)
+        (it.folder / "snapshots" / bad).unlink()
+    print("a tag excludes a replacement, and an unreadable tag stops forget")
+
+
+def check_clock(parent):
+    it = Forged(parent / "clock", PASSWORD)
+    source = parent / "clock-file"
+    source.write_bytes(b"old")
+    restic(it.folder, "backup", "--time", "2098-01-01 00:00:00", source)
+    future, = names_in(it.folder / "snapshots")
+    source.write_bytes(b"new")
+    expect("a save after the clock went back", program("backup", it.folder, source).returncode in (0, 1), True)
+    warning, = retention(it.folder, 1, set(), [future])
+    expect("clock warning", b"future" in warning, True)
+
+    # Both times in the past are indistinguishable from two saves in timestamp order.
+    restic(it.folder, "backup", "--time", "2004-03-02 01:00:00", source)
+    backdated = {entry["id"] for entry in json.loads(restic(it.folder, "snapshots", "--json")) if entry["time"].startswith("2004")}
+    expect("one backdated save", len(backdated), 1)
+    retention(it.folder, 1, backdated, [future])
+    print("a future date neither counts nor goes, past dates still order the saves")
+
+
+def check_partial(parent):
+    it = Forged(parent / "partial", PASSWORD)
+    source = parent / "export"
+    source.mkdir()
+    file = source / "keep"
+    file.write_bytes(b"local")
+    expect("a first save", program("backup", it.folder, source).returncode, 0)
+    good, = names_in(it.folder / "snapshots")
+    file.chmod(0)
+    try:
+        expect("a partial save", program("backup", it.folder, source).returncode, 1)
+    finally:
+        file.chmod(0o600)
+    file.write_bytes(b"remote")
+    restic(it.folder, "backup", "--host", "elsewhere", source)
+    snapshots = json.loads(restic(it.folder, "snapshots", "--json"))
+    expect("three saves", len(snapshots), 3)
+    marked = any("incomplete" in (entry.get("tags") or []) for entry in snapshots)
+    retention(it.folder, 1, set(), [] if marked else [good])
+    expect("prune", program("prune", it.folder).returncode, 0)
+    restic(it.folder, "check", "--read-data")
+    expect("the local bytes", restic(it.folder, "dump", good, file), "local")
+    print("a successful remote backup after a partial local save cannot displace the local file")
+
+
+def check_deletions(parent):
+    it = Forged(parent / "intended deletion", PASSWORD)
+    source = parent / "photos"
+    source.mkdir()
+    first = source / "first"
+    first.write_bytes(b"lost")
+    second = source / "second"
+    second.hardlink_to(first)
+    (source / "last").write_bytes(b"stays")
+    restic(it.folder, "backup", "photos", cwd=parent)
+    old, = names_in(it.folder / "snapshots")
+    expect("a different layout", program("backup", it.folder, source).returncode, 0)
+    retention(it.folder, 1, {old}, [])
+
+    # Both hard links count. A matching file at a different path covers both names.
+    renamed = source / "new"
+    first.rename(renamed)
+    second.unlink()
+    before = names_in(it.folder / "snapshots")
+    restic(it.folder, "backup", source)
+    retention(it.folder, 1, before, [])
+    renamed.unlink()
+    good, = names_in(it.folder / "snapshots")
+    restic(it.folder, "backup", source)
+    for _ in range(2):
+        warning, = retention(it.folder, 1, set(), [good])
+        expect("the missing path", b"/new" in warning and b"1 of 2 files" in warning, True)
+    command = shlex.split(warning.decode().split("To remove it: ")[1])
+    expect("a complete command", command, ["rattlic", "forget", str(it.folder), good])
+    expect("by name", program(*command[1:]).returncode, 0)
+    expect("gone", good in names_in(it.folder / "snapshots"), False)
+
+    last, = names_in(it.folder / "snapshots")
+    (source / "last").unlink()
+    restic(it.folder, "backup", source)
+    retention(it.folder, 1, set(), [last])
+    print("moved files count across relative and absolute layouts, half lost or an empty replacement needs a name")
+
+
+def check_losses(parent):
+    it = Forged(parent / "loss", PASSWORD)
+    a, b, c = [it.blob("data", text) for text in (b"a", b"b", b"cc")]
+    data = it.close_pack()
+    files = [node(name, "file", content=[blob], size=size) for name, blob, size in [("a", a, 1), ("b", b, 1), ("c", c, 2)]]
+    tree = it.tree(files)
+    old = [it.snapshot(tree, time=f"2020-01-01T00:00:{i:02}Z") for i in range(8)]
+    it.snapshot(it.tree(files[:2]))
+    empty = it.tree([])
+    no_files = it.snapshot(empty, time="2019-01-01T00:00:00Z")
+    # Each path counts, even though the entry at a is now a directory.
+    changed = it.snapshot(it.tree(files[:2]), time="2018-01-01T00:00:00Z", hostname="changed")
+    it.snapshot(it.tree([node("a", "dir", subtree=empty), files[1]]), hostname="changed")
+    it.index([data, it.close_pack()])
+    lines = retention(it.folder, 1, {no_files, changed}, old)
+    expect("exactly half the bytes", all(b"2 of 4 bytes" in line for line in lines), True)
+    print("the byte threshold, changed types, empty snapshots and many held at once")
+
+
+def check_unreadable(parent):
+    it = Forged(parent / "unreadable", PASSWORD)
+    empty = it.tree([])
+    it.snapshot(empty)
+    old = it.snapshot(empty, time="2000-01-01T00:00:00Z")
+    broken = it.snapshot(it.tree([node("bad", "dir", subtree="1" * 64)]), hostname="z")
+    it.index([it.close_pack()])
+    for trial in (["--dry-run"], []):
+        expect_refused("a missing listing in another group", it.folder, "folder listing", "forget", *trial, "--keep-last", 1, it.folder)
+    expect("naming still works", program("forget", it.folder, broken, old).returncode, 0)
+    print("a missing listing stops every automatic removal")
+
+
+def check_history(parent):
+    """Compare the live ids after each save and removal, also across ties and changes of count."""
+    it = Forged(parent / "history", PASSWORD)
+    pieces = {size: it.blob("data", bytes(size)) for size in [1, 2, 3, 9]}
+    it.index([it.close_pack()])
+    live = {}
+
+    def save():
+        host = random.choice(["here", "here", "away"])
+        year = random.choice([*range(2000, 2020), 2099])
+        marked = random.randrange(4) == 0
+        files = {name: random.choice([0, *pieces]) for name in "abcdef" if random.randrange(2)}
+        nodes = [node(name, "file", content=[pieces[size]] if size else [], size=size) for name, size in files.items()]
+        tree = it.tree(nodes)
+        it.index([it.close_pack()])
+        name = it.snapshot(tree, time=f"{year}-01-01T00:00:00Z", hostname=host, tags=["incomplete"] if marked else None)
+        live[name] = (host, year, marked, files)
+
+    def expire(count):
+        old = set()
+        for name, (host, year, _, _) in live.items():
+            later = sum(h == host and year < y < 2099 and not marked for h, y, marked, _ in live.values())
+            if later >= count:
+                old.add(name)
+        held = {name for name, (_, year, _, _) in live.items() if year == 2099}
+        for name in old:
+            host, _, _, files = live[name]
+            others = [f for other, (h, _, _, f) in live.items() if h == host and other not in old]
+            lost = [size for path, size in files.items() if not any(path in f or size in f.values() for f in others)]
+            if lost and (2 * len(lost) >= len(files) or sum(lost) and 2 * sum(lost) >= sum(files.values())):
+                held.add(name)
+        gone = old - held
+        retention(it.folder, count, gone, sorted(held, key=lambda name: (live[name][1], name)))
+        for name in gone:
+            del live[name]
+
+    deadline = time.monotonic() + 60
+    events = 0
+    while time.monotonic() < deadline:
+        choice = random.random()
+        if len(live) < 2 or choice < 0.55:
+            save()
+        elif choice < 0.7:
+            name = random.choice(list(live))
+            expect("by id", program("forget", it.folder, name).returncode, 0)
+            del live[name]
+        else:
+            expire(random.randint(1, 3))
+        expect("live snapshots", names_in(it.folder / "snapshots"), set(live))
+        events += 1
+    print(f"{events} saves, expiries and named removals agreed with the model in one minute")
+
+
 def main():
     seed = int(sys.argv[1]) if len(sys.argv) > 2 else random.randrange(1 << 32)
     print("seed", seed)
     random.seed(seed)
     with tempfile.TemporaryDirectory() as folder:
         parent = pathlib.Path(folder)
+        check_counting(parent)
+        check_clock(parent)
+        check_partial(parent)
+        check_deletions(parent)
+        check_losses(parent)
+        check_unreadable(parent)
         check_keep_last(parent)
         check_moments(parent)
         check_forget(parent)
+        check_history(parent)
 
 
 main()
