@@ -7,8 +7,9 @@
 - The command asks Linux to disable core dumps before reading a password. If that fails it warns and continues.
   Earlier dumps are unchanged and may contain keys.
 - Reading repository keys now avoids table lookups indexed by their Base64 characters.
-- New proofs: `backup` puts each name it was given into the snapshot or into a line of its report, and `restore`
-  plans each entry once, covers each file from start to end and counts every outcome before it says that all went well.
+- New proofs cover how `backup` accounts for each name supplied to it, and how `restore` plans decoded
+  entries, checks the ranges of a file and compares totals before publication. Tests cover the disk operations
+  and the printed reports.
 - SHA-256 and scrypt come from the library passhash.
 
 ## 0.6.0

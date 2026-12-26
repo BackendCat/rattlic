@@ -232,7 +232,9 @@ reads, writes and removes, and is only tested, by killing it and cutting it off 
   available even if a power cut interrupts removal.
 - **The cryptography, hexadecimal, Base64 and JSON** do what the specifications beside them say.
 
-No proof covers names, sizes and times, or how index files are read: only tests find a mistake there.
+The backup checks one answer per supplied name and compares names, permissions and modification times
+when reading back a tree. The restore checks piece ranges and file lengths. Tests cover the directory
+walk, reading index files, writing to disk and reporting what happened.
 
 **[All promises](docs/guarantees.md)**, with the proof or test that holds each, what they rely on, and what we do not promise.
 [How it is built](docs/architecture.md).
