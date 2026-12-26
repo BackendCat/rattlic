@@ -62,13 +62,15 @@ Only `init`, `backup`, `forget` and `prune` change the repository. `backup` chan
 ends with 0  all is well, and all was done, also if `find` finds nothing
           1  it was done as far as possible, and lines that start with `fault:`, `missing:`, `incomplete:` or `kept:` say what is wrong
           2  it was not done, or not all of it, and the standard error says why and what is there
-         10  the same: there is no repository
-         11  the same: another program has locked the repository
-         12  the same: the password is wrong";
+          4  the repository changed but the report could not be written. Check before repeating
+         10  there is no repository
+         11  another program has locked the repository
+         12  the password is wrong";
 
 /// How the program ends, as `USAGE` says. 10 to 12 mean the same for restic.
 const FAULTS: u8 = 1;
 const NOT_DONE: u8 = 2;
+const REPORT_LOST: u8 = 4;
 const NO_REPOSITORY: u8 = 10;
 const LOCKED: u8 = 11;
 const WRONG_PASSWORD: u8 = 12;
@@ -77,6 +79,12 @@ const WRONG_PASSWORD: u8 = 12;
 struct Failure {
     message: String,
     status: u8,
+}
+
+impl Failure {
+    fn report(message: String, changed: bool) -> Self {
+        Failure { message, status: if changed { REPORT_LOST } else { NOT_DONE } }
+    }
 }
 
 impl From<String> for Failure {
@@ -227,7 +235,9 @@ fn is_empty(path: &Path) -> bool {
 fn init(folder: &Path) -> Result<bool, Failure> {
     let id = Repository::create(folder, &new_password()?)?;
     let made = format!("made: repository {} in {}", &id[..LEAST_DIGITS], shown(folder));
-    print(&[made, "without this password nobody can open the backup, so keep it somewhere else too".to_string()])?;
+    let advice = "without this password nobody can open the backup, so keep it somewhere else too";
+    print(&[made.clone(), advice.to_string()])
+        .map_err(|error| Failure::report(format!("{error}\n{made}\n{advice}"), true))?;
     Ok(false)
 }
 
@@ -303,7 +313,7 @@ fn backup(folder: &Path, paths: &[&Path], accept_missing: Option<&str>) -> Resul
     let end = format!("{start}: snapshot {}", &id[..LEAST_DIGITS]);
     lines.push(end.clone());
     // The snapshot is there by now, so whoever reads only the error must learn how it ended.
-    print(&lines).map_err(|error| format!("{error}\nthis is about the report. The backup ended: {end}"))?;
+    print(&lines).map_err(|error| Failure::report(format!("{error}\nthis is about the report. The backup ended: {end}"), true))?;
     Ok(mark.is_some() || clock.is_some() || !saved.missing.is_empty() || !faults.is_empty())
 }
 

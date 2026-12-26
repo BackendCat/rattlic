@@ -492,7 +492,8 @@ The same goes for copying: don't let `rsync` or a cloud client copy the reposito
 |---|---|
 | 0 | all was done, and no fault was found. Also if `find` finds nothing |
 | 1 | it was done as far as possible. Lines that start with `fault:`, `missing:`, `incomplete:` or `kept:` say what is wrong. A restore is whole if `TARGET` is there |
-| 2 | it was not done, or not all of it. The standard error says why. Also if the output can't be written, as on a full disk |
+| 2 | it was not done, or not all of it. The standard error says why. Also for a failed report when the repository did not change |
+| 4 | `init`, `backup`, `forget` or `prune` changed the repository but could not write the report. Check what changed before trying again |
 | 10 | there is no repository, as for restic |
 | 11 | another program has locked the repository, as for restic |
 | 12 | the password is wrong, as for restic |

@@ -8,12 +8,13 @@ import json
 import pathlib
 import random
 import shlex
+import subprocess
 import sys
 import tempfile
 import time
 
 from forge import Forged, node
-from helpers import PASSWORD, contents, expect, expect_same, program, restic
+from helpers import PASSWORD, PROGRAM, contents, expect, expect_same, program, restic
 
 
 def names_in(folder):
@@ -359,6 +360,31 @@ def check_losses(parent):
     expect("a directory", b"1 of 2 files" in changed_line, True)
     expect("exactly half the bytes", all(b"2 of 4 bytes" in line for line in lines), True)
     print("the byte threshold, changed types, empty snapshots and many held at once")
+
+
+def check_reports(parent):
+    repo, source = parent / "full", parent / "input"
+    source.write_bytes(b"first")
+
+    def full(code, *args):
+        with open("/dev/full", "wb") as out:
+            run = subprocess.run([PROGRAM, *args], input=PASSWORD.encode(), stdout=out, stderr=subprocess.PIPE, timeout=60)
+        expect(f"{args} with no report", (run.returncode, b"standard output" in run.stderr), (code, True))
+
+    full(4, "init", repo)
+    full(4, "backup", repo, source)
+    first, = names_in(repo / "snapshots")
+    full(2, "snapshots", repo)
+    full(2, "forget", "--keep-last", "1", repo)
+    source.write_bytes(b"second")
+    expect("another snapshot", program("backup", repo, source).returncode, 0)
+    full(2, "forget", "--dry-run", repo, first)
+    full(4, "forget", repo, first)
+    expect("gone", first in names_in(repo / "snapshots"), False)
+    full(2, "prune", "--dry-run", repo)
+    full(4, "prune", repo)
+    full(2, "prune", repo)
+    expect("remaining copy", program("check", "--read-data", repo).returncode, 0)
 
 
 def check_holds(parent):
@@ -732,6 +758,7 @@ def main():
         check_truncated(parent)
         check_shrinking(parent)
         check_losses(parent)
+        check_reports(parent)
         check_holds(parent)
         check_reviewed(parent)
         check_disappearing(parent)

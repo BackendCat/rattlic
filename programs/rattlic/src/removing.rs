@@ -112,7 +112,8 @@ pub fn forget(folder: &Path, ids: &[&Path], keep_last: Option<&[u8]>, tags: BTre
         lines.push("what only they needed is still there: `rattlic prune` removes the packs that hold nothing else".to_string());
     }
     // They are gone by now, so whoever reads only the error must learn how it ended.
-    print(&lines).map_err(|error| format!("{error}\nthis is about the report. The end was: {end}"))?;
+    let changed = !is_trial && !found.is_empty();
+    print(&lines).map_err(|error| Failure::report(format!("{error}\nthis is about the report. The end was: {end}"), changed))?;
     Ok(!is_all_done)
 }
 
@@ -141,7 +142,8 @@ pub fn prune(folder: &Path, is_trial: bool) -> Result<bool, Failure> {
         lines.push(format!("{} bytes that no snapshot needs stay, in packs that also hold something needed", pruned.unneeded));
     }
     lines.push(end.clone());
-    print(&lines).map_err(|error| format!("{error}\nthis is about the report. The end was: {end}"))?;
+    let changed = !is_trial && (pruned.packs.files > 0 || pruned.index_files.files > 0 || pruned.written > 0);
+    print(&lines).map_err(|error| Failure::report(format!("{error}\nthis is about the report. The end was: {end}"), changed))?;
     Ok(!pruned.faults.is_empty())
 }
 

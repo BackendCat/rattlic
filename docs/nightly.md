@@ -1,7 +1,7 @@
 # Back up your files each night
 
-This is for one Linux computer, one backup disk, and rattlic 0.5 or later. **Never use [nightly.sh](nightly.sh) with 0.4 or older.**
-It can then remove the last good copy of a file. Before scheduling the job, update each computer and back up
+This is for one Linux computer, one backup disk, and rattlic 0.6 or later. **Upgrade before using [nightly.sh](nightly.sh) with 0.5.0 or older.**
+On 0.5.0 a missing pack can cost the last whole copy during cleanup. Before scheduling the job, update each computer and back up
 [each old set of paths](guarantees.md#when-an-old-backup-goes) once with the disks mounted. One disk can fail or be stolen, so keep a second
 copy of what you can't replace.
 
@@ -91,6 +91,11 @@ were not there the night before come first.
   It names the damaged files. If you have a second copy, back up those files from it.
 
 With status 1 all three steps ran. With a higher status the script stopped. Its last lines say why.
+
+**Status 4.** A step changed the repository but could not write its report. The script stops there and returns 4.
+Fix the log destination first. Check `rattlic snapshots /mnt/backup/copies` and the standard error if available.
+A backup may already be there, even an incomplete one. Do not retry automatically.
+Repeated copies count separately and can push the last different snapshot out of the group.
 
 **Backup interrupted?** If `forget` asks you to remove a temporary file, remove only the file it names,
 and only while neither rattlic nor restic is using the repository.
