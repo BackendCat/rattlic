@@ -125,12 +125,13 @@ again what the other has saved.
     18000512 bytes that no snapshot needs stay, in packs that also hold something needed
     2 packs and 2 index files removed, 10489 bytes are free
 
-This keeps the last 2 snapshots of the same host and paths. With ids, `forget` removes those. **Neither can be
-undone**: try `--dry-run` first. If something needed for the decision is unreadable, `prune` removes nothing.
-If it is stopped, the next one does the rest.
+A snapshot needs two later backups of the same host and paths before it can go. Future backups and those tagged
+`incomplete` do not count. **Neither command can be undone.** Try `--dry-run` first and read any `kept:` lines.
 
-- **`--keep-last` also counts incomplete backups**, and those of a disk that was not mounted. Run `forget` only after a `backup` with
-  status 0.
+- **If half the files or bytes would be lost**, the snapshot stays. Check the missing files. If you meant to delete
+  them, the line gives the command to remove that snapshot by id. Smaller losses can pass unnoticed.
+- After a rattlic backup that marks incomplete snapshots, you can run `forget --keep-last` even with backup status 1.
+  After a restic backup wait for status 0. Restic does not mark partial backups.
 - **A secret is not gone after that.** A pack, often 16 MB, stays if one piece is needed, so `prune` may free little, as here.
   `restic prune --max-unused 0` leaves nothing.
 - **Never run rustic beside `prune`**: it takes no lock. rattlic's and restic's backups do.

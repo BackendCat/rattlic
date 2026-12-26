@@ -40,7 +40,12 @@ program turns into lines and a status.
 
 | Promise | Held by | Where |
 |---|---|---|
-| `forget` removes just what you name, or just what has N later ones of the same host and paths | proof, and tests for how these are read | `these`, `all_but_last`, `only-old-ones-go`; `check_keep_last` in `removing.py` |
+| With ids, only snapshots named by the caller can go | proof | `only-named-ones-go` |
+| In a history of saves and removals each unnamed snapshot that went had N later counting survivors and lost less than half by each measure with a nonzero total | proof for the supplied snapshots, dates and counts | `expire`, `gone-was-replaced` |
+| An unnamed save stays if every expiry asked for at least N and fewer than N later saves could count at each such clock | proof | `last-good-ones-stay` in `steps/lemmas/History.antt` |
+| A new save with a present parent dated no later than now stays until a replacement is later than both | proof for the expiry step | `tonight-stays` |
+| Tags, parent times, groups, file names and pieces give the inputs to those decisions | tests | `check_counting`, `check_parent`, `check_history`, `check_deletions`, `check_truncated` in `removing.py` |
+| An unreadable folder listing stops all automatic removals | tests | `check_unreadable` in `removing.py` |
 | A snapshot whose host or paths are not UTF-8 goes only if it is named, since its group is not sure | proof, tests | `unclear-ones-stay`; `check_unclear_names` in `strange.py` |
 | If an id is unknown or a snapshot can't be read, none goes | tests | `check_forget` in `removing.py` |
 | After `prune`, each snapshot can still be restored whole | proof, and tests for `store` | `gone-had-nothing-needed`, `snapshots_stay_whole`; `check_random` in `pruning.py` |
@@ -98,15 +103,22 @@ program turns into lines and a status.
   again, stay too: `prune` says so, and `restic prune` removes them.
 - **That the status tells more than that.** `forget` and `prune` also end with 0 if there was nothing to remove, or if something
   stays for later, such as a snapshot whose group is not sure or a second copy that a killed backup left. Only the lines say so.
-- **That the last N are good.** `--keep-last` counts a backup that was not complete, or of a disk that was not mounted, like any
-  other. Run `forget` only after a `backup` with status 0.
-- **The right order after a wrong clock.** Snapshots from the future push out new ones. Remove them by their ids.
-- **That `check` alone finds changed bytes.** Only `--read-data` does.
+- **That the last N are good.** Rattlic marks gaps it detects. You can follow such a backup with `forget --keep-last`
+  even after status 1. Restic can save a partial backup without a mark. Run `forget` after restic only on status 0.
+  Check any earlier partial backups too. Restic's own `forget` ignores these safeguards.
+- **That half is a safe threshold for your files.** We chose half. Suppose 400 of 1,000 equal-sized files disappear
+  by mistake and the next N backups have no mark. The last copy of those 400 can go. A file overwritten with other
+  bytes at the same name also counts as present, even if malware wrote those bytes. Keep a separate copy.
+- **The right order after a wrong clock.** A future snapshot stays out of the count. A backdated save can go too soon
+  if its parent is absent or in the future. A restic backup made with the clock set back can go at once.
+- **That `check` alone finds changed bytes.** Run `check --read-data` before `forget`. The file comparison uses the
+  recorded data pieces. It does not read the contents of each pack.
 - **One moment for all files.** Stop programs that write, or export a database first.
 - **Owners, attributes, devices and hard links** after `restore`. Use restic.
 - **That others can read what root wrote.** It is root's. Run all commands as one user.
-- **A good copy of the repository made while a command writes.** Copy when nothing runs.
-- **That tags protect** a snapshot from `--keep-last`. Name ids instead.
+- **A good copy of the repository made while a command writes.** Copy when nothing runs. Even an unfinished copy
+  can look whole. Compare the names in `snapshots` before pruning the copy.
+- **That tags keep a snapshot forever.** Even a snapshot tagged `incomplete` can go once enough later backups count.
 - **`prune` on a full disk.** It needs room for its lock, and up to some megabytes for index files. Free some first.
 - **That packs on a bind mount are only yours.** A symbolic link in the repository is refused, but a mount can't be told from a folder.
 - **Repairs.** Use restic.

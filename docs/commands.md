@@ -197,20 +197,35 @@ with `--dry-run` first, which says what would go and changes nothing.
 
 - `forget REPOSITORY SNAPSHOT...` removes those that you name, each by 8 digits of its id or more, as `snapshots` prints
   them. `latest` is refused.
-- `forget --keep-last N REPOSITORY` puts the snapshots of the same host and the same paths into one group, and keeps the last
-  N of each. Those that were made at the same moment all stay or all go, so it may keep more than N. A host or folder that is no
-  longer backed up keeps its last ones too.
+- `forget --keep-last N REPOSITORY` compares backups of the same host and paths. For one to go it needs N strictly later
+  backups without the tag `incomplete`. A marked snapshot can go once it has replacements. No other tag affects the count.
 
-**`--keep-last` counts, and does not judge.** A backup that was not complete counts like any other, and so does that of an empty folder
-where a disk was not mounted. So a few bad nights can push out the last good backup: run `forget` only after a `backup` that ended with 0.
-A snapshot with a date in the future counts as the last one until that day: remove it by its id.
+**Check the dates.** A future snapshot stays and does not count. Check the clock on the machine that made it.
+If a snapshot names a parent that is still there and is not in the future, each replacement also has to be later than
+that parent. This protects a new backup when the clock went back. Backups with equal times never replace each other.
+
+**When incomplete backups stop expiry**, a line says how many there are in the group, since when, and how to go on.
+Restore access and back up again. If you mean to leave the files out, check the latest marked backup before using
+the printed `rattlic backup --accept-missing ID REPOSITORY PATH...` command. You can run `forget --keep-last` after
+status 1 from a rattlic backup that marks gaps. After restic use it only after status 0.
+
+**What would be lost?** Before removing anything, rattlic reads the folder listings. If a listing can't be read or a
+snapshot file is unfinished, automatic removal stops. Each candidate is compared with all the snapshots its group
+keeps by the count above. A file is covered by a file at the same path, with bytes if the old one had bytes, or by
+the same sequence of data pieces anywhere. That also finds moved files. Each hard link counts as a separate name.
+
+If at least half the files or at least half their bytes would be lost, the snapshot stays. A snapshot with no files
+has nothing to lose. A `kept:` line gives the counts, a few missing names and the command to remove that snapshot by
+id. **Run it only if you meant the loss.** The next run checks again. A future date also gets a `kept:` line.
+After five lines there is a count of the rest. Either reason gives status 1, even if other snapshots went.
+`--dry-run` gives the same warnings and status for the same state of the repository and clock.
 
 If a host or a path of a snapshot is not UTF-8, several names may look the same in it. Nobody can tell its group then, so `--keep-last`
 keeps it, and says so.
 
 If `forget` is stopped, it names the snapshots that went.
 
-Rules like restic's `--keep-daily` are missing. Tags are not looked at: with `--keep-last`, a snapshot with a tag goes like any other.
+Restic's `forget` does not make these checks. Its `--keep-daily` option is absent here.
 
 ## `prune`
 
@@ -283,6 +298,7 @@ The same goes for copying: don't let `rsync` or a cloud client copy the reposito
 | Line starts with | Means | Status |
 |---|---|---|
 | `fault:` | something in the repository is damaged or can't be read | 1 |
+| `kept:` | a snapshot is dated in the future or would lose too many files or bytes | 1 |
 | `missing:` | this was in the snapshot, and is not in the target, or not whole. For `backup`: it is not in the snapshot, or not as it was | 1 |
 | `left out:` | a restore never makes this, such as owners or devices. For `backup`: there is nothing to save | |
 | `not finished:` | a file whose copy or backup was cut off. It is not looked at, and may be the last snapshot | |
@@ -292,7 +308,7 @@ The same goes for copying: don't let `rsync` or a cloud client copy the reposito
 | Status | Means |
 |---|---|
 | 0 | all was done, and no fault was found. Also if `find` finds nothing |
-| 1 | it was done as far as possible. Lines that start with `fault:` or `missing:` say what is wrong. A restore is whole if `TARGET` is there |
+| 1 | it was done as far as possible. Lines that start with `fault:`, `missing:` or `kept:` say what is wrong. A restore is whole if `TARGET` is there |
 | 2 | it was not done, or not all of it. The standard error says why. Also if the output can't be written, as on a full disk |
 | 10 | there is no repository, as for restic |
 | 11 | another program has locked the repository, as for restic |
