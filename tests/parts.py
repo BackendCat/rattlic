@@ -12,10 +12,12 @@ def check_parts(root):
     repo = Forged(root / "repo", PASSWORD)
     lost = repo.blob("data", b"missing")
     pack = repo.close_pack()
-    first = repo.blob("data", b"start")
-    last = repo.blob("data", b"last")
     zeros = bytes(512 << 10)
     hole = repo.blob("data", zeros)
+    # The only way to get these bytes back is to know the exact length and hash of a hole.
+    zero_pack = repo.close_pack()
+    first = repo.blob("data", b"start")
+    last = repo.blob("data", b"last")
     many = [hole] * 32
     child = repo.tree([node("empty", "file", content=[], size=0),
                        node("body", "file", content=[first, *many, last, hole]),
@@ -33,6 +35,7 @@ def check_parts(root):
         node("dup", "file", content=[first]), node("dup", "file", content=[last]),
         node(long, "dir", subtree=child)]))
     repo.pack_path(pack).unlink()
+    repo.pack_path(zero_pack).unlink()
     target = root / "out"
     run = program("restore", repo.folder, "latest", target)
     expect_ends_well("partial restore", run, {1})
@@ -60,5 +63,16 @@ def check_parts(root):
     expect("selected file", (target / "body").read_bytes() == expected, True)
 
 
+def check_short_hole(root):
+    repo = Forged(root / "short", PASSWORD)
+    hole = repo.blob("data", bytes(512 << 10), compressed=True, plain_length=1)
+    repo.finish(repo.tree([node("one", "file", size=1, content=[hole])]))
+    run = program("restore", repo.folder, "latest", root / "wrong")
+    expect_ends_well("hole with the wrong length", run, {1})
+    expect("missing short hole", b"missing: 1 of the 1 pieces of one" in run.stdout, True)
+    expect("short hole unpublished", (root / "wrong").exists(), False)
+
+
 with tempfile.TemporaryDirectory() as parent:
     check_parts(pathlib.Path(parent))
+    check_short_hole(pathlib.Path(parent))
