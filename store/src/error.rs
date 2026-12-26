@@ -64,7 +64,7 @@ pub enum Error {
     TooManyEntries(u64, u64),
     TooMuchToCount,
     /// The restore ended because of the error, and what it had written is in this folder.
-    Stopped(PathBuf, Box<Error>),
+    Stopped(PathBuf, Box<Error>, Vec<(PathBuf, PathBuf)>),
     /// All was restored into the first folder, and that could not get the second name.
     Unnamed(PathBuf, PathBuf, io::Error),
     /// Another program gave this name to another folder than the restored one.
@@ -256,8 +256,12 @@ impl fmt::Display for Error {
             Error::TooManyEntries(needed, free) => {
                 write!(f, "the snapshot has {needed} files, folders and links, and the target's file system has room for {free}")
             }
-            Error::Stopped(folder, error) => {
-                write!(f, "the restore stopped, and what it wrote is in {}: {error}", shown(folder))
+            Error::Stopped(folder, error, unfinished) => {
+                write!(f, "the restore stopped, and what it wrote is in {}: {error}", shown(folder))?;
+                for (saved, actual) in unfinished {
+                    write!(f, "\nunfinished: {}, on disk: {}", shown(saved), shown(actual))?;
+                }
+                Ok(())
             }
             Error::Unnamed(folder, target, error) => {
                 let (folder, target) = (shown(folder), shown(target));

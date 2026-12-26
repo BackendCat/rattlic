@@ -1,10 +1,10 @@
 use crate::error::{Error, entry};
 use crate::folder::{Found, Packs, Repository, Top};
 use crate::listing::WholeIndex;
-use crate::open_folder::OpenFolder;
+use crate::open_folder::{Identity, OpenFolder};
 use crate::room::{Extent, Free, Room};
 use crate::work::in_parallel;
-use repository::restore::{Action, Decision, Part, Pending, Receipt, add_parts, is_hole, judge, success, write_of};
+use repository::restore::{Action, Part, Pending, Receipt, add_parts, is_hole, judge, success, write_of};
 use repository::{Content, Id, Index, Kind, Piece, Time, Tree, Unplaced, open_tree, size_of};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{OsStr, OsString};
@@ -46,8 +46,8 @@ pub struct Restored {
     pub bytes: u64,
     /// What could not be restored. Here and below, paths start in the folder.
     pub missing: Vec<(PathBuf, Missing)>,
-    /// Saved path to actual path, or why a partial file had to keep its name.
-    pub damaged: BTreeMap<PathBuf, io::Result<PathBuf>>,
+    /// Saved path to the name kept on disk for each unfinished file.
+    pub damaged: BTreeMap<PathBuf, PathBuf>,
     /// What is wrong with index files, and whether another program changed the repository. Nothing needs to be missing then.
     pub faults: Vec<Error>,
     /// Packs that no index file names. What they hold was used too.
@@ -61,6 +61,8 @@ pub struct Restored {
 pub enum Missing {
     /// It could not be made, so it is not there, nor is what was in it.
     Entry(io::Error),
+    /// The file was written but could not take its saved name.
+    Name(io::Error),
     /// The repository does not have its content. A folder is there and empty, a file is not there.
     Content(Error),
     /// This entry of the folder could not be read. The others don't depend on it.
@@ -125,7 +127,9 @@ struct FileToFill {
     size: Option<u64>,
     finish: Finish,
     parts_left: AtomicUsize,
-    damaged: AtomicBool,
+    staged: PathBuf,
+    identity: Identity,
+    published: bool,
 }
 
 /// What went wrong with a part, and did not stop the restore.
@@ -136,7 +140,6 @@ struct PartEnd {
     unwritten: Option<io::Error>,
     failed_before_last: bool,
     unmarked: Option<io::Error>,
-    renamed: Option<io::Result<PathBuf>>,
 }
 
 #[derive(Default)]
@@ -145,7 +148,6 @@ struct Work {
     parts: Vec<Part>,
     folders: Vec<Folder>,
     links: Vec<(Place, Vec<u8>, Time)>,
-    reserved: BTreeMap<Option<usize>, BTreeSet<Vec<u8>>>,
 }
 
 /// Where the restored folder will be. Its names are looked up in the folder that was open from the start, so nothing is made
@@ -188,8 +190,15 @@ impl Repository {
         let single = matches!(&top, Top::One(_)).then_some((found, from));
         let root = Root { folder, path, room, unmeasured, single };
         let mut restored = Restored::new(path, faults, unlisted_packs);
-        self.write(&index, top, &root, &mut restored)
-            .map_err(|error| Error::Stopped(path.clone(), Box::new(error)))?;
+        let mut work = Work::default();
+        if let Err(error) = self.write(&index, top, &root, &mut restored, &mut work) {
+            let unfinished = work.files.iter().filter(|file| !file.published).map(|file| {
+                let saved = file.place.path(&work.folders);
+                let actual = saved.with_file_name(&file.staged);
+                (from.parent().unwrap_or(Path::new("")).join(saved), actual)
+            }).collect();
+            return Err(Error::Stopped(path.clone(), Box::new(error), unfinished));
+        }
 
         if restored.missing.is_empty() {
             target.publish(&root.folder)?;
@@ -226,16 +235,16 @@ impl Repository {
     }
 
     /// Writes all, waits until it is on the disk, and lists what is missing.
-    fn write(&self, index: &Index, top: Top, root: &Root, restored: &mut Restored) -> Result<(), Error> {
+    fn write(&self, index: &Index, top: Top, root: &Root, restored: &mut Restored, work: &mut Work) -> Result<(), Error> {
         let metadata = root.folder.as_file().metadata().map_err(|error| in_file(root.path, error))?;
-        let (work, pending) = self.make_entries(index, top, root, (metadata.uid(), metadata.gid()), restored)?;
-        self.fill(index, &work, root, restored)?;
+        let pending = self.make_entries(index, top, root, (metadata.uid(), metadata.gid()), restored, work)?;
+        self.fill(index, work, root, restored)?;
 
         // No link is made before all files are written.
         let mut open = RecentFolders::new(1);
-        for (place, leads_to, modified) in work.links {
+        for (place, leads_to, modified) in &work.links {
             let folder = open.at(root, &work.folders, place.parent)?;
-            if let Err(error) = folder.make_link(&leads_to, &place.name) {
+            if let Err(error) = folder.make_link(leads_to, &place.name) {
                 let path = place.path(&work.folders);
                 // A mount without links may answer with any error, `rclone mount` with EIO. The files are written by now.
                 if matches!(error.raw_os_error(), Some(ENOSPC | EROFS | EDQUOT)) {
@@ -245,8 +254,20 @@ impl Repository {
                 continue;
             }
             restored.links += 1;
-            if let Err(error) = folder.entry(&place.name).and_then(|link| set_modified(&link, modified)) {
+            if let Err(error) = folder.entry(&place.name).and_then(|link| set_modified(&link, *modified)) {
                 restored.miss(root, &place.path(&work.folders), error, Missing::Marks)?;
+            }
+        }
+
+        // A count cannot tell whether the links at the planned paths are there. Check before closing the folders.
+        if restored.missing.is_empty() {
+            for (place, _, _) in &work.links {
+                let folder = open.at(root, &work.folders, place.parent)?;
+                let metadata = folder.entry(&place.name).and_then(|link| link.metadata())
+                    .map_err(|error| in_file(&root.path.join(place.path(&work.folders)), error))?;
+                if !metadata.is_symlink() {
+                    return Err(in_file(&root.path.join(place.path(&work.folders)), io::Error::other("expected a symbolic link")));
+                }
             }
         }
 
@@ -278,9 +299,9 @@ impl Repository {
         root: &Root,
         owner: (u32, u32),
         restored: &mut Restored,
-    ) -> Result<(Work, Pending), Error> {
+        work: &mut Work,
+    ) -> Result<Pending, Error> {
         let mut reader = Packs::new(self);
-        let mut work = Work::default();
         let mut open = RecentFolders::new(RECENT_FOLDERS);
         let mut first = Some((None, top));
         let mut waiting = Pending::new();
@@ -289,15 +310,18 @@ impl Repository {
                 continue;
             }
             let folder = open.at(root, &work.folders, parent)?;
+            let mut names = BTreeSet::new();
             let nodes = match top {
-                Top::One(node) => vec![node],
+                Top::One(node) => {
+                    if let Some((found, from)) = root.single && matches!(&node.content, Content::File(..)) {
+                        names = self.siblings(found, from, index)?;
+                    }
+                    vec![node]
+                }
                 Top::Tree(tree) => match open_tree(&mut reader, index, &tree) {
                     Ok(listing) => {
                         // Include links made later, special files and even skipped entries.
-                        let names = reserved(&listing);
-                        if !names.is_empty() {
-                            work.reserved.insert(parent, names);
-                        }
+                        names = reserved(&listing);
                         let Tree { nodes, odd } = listing;
                         if root.unmeasured.contains(&tree) {
                             let free = Free::around(&root.folder).map_err(|error| in_file(root.path, error))?;
@@ -316,6 +340,8 @@ impl Repository {
             };
             let jobs = waiting.expand(parent, nodes, index, work.folders.len())
                 .ok_or_else(|| in_file(root.path, io::Error::other("too many entries")))?;
+            // A second occurrence of the same file would otherwise get a different staging name.
+            let mut files = BTreeSet::new();
             for node in jobs {
                 let name = Path::new(OsStr::from_bytes(&node.name));
                 let place = || Place { parent: node.parent, name: name.to_path_buf() };
@@ -328,7 +354,27 @@ impl Repository {
                             Ok(pieces) => (pieces, None),
                             Err(Unplaced { blob, before }) => (before, Some(blob)),
                         };
-                        folder.new_file(name, 0o600).map(|_| work.add_file(place(), pieces, unplaced, size, finish))
+                        if !files.insert(name.to_path_buf()) {
+                            Err(io::Error::from_raw_os_error(EEXIST))
+                        } else {
+                            match place().stage(folder, &names, work.files.len()) {
+                                Err(error) => Err(error),
+                                Ok((staged, created)) => {
+                                    let metadata = created.metadata().map_err(|error| {
+                                        let actual = place().path(&work.folders).with_file_name(&staged);
+                                        in_file(&root.path.join(actual), error)
+                                    })?;
+                                    // Even an empty file gets one part to set its length and marks.
+                                    let file = work.files.len();
+                                    let parts_left = AtomicUsize::new(add_parts(&mut work.parts, file, &pieces));
+                                    work.files.push(FileToFill {
+                                        place: place(), pieces, unplaced, size, finish, parts_left, staged,
+                                        identity: Identity::of(&metadata), published: false,
+                                    });
+                                    Ok(())
+                                }
+                            }
+                        }
                     }
                     Action::Descend(_) => {
                         let made = folder.make_folder(name, 0o700);
@@ -348,7 +394,7 @@ impl Repository {
                 }
             }
         }
-        Ok((work, waiting))
+        Ok(waiting)
     }
 
     fn siblings(&self, found: &Found, from: &Path, index: &Index) -> Result<BTreeSet<Vec<u8>>, Error> {
@@ -363,7 +409,7 @@ impl Repository {
         Ok(reserved(&open_tree(&mut Packs::new(self), index, &id)?))
     }
 
-    fn fill(&self, index: &Index, work: &Work, root: &Root, restored: &mut Restored) -> Result<(), Error> {
+    fn fill(&self, index: &Index, work: &mut Work, root: &Root, restored: &mut Restored) -> Result<(), Error> {
         let has_failed = AtomicBool::new(false);
         let ends = in_parallel(&work.parts, || (Packs::new(self), RecentFolders::new(1)), |(reader, open), part| {
             if has_failed.load(Ordering::Relaxed) {
@@ -371,21 +417,12 @@ impl Repository {
             }
             let file = &work.files[part.file];
             let end = open.at(root, &work.folders, file.place.parent).and_then(|folder| {
-                let rename = || {
-                    let parent = file.place.parent;
-                    if parent.is_none() && let Some((found, from)) = root.single {
-                        // With --path the siblings did not enter Work.
-                        let names = self.siblings(found, from, index).map_err(|error| io::Error::other(error.to_string()))?;
-                        return file.place.rename(folder, Some(&names));
-                    }
-                    file.place.rename(folder, work.reserved.get(&parent))
-                };
-                file.fill(reader, index, folder, part, || root.path.join(file.place.path(&work.folders)), rename)
+                file.fill(reader, index, folder, part, || root.path.join(file.place.path(&work.folders)))
             });
             if end.is_err() {
                 has_failed.store(true, Ordering::Relaxed);
             }
-            end.map(|result| Some((*part, result)))
+            end.map(Some)
         });
 
         // A cancelled part cannot stand for success. Return the original error even if it sorted after a cancellation.
@@ -399,15 +436,23 @@ impl Repository {
         if ends.len() != work.parts.len() {
             return Err(inconsistent());
         }
+        // A delayed write error can still arrive after every worker reported success.
+        if !work.files.is_empty() {
+            root.folder.sync().map_err(|error| in_file(root.path, error))?;
+        }
+        let mut open = RecentFolders::new(RECENT_FOLDERS);
         let mut ends = ends.into_iter();
         let mut receipts = Vec::new();
         let mut parts = work.parts.iter().peekable();
-        for (i, file) in work.files.iter().enumerate() {
+        for (i, file) in work.files.iter_mut().enumerate() {
             let mut whole = PartEnd::default();
             receipts.clear();
-            while parts.next_if(|part| part.file == i).is_some() {
+            while let Some(expected) = parts.next_if(|part| part.file == i) {
                 let result = ends.next().ok_or_else(inconsistent)??;
-                let (part, end) = result.ok_or_else(inconsistent)?;
+                let (identity, part, end) = result.ok_or_else(inconsistent)?;
+                if identity != file.identity || (part.file, part.start, part.end) != (expected.file, expected.start, expected.end) {
+                    return Err(inconsistent());
+                }
                 receipts.push(Receipt {
                     part,
                     read: end.first.is_none() && end.unread == 0,
@@ -420,12 +465,32 @@ impl Repository {
             let decision = judge(i, file.pieces.len(), &receipts, file.unplaced.is_none(), file.size, written)
                 .ok_or_else(inconsistent)?;
             let before = restored.missing.len();
-            restored.add_file(file, whole, &work.folders, written, decision);
+            restored.add_file(file, whole, &work.folders, written);
             if file.parts_left.load(Ordering::Acquire) != 0 || decision.missing != (restored.missing.len() != before) {
                 return Err(inconsistent());
             }
+            if decision.count {
+                let folder = open.at(root, &work.folders, file.place.parent)?;
+                let metadata = folder.entry(&file.staged).and_then(|entry| entry.metadata())
+                    .map_err(|error| in_file(&root.path.join(file.place.path(&work.folders)), error))?;
+                if Identity::of(&metadata) != file.identity || metadata.nlink() > 1 || metadata.len() != written {
+                    return Err(inconsistent());
+                }
+                match folder.publish_file(&file.staged, &file.place.name) {
+                    Ok(()) => {
+                        file.published = true;
+                        restored.files += 1;
+                        restored.bytes += written;
+                    }
+                    Err(error) => restored.miss(root, &file.place.path(&work.folders), error, Missing::Name)?,
+                }
+            }
+            if !file.published {
+                let path = file.place.path(&work.folders);
+                restored.damaged.insert(path.clone(), path.with_file_name(&file.staged));
+            }
         }
-        if ends.next().is_some() {
+        if parts.next().is_some() || ends.next().is_some() {
             return Err(inconsistent());
         }
         Ok(())
@@ -473,25 +538,31 @@ fn reserved(tree: &Tree) -> BTreeSet<Vec<u8>> {
 }
 
 impl Place {
-    fn rename(&self, folder: &OpenFolder, reserved: Option<&BTreeSet<Vec<u8>>>) -> io::Result<PathBuf> {
+    /// Use the warning name from the first open. Even a kill between writes must leave it in place.
+    fn stage(&self, folder: &OpenFolder, reserved: &BTreeSet<Vec<u8>>, file: usize) -> io::Result<(PathBuf, File)> {
+        let mut short = false;
         let mut number = 1usize;
         loop {
-            let mut name = self.name.clone().into_os_string();
+            let mut name = if short { OsString::from(format!("file-{file}")) } else { self.name.clone().into_os_string() };
             name.push(".damaged");
             if number > 1 {
                 name.push(format!("-{number}"));
             }
             number += 1;
-            if reserved.is_some_and(|names| names.contains(name.as_bytes())) {
+            if reserved.contains(name.as_bytes()) {
                 continue;
             }
-            match folder.rename_exclusive(&self.name, Path::new(&name)) {
+            match folder.new_file(Path::new(&name), 0o600) {
                 Err(error) if error.raw_os_error() == Some(EEXIST) => continue,
-                result => return result.map(|()| PathBuf::from(name)),
+                Err(error) if !short && error.raw_os_error() == Some(ENAMETOOLONG) => {
+                    short = true;
+                    number = 1;
+                }
+                Err(error) => return Err(error),
+                Ok(created) => return Ok((PathBuf::from(name), created)),
             }
         }
     }
-
 
     fn path(&self, folders: &[Folder]) -> PathBuf {
         folder_path(folders, self.parent).join(&self.name)
@@ -532,22 +603,13 @@ impl RecentFolders {
     }
 }
 
-impl Work {
-    /// A file without content has one part too, since a part's end is where a file is finished.
-    fn add_file(&mut self, place: Place, pieces: Vec<Piece>, unplaced: Option<Id>, size: Option<u64>, finish: Finish) {
-        let file = self.files.len();
-        let parts_left = AtomicUsize::new(add_parts(&mut self.parts, file, &pieces));
-        self.files.push(FileToFill { place, pieces, unplaced, size, finish, parts_left, damaged: AtomicBool::new(false) });
-    }
-}
-
 impl FileToFill {
     fn fill(&self, reader: &mut Packs, index: &Index, folder: &OpenFolder, part: &Part,
-            path: impl Fn() -> PathBuf, rename: impl FnOnce() -> io::Result<PathBuf>) -> Result<PartEnd, Error> {
+            path: impl Fn() -> PathBuf) -> Result<(Identity, Part, PartEnd), Error> {
         let if_it_is_the_file = |error: io::Error| {
             if is_about_one_entry(&error) { Ok(error) } else { Err(in_file(&path(), error)) }
         };
-        let file = folder.file(&self.place.name).map_err(|error| in_file(&path(), error))?;
+        let file = folder.file(&self.staged, self.identity).map_err(|error| in_file(&path(), error))?;
 
         let mut end = PartEnd::default();
         let pieces = part.slice(&self.pieces).ok_or_else(|| in_file(&path(), io::Error::other("invalid part range")))?;
@@ -574,10 +636,7 @@ impl FileToFill {
                 }
             }
         }
-        // Publish the failure before releasing this part. Only the last writer can change the name.
-        if end.first.is_some() || end.unwritten.is_some() {
-            self.damaged.store(true, Ordering::Relaxed);
-        }
+        // Only the last writer sets the length and marks. The caller decides the name after joining.
         if self.parts_left.fetch_sub(1, Ordering::AcqRel) == 1 {
             // Pieces that were not written may be the last.
             if let Err(error) = file.set_len(size_of(&self.pieces)) {
@@ -586,11 +645,9 @@ impl FileToFill {
             if let Err(error) = self.finish.apply(&file) {
                 end.unmarked = Some(if_it_is_the_file(error)?);
             }
-            if self.damaged.load(Ordering::Relaxed) || self.unplaced.is_some() || end.unwritten.is_some() {
-                end.renamed = Some(rename());
-            }
         }
-        Ok(end)
+        // Report the file opened here, as well as the range we were asked to write.
+        Ok((self.identity, *part, end))
     }
 }
 
@@ -601,7 +658,6 @@ impl PartEnd {
         self.unwritten = self.unwritten.take().or(next.unwritten);
         self.failed_before_last |= next.failed_before_last;
         self.unmarked = self.unmarked.take().or(next.unmarked);
-        self.renamed = self.renamed.take().or(next.renamed);
     }
 }
 
@@ -651,16 +707,9 @@ impl Restored {
         self.missing.push((path.to_path_buf(), what));
     }
 
-    fn add_file(&mut self, file: &FileToFill, end: PartEnd, folders: &[Folder], written: u64, decision: Decision) {
+    fn add_file(&mut self, file: &FileToFill, end: PartEnd, folders: &[Folder], written: u64) {
         let path = || file.place.path(folders);
         let size = file.size.unwrap_or(written);
-        if decision.count {
-            self.files += 1;
-            self.bytes += written;
-        }
-        if let Some(result) = end.renamed {
-            self.damaged.insert(path(), result.map(|name| path().with_file_name(name)));
-        }
         if let Some(blob) = &file.unplaced {
             self.add_missing(&path(), Missing::Rest(written, Error::unlisted(Kind::Data, blob)));
         } else if size != written {

@@ -45,12 +45,12 @@ def check_failing_calls(repository, parent):
         (PWRITE64, errno.EFBIG, 3, 0, 1, "missing: the end of a: "),
         (FCHMOD, errno.EPERM, 1, 0, 1, "missing: the permissions or the time of a: "),
         (UTIMENSAT, errno.EPERM, 0, 0, 1, "missing: the permissions or the time of b: "),
-        (UTIMENSAT, errno.EPERM, 0, 0, 1, "1 file with 2800000 bytes, 1 folder and 1 link restored whole, apart from permissions and times"),
+        (UTIMENSAT, errno.EPERM, 0, 0, 1, "1 file with 2800000 bytes restored whole, apart from permissions and times\n1 folder and 1 link created"),
         (SYMLINKAT, errno.EIO, 0, 0, 1, "missing: b: "),
-        (SYMLINKAT, errno.EIO, 0, 0, 1, "1 file with 2800000 bytes, 1 folder and 0 links restored"),
+        (SYMLINKAT, errno.EIO, 0, 0, 1, "1 file with 2800000 bytes restored whole\n1 folder and 0 links created"),
         (SYMLINKAT, errno.ENOSPC, 0, 0, 2, "target.incomplete/b"),
         (SYNCFS, errno.EIO, 0, 0, 2, "the restore stopped, and what it wrote is in"),
-        (RENAMEAT2, errno.EIO, 0, 0, 2, "could not be renamed"),
+        (RENAMEAT2, errno.EIO, 0, 0, 2, "on disk: a.damaged"),
     ]:
         fail = lambda process, *arguments: error if arguments[argument] & 0xFFFFFFFF >= least else None
         run = restore_watched(repository, parent / "target", call, fail)
@@ -95,14 +95,15 @@ def check_damaged_stop(parent):
     repo.finish(repo.tree([node("a", "file", size=4, content=[blob])]))
     repo.pack_path(pack).unlink()
     out = parent / "out.incomplete"
-    def take_name(process, *_):
-        (out / "a.damaged").write_bytes(b"other")
-    run = restore_watched(repo.folder, parent / "out", FCHMOD, take_name)
+    def take_name(process, folder, path, flags, *_):
+        if flags & os.O_CREAT and text_at(process, path) == b"a.damaged":
+            (out / "a.damaged").write_bytes(b"other")
+    run = restore_watched(repo.folder, parent / "out", OPENAT, take_name)
     expect("collision", (run.returncode, b"on disk: a.damaged-2" in run.stdout), (1, True))
     expect("untouched", (out / "a.damaged").read_bytes(), b"other")
     expect("damaged", (out / "a.damaged-2").read_bytes(), bytes(4))
     remove(out)
-    for call, name in [(RENAMEAT2, "a"), (SYNCFS, "a.damaged")]:
+    for call, name in [(FCHMOD, "a.damaged"), (SYNCFS, "a.damaged")]:
         def stop(process, *_):
             os.kill(process, signal.SIGKILL)
             while is_running(process):
@@ -133,15 +134,19 @@ def check_moves(repository, parent):
         ("swapped before it is renamed", RENAMEAT2, swap, b"target is not the restored folder", {"aside": wanted, "target": {}}),
         ("a target meanwhile", PWRITE64, target.mkdir, b"could not be renamed", {"target": {}, "target.incomplete": wanted}),
     ]:
-        run = restore_watched(repository, target, call, once(lambda: act() and None))
+        perform = once(act)
+        def at_target(process, *args):
+            if call != RENAMEAT2 or text_at(process, args[1]) == b"target.incomplete":
+                perform()
+        run = restore_watched(repository, target, call, at_target)
         expect(what, (run.returncode, said in run.stderr), (2, True))
         expect(f"what is there after: {what}", {name: contents(parent / name) for name in names(parent)}, found)
         for name in names(parent):
             remove(parent / name)
 
     calls = []
-    fail_second = lambda *_: calls.append(1) or (errno.EIO if len(calls) == 2 else None)
-    run = restore_watched(repository, target, SYNCFS, fail_second)
+    fail_last = lambda *_: calls.append(1) or (errno.EIO if len(calls) == 3 else None)
+    run = restore_watched(repository, target, SYNCFS, fail_last)
     expect("the last sync fails", (run.returncode, b"does not confirm its name" in run.stderr), (2, True))
     expect("the target then", contents(target), wanted)
     remove(target)
@@ -170,7 +175,7 @@ def check_link_swap(parent):
     before = contents(outside)
 
     def swap(process, folder, path, flags, *_):
-        if flags & os.O_WRONLY and not flags & os.O_CREAT and text_at(process, path).endswith(b"letter"):
+        if flags & os.O_WRONLY and not flags & os.O_CREAT and text_at(process, path).endswith(b"letter.damaged"):
             box.rename(box.with_name("moved"))
             box.symlink_to(outside)
 
@@ -353,8 +358,9 @@ def check_stops(repository, parent):
     run = program("restore", repository, "latest", parent / "target")
     expect("a restore that nobody stops", run.returncode, 0)
     wanted = contents(parent / "target")
+    data = (parent / "target" / "a").read_bytes()
     remove(parent / "target")
-    for call, counts in ((PWRITE64, range(4)), (FCHMOD, range(2)), (SYNCFS, range(2)), (RENAMEAT2, range(1))):
+    for call, counts in ((PWRITE64, range(4)), (FCHMOD, range(2)), (SYNCFS, range(3)), (RENAMEAT2, range(2))):
         for count in counts:
             met = []
 
@@ -367,8 +373,13 @@ def check_stops(repository, parent):
                         time.sleep(0.001)
             run = restore_watched(repository, parent / "target", call, kill)
             expect(f"killed at call {call} number {count}", run.returncode, -signal.SIGKILL)
-            is_renamed = (call, count) == (SYNCFS, 1)
+            is_renamed = (call, count) == (SYNCFS, 2)
             expect("what is there then", names(parent), ["target" if is_renamed else "target.incomplete"])
+            folder = parent / ("target" if is_renamed else "target.incomplete")
+            if (folder / "a").exists():
+                expect("published file", (folder / "a").read_bytes() == data, True)
+            else:
+                expect("unfinished file", (folder / "a.damaged").exists(), True)
             if is_renamed:
                 expect("the target", contents(parent / "target"), wanted)
             for name in names(parent):

@@ -295,7 +295,7 @@ def check_damaged_names(parent):
         expect_ends_well("lost piece", run, {1})
         out = parent / "out.incomplete"
         folder = out if more else out / "box"
-        for name, disk in [("a", "a.damaged-4")] + ([] if more else [("b", "b.damaged"), (long, long)]):
+        for name, disk in [("a", "a.damaged-4")] + ([] if more else [("b", "b.damaged"), (long, "file-2.damaged")]):
             saved = name if more else "box/" + name
             actual = disk if more else "box/" + disk
             line, = [line for line in run.stdout.splitlines() if line.startswith(b"missing: ") and
@@ -304,9 +304,8 @@ def check_damaged_names(parent):
             path = folder / disk
             expect("contents", path.read_bytes(), b"safe" + bytes(4))
             expect("marks", (path.stat().st_mode & 0o777, path.stat().st_mtime_ns), (0o440, 1767323045000000000))
-            expect("old name", (folder / name).exists(), name == long)
+            expect("old name", (folder / name).exists(), False)
         if not more:
-            expect("name too long", b"name too long" in run.stdout.lower(), True)
             expect("whole sibling", (folder / "a.damaged").read_bytes(), b"safe")
             expect("link sibling", os.readlink(folder / "a.damaged-2"), "b")
             expect("no hard link", (folder / "b.damaged").samefile(folder / "a.damaged-4"), False)

@@ -21,7 +21,10 @@ IN_IMAGE = 'mkntfs -q -F "$1" > /dev/null 2>&1 && ntfs-3g "$1" "$2" && python3 "
 
 def refusing(number):
     def run(*arguments, meanwhile=lambda: None):
-        return watched([PROGRAM, *arguments], RENAMEAT2, lambda *_: meanwhile() or number, PASSWORD.encode())
+        def refuse(*_):
+            meanwhile()
+            return number
+        return watched([PROGRAM, *arguments], RENAMEAT2, refuse, PASSWORD.encode())
     return run
 
 

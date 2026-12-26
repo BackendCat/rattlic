@@ -636,22 +636,17 @@ fn print_report(report: &Report, is_deep: bool) -> Result<bool, Failure> {
 /// Says of each thing in the snapshot that is not in the target what it is, and at the end where the target is.
 fn print_restored(restored: &Restored, from: &Path) -> Result<bool, Failure> {
     let mut lines = Vec::new();
-    // A file may have several lines. A known length alone says nothing about which bytes arrived.
-    let mut partial = BTreeSet::new();
     let mut unwritten = BTreeSet::new();
     for (path, what) in &restored.missing {
         if matches!(what, Missing::Part(_) | Missing::End(_)) {
             unwritten.insert(path);
-        }
-        if matches!(what, Missing::Part(_) | Missing::End(_) | Missing::Pieces(..) | Missing::Rest(..)) {
-            partial.insert(path);
         }
     }
     for (path, what) in &restored.left_out {
         let what = match what {
             LeftOut::Special => "a device, socket or pipe is not restored",
             LeftOut::Attributes => "its extended attributes are not restored",
-            LeftOut::HardLink if partial.contains(path) => "it had other names, and no hard link is made",
+            LeftOut::HardLink if restored.damaged.contains_key(path) => "it had other names, and no hard link is made",
             LeftOut::HardLink => "it had other names, and is restored as a file of its own",
             LeftOut::SpecialBits => "its setuid, setgid or sticky bit is not restored",
         };
@@ -663,18 +658,15 @@ fn print_restored(restored: &Restored, from: &Path) -> Result<bool, Failure> {
     lines.extend(as_faults(&restored.faults));
     for (path, what) in &restored.missing {
         let failed = unwritten.contains(path);
-        let incomplete = partial.contains(path);
-        let disk = restored.damaged.get(path).map(|result| {
+        let disk = restored.damaged.get(path).map(|name| {
             let saved = from.parent().unwrap_or(Path::new("")).join(path);
             let source = if saved == *path { String::new() } else { format!(", in snapshot: {}", shown(&saved)) };
-            match result {
-                Ok(name) => format!("{source}, on disk: {}", shown(name)),
-                Err(error) => format!("{source}, on disk: {} (kept the old name, could not add .damaged: {error})", shown(path)),
-            }
+            format!("{source}, on disk: {}", shown(name))
         });
         let path = if path.as_os_str().is_empty() { "the snapshot".to_string() } else { shown(path) };
         let mut line = match what {
             Missing::Entry(error) => format!("missing: {path}: {error}"),
+            Missing::Name(error) => format!("missing: could not finish naming {path}: {error}"),
             Missing::Content(error) => format!("missing: what was in {path}: {error}"),
             Missing::Skipped(entry) => format!("missing: {entry}, in {path}: it is {ODD_ENTRY}"),
             Missing::Part(error) => format!("missing: part of {path}: {error}"),
@@ -687,11 +679,8 @@ fn print_restored(restored: &Restored, from: &Path) -> Result<bool, Failure> {
             }
             Missing::Rest(offset, error) if failed => format!("missing: {path} from byte {offset} on: {error}"),
             Missing::Rest(offset, error) => format!("missing: {path} from byte {offset} on, which is where it ends now: {error}"),
-            Missing::Size(said, found) if incomplete => {
-                format!("missing: the size of {path}: it should have {said} bytes, and the index accounts for {found}")
-            }
             Missing::Size(said, found) => {
-                format!("missing: the size of {path}: it should have {said} bytes, and the snapshot has {found}, which are restored")
+                format!("missing: the size of {path}: it should have {said} bytes, and the index accounts for {found}")
             }
             Missing::Marks(error) => format!("missing: the permissions or the time of {path}: {error}"),
         };
@@ -708,13 +697,14 @@ fn print_restored(restored: &Restored, from: &Path) -> Result<bool, Failure> {
     let folders = counted(restored.folders, "folder");
     let links = counted(restored.links, "link");
     let is_complete = restored.missing.is_empty();
-    let lacks_marks = restored.missing.iter().any(|(_, what)| matches!(what, Missing::Marks(_)));
-    let whole = match (is_complete, lacks_marks) {
-        (true, _) => "",
-        (false, false) => " whole",
-        (false, true) => " whole, apart from permissions and times",
-    };
-    lines.push(format!("{files} with {} bytes, {folders} and {links} restored{whole}", restored.bytes));
+    if is_complete {
+        lines.push(format!("{files} with {} bytes, {folders} and {links} restored", restored.bytes));
+    } else {
+        let lacks_marks = restored.missing.iter().any(|(_, what)| matches!(what, Missing::Marks(_)));
+        let apart = if lacks_marks { ", apart from permissions and times" } else { "" };
+        lines.push(format!("{files} with {} bytes restored whole{apart}", restored.bytes));
+        lines.push(format!("{folders} and {links} created"));
+    }
     let folder = shown(&restored.folder);
     let end = match (is_complete, restored.left_out.is_empty() && restored.owners.is_empty()) {
         (true, true) => format!("complete: {folder}"),

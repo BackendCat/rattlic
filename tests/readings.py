@@ -168,7 +168,7 @@ def check_sizes(parent):
         it.finish(it.tree([entry]))
         what = f"size {size} for {content}"
         expect_check(what, it, [] if is_right else ["has another size for the file a than"])
-        remove(expect_restore(what, it, {b"a": "".join(content or []).encode()}, [] if is_right else ["the size of a: "]))
+        remove(expect_restore(what, it, {b"a" if is_right else b"a.damaged": "".join(content or []).encode()}, [] if is_right else ["the size of a: "]))
         remove(it.folder)
 
 

@@ -304,15 +304,15 @@ Goes on if something is damaged. A lost piece of a file becomes zeros. If its le
 An entry that can't be read is skipped, and all others are restored. Each of these is listed. If the snapshot itself or
 an entry on the way to `PATH` can't be read, nothing is restored, and the status is 2: try another snapshot.
 
-**Files with missing pieces.** Once a file is written, `restore` adds `.damaged` if it could not read or write
-all the pieces. If the snapshot or the disk has that name, it tries `.damaged-2`, `.damaged-3` and so on.
-The `missing:` line gives the saved name and the path on disk under `TARGET.incomplete`. The status is 1.
-If the name is too long or the disk refuses a rename without replacement, the line explains why the old name stayed.
+**Unfinished files.** Each file starts under a `.damaged` name (a shorter name if necessary) and gets its saved
+name only after all its pieces are restored, its size agrees and the disk confirms the writes.
+If the snapshot or the disk has that name, it tries `.damaged-2`, `.damaged-3` and so on.
+Look for the saved name and the path under `TARGET.incomplete` on a `missing:` line (status 1) or an
+`unfinished:` line if an error stopped the restore (status 2).
 Missing permissions or times alone do not change the name. Each hard link is still restored as a separate file.
 A symbolic link keeps its target. It may now lead nowhere, or a previously dangling link may now lead to a damaged file.
 
-**Never copy the whole folder over good files.** If the restore stops early, even a file with its original name and
-size can be empty or have gaps. A file that already had a name ending in `.damaged` may be whole. Read the report.
+**Never copy the whole folder over good files.** A file that already had a name ending in `.damaged` may be whole. Read the report.
 
 **One file or folder.** Give `--path PATH` with the path inside the snapshot, as printed by `find` or `list`.
 It goes straight under the restore folder. Without this option the whole tree goes there.

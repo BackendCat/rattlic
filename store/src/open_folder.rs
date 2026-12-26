@@ -27,12 +27,13 @@ const AT_REMOVEDIR: u32 = 0x200;
 const EEXIST: i32 = 17;
 const EINVAL: i32 = 22;
 const ENOSYS: i32 = 38;
+const EOPNOTSUPP: i32 = 95;
 
 pub(crate) struct OpenFolder {
     file: File,
 }
 
-/// Which folder it is on this machine, by whatever path one gets to it.
+/// Which file or folder it is on this machine, by whatever path one gets to it.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct Identity {
     device: u64,
@@ -134,10 +135,14 @@ impl OpenFolder {
 
     /// A file that was made before, to write to it. With another hard link, the bytes would show up outside this folder too.
     /// Some mounts count no links at all. A pipe in its place must not hold up the restore.
-    pub(crate) fn file(&self, name: &Path) -> io::Result<File> {
+    pub(crate) fn file(&self, name: &Path, expected: Identity) -> io::Result<File> {
         let flags = O_WRONLY | O_NONBLOCK | O_NOFOLLOW | O_NOCTTY | O_CLOEXEC;
         let file = opened(linux::openat(self.descriptor(), &path_text(name.as_os_str().as_bytes())?, flags, 0))?;
-        if file.metadata()?.nlink() > 1 {
+        let metadata = file.metadata()?;
+        if Identity::of(&metadata) != expected {
+            return Err(io::Error::other("the restored file was replaced"));
+        }
+        if metadata.nlink() > 1 {
             return Err(io::Error::other("the restored file has another name too, by a hard link"));
         }
         Ok(file)
@@ -171,8 +176,20 @@ impl OpenFolder {
         done(linux::renameat(self.descriptor(), &from, self.descriptor(), &to))
     }
 
-    /// A damaged file must never replace another file, even on a mount without this operation.
-    pub(crate) fn rename_exclusive(&self, old: &Path, new: &Path) -> io::Result<()> {
+    /// A restored file must never replace another file. Where rename can't refuse an occupied name,
+    /// a hard link can. Both names then refer to the same whole file until the old name is removed.
+    pub(crate) fn publish_file(&self, old: &Path, new: &Path) -> io::Result<()> {
+        match self.rename_exclusive(old, new) {
+            Err(error) if matches!(error.raw_os_error(), Some(EINVAL | ENOSYS | EOPNOTSUPP)) => {}
+            answer => return answer,
+        }
+        let from = path_text(old.as_os_str().as_bytes())?;
+        let to = path_text(new.as_os_str().as_bytes())?;
+        done(linux::linkat(self.descriptor(), &from, self.descriptor(), &to, 0))?;
+        self.remove_file(old)
+    }
+
+    fn rename_exclusive(&self, old: &Path, new: &Path) -> io::Result<()> {
         let (from, to) = (path_text(old.as_os_str().as_bytes())?, path_text(new.as_os_str().as_bytes())?);
         done(linux::renameat2(self.descriptor(), &from, self.descriptor(), &to, RENAME_NOREPLACE))
     }

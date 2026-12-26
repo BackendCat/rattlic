@@ -83,8 +83,7 @@ language like Rust whose compiler checks proofs about the code.
     complete: /mnt/new/restored
 
 If a piece of `trip.jpg` is missing, look for `trip.jpg.damaged`. The `missing:` line gives the actual name.
-The folder stays `TARGET.incomplete`. **Never copy that folder over your files.** A long name or an interruption
-can leave a partial file under its original name.
+The folder stays `TARGET.incomplete`. **Never copy that folder over your files.**
 
 ## Get one good file back
 
