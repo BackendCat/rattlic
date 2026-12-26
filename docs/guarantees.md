@@ -14,15 +14,17 @@ Nothing goes by itself. `backup` removes no snapshot, nor does `prune`, and `for
 A snapshot counts unless it has the tag `incomplete` or is from the future. A partial backup without a tag still counts.
 Proxmox Backup Server and Kopia also exclude backups that did not finish.
 
-**Even a file saved only on an incomplete night is protected.** Suppose you back up the same paths on
-one computer, one run at a time, with the clock moving forward. Make the last backup before cleanup with
-rattlic 0.5 or later. Then `--keep-last` can remove the last copy of a path only in two cases.
+**A file saved on a marked night can be the only copy.** Back up one group at a time with
+the clock moving forward and the sources still. Before cleanup, make the last backup of each
+group with rattlic 0.5 or later. The [comparison](commands.md#incomplete-snapshots) includes
+marked nights since the last unmarked check. If the comparison finds a newly unreadable file or a newly
+empty source or mount point, an unaccepted gap marks the backup and holds the group.
 
-- A later backup saw an ordinary deletion. The path was neither unreadable nor inside a source or
-  [mount point that counted as newly empty](commands.md#incomplete-snapshots).
-- A later backup named the path or a folder above it with `missing:` or `incomplete:`.
-  You then ran another backup with `--accept-missing ID`. The snapshot you named lacked the path
-  and was at least as recent as the last one that had it.
+That protection lasts while the gap is detected and unaccepted. A later run can see an ordinary
+deletion instead. For example, an unreadable file can disappear from the directory listing.
+Or you can approve the gap with a checked snapshot that lacks the entry or contents and is
+dated at least as late as the copy that shows the gap. Once a new backup is unmarked, older
+snapshots can expire under the usual rules.
 
 **What else holds an old snapshot back**, even with N later backups:
 
@@ -31,13 +33,13 @@ rattlic 0.5 or later. Then `--keep-last` can remove the last copy of a path only
   backup on that host with the same paths and [read its report](commands.md#incomplete-snapshots).
 - The [last look](commands.md#forget) shows that at least half of its files or bytes would be lost. The report shows up to five `kept:` lines.
 - It is from the future. These snapshots also count toward the five lines.
-- It was made with the clock set back. A clock that was wrong for a night costs no backup: that night's stays as long as any other, and
-  the program says that the clock looks wrong.
+- Its parent has a later date. While the parent is present and not from the future,
+  replacements must be newer than the parent too.
 - A snapshot, an index file or a folder listing can't be read. Then `--keep-last` removes nothing at all.
 
 ### What can still be lost
 
-- **Less than half, without a word.** 1,000 files of one size are saved each night, and one day 400 of them are deleted by mistake. The next
+- **Less than half, without a word.** 1,000 files with distinct contents of one size are saved each night, and one day 400 of them are deleted by mistake. The next
   backups are not incomplete, since nobody can tell a mistake from a wish. After N of them the last snapshot with the 400 files goes. If 500 were
   gone, it would stay. Half is our choice, and nothing proves that it is the right one for you.
 - **A disk missing from a restic backup.** Even status 0 can end a hold with an empty folder in place of a disk.
@@ -56,10 +58,10 @@ rattlic 0.5 or later. Then `--keep-last` can remove the last copy of a path only
 
 - When the last backup of each group is by rattlic 0.5 or later, you can run `forget --keep-last` after status 0 or 1.
   [A script for each night](nightly.md) does it.
-- If two disks take turns at separate paths in one run, each night after the first is marked for the other disk.
+- If two disks take turns and the absent one leaves an empty source folder, each switch can cause a mark.
   Give them separate [jobs and notes](nightly.md).
 - Read the lines with `incomplete:` and `kept:`. Also look for `none goes for`, which can leave the status at 0 while the disk fills up.
-- If you miss a file, look with `find` before N more nights have passed. No line warns of a loss under half.
+- If you miss a file, look with `find` before N more nights have passed. The loss estimate alone gives no warning below half.
 - Give files that you can't replace a backup of their own with a larger N, and keep a second copy on another disk.
 - Run `check --read-data` once a week. Only that finds a byte that went bad on the disk.
 - `restic forget` knows none of these rules. Use only one of the two.
@@ -87,7 +89,7 @@ rattlic 0.5 or later. Then `--keep-last` can remove the last copy of a path only
 | What could not be read has a line with `missing:`, and the status is 1 | tests | `check_changing_files` in `interrupted.py` |
 | The backup names every [gap](commands.md#incomplete-snapshots) that marks it `incomplete`, including an uncertain one | proof of the decision, tests for the comparison and report | `needs_mark`, `unreadable`, `empty_source`, `devices`, `root_devices`, `many_gaps` and `relative` in `history.py` |
 | The comparison includes marked nights after the last unmarked check, or all nights before the first such check, except future dates | proof of dates and groups, tests for selection | `counts`, `same_group`, `later_ones`, `rollback`, `first_night`, `vouching` and `disk_on_a_marked_night` in `history.py` |
-| `--accept-missing ID` covers only gaps shared with a checked snapshot, and never a loss of something saved after ID | proof of the gap test, tests for dates and versions | `accepts`, `named_gaps`, `unreviewed_gap` and `stale_approval` in `history.py` |
+| `--accept-missing ID` covers only gaps shared with a checked snapshot, and cannot excuse a gap against a snapshot dated later than ID | proof of the gap test, tests for dates and versions | `accepts`, `named_gaps`, `unreviewed_gap` and `stale_approval` in `history.py` |
 | If the folder `snapshots` is missing although there are index files or packs, nothing is saved | proof of the decision, tests | `may_start_history`; `lost_folder` in `history.py` |
 | With packs but no snapshot, `nightly.sh` stops before `backup` with status 2 | tests | `check_lost_snapshots` in `years.py` |
 | If the last snapshot of the same host and paths is not older than the backup's start, a line with `fault:` says that the clock looks wrong | proof of the comparison, tests | `is_later`; `clock` in `history.py` |
@@ -109,7 +111,7 @@ rattlic 0.5 or later. Then `--keep-last` can remove the last copy of a path only
 | [When the last copy of a path can go](#when-an-old-backup-goes), including files saved on marked nights | tests | `histories.py` and `check_history` in `years.py` |
 | With `--keep-last N`, each snapshot that goes has N later ones that count and stay, and loses less than half of its files and less than half of its bytes, or none | proof, for the dates, tags and sums that `store` hands over | `expire`, `gone-was-replaced` in `steps/lemmas/History.antt` |
 | While the last snapshot of a host and paths that is not from the future is incomplete or by rattlic 0.4 or older, `--keep-last` removes none of them, and a line says so if one is due | tests | `first_night`, `older_last` and `one_bad_night` in `history.py`, `check_history` in `removing.py` |
-| Over any sequence of backups and removals, each that you never named is still there while fewer than N later ones count, if N was never smaller | proof, for the same | `last-good-ones-stay` in `steps/lemmas/History.antt` |
+| A snapshot never named for removal stays if every expiry used at least N and fewer than N later backups ever qualified to replace it | proof, for the same | `last-good-ones-stay` in `steps/lemmas/History.antt` |
 | A backup made with the clock set back stays until one is made that is later than it and than the one before it, if that one is there and not from the future | proof, for the same | `parent-protects`, `tonight-stays` in `steps/lemmas/History.antt` |
 | Those dates, tags and sums are the ones in the repository | tests | `check_counting`, `check_parent`, `check_deletions`, `check_shrinking` and `check_history` in `removing.py` |
 | After 60 nights of 0.4, two years of nights with one disk, a file that stays unreadable, wrong clocks, lost folders and a full disk cost none of the last 30 good snapshots, except between two errors of the clock | tests | all of `years.py` |
@@ -172,14 +174,14 @@ rattlic 0.5 or later. Then `--keep-last` can remove the last copy of a path only
 - **That the status tells more than that.** `forget` and `prune` also end with 0 if there was nothing to remove, or if something
   stays for later, such as a snapshot whose group is not sure or a second copy that a killed backup left. Only the lines say so.
 - **That every gap is noticed.** A disk that is not mounted is only noticed if its folder is empty now, had something in it, and was a `PATH`
-  itself or had a recorded device with no matching device recorded for its parent. A bind mount with the same device recorded for both
-  goes unnoticed. Since `/` has no recorded device, a folder just below it that you emptied on purpose can also cause a mark, so check
+  itself or had a recorded device with no matching device recorded for its parent. Below a requested folder, a bind mount with the same device recorded for both
+  can go unnoticed. Since `/` has no recorded device, a folder just below it that you emptied on purpose can also cause a mark, so check
   all the gaps before using the printed `--accept-missing` command. A file that is deleted before its folder is read looks like any
   deleted file. A file known to be absent from all snapshots compared marks nothing.
-- **That old snapshots go while the last one is incomplete or by rattlic 0.4 or older.** If its computer is gone, none follows, and all snapshots of that
-  group stay, also with a smaller N. If you need the space, compare the `list` of the last one with an older one's, and `forget` old ones by
-  their ids. Keep the last one, which is the newest copy of all else, and the last that has what it lacks. And if two users save the same paths of
-  one host, and the one who can't read all is always the last, nothing of either goes: run both as one user.
+- **That old snapshots go while the last one is incomplete or by rattlic 0.4 or older.** Ignore future dates for this rule.
+  Lowering N cannot lift the hold. If you need the space, use `list` and `find` to check each candidate before removing it by id.
+  Different snapshots can hold the last copies of different files. If two users save the same paths on
+  one host, run both jobs as a user who can read everything.
 - **That `kept:` only comes when it matters.** If most of a backup was one large file that you made much smaller, the old snapshot stays too.
 - **That a copy of the repository is whole.** If all files in `snapshots` are missing but the folder is there, it looks like a repository from which
   all was removed. Compare the ids with those of the original before you run `prune` on a copy.
@@ -190,7 +192,7 @@ rattlic 0.5 or later. Then `--keep-last` can remove the last copy of a path only
 - **Owners, attributes, devices and hard links** after `restore`. Use restic.
 - **That others can read what root wrote.** It is root's. Run all commands as one user.
 - **A good copy of the repository made while a command writes.** Copy when nothing runs.
-- **That a tag keeps a snapshot forever.** Even an incomplete one can go after enough later backups. Other tags have no effect.
+- **That a tag keeps a snapshot forever.** Even an incomplete one can go after enough later backups that count and stay, if the other checks pass. Other tags have no effect.
 - **`prune` on a full disk.** It needs room for its lock, and up to some megabytes for index files. Free some first.
 - **That packs on a bind mount are only yours.** A symbolic link in the repository is refused, but a mount can't be told from a folder.
 - **A message if there is far too little memory.** A signal can end the program then, without a line. The status is not 0, and `backup` may leave its

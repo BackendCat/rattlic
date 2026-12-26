@@ -125,15 +125,18 @@ before your first `forget`. [Check for missing files](docs/guarantees.md#what-ca
     18000512 bytes that no snapshot needs stay, in packs that also hold something needed
     2 packs and 2 index files removed, 10489 bytes are free
 
-Here a snapshot needs 2 later ones of the same host and paths before it can go. With ids, `forget` removes just the named snapshots. **Neither can be
+Here `--keep-last 2` checks every group in the repository. Each removal needs two later snapshots of the same host and paths that count and stay.
+With ids, `forget` removes just the named snapshots. **Neither can be
 undone**: try `--dry-run` first. If something needed for the decision is unreadable, nothing is removed. If `prune` is
 stopped, the next one does the rest.
 
-- If rattlic [detects a gap](docs/commands.md#incomplete-snapshots), it tags the snapshot `incomplete`.
-  An incomplete snapshot does not count toward the 2 later backups. Snapshots from the future stay and do not count either.
-  Among the rest, if the newest is incomplete or by rattlic 0.4 or older, the whole group stays.
+- If a [gap](docs/commands.md#incomplete-snapshots) remains unaccepted, it tags the snapshot `incomplete`.
+  A marked backup can hold the only copy of a file. The comparison includes marked snapshots dated after
+  the last unmarked check, excluding future dates. Read the full report before accepting any loss.
+- For `--keep-last`, marked snapshots can go but cannot replace others. Future snapshots stay and do not count.
+  Among the rest, if the last snapshot is marked or from rattlic 0.4 or older, the group stays.
   If a disk's folder vanishes when you unmount it, its files look deleted. Give it a [separate backup](docs/nightly.md).
-- **An old snapshot stays if at least half of its files or bytes would be lost.** A line with `kept:` says what to do.
+- **A candidate stays if the [loss estimate](docs/commands.md#forget) reaches half its files or bytes.** Look for `kept:`.
   [Less than half can still be lost](docs/guarantees.md#what-can-still-be-lost).
 - After **each** restic backup, even with status 0, run rattlic on that host with the same paths and read its report before cleanup.
   Restic alone leaves no warning when a disk goes missing and its folder is empty.
@@ -188,7 +191,8 @@ reads, writes and removes, and is only tested, by killing it and cutting it off 
 - **`open_blob`** gives only bytes that have the hash that was asked for.
 - **`--path` and `find`** give only entries that are reached by the printed names.
 - **`backup`** writes a snapshot or says "complete" only if each piece that it named is in a synced index file.
-- **`forget --keep-last N`** removes only snapshots with N later ones that count and stay, of which less than half is lost,
+- **`forget --keep-last N`** requires N later snapshots that count and stay. Each removal must lose less than half
+  of the files and less than half of the bytes by the program's measure, or lose nothing,
   whatever the order of backups, removals and wrong clocks before. What the disk says of tags, times and files is tested.
 - **`prune`** removes no pack that has a copy of anything that a snapshot needs. Wherever it is stopped, also by a power
   cut, each snapshot stays whole, whatever backups and prunes follow, if all heed the locks.
@@ -206,7 +210,7 @@ You need [Bazelisk](https://bazel.build/install/bazelisk) as `bazel`, and Rattle
 [rattle-prebuilt](https://github.com/BackendCat/rattle-prebuilt).
 
     bazel build //programs/rattlic          # checks all proofs, and builds the program
-    tests/run.sh                            # all tests, with restic and Python 3.14; TMPDIR needs 2 GB
+    tests/run.sh                            # all tests, with restic and Python 3.14; allow 5 GiB in TMPDIR
 
 ## License
 

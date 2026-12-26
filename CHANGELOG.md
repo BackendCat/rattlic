@@ -5,15 +5,16 @@
 [When an old backup goes and what can still be lost](docs/guarantees.md#when-an-old-backup-goes).
 
 - `backup` checks missing entries and empty folders against earlier backups, including disks directly under `/` such as `/photos`.
-  It tags the snapshot `incomplete` for gaps it detects or cannot rule out. It names each gap before offering `--accept-missing ID`.
+  It tags the snapshot `incomplete` for each unaccepted gap it finds or cannot rule out. It names each gap before offering `--accept-missing ID`.
 - **Before, a few bad nights could remove the last good copy of a file.** `forget --keep-last N` now excludes incomplete and future
-  snapshots from the count. Set aside future dates. If the newest snapshot of a host and paths is incomplete or by rattlic
+  snapshots from the count. If the newest snapshot of a host and paths outside the future is incomplete or by rattlic
   0.4 or older, the whole group stays. The report asks for a fresh backup when this stops a removal.
-- Snapshots record their writer's version. The comparison includes incomplete backups, which may have the only copy
-  of a file. `--accept-missing` requires an ID from rattlic 0.5 or later and never excuses a loss from a newer snapshot.
+- New snapshots record the rattlic version. After the last unmarked check, even incomplete snapshots
+  enter the comparison. Future dates are skipped. A marked snapshot can hold the only copy of a file.
+- `--accept-missing` needs a snapshot from rattlic 0.5 or later. It cannot excuse a gap against a later date.
 - Before cleanup after restic, make a rattlic backup of the same paths on the same host, even if restic returned 0.
-- `forget --keep-last` keeps a snapshot if at least half its files or bytes would be lost. The status is 1.
-- A backup made with the clock set back is no longer removed at once. `backup` says if the clock looks wrong, with status 1.
+- `forget --keep-last` reports `kept:` and returns 1 for future dates or a candidate whose estimated loss reaches half its files or bytes.
+- A replacement must also be newer than the parent if the parent is still there and not from the future. `backup` says if the clock looks wrong, with status 1.
 - `backup` refuses if the folder `snapshots` is missing although there are index files or packs.
 - `backup` says how many folders changed while it ran, since a file that was moved meanwhile may not be in the snapshot.
 - `restore` brings back files whose path is longer than the system takes.

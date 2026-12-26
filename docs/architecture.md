@@ -162,6 +162,13 @@ What was asked for is looked at once at the start, and again when all is read: e
 file or folder that it was, or it is named. The program does not keep them open for that, since a shell's `*` may stand for
 more files than a program may open.
 
+**Comparing backups.** `store/src/history.rs` selects the [earlier snapshots](commands.md#incomplete-snapshots)
+and checks missing entries and empty directories, newest snapshot first. It looks up each distinct root tree
+only once per path convention. A known gap takes precedence over an uncertain answer. The snapshot reader
+uses the prefix `rattlic ` (including the space) in `program_version` to recognize writers that check gaps.
+Older releases wrote just `rattlic`. The proofs of `accepts` and `needs_mark` cover individual answers.
+Tests cover which answers are requested, the approval date and the tag written to disk.
+
 **`chunking`** (`chunks_join` in `chunking/lemmas/Joined.antt`): the pieces of a file, one after the other, are the bytes that
 were read. Where each of them ends is proved too (`IsFirstPiece` in `chunking/specs/Lib.antt`): at the first place, from
 512 KiB on, where the fingerprint has its 20 low bits zero, or at 8 MiB, or at the end of the file. The fingerprint at a

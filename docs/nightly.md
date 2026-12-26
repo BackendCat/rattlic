@@ -24,7 +24,9 @@ Each night:
     nightly.sh "$HOME/.local/state/nightly-home" /mnt/backup/copies "$HOME"
 
 It runs `backup`, `forget --keep-last 30` and `prune`. The first folder is for its notes, and each job needs its own. More folders
-to save go to the end of the line. Adding a path starts a new group. The same retention rules still apply to the old group.
+to save go to the end of the line. Adding a path starts a new group. Each run can remove snapshots from **every group** in the repository, including old groups.
+If restic writes to it, pause the jobs until you have backed up each affected group again with rattlic
+and checked the report. Even a successful restic run can save an empty mount point.
 
 Give a disk that is sometimes away its own job and notes. Run it at a different hour.
 Save a folder on the disk because rattlic cannot exclude an unreadable `lost+found` at the top of an ext4 disk.
@@ -53,7 +55,8 @@ were not there the night before come first.
 
 - `missing:` something could not be saved, or changed while it was read. A log that is written at night gives this each time.
 - `incomplete:` the backup found a gap or could not rule one out. Mount the disk or allow the reading again.
-  Read every gap in the full report. The command there accepts them all.
+  Read all the gaps before using the [approval command](commands.md#incomplete-snapshots).
+  It makes a new backup and can excuse matching gaps through the date of the named snapshot.
 - `kept:` the snapshot is from the future or at least half its files or bytes would be lost. Check the clock or
   recover the files before deciding whether to remove it. [Smaller losses can go unnoticed](guarantees.md#what-can-still-be-lost).
 - `none goes for`, with the paths, in the report: of the snapshots not in the future, the newest in this group is incomplete
@@ -76,7 +79,7 @@ With status 1 all three steps ran. With a higher status the script stopped. Its 
 and only while neither rattlic nor restic is using the repository.
 
 **Disk full?** Both commands below need room for a lock. If no space is left, move other files off the disk first.
-Never delete repository files to make room. If you can give up backups older than the last 20 in each group, run
+Never delete repository files to make room. If you can give up snapshots with 20 later backups that count in each group, run
 
     rattlic forget --keep-last 20 /mnt/backup/copies
     rattlic prune /mnt/backup/copies
