@@ -461,6 +461,19 @@ def check_disappearing(parent):
     print("both forms report disappearing paths even when every byte survives")
 
 
+def check_advice(parent):
+    it = Forged(parent / "repair", PASSWORD)
+    it.finish(it.tree([]))
+    index, = (it.folder / "index").iterdir()
+    pack = it.pack_path(it.packs[0])
+    for file, advice in [(index, "restic repair index"), (pack, "restic repair packs " + pack.name)]:
+        saved = file.read_bytes()
+        file.write_bytes(bytes(len(saved)))
+        for flags in ([], ["--dry-run"]):
+            expect_refused("repair advice", it.folder, advice, "forget", *flags, "--keep-last", 1, it.folder)
+        file.write_bytes(saved)
+
+
 def check_unreadable(parent):
     it = Forged(parent / "unreadable", PASSWORD)
     empty = it.tree([])
@@ -567,6 +580,7 @@ def main():
         check_holds(parent)
         check_reviewed(parent)
         check_disappearing(parent)
+        check_advice(parent)
         check_unreadable(parent)
         check_keep_last(parent)
         check_moments(parent)

@@ -8,6 +8,8 @@
 - `forget --keep-last N` accepts repeated `--keep-tag NAME` to spare matching snapshots.
   Any requested tag missing from the repository stops removal with status 2.
 
+- When a damaged index or pack stops automatic expiry, `forget` gives repair advice as `prune` does.
+
 ## 0.5.0
 
 [When an old backup goes and what can still be lost](docs/guarantees.md#when-an-old-backup-goes).

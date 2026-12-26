@@ -98,7 +98,7 @@ impl Repository {
                 if !missing.is_empty() {
                     return Err(Error::UnknownTags(missing.iter().map(|tag| quoted(tag)).collect()));
                 }
-                self.expiring(*count, &found, &tagged, &mut reasons, &mut disappearing)?
+                self.expiring(*count, &found, &tagged, &mut reasons, &mut disappearing).map_err(crate::prune::with_way_out)?
             }
         };
         let gone: BTreeSet<Id> = removals.iter().map(|removal| *removal.id()).collect();

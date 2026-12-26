@@ -253,12 +253,12 @@ impl Repository {
 }
 
 /// What to do if a pack that an index file names, or such a file, is lost or damaged.
-fn with_way_out(error: Error) -> Error {
+pub(crate) fn with_way_out(error: Error) -> Error {
     let is_index = |file: &Path| file.parent().is_some_and(|folder| folder.ends_with("index"));
     let advice = match &error {
         Error::Damaged(file, _) if is_index(file) => "`restic repair index` writes the index files anew".to_string(),
         // To write the index files anew would lose the pieces in it that are whole: only an index file says where they are.
-        Error::Damaged(pack, _) => {
+        Error::Damaged(pack, _) | Error::DamagedBlob(pack, ..) => {
             let pack = pack.file_name().unwrap_or_default().display();
             format!("`restic repair packs {pack}` saves what is whole in it again, and leaves a copy of it in the current folder")
         }
