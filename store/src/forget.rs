@@ -22,8 +22,9 @@ use steps::{Removal, Taken, expire, is_later, is_old, is_unclear, these};
 pub enum Unwanted {
     /// Those with these ids, which are given in full.
     These(BTreeSet<String>),
-    /// All but the last ones of each group with the same host and paths.
-    AllButLast(usize, BTreeSet<Vec<u8>>),
+    /// All but the last ones of each group with the same host and paths. With ids, which are given in full, just these go, and none
+    /// if the rule does not choose each of them.
+    AllButLast(usize, BTreeSet<Vec<u8>>, Option<BTreeSet<String>>),
 }
 
 /// Snapshots, the oldest first.
@@ -93,7 +94,7 @@ impl Repository {
                 (disappearing, damaged) = self.named_paths(&found, ids)?;
                 these(&ids.iter().map(|id| id_of(id)).collect::<Vec<Id>>())
             }
-            Unwanted::AllButLast(count, tags) => {
+            Unwanted::AllButLast(count, tags, only) => {
                 if let Some(path) = unfinished.into_iter().next() {
                     return Err(Error::UnfinishedSnapshot(path));
                 }
@@ -109,7 +110,18 @@ impl Repository {
                 if !missing.is_empty() {
                     return Err(Error::UnknownTags(missing.iter().map(|tag| quoted(tag)).collect()));
                 }
-                self.expiring(*count, &found, &tagged, &mut reasons, &mut disappearing).map_err(crate::prune::with_way_out)?
+                let mut removals =
+                    self.expiring(*count, &found, &tagged, &mut reasons, &mut disappearing).map_err(crate::prune::with_way_out)?;
+                if let Some(only) = only {
+                    let by_rule: BTreeSet<_> = removals.iter().map(|removal| hex(removal.id())).collect();
+                    let others: Vec<_> = only.difference(&by_rule).cloned().collect();
+                    if !others.is_empty() {
+                        return Err(Error::NotChosen(others));
+                    }
+                    removals.retain(|removal| only.contains(&hex(removal.id())));
+                    (disappearing, damaged) = self.named_paths(&found, only)?;
+                }
+                removals
             }
         };
         let gone: BTreeSet<Id> = removals.iter().map(|removal| *removal.id()).collect();

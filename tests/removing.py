@@ -401,8 +401,10 @@ def check_exact_ids(parent):
         return [shlex.split(line) for line in run.stdout.decode().splitlines() if line.strip().startswith("rattlic forget ")]
     expect("empty plan", trial(8), [])
     command, = trial(1)
-    expect("exact command", command[:4], ["rattlic", "forget", "--", str(it.folder)])
-    expect("full ids", sorted(command[4:]), sorted([first, second]))
+    expect("exact command", command[:8], ["rattlic", "forget", "--keep-last", "1", "--keep-tag", "reviewed", "--", str(it.folder)])
+    expect("full ids", sorted(command[8:]), sorted([first, second]))
+    run = program("forget", "--keep-last", 3, it.folder, first, second)
+    expect("not by this rule", (run.returncode, second.encode() in run.stderr, len(names_in(it.folder / "snapshots"))), (2, True, 4))
     newer = add(5)
     expect("remove as reviewed", program(*command[1:]).returncode, 0)
     expect("no additional removal", names_in(it.folder / "snapshots"), {held, latest, newer})

@@ -2,6 +2,16 @@
 
 ## 0.8.0
 
+**If you use `forget --keep-last`, update before the next cleanup.**
+
+- **Damage of the same length could cost the last good copy.** If the bytes of the newest backup had gone bad on the disk, with the
+  right length, `forget --keep-last` still removed the older good one, with status 0. Now it reads and checks every indexed
+  pack before it removes anything, and stops with status 2 if one is bad. A night on which nothing goes costs no more than before.
+  A night with a removal takes as long as `check --read-data`, and nobody else can write meanwhile. If that is too long, run the cleanup less often.
+- Before it removes anything `forget --keep-last` makes the disk write out what it still held back, such as a pack
+  copied in shortly before. After a power cut that copy could be missing, and the older snapshot already gone.
+- The command that a trial prints now applies the rule and all these checks again: `forget --keep-last N -- REPOSITORY ID...`
+  removes just these ids, and nothing if the rule does not choose each of them. Ids alone still remove without any rule.
 - New command [`versions`](docs/versions.md): lists each different content of one file in all snapshots, with the first and
   last snapshot that has it, and with `--save` writes one or all of them under new names. It checks each piece as it
   writes, and replaces no file. `--also` adds the names that the file had before a move.

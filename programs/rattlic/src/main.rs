@@ -33,7 +33,7 @@ usage: rattlic init REPOSITORY
        rattlic check [--read-data] REPOSITORY
        rattlic restore [--host HOST] [--skip-space-check] [--path PATH] REPOSITORY SNAPSHOT TARGET
        rattlic forget [--dry-run] REPOSITORY SNAPSHOT...
-       rattlic forget [--dry-run] --keep-last N [--keep-tag NAME]... REPOSITORY
+       rattlic forget [--dry-run] --keep-last N [--keep-tag NAME]... REPOSITORY [SNAPSHOT...]
        rattlic prune [--dry-run] REPOSITORY
        rattlic --version
 
@@ -243,7 +243,7 @@ fn run(arguments: &[OsString]) -> Result<bool, Failure> {
             let room = if flags.is_empty() { Room::Checked } else { Room::BytesUnchecked };
             restore(folder, snapshot, given.host, path.unwrap_or(Path::new("/")), target, room)
         }
-        (b"forget", flags @ ([] | [b"--dry-run"]), None, [folder, ids @ ..]) if ids.is_empty() == given.keep_last.is_some() => {
+        (b"forget", flags @ ([] | [b"--dry-run"]), None, [folder, ids @ ..]) if !ids.is_empty() || given.keep_last.is_some() => {
             forget(folder, ids, given.keep_last, given.keep_tags, !flags.is_empty())
         }
         (b"prune", flags @ ([] | [b"--dry-run"]), None, [folder]) => prune(folder, !flags.is_empty()),

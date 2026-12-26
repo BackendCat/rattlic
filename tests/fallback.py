@@ -10,7 +10,7 @@ from helpers import PASSWORD, PROGRAM
 def run(*args):
     return subprocess.run([PROGRAM, *args], input=PASSWORD.encode(), capture_output=True, timeout=30)
 
-def check(root, damage):
+def check(root, damage, named):
     repo, letter = root / "disk", root / "letter"
     Forged(repo, PASSWORD)
     snaps = repo / "snapshots"
@@ -37,7 +37,7 @@ def check(root, damage):
         pack.write_bytes(data)
     trial = run("forget", "--dry-run", "--keep-last", "1", repo)
     assert ids() == {old, new}
-    real = run("forget", "--keep-last", "1", repo)
+    real = run("forget", "--keep-last", "1", repo, *([old] if named else []))
     target = root / "out"
     saved = run("restore", repo, old if damage else new, target)
     print(damage, "trial", trial.returncode, "expiry", real.returncode,
@@ -50,5 +50,6 @@ def check(root, damage):
 
 if __name__ == "__main__":
     for case in (None, "zeros", "payload"):
-        with tempfile.TemporaryDirectory() as tmp:
-            check(Path(tmp).resolve(), case)
+        for named in (False, True):
+            with tempfile.TemporaryDirectory() as tmp:
+                check(Path(tmp).resolve(), case, named)

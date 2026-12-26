@@ -402,9 +402,10 @@ If at least half of the files or bytes would be lost, the snapshot stays, and th
 a count of the others.
 
 **Remove only what you reviewed.** If a trial with `--keep-last` selects any snapshots, its last line gives
-`rattlic forget -- REPOSITORY ID ...` with each full id. Another backup can change the list.
-Stop other writers and repeat the trial after any change. Check the ids and disappearing paths.
-The printed command removes just those ids. Holds, tags and pack warnings cannot stop it.
+`rattlic forget --keep-last N -- REPOSITORY ID ...` with the same tags and each full id. Check the ids and disappearing paths.
+The printed command applies the same rule again, with every check. It removes just those ids, also if a later backup
+lets the rule choose more. If the rule no longer chooses each of them, or a pack is damaged, nothing goes and the status is 2.
+With ids and without `--keep-last`, holds, tags and pack warnings cannot stop the removal.
 If the list is too long for the shell, run the trial again with a larger number to keep.
 
 **When none goes.** Set aside snapshots from the future. If the newest of a host and its paths is incomplete or was made by
@@ -443,7 +444,7 @@ Read the repair advice and run `rattlic check --read-data REPOSITORY` before rep
    after each change. There may be more than one such snapshot.
 
 Naming ids still works despite an index or pack warning. The real run prints it **after removal**.
-Named removal, including the command printed by a trial, skips the full read. Check the bytes again before using it.
+Removal by ids without `--keep-last` skips the full read. Run `check --read-data` before it.
 An unfinished snapshot file stops `--keep-last`. If `forget` is interrupted during removal, it reports which snapshots went.
 
 Rules like restic's `--keep-daily` are missing. `restic forget` knows none of these rules: for it an

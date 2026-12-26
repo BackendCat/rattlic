@@ -66,7 +66,7 @@ snapshots can expire under the usual rules.
 - Give files that you can't replace a backup of their own with a larger N, and keep a second copy on another disk.
 - Run `check --read-data` once a week. A planned policy removal also checks indexed bytes.
   Before any such removal the real run flushes the repository under lock. A failed read or flush stops it with 2.
-  Named removal bypasses both protections.
+  Removal by ids without `--keep-last` bypasses both protections.
 - `restic forget` knows none of these rules. Use only one of the two.
 
 ## Promises

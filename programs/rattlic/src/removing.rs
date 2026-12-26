@@ -7,9 +7,10 @@ use std::path::Path;
 use std::time::Duration;
 use store::{Chosen, Held, Kept, LOCK_RENEWAL_SECONDS, Measured, Snapshots, Unwanted, quoted};
 
-/// Has one line for each snapshot that goes. Either there are ids, or `keep_last` is given.
+/// Has one line for each snapshot that goes. There are ids, or `keep_last` is given, or both.
 pub fn forget(folder: &Path, ids: &[&Path], keep_last: Option<&[u8]>, tags: BTreeSet<Vec<u8>>, is_trial: bool) -> Result<bool, Failure> {
     let count = keep_last.map(count).transpose()?;
+    let rule: Vec<_> = tags.iter().map(|tag| format!("--keep-tag {} ", quoted(tag))).collect();
     if ids.iter().any(|id| id.as_os_str().len() < LEAST_DIGITS) {
         return Err(format!("name each snapshot by the first {LEAST_DIGITS} digits of its id or more, as `snapshots` prints them").into());
     }
@@ -17,7 +18,7 @@ pub fn forget(folder: &Path, ids: &[&Path], keep_last: Option<&[u8]>, tags: BTre
     let snapshots = repository.snapshots();
     let digits = digits(&snapshots.ids, LEAST_DIGITS);
     let unwanted = match count {
-        Some(count) => Unwanted::AllButLast(count, tags),
+        Some(count) => Unwanted::AllButLast(count, tags, if ids.is_empty() { None } else { Some(full_ids(&snapshots, ids)?) }),
         None => Unwanted::These(full_ids(&snapshots, ids)?),
     };
 
@@ -111,12 +112,12 @@ pub fn forget(folder: &Path, ids: &[&Path], keep_last: Option<&[u8]>, tags: BTre
     }
     let end = format!("{} {what}", counted(found.len(), "snapshot"));
     lines.push(end.clone());
-    if is_trial && count.is_some() {
+    if is_trial && let Some(count) = count {
         lines.push("This list holds only until the next backup. Check again after any change to the repository.".to_string());
         if !found.is_empty() {
             let ids: Vec<_> = found.iter().map(|one| one.id.as_str()).collect();
-            lines.push("To remove just these snapshots by id, without checking the retention rules again:".to_string());
-            lines.push(format!("    rattlic forget -- {} {}", shown(folder), ids.join(" ")));
+            lines.push("To remove just these, if the same rule still chooses each of them and all packs can be read:".to_string());
+            lines.push(format!("    rattlic forget --keep-last {count} {}-- {} {}", rule.concat(), shown(folder), ids.join(" ")));
         }
     }
     if !is_trial && !found.is_empty() {

@@ -171,16 +171,15 @@ A file with changed contents at the same path does not appear here. If the count
 check the snapshots before removal. If you used `restic backup .`, [check the paths yourself](docs/commands.md#forget)
 even at zero. A single child named like its parent can hide a loss. Keep the log private.
 
-If a trial with `--keep-last` finds snapshots to remove, it prints a command with just those ids.
-Check them before you use it. Named removal bypasses the holds below.
-After another backup, repeat the trial.
+If a trial with `--keep-last` finds snapshots to remove, it prints a command with the same rule and just those ids.
+It removes nothing else, and nothing at all if the rule no longer chooses each of them. Look at the list before you use it.
 
 Here `--keep-last 2` checks every group in the repository. Each removal needs two later snapshots of the same host and paths that count and stay.
 Add `--keep-tag reviewed` to spare snapshots tagged `reviewed`. Repeat it for other tags.
 If any requested tag is missing from the whole repository, nothing goes. Include the option on every run.
 If anything would expire, even a trial reads all indexed packs and verifies their pieces.
 The real run holds the exclusive lock during that read. A fault stops expiry before removal.
-With ids, `forget` skips that read and can remove the named snapshots even if a pack is missing.
+With ids alone, `forget` skips the rule and that read, and can remove the named snapshots even if a pack is missing.
 **Removal cannot be undone.** Try `--dry-run` first. Check the repository with
 `check --read-data` before removing anything. If `prune` is stopped, the next one does the rest.
 
@@ -242,7 +241,7 @@ cost of opening the repository can change the result.
     rattlic list [--host HOST] REPOSITORY SNAPSHOT [PATH]
     rattlic check [--read-data] REPOSITORY
     rattlic restore [--host HOST] [--skip-space-check] [--path PATH] REPOSITORY SNAPSHOT TARGET
-    rattlic forget [--dry-run] REPOSITORY SNAPSHOT... | --keep-last N [--keep-tag NAME]... REPOSITORY
+    rattlic forget [--dry-run] REPOSITORY SNAPSHOT... | --keep-last N [--keep-tag NAME]... REPOSITORY [SNAPSHOT...]
     rattlic prune [--dry-run] REPOSITORY
 
 `SNAPSHOT` is the start of an id, or `latest`, the last one of all hosts and paths, or of `HOST`. `NAME` is a
