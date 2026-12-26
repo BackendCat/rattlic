@@ -2,7 +2,7 @@
 
 use crate::check::merged;
 use crate::error::{Error, hex};
-use crate::folder::{Packs, Repository};
+use crate::folder::{Packs, Repository, names};
 use crate::history::{History, Mark, incomplete};
 use crate::links::is_folder;
 use crate::lock::{Ended, Sharing};
@@ -71,7 +71,13 @@ impl Repository {
             self.prepare_history()?;
 
             // Take the time after listing. Another backup may finish before this one does.
+            // Expiry can trust this comparison for many nights. A shared lock permits
+            // another backup to add a snapshot, but none of the earlier ids can go.
+            let before = names(&self.folder.join("snapshots"))?;
             let mut snapshots = self.snapshots();
+            if before.ids.iter().any(|id| snapshots.ids.binary_search(&hex(id)).is_err()) {
+                return Err(Error::UnsureSnapshots);
+            }
             let started = now();
             let written = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned().into_bytes();
             let named: Vec<_> = requests.keys().map(|place| written(place.as_os_str().as_bytes())).collect();

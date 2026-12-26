@@ -16,6 +16,48 @@ from watched import watched
 GETDENTS64 = 217
 
 
+def missing_history(parent, hide):
+    repo, first, second = parent / "r", parent / "main", parent / "disk"
+    Forged(repo, PASSWORD)
+    first.mkdir()
+    second.mkdir()
+    for i in range(5):
+        (first / str(i)).write_bytes(bytes([i]) * 1024)
+    lost = second / "only"
+    lost.write_text("only here")
+    expect("first backup", program("backup", repo, first, second).returncode, 0)
+    good, = (repo / "snapshots").iterdir()
+    lost.unlink()
+    aside = parent / "aside"
+    reads = 0
+
+    def omit(pid, fd, *_):
+        nonlocal reads
+        if os.readlink(f"/proc/{pid}/fd/{fd}") == str(good.parent):
+            reads += 1
+            if reads == 2 * hide - 1:
+                good.rename(aside)
+            if reads == 2 * hide + 1:
+                aside.rename(good)
+
+    result = watched([PROGRAM, "backup", repo, first, second], GETDENTS64, omit, PASSWORD.encode())
+    if aside.exists():
+        aside.rename(good)
+    expect("both listings ran", reads, 4)
+    if hide == 1:
+        # An addition is possible with a shared lock. The comparison saw the earlier file.
+        expect("gap", (result.returncode, b"incomplete:" in result.stdout), (1, True))
+    else:
+        expect("missing history", (result.returncode, b"listed twice" in result.stderr), (2, True))
+        expect("no snapshot", list(good.parent.iterdir()), [good])
+    expect("lock released", list((repo / "locks").iterdir()), [])
+    expect("still marked", program("backup", repo, first, second).returncode, 1)
+    expect("expiry", program("forget", "--keep-last", 1, repo).returncode, 0)
+    expect("prune", program("prune", repo).returncode, 0)
+    expect("recoverable", restic(repo, "dump", good.name, lost), "only here")
+    print(f"omitting a snapshot in backup listing {hide} cannot release the last copy")
+
+
 def lost_folder(parent):
     source, repository = parent / "file", parent / "copy"
     source.write_text("first")
@@ -722,6 +764,9 @@ def tags(parent):
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as directory:
         parent = pathlib.Path(directory)
+        for attempt in (1, 2):
+            with tempfile.TemporaryDirectory() as trial:
+                missing_history(pathlib.Path(trial), attempt)
         lost_folder(parent)
         clock(parent)
         rollback(parent)
