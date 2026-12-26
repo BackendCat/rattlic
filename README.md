@@ -1,15 +1,5 @@
 # rattlic
 
-> [!CAUTION]
-> **Version 0.4.0 has two faults that can cost you files. Until the next version is out:**
->
-> - **Don't let a script run `forget --keep-last`.** It goes by the dates of the snapshots. If older ones have a later
->   date than tonight's, since the clock was ahead then or is behind now, it removes tonight's backup and ends with
->   status 0. Run it with `--dry-run` first, and go on only if the list names no snapshot that you want to keep.
-> - **Restore into a new folder where nobody else can write, and let no other program work in it meanwhile.** If one
->   puts a link in place of a folder in `TARGET.incomplete`, or a hard link in place of a file, while `restore` runs,
->   files outside the target are made or overwritten. With the hard link the status is 0 all the same.
-
 Gets files back from a [restic](https://restic.net) backup, checks whether a backup is whole, makes new ones that
 restic can read, and removes old ones. It needs no restic for that, though restic frees more room. Proofs cover the
 check, so that no fault means that each piece of each file has a place in the index, and the removal: nothing goes that
