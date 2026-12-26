@@ -6,6 +6,7 @@ space for 200,000 one-byte files. The sparse file has a logical size of 3,800,00
 
 import os
 import pathlib
+import resource
 import shutil
 import statistics
 import subprocess
@@ -32,14 +33,21 @@ def make(folder, sparse):
     repo.finish(tree)
 
 
+def cpu():
+    children = resource.getrusage(resource.RUSAGE_CHILDREN)
+    return children.ru_utime + children.ru_stime
+
+
 def run(program, parent, sparse):
     if shutil.disk_usage(parent).free < 60 << 30:
         sys.exit("Less than 60 GiB free")
     target = parent / "out"
     command = [program, "restore", parent / "repo", "latest", target]
+    used = cpu()
     start = time.monotonic()
     result = subprocess.run(command, input=PASSWORD.encode(), capture_output=True, timeout=840)
     elapsed = time.monotonic() - start
+    spent = cpu() - used
     expect_ends_well("restore", result, {0})
     if sparse:
         path = target / "sparse"
@@ -52,20 +60,21 @@ def run(program, parent, sparse):
     else:
         expect("file count", sum(len(os.listdir(folder)) for folder in target.iterdir()), 200000)
         expect("last file", (target / "d0399" / "f0499").read_bytes(), b"x")
-    print(program.name, round(elapsed, 6), flush=True)
+    print(program.name, round(elapsed, 6), "cpu", round(spent, 6), flush=True)
     shutil.rmtree(target)
-    return elapsed, result.stdout, result.stderr
+    return elapsed, spent, result.stdout, result.stderr
 
 
 def compare(parent, sparse, old, new):
     make(parent / "repo", sparse)
-    ratios = []
+    ratios, cpu_ratios = [], []
     for i in range(5):
         order = [old, new] if i % 2 == 0 else [new, old]
         pair = {p: run(p, parent, sparse) for p in order}
-        expect("same report", pair[new][1:], pair[old][1:])
+        expect("same report", pair[new][2:], pair[old][2:])
         ratios.append(pair[new][0] / pair[old][0])
-    print("median new / old", statistics.median(ratios))
+        cpu_ratios.append(pair[new][1] / pair[old][1])
+    print("median new / old", statistics.median(ratios), "cpu", statistics.median(cpu_ratios))
 
 
 if len(sys.argv) != 4 or sys.argv[1] not in ("small", "sparse"):
