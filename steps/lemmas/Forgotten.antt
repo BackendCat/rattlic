@@ -3,7 +3,7 @@
 from Prim.Native.Nat use ℕ
 from Rattle.repository.specs.Lemmas.Among use among-behind, among-cons, among-none, first-among
 from Rattle.steps.specs use IsAmong
-from Rattle.steps.specs.Forget use expire, is_later, is_unclear, later_ones, little_lost, snapshot, these, unless_held
+from Rattle.steps.specs.Forget use after_review, expire, is_later, is_unclear, later_ones, little_lost, snapshot, these, unless_held
 from Rattle.steps.types use Snapshot, forget-Dates, forget-Loss, forget-Taken, removal-Removal
 from native.Bool use leb
 from std.Bool use Bool, false, true
@@ -37,6 +37,12 @@ only-unheld-go plan held planned removed there goes =
     let same : planned ≡ removed = grind only goes in
     (subst (λ it. IsAmong it plan) same there,
       subst (λ (it : removal-Removal). held it.id ≡ false) same (grind only goes))
+
+-- With no gap check, every removal excludes the newest uncovered copies.
+pub unchecked-copies-stay : (planned removed : removal-Removal) (uncovered : Bool)
+    → after_review planned false uncovered ≡ some removed
+    → (removed ≡ planned) × (uncovered ≡ false)
+unchecked-copies-stay planned removed uncovered goes = grind only goes
 
 pub only-old-ones-go : (count : ℕ) (dates : forget-Dates) (one : forget-Taken)
     (staying : List forget-Taken) (loss : forget-Loss) (removal : removal-Removal)

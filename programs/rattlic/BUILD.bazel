@@ -3,6 +3,8 @@ load("@rattle//bazel:rules.bzl", "rattle_binary")
 rattle_binary(
     name = "rattlic",
     o3 = True,
+    # Leave address space for the index under a low virtual memory limit.
+    table_space = 64 * 1024 * 1024,
     deps = [
         "//reader",
         "//store",

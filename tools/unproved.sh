@@ -36,6 +36,8 @@ for crate in "${crates[@]}"; do
   below+=,$name
 done
 
-"${RATTLE_COMPILER:-$upstream/build/rattle}" build --unproved -O3 --whole-program --crate-name "$program" \
+sizes=()
+if [[ $program == rattlic ]]; then sizes=(--table-space 67108864); fi
+"${RATTLE_COMPILER:-$upstream/build/rattle}" build --unproved "${sizes[@]}" -O3 --whole-program --crate-name "$program" \
   --output "$out/$program" --library-crates "$(IFS=,; echo "${library[*]}")" "${interfaces[@]}" \
   "${roots[@]}" "$program=$(ls "$folder"/src/main.r[st]),$below"

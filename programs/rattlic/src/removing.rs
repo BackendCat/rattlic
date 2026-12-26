@@ -96,6 +96,11 @@ pub fn forget(folder: &Path, ids: &[&Path], keep_last: Option<&[u8]>, tags: BTre
                 continue;
             }
             Held::Future => "it is from the future, so check the clock".to_string(),
+            Held::Unchecked(path) => {
+                let why = "The latest backup has no gap check. Check the source before removing snapshot";
+                kept.push(format!("kept: {}  No replacement for {}. {why} {}", described(one, digits), shown(path), one.id));
+                continue;
+            }
             Held::Missing(Measured { loss, examples }) => {
                 let examples: Vec<_> = examples.iter().map(|path| shown(path)).collect();
                 format!("{} of {} files ({} of {} bytes) would be lost, as from {}",

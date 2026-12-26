@@ -45,6 +45,7 @@ pub enum Held {
     /// Made by rattlic 0.4 or older, which did not always say what it lacked.
     Older,
     Missing(Measured),
+    Unchecked(PathBuf),
 }
 
 impl Repository {
@@ -318,6 +319,7 @@ impl Repository {
             let not_future = group.iter().rev().filter(|one| !is_later(&one.time, &now));
             let marked: Vec<Id> = not_future.take_while(|one| one.marked).map(|one| one.id).collect();
             let newest = group.iter().rfind(|one| !is_later(&one.time, &now)).map(|one| one.id);
+            let checked = newest.is_some_and(|id| snapshots[&id].snapshot.has_judged);
             let is_older = newest.is_some_and(|id| snapshots[&id].snapshot.by_rattlic && !snapshots[&id].snapshot.has_judged);
             if !marked.is_empty() {
                 group.iter_mut().for_each(|one| one.marked = false);
@@ -344,10 +346,17 @@ impl Repository {
                 let measured = coverage.measure(&mut reader, &index, snapshots[&one.id].snapshot.tree, Some(one.id))
                     .map_err(|error| in_snapshot(&one.id, error))?;
                 match expire(count, dates(one), one, &staying, measured.loss) {
-                    Some(planned) => match steps::unless_held(planned, tagged.contains(&one.id)) {
-                        Some(removal) => removals.push(removal),
-                        None => spared.push(one.id),
-                    },
+                    Some(planned) => {
+                        let path = coverage.uncovered.take();
+                        let reviewed = steps::after_review(planned, checked, path.is_some());
+                        if reviewed.is_none() && let Some(path) = path {
+                            held.insert(one.id, Held::Unchecked(path));
+                        }
+                        match reviewed.and_then(|plan| steps::unless_held(plan, tagged.contains(&one.id))) {
+                            Some(removal) => removals.push(removal),
+                            None => spared.push(one.id),
+                        }
+                    }
                     None => {
                         spared.push(one.id);
                         held.insert(one.id, Held::Missing(measured));

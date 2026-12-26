@@ -16,6 +16,8 @@ pub(crate) struct Coverage {
     largest: HashMap<OsString, u64>,
     // Candidates are read newest first. A shared subtree therefore needs only its first visit.
     last: BTreeMap<PathBuf, Id>,
+    // One example for the current candidate only. Never replay it from the tree cache.
+    pub(crate) uncovered: Option<PathBuf>,
     originals: BTreeMap<PathBuf, PathBuf>,
     missing_data: bool,
     contents: BTreeSet<Vec<Id>>,
@@ -36,6 +38,7 @@ enum Work {
 
 impl Coverage {
     pub(crate) fn measure(&mut self, reader: &mut Packs, index: &Index, root: Id, candidate: Option<Id>) -> Result<Measured, Error> {
+        self.uncovered = None;
         let mut waiting = vec![Work::Enter(PathBuf::from("/"), root)];
         let mut total = Measured::empty();
         while let Some(work) = waiting.pop() {
@@ -76,10 +79,15 @@ impl Coverage {
                         }
                         let replacement = if let Some(id) = candidate {
                             let largest = self.largest.get(path.as_os_str()).copied();
+                            let identical = self.contents.contains(&blobs);
                             if largest.is_none() {
-                                self.last.entry(path.clone()).or_insert(id);
+                                // Only the newest occurrence can hold a snapshot for this path.
+                                let newest = self.last.entry(path.clone()).or_insert(id);
+                                if *newest == id && !identical && self.uncovered.is_none() {
+                                    self.uncovered = Some(path.clone());
+                                }
                             }
-                            if self.contents.contains(&blobs) { Some(size) } else { largest }
+                            if identical { Some(size) } else { largest }
                         } else {
                             let largest = self.largest.entry(path.as_os_str().to_owned()).or_default();
                             *largest = (*largest).max(size);

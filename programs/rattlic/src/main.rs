@@ -55,6 +55,7 @@ It tags the snapshot `incomplete` for gaps it finds or cannot rule out. Read eve
 ones of the same host and paths to replace it. Future snapshots stay and do not count. Of the rest, incomplete ones
 do not count. If the newest is incomplete or by rattlic 0.4 or older, the whole group stays. A snapshot also stays
 if at least half its files or bytes would be lost.
+After a backup without a gap check, the newest copy of a missing file also stays unless its contents survive elsewhere.
 With `--keep-last`, repeat `--keep-tag NAME` to spare any snapshot with a matching literal tag. If any
 requested tag is absent from the repository, nothing goes and the status is 2.
 Both forms show regular file paths disappearing from each group and their newest snapshot. Use `--dry-run`

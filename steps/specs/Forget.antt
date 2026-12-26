@@ -20,6 +20,9 @@ these (id ∷ more) = snapshot id ∷ these more
 abbrev pub unless_held : removal-Removal → Bool → Option removal-Removal
 unless_held planned held = cond held none (some planned)
 
+abbrev pub after_review : removal-Removal → Bool → Bool → Option removal-Removal
+after_review planned checked uncovered = unless_held planned (uncovered && not checked)
+
 abbrev pub starts_marked : (first : ℕ) (more : List ℕ) → Bool
 starts_marked first (second ∷ third ∷ _) = eqb first 239 && (eqb second 191 && eqb third 189)
 starts_marked _ _ = false

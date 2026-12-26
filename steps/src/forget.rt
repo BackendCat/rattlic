@@ -33,6 +33,13 @@ pub fn unless_held(planned: Removal, held: bool) -> Option<Removal>
     if held { None } else { Some(planned) }
 }
 
+/// A candidate with the newest uncovered file requires a backup that checked for gaps.
+pub fn after_review(planned: Removal, checked: bool, uncovered: bool) -> Option<Removal>
+    ensures { result ≡ specs.after_review planned checked uncovered }
+{
+    if checked || !uncovered { Some(planned) } else { None }
+}
+
 /// The clock at the start of the command and the time of this snapshot's parent, if still present.
 #[derive(Clone, Copy)]
 pub struct Dates {
