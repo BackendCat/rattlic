@@ -166,6 +166,11 @@ def check(parent):
     expect("late loss", invoke(folder, "stream", key, "file", status=2, why=b.encode())[0], b"first")
     # Inventory covers the metadata. The missing pack affects only payload reads.
     expect("logical inventory", invoke(folder, "inventory", key, "/")[0].splitlines(), lines)
+    empty = repo.tree([node("empty", "file", content=[], size=7)])
+    repo.close_pack()
+    repo.index(repo.packs[-1:])
+    expect("missing contents", invoke(folder, "stream", repo.snapshot(empty), "empty",
+                                       status=2, why=b"7 bytes")[0], b"")
     (folder / "config").write_bytes(seal(b'{"version":42}'))
     for mode in ("catalog", "key"):
         invoke(folder, mode, status=2)
