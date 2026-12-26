@@ -139,7 +139,7 @@ delete the originals.
 
 Each file is read whole each time, also if it did not change. What the repository has already is not written again. All
 that is encrypted is opened again and compared before it is written, so that a mistake of the memory or the processor does
-not go unseen into the backup. On one laptop, 180 MB of new files took 3.2 seconds and 266 MB of memory, and restic 1.2 seconds and 361 MB.
+not go unseen into the backup. See [time and memory for a 2 GB backup](../README.md#speed).
 
 **Nothing is compressed.** Two folders of 20 MB, one of source code and one of documentation, took four times as much room
 as with restic. For photos, music and films there is hardly a difference.

@@ -2,8 +2,9 @@
 
 ## 0.7.0
 
-- Backups, full data checks and restores use less processor time: AES-256 in counter mode now works on eight
-  blocks at once with AVX2, and the program is compiled for speed. The repository format stays the same.
+- Backups, full data checks and restores used less processor time in a [2 GB comparison](README.md#speed).
+  AES-256 in counter mode now works on eight blocks at once with AVX2, and the program is compiled for speed.
+  The repository format stays the same.
 - The command asks Linux to disable core dumps before reading a password. If that fails it warns and continues.
   Earlier dumps are unchanged and may contain keys.
 - Reading repository keys now avoids table lookups indexed by their Base64 characters.

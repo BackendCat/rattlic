@@ -11,7 +11,7 @@ Use `check --read-data` to check the bytes too.
 
 [If you lost files](#if-you-have-just-lost-your-files) | [Make a backup](#make-a-backup) |
 [Remove old ones](#remove-old-backups) | [Commands](#commands) |
-[Limits](#limits) | [Guarantees](#guarantees) | [Build](#build-it-yourself)
+[Speed](#speed) | [Limits](#limits) | [Guarantees](#guarantees) | [Build](#build-it-yourself)
 
 This project is independent of restic's authors. It is written in [Rattle](https://github.com/anthropics/rattle), a
 language like Rust whose compiler checks proofs about the code.
@@ -178,6 +178,25 @@ With ids, `forget` can remove the named snapshots even if a pack is missing.
 - **Never remove the lock of a program that may be alive.** The message about a lock says what to do.
 
 [More about `forget` and `prune`](docs/commands.md#forget).
+
+## Speed
+
+On a shared AMD EPYC 9655P Linux server with four cores, 0.7.0 took less time than 0.6.0
+on all four commands. Restic was faster on the first three. Each cell gives the median
+**elapsed seconds / CPU seconds / peak memory in MiB** over five paired runs with warm files.
+
+| Command | rattlic 0.6.0 | rattlic 0.7.0 | restic 0.20.0 |
+|---|---:|---:|---:|
+| `backup` | 17.67 / 62.36 / 425 | 6.79 / 22.91 / 403 | 3.82 / 10.11 / 211 |
+| `check --read-data` | 9.28 / 33.69 / 282 | 3.77 / 12.26 / 267 | 2.27 / 3.58 / 69 |
+| `restore` | 9.31 / 30.04 / 276 | 3.06 / 8.68 / 270 | 2.35 / 3.46 / 134 |
+| `snapshots` | 0.88 / 0.87 / 32 | 0.45 / 0.44 / 32 | 0.76 / 0.51 / 45 |
+
+Each backup started with an empty repository and the same 2 GB of generated files
+(1.4 GB of random bytes and 600 MB of repetitive text, 5,090 files in all).
+The other commands used the same single snapshot made by 0.7.0. Restic ran with its
+default compression and `--no-cache`. CPU time includes all threads. Disk speed and the
+cost of opening the repository can change the result.
 
 ## Limits
 
