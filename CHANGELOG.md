@@ -1,5 +1,14 @@
 # Changes
 
+## 0.5.1
+
+- **Before, `forget --keep-last N` could remove the last whole copy of a file** when a pack that a later snapshot needs was gone from the
+  repository. If a pack that an index file names is missing, it now removes nothing in any group, and the status is 2. It says
+  [how to go on](docs/commands.md#forget), and names a snapshot that can't be whole any more. It looks for the names of the packs. Only
+  `check --read-data` reads their bytes. Naming snapshots by id still removes them without this look.
+- `backup` with one `PATH` given twice could end with status 0 although another file had taken that name in the meantime. It now
+  gives a line with `missing:` and status 1, as it did for a `PATH` given once.
+
 ## 0.5.0
 
 [When an old backup goes and what can still be lost](docs/guarantees.md#when-an-old-backup-goes).

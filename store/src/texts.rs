@@ -12,7 +12,7 @@ use json::{Member, Value};
 use repository::{Blob, Id, Keys, Kind, Pack, Time};
 
 /// What each snapshot says of its maker. The test `versions` compares it with what `--version` prints.
-const PROGRAM_VERSION: &str = "rattlic 0.5.0";
+const PROGRAM_VERSION: &str = "rattlic 0.5.1";
 
 /// Go's bits for what Linux says with others.
 const GO_KINDS: [(u32, u32); 7] = [

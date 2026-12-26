@@ -35,7 +35,8 @@ snapshots can expire under the usual rules.
 - It is from the future. These snapshots also count toward the five lines.
 - Its parent has a later date. While the parent is present and not from the future,
   replacements must be newer than the parent too.
-- A snapshot, an index file or a folder listing can't be read. Then `--keep-last` removes nothing at all.
+- A snapshot, an index file or a folder listing can't be read, or a pack that an index file names is gone. Then `--keep-last` removes
+  nothing at all. For a missing pack it says [how to go on](commands.md#forget).
 
 ### What can still be lost
 
@@ -51,6 +52,8 @@ snapshots can expire under the usual rules.
   in the comparison. The clock warning may be the only sign before the last copy goes.
 - **A backup between two errors of the clock.** One night the clock is far ahead, and a later night it is set back. The snapshot of that later
   night can go too early. The older ones and the newest stay.
+- **A pack that is there but damaged.** `--keep-last` looks for the names of the packs, not at their bytes. If the later snapshots need a damaged
+  one, the last whole copy can go. Run `check --read-data` before that, as the [nightly page](nightly.md) says.
 - **Bytes that changed under the same name.** If a program or a disk spoils a file and it keeps its size, it counts as there. After N nights only
   the spoiled one is left.
 
@@ -116,6 +119,7 @@ snapshots can expire under the usual rules.
 | Those dates, tags and sums are the ones in the repository | tests | `check_counting`, `check_parent`, `check_deletions`, `check_shrinking` and `check_history` in `removing.py` |
 | After 60 nights of 0.4, two years of nights with one disk, a file that stays unreadable, wrong clocks, lost folders and a full disk cost none of the last 30 good snapshots, except between two errors of the clock | tests | all of `years.py` |
 | If a folder listing can't be read, `--keep-last` removes nothing | tests | `check_unreadable` in `removing.py` |
+| If a pack that an index file names is gone, `--keep-last` removes nothing, and what it prints leads to a repository where old snapshots go again | tests | `check_missing_pack` and `check_way_out` in `removing.py` |
 | A snapshot whose host or paths are not UTF-8 goes only if it is named, since its group is not sure | proof, tests | `unclear-ones-stay`; `check_unclear_names` in `strange.py` |
 | If an id is unknown or a snapshot can't be read, none goes | tests | `check_forget` in `removing.py` |
 | After `prune`, each snapshot can still be restored whole | proof, and tests for `store` | `gone-had-nothing-needed`, `snapshots_stay_whole`; `check_random` in `pruning.py` |

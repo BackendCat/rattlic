@@ -343,6 +343,15 @@ once you have checked every group.
 If a host or a path of a snapshot is not UTF-8, several names may look the same in it. Nobody can tell its group then, so `--keep-last`
 keeps it, and says so.
 
+**When a pack is missing.** If a pack that an index file names is gone, `--keep-last` removes nothing in any group, and the status is 2.
+A later snapshot may need that pack, so an older one can be the only whole copy. This looks only for names. `check --read-data` reads the bytes.
+
+1. If another copy of the repository has the pack, put it back. Then all is as before.
+2. If not, run `restic repair index`, and then `rattlic backup` with the same paths as before, on each computer. That saves again what the
+   sources still have, and snapshots with the same content are whole again too.
+3. If `--keep-last` still refuses, it names a snapshot with a piece that is lost for good. Restore what is left of it, and then remove it
+   with `forget REPOSITORY ID`. There may be more than one. Try with `--dry-run` until none is named.
+
 An unfinished snapshot file stops `--keep-last`. If `forget` is interrupted during removal, it reports which snapshots went.
 
 Rules like restic's `--keep-daily` are missing, and tags other than `incomplete` are not looked at. `restic forget` knows none of these rules: for it an

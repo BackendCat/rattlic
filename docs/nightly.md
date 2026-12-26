@@ -73,6 +73,9 @@ were not there the night before come first.
   `rattlic restore REPOSITORY ID TARGET` with an affected snapshot's id and a new folder as `TARGET`.
   It names the damaged files. If you have a second copy, back up those files from it.
 
+- `nothing was removed:` with a pack that is not there, or a snapshot with a missing piece. The backup was made, but no old snapshot goes
+  and the disk fills up, every night until you act. The line says what to do, and [`forget`](commands.md#forget) has the steps.
+
 With status 1 all three steps ran. With a higher status the script stopped. Its last lines say why.
 
 **Backup interrupted?** If `forget` asks you to remove a temporary file, remove only the file it names,
