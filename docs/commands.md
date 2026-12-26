@@ -418,6 +418,14 @@ keeps it, and says so.
 
 A missing pack named by the index stops `--keep-last` with status 2, even for a pack outside the group.
 Read the repair advice and run `rattlic check --read-data REPOSITORY` before repair.
+
+1. If another copy of the repository has that pack, put it back.
+2. If the pack is gone for good, run `restic repair index`. Then run `rattlic backup` for each set of paths on each
+   computer. This saves again what the sources still have. Older snapshots may need those same pieces.
+3. Try `forget --dry-run --keep-last` with your usual count again. If a piece is still missing, the message names
+   a snapshot that needs it. Restore what remains before deciding whether to remove it by id. Repeat the trial
+   after each change. There may be more than one such snapshot.
+
 Naming ids still works despite an index or pack warning. The real run prints it **after removal**.
 Check the trial first. Comparing pack names does not detect damaged bytes inside a pack.
 An unfinished snapshot file stops `--keep-last`. If `forget` is interrupted during removal, it reports which snapshots went.

@@ -8,6 +8,7 @@ use crate::lock::Sharing;
 use crate::loss::{Coverage, Disappearing, Measured};
 use crate::maker::now;
 use crate::remove::Removed;
+use crate::search::Others;
 use crate::texts::Maker;
 use repository::{Content, Id, Index, Pack, open_tree};
 use std::ffi::OsStr;
@@ -279,7 +280,11 @@ impl Repository {
         if let Some(fault) = faults.into_iter().next() {
             return Err(fault);
         }
-        self.check_pack_names(&packs)?;
+        self.check_pack_names(&packs).map_err(|error| match error {
+            Error::Gone(_) => Error::Advised(Box::new(error), "No snapshot expires until this is repaired. If another copy has this pack, \
+                put it back. Otherwise run `restic repair index`, then `rattlic backup` for each set of paths to save what remains".to_string()),
+            _ => error,
+        })?;
 
         let mut reader = Packs::new(self);
         let mut removals = Vec::new();
@@ -306,12 +311,14 @@ impl Repository {
             // A candidate saved by the last look must not help another candidate go.
             let mut coverage = Coverage::default();
             for one in &staying {
-                coverage.measure(&mut reader, &index, snapshots[&one.id].snapshot.tree, None)?;
+                coverage.measure(&mut reader, &index, snapshots[&one.id].snapshot.tree, None)
+                    .map_err(|error| in_snapshot(&one.id, error))?;
             }
             let start = removals.len();
             let mut spared = Vec::new();
             for one in candidates.iter().rev() {
-                let measured = coverage.measure(&mut reader, &index, snapshots[&one.id].snapshot.tree, Some(one.id))?;
+                let measured = coverage.measure(&mut reader, &index, snapshots[&one.id].snapshot.tree, Some(one.id))
+                    .map_err(|error| in_snapshot(&one.id, error))?;
                 match expire(count, dates(one), one, &staying, measured.loss) {
                     Some(planned) => match steps::unless_held(planned, tagged.contains(&one.id)) {
                         Some(removal) => removals.push(removal),
@@ -344,5 +351,17 @@ impl Repository {
             reports.push(coverage.report(host, paths));
         }
         Ok(removals)
+    }
+}
+
+/// Even after rebuilding the index and backing up again, an older snapshot can need a piece no source has.
+fn in_snapshot(id: &Id, error: Error) -> Error {
+    match error {
+        Error::Unlisted(..) => {
+            let cause = Error::InSnapshots(hex(id), Others { count: 0, is_exact: true }, Box::new(error));
+            Error::Advised(Box::new(cause), "If an index file was lost, run `restic repair index`. Back up the same paths again with \
+                `rattlic backup`. If the piece is still missing, restore what remains before considering `rattlic forget REPOSITORY ID`".to_string())
+        }
+        _ => error,
     }
 }

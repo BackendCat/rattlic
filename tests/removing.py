@@ -601,6 +601,8 @@ def check_missing_pack(parent):
     index.unlink()
     # After an index repair the tree can still name an absent piece.
     repaired = it.folder / "index" / it.index([one for one in it.packs if one != pack])
+    for flags in (["--dry-run"], []):
+        expect_refused("damage in a newer snapshot", repo, f"in snapshot {ids[1]}", "forget", *flags, "--keep-last", 1, repo)
     warned("--dry-run")
     path.write_bytes(saved)
     repaired.write_bytes(b"bad index")
@@ -660,6 +662,64 @@ def check_quiet_groups(parent):
     for ids, wanted in [(old, b"disappearing: 1 file for /a on c"), (old[:2], b"disappearing: 0 files in all groups")]:
         run = program("forget", "--dry-run", it.folder, *ids)
         expect("one line", [line for line in run.stdout.splitlines() if line.startswith(b"disappearing: ")], [wanted])
+
+
+def check_way_out(parent):
+    """A pack is gone for good. What `forget` prints each night has to lead to a night when old snapshots go again."""
+    source, repo = parent / "way out source", parent / "way out"
+    source.mkdir()
+    for number in range(5):
+        (source / f"kept {number}").write_bytes(random.randbytes(1000))
+    program("init", repo)
+
+    def back_up(status=0):
+        before = names_in(repo / "snapshots")
+        run = program("backup", repo, source)
+        expect("backup", (run.returncode, b"fault: " in run.stdout), (status, status == 1))
+        return (names_in(repo / "snapshots") - before).pop()
+
+    def lose_data_of(snapshot):
+        file = json.loads(restic(repo, "ls", "--json", snapshot).splitlines()[-1])["path"]
+        tree = json.loads(restic(repo, "cat", "tree", f"{snapshot}:{pathlib.Path(file).parent}"))
+        needed = {blob for entry in tree["nodes"] for blob in entry["content"]}
+        for name in names_in(repo / "index"):
+            for pack in json.loads(restic(repo, "cat", "index", name))["packs"]:
+                if needed & {blob["id"] for blob in pack["blobs"]}:
+                    (repo / "data" / pack["id"][:2] / pack["id"]).unlink(missing_ok=True)
+
+    def expire(expected):
+        run = program("forget", "--keep-last", 1, repo)
+        expect("expiry", (run.returncode, names_in(repo / "snapshots")), (0, expected))
+
+    def refused(what, reason):
+        expect_refused(what, repo, reason, "forget", "--keep-last", 1, repo)
+
+    # All files are still in the source, so one more backup makes every snapshot whole again.
+    lose_data_of(back_up())
+    for _ in range(2):
+        back_up(status=1)
+        refused("each night", "restic repair index")
+    restic(repo, "repair", "index")
+    expire({back_up()})
+
+    # A file that only an old snapshot has can't come back. That snapshot has to go by its id.
+    (source / "only then").write_bytes(random.randbytes(1000))
+    old = back_up()
+    (source / "only then").unlink()
+    lose_data_of(old)
+    refused("gone for good", "restic repair index")
+    restic(repo, "repair", "index")
+    back_up()
+    latest = back_up()
+    refused("the snapshot that can't be whole is named", f"in snapshot {old}")
+    refused("and how it goes", "`rattlic forget REPOSITORY ID`")
+    expect("named removal", program("forget", repo, old).returncode, 0)
+    expire({latest})
+    expect("prune", program("prune", repo).returncode, 0)
+    expect("nothing is missing", program("check", "--read-data", repo).returncode, 0)
+    restic(repo, "check", "--read-data")
+    restic(repo, "forget", "--keep-last", "1")
+    print("what a refused expiry prints leads to one that works")
 
 
 def check_advice(parent):
@@ -785,6 +845,7 @@ def main():
         check_disappearing(parent)
         check_relative_names(parent)
         check_missing_pack(parent)
+        check_way_out(parent)
         check_group_label(parent)
         check_recover(parent)
         check_quiet_groups(parent)
