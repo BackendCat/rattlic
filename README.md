@@ -153,7 +153,7 @@ A snapshot needs two later backups of the same host and paths before it can go. 
 ## Commands
 
     rattlic init REPOSITORY
-    rattlic backup REPOSITORY PATH...
+    rattlic backup [--accept-missing ID] REPOSITORY PATH...
     rattlic snapshots [--full-ids] REPOSITORY
     rattlic find REPOSITORY NAME
     rattlic list [--host HOST] REPOSITORY SNAPSHOT [PATH]

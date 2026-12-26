@@ -2,7 +2,7 @@
 
 *Proof* means that Rattle's checker accepted it for every input, of the values that `store` hands over. What reads and writes the disk is the
 crate `store`, which is only tested, so most rows need both. The names of tests are functions in `tests/`.
-No proof covers names, sizes and times, or how index files are read.
+No proof covers reading names, sizes and times from disk, or how index files are read.
 These are promises of the program. Who calls its crates gets what their contracts say, and from `store`, which has none, values that the
 program turns into lines and a status.
 [How the proofs fit together](architecture.md).
@@ -27,6 +27,12 @@ program turns into lines and a status.
 | After "complete", a power cut takes nothing of the snapshot | proof of the order, tests for `store` | `backup_steps_allowed`, `sync_before_report`; `check_power_cuts` in `interrupted.py` |
 | `backup` changes and removes nothing that is there, apart from locks of programs that have ended, also if it is killed | tests | `check_kills_at_each_step` in `interrupted.py` |
 | What could not be read has a line with `missing:`, and the status is 1 | tests | `check_changing_files` in `interrupted.py` |
+| Given the old entry, kind of gap and approval, the mark follows the rules under [backup](commands.md#backup) | proof of the decisions | `needs_mark`, `accepts` in `steps/src/backup.rt` |
+| Comparison uses counting backups of this group and reports unreadable listings | proof of group equality on sorted paths and of which dates and marks count, tests for selection and lookup | `same_group`, `counts`, `later_ones`; `rollback`, `relative`, `unreadable_listing`, `tags` in `history.py` |
+| The tag persists across repeated gaps. An acceptance applies only to gaps shared with the named backup | tests | `empty_source`, `devices`, `unreadable`, `named_gaps` in `history.py` |
+| A lost snapshots folder stops a backup if index files or packs remain | proof of the decision on the two observations, tests for the disk | `may_start_history`; `lost_folder` in `history.py` |
+| The parent comes from the initial listing. A time at least as late as the start gives a warning | proof of the time comparison, tests for the rest | `clock_warning`; `clock`, `overlap` in `history.py` |
+| Folder times are checked again at the end. Access time is ignored | proof of the comparison, tests for the walk | `folder_changed`; `moves`, `crossing` in `history.py` |
 | A new snapshot relies on no pack that is missing, cut short or has a damaged header | tests | `check_damaged_packs` and `check_copies` in `backups.py` |
 | restic restores our backups, and we restic's, with the same bytes | tests | `check_beside_restic` in `backups.py`, `check_with` in `restores.py` |
 
@@ -63,7 +69,7 @@ program turns into lines and a status.
 
 | Promise | Held by | Where |
 |---|---|---|
-| 0: all was done and no fault was found. 1: it was done as far as possible, and lines with `fault:` or `missing:` say what is wrong | tests | `check_changing_files` in `interrupted.py`, `try_damaged` in `damage.py`, `check_stray_files` in `strange.py` |
+| 0: all was done and no fault was found. 1: it was done as far as possible, and lines with `fault:`, `missing:`, `incomplete:` or `kept:` say what is wrong | tests | `check_changing_files` in `interrupted.py`, `try_damaged` in `damage.py`, `check_stray_files` in `strange.py` |
 | 2: it was not done, or not all of it, and the standard error says why. Also if the report can't be written | tests | `check_refusals` in `pruning.py`, `check_closed_output` in `trouble.py` |
 | 10, 11 and 12: no repository, locked, wrong password, as for restic | tests | `check_password_sources` in `repositories.py`, `check_locks_after_restart` in `strange.py`, `check_refusals` in `backups.py` |
 
@@ -103,6 +109,13 @@ program turns into lines and a status.
   again, stay too: `prune` says so, and `restic prune` removes them.
 - **That the status tells more than that.** `forget` and `prune` also end with 0 if there was nothing to remove, or if something
   stays for later, such as a snapshot whose group is not sure or a second copy that a killed backup left. Only the lines say so.
+- **That a live walk sees every file.** A move after a folder's final check, or changes within one tick of
+  the file system clock, may escape the warning. A file deleted before its folder was read can disappear
+  without a mark. Stop writers or back up a stable copy.
+- **That every missing mount is noticed.** An empty requested folder needs no device numbers. For a mount
+  below it, the old listing must give different devices for it and its parent. Bind mounts on one device,
+  a parent at the file system root and listings without device numbers can hide a boundary.
+- **That an empty snapshots folder proves there were no backups.** Compare all the ids with the source of a copy.
 - **That the last N are good.** Rattlic marks gaps it detects. You can follow such a backup with `forget --keep-last`
   even after status 1. Restic can save a partial backup without a mark. Run `forget` after restic only on status 0.
   Check any earlier partial backups too. Restic's own `forget` ignores these safeguards.

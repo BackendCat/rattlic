@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- `backup` tags a snapshot `incomplete` when previously saved entries can't be read or a requested folder
+  or mount with contents is now empty. Restore access and try again. Use `--accept-missing ID` only after
+  checking the gaps in that backup. `snapshots`, `list` and `restore` show the mark.
+- `backup` records the parent, warns about clock order and reports folders that changed during the walk.
+  It refuses to recreate a missing snapshots folder while indexes or packs remain.
+
 - `forget --keep-last` counts only later backups without the tag `incomplete`. Future snapshots stay and do not
   count. A replacement must also be later than the parent if it is still there and its date has passed.
 - A snapshot that would lose at least half its files or bytes stays. Read the `kept:` lines and check the missing
