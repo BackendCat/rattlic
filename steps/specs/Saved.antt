@@ -13,6 +13,7 @@ from Rattle.repository.specs use Pairwise, ReadsTree
 from Rattle.repository.types use File, Folder, Link, Special, tree-Content, tree-Node, tree-Tree
 from Rattle.steps.types use
     File as NewFile, Folder as NewFolder, Link as NewLink, Pipe, Device, saved-NewContent
+from std.Option use some
 from std.Path use ◌≡◌
 
 abbrev pub name_of : saved-Answer → List ℕ
@@ -73,10 +74,22 @@ restored (Device _) = Special
 abbrev pub SameContent : tree-Content → saved-NewContent → Type 0
 SameContent read written = read ≡ restored written
 
+-- Restic omits the count for directories and pipes. An omitted count reads as one.
+abbrev pub saved_links : saved-NewContent → ℕ → ℕ
+saved_links (NewFolder _) _ = 1
+saved_links Pipe _ = 1
+saved_links _ count = count
+
 abbrev pub SameNode : tree-Node → saved-NewNode → Type 0
 SameNode entry node =
     SameContent entry.content node.content
     × (entry.name ≡ node.name)
+    × (entry.extras.attributes ≡ some node.attributes)
+    × (entry.extras.owner ≡ some (node.user.0, node.group.0))
+    × (entry.extras.inode ≡ node.inode)
+    × (entry.extras.device ≡ node.file_system)
+    × (entry.extras.links ≡ saved_links node.content node.links)
+    × (entry.extras.special_bits ≡ bit_and node.mode 3584)
     × (entry.permissions ≡ bit_and node.mode 511)
     × (entry.modified ≡ node.modified)
 

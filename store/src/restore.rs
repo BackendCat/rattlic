@@ -1,15 +1,18 @@
+use crate::attributes;
 use crate::error::{Error, entry};
 use crate::folder::{Found, Packs, Repository, Top};
 use crate::listing::WholeIndex;
-use crate::open_folder::{Identity, OpenFolder};
+use crate::open_folder::{Identity, OpenFolder, done};
 use crate::room::{Extent, Free, Room};
 use crate::work::in_parallel;
-use repository::restore::{Action, Part, Pending, Receipt, add_parts, is_hole, judge, success, write_of};
+use repository::restore::{Action, Part, Pending, Receipt, add_parts, is_hole, judge, share_write, success, write_of};
 use repository::{Content, Id, Index, Kind, Piece, Time, Tree, Unplaced, open_tree, size_of};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{OsStr, OsString};
 use std::fs::{File, Permissions};
 use std::io;
+use std::os::fd::AsRawFd;
+use std::os::linux;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{FileExt, MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
@@ -54,7 +57,7 @@ pub struct Restored {
     pub unlisted_packs: usize,
     /// What this program never restores.
     pub left_out: Vec<(PathBuf, LeftOut)>,
-    /// How many entries belonged to another user and group than the restored ones. No owner is restored.
+    /// Failures grouped by the requested user and group.
     pub owners: BTreeMap<(u32, u32), usize>,
 }
 
@@ -79,23 +82,23 @@ pub enum Missing {
     Size(u64, u64),
     /// Its permissions or its time.
     Marks(io::Error),
+    Attributes(io::Error),
+    Owner((u32, u32), io::Error),
+    Omitted(LeftOut),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum LeftOut {
     /// A device, socket or pipe. Nothing is made in its place.
     Special,
-    /// Extended attributes.
-    Attributes,
-    /// The file has other names. Each is restored as a file of its own.
-    HardLink,
-    /// The setuid, setgid or sticky bit.
+    /// A bit that could give privileges, or a bit on a symlink.
     SpecialBits,
 }
 
 /// What is set when nothing is written to a file or folder any more.
-#[derive(Clone, Copy)]
+#[derive(Clone, PartialEq)]
 struct Finish {
+    extras: repository::Extras,
     permissions: u32,
     modified: Time,
 }
@@ -118,7 +121,21 @@ struct RecentFolders {
     folders: Vec<(usize, OpenFolder)>,
 }
 
+struct Symlink {
+    place: Place,
+    leads_to: Vec<u8>,
+    finish: Finish,
+    aliases: Vec<Place>,
+}
+
+#[derive(Clone, Copy)]
+enum First {
+    File(usize),
+    Link(usize),
+}
+
 struct FileToFill {
+    identity: Identity,
     place: Place,
     pieces: Vec<Piece>,
     /// The blob behind the pieces, if nothing says how long it is.
@@ -128,7 +145,6 @@ struct FileToFill {
     finish: Finish,
     parts_left: AtomicUsize,
     staged: PathBuf,
-    identity: Identity,
     published: bool,
 }
 
@@ -139,7 +155,7 @@ struct PartEnd {
     first: Option<Error>,
     unwritten: Option<io::Error>,
     failed_before_last: bool,
-    unmarked: Option<io::Error>,
+    unmarked: Option<Missing>,
 }
 
 #[derive(Default)]
@@ -147,7 +163,9 @@ struct Work {
     files: Vec<FileToFill>,
     parts: Vec<Part>,
     folders: Vec<Folder>,
-    links: Vec<(Place, Vec<u8>, Time)>,
+    links: Vec<Symlink>,
+    aliases: Vec<(Place, usize)>,
+    reserved: BTreeMap<Option<usize>, BTreeSet<Vec<u8>>>,
 }
 
 /// Where the restored folder will be. Its names are looked up in the folder that was open from the start, so nothing is made
@@ -220,7 +238,7 @@ impl Repository {
             Some(parent) if !parent.as_os_str().is_empty() => parent,
             _ => Path::new("."),
         };
-        let parent = OpenFolder::at(above).map_err(|error| in_file(above, error))?;
+        let parent = OpenFolder::destination(above).map_err(|error| in_file(above, error))?;
         let target = Target { parent, path: path.to_path_buf(), incomplete: path.with_file_name(longer) };
         for path in [&target.path, &target.incomplete] {
             if target.parent.has(name_of(path)).map_err(|error| in_file(path, error))? {
@@ -237,36 +255,82 @@ impl Repository {
     /// Writes all, waits until it is on the disk, and lists what is missing.
     fn write(&self, index: &Index, top: Top, root: &Root, restored: &mut Restored, work: &mut Work) -> Result<(), Error> {
         let metadata = root.folder.as_file().metadata().map_err(|error| in_file(root.path, error))?;
-        let pending = self.make_entries(index, top, root, (metadata.uid(), metadata.gid()), restored, work)?;
-        self.fill(index, work, root, restored)?;
+        if metadata.mode() & 0o077 != 0 || metadata.uid() != linux::geteuid() as u32 {
+            return Err(in_file(root.path, io::Error::other("the new folder is not private")));
+        }
+        attributes::clear_inherited(root.folder.as_file()).map_err(|error| in_file(root.path, error))?;
+        let pending = self.make_entries(index, top, root, restored, work)?;
+        let marks = self.fill(index, work, 0, root, restored)?;
 
         // No link is made before all files are written.
         let mut open = RecentFolders::new(1);
-        for (place, leads_to, modified) in &work.links {
+        self.link_files(index, work, root, restored, &marks)?;
+        let mut destinations = RecentFolders::new(1);
+        for Symlink { place, leads_to, finish, aliases } in &work.links {
             let folder = open.at(root, &work.folders, place.parent)?;
-            if let Err(error) = folder.make_link(leads_to, &place.name) {
-                let path = place.path(&work.folders);
-                // A mount without links may answer with any error, `rclone mount` with EIO. The files are written by now.
-                if matches!(error.raw_os_error(), Some(ENOSPC | EROFS | EDQUOT)) {
-                    return Err(in_file(&root.path.join(path), error));
+            let made = folder.make_link(leads_to, &place.name).and_then(|()| folder.entry(&place.name));
+            let link = match made {
+                Ok(link) => {
+                    let failure = |error| in_file(&root.path.join(place.path(&work.folders)), error);
+                    if crate::source::leads_to(&link).map_err(failure)? != *leads_to {
+                        return Err(failure(io::Error::other("the link was exchanged")));
+                    }
+                    link
                 }
-                restored.add_missing(&path, Missing::Entry(error));
-                continue;
-            }
+                Err(error) => {
+                    let path = place.path(&work.folders);
+                    // A mount without links may answer with any error, `rclone mount` with EIO. The files are written by now.
+                    if matches!(error.raw_os_error(), Some(ENOSPC | EROFS | EDQUOT)) {
+                        return Err(in_file(&root.path.join(path), error));
+                    }
+                    restored.add_missing(&path, Missing::Entry(error));
+                    for alias in aliases {
+                        restored.hard_link(&alias.path(&work.folders), "the first symlink is missing");
+                    }
+                    continue;
+                }
+            };
             restored.links += 1;
-            if let Err(error) = folder.entry(&place.name).and_then(|link| set_modified(&link, *modified)) {
+            let identity = Identity::of(&link.metadata().map_err(|error| in_file(&root.path.join(place.path(&work.folders)), error))?);
+            if let Some(ids) = finish.extras.owner
+                && let Err(error) = set_owner(&link, ids)
+            {
+                for name in std::iter::once(place).chain(aliases) {
+                    restored.add_missing(&name.path(&work.folders), Missing::Owner(ids, io::Error::other(error.to_string())));
+                }
+            }
+            if finish.extras.attributes.as_deref() != Some(&[]) {
+                for name in std::iter::once(place).chain(aliases) {
+                    let error = io::Error::other("attributes on a symbolic link are not supported");
+                    restored.add_missing(&name.path(&work.folders), Missing::Attributes(error));
+                }
+            }
+            if let Err(error) = set_modified(&link, finish.modified) {
+                for alias in aliases {
+                    restored.add_missing(&alias.path(&work.folders), Missing::Marks(io::Error::other(error.to_string())));
+                }
                 restored.miss(root, &place.path(&work.folders), error, Missing::Marks)?;
+            }
+            for alias in aliases {
+                let to = destinations.at(root, &work.folders, alias.parent)?;
+                match folder.hard_link(&place.name, identity, to, &alias.name) {
+                    Ok(()) => restored.links += 1,
+                    Err(error) => restored.hard_link(&alias.path(&work.folders), error),
+                }
             }
         }
 
-        // A count cannot tell whether the links at the planned paths are there. Check before closing the folders.
+        // A count cannot tell whether the planned links are still there.
         if restored.missing.is_empty() {
-            for (place, _, _) in &work.links {
-                let folder = open.at(root, &work.folders, place.parent)?;
-                let metadata = folder.entry(&place.name).and_then(|link| link.metadata())
-                    .map_err(|error| in_file(&root.path.join(place.path(&work.folders)), error))?;
-                if !metadata.is_symlink() {
-                    return Err(in_file(&root.path.join(place.path(&work.folders)), io::Error::other("expected a symbolic link")));
+            for Symlink { place, aliases, .. } in &work.links {
+                for name in std::iter::once(place).chain(aliases) {
+                    let folder = open.at(root, &work.folders, name.parent)?;
+                    let path = || root.path.join(name.path(&work.folders));
+                    let metadata = folder.entry(&name.name).and_then(|link| link.metadata())
+                        .map_err(|error| in_file(&path(), error))?;
+                    if !metadata.is_symlink() {
+                        return Err(in_file(&path(), io::Error::other("expected a symbolic link")));
+                    }
                 }
             }
         }
@@ -278,8 +342,10 @@ impl Repository {
             let Some(finish) = &folder.finish else { continue };
             let parent = open.at(root, &work.folders, folder.place.parent)?;
             let child = parent.folder(&folder.place.name).map_err(|error| in_file(&root.path.join(folder.place.path(&work.folders)), error))?;
-            if let Err(error) = finish.apply(child.as_file()) {
-                restored.miss(root, &folder.place.path(&work.folders), error, Missing::Marks)?;
+            match finish.apply(child.as_file()) {
+                Ok(Some(what)) => restored.add_missing(&folder.place.path(&work.folders), what),
+                Ok(None) => (),
+                Err(error) => restored.miss(root, &folder.place.path(&work.folders), error, Missing::Marks)?,
             }
         }
         if restored.missing.is_empty() {
@@ -297,7 +363,6 @@ impl Repository {
         index: &Index,
         top: Top,
         root: &Root,
-        owner: (u32, u32),
         restored: &mut Restored,
         work: &mut Work,
     ) -> Result<Pending, Error> {
@@ -305,6 +370,7 @@ impl Repository {
         let mut open = RecentFolders::new(RECENT_FOLDERS);
         let mut first = Some((None, top));
         let mut waiting = Pending::new();
+        let mut groups: BTreeMap<(u64, u64), (First, u64)> = BTreeMap::new();
         while let Some((parent, top)) = first.take().or_else(|| waiting.next().map(|(i, tree)| (Some(i), Top::Tree(tree)))) {
             if parent.is_some_and(|i| work.folders[i].finish.is_none()) {
                 continue;
@@ -340,13 +406,32 @@ impl Repository {
             };
             let jobs = waiting.expand(parent, nodes, index, work.folders.len())
                 .ok_or_else(|| in_file(root.path, io::Error::other("too many entries")))?;
-            // A second occurrence of the same file would otherwise get a different staging name.
+            // Reserve even skipped siblings for the independent retry of a failed hard link.
+            work.reserved.insert(parent, names);
             let mut files = BTreeSet::new();
             for node in jobs {
                 let name = Path::new(OsStr::from_bytes(&node.name));
                 let place = || Place { parent: node.parent, name: name.to_path_buf() };
-                let finish = Finish { permissions: node.permissions, modified: node.modified };
                 let extras = node.extras;
+                // Never install an executable with new privileges. Directory setgid and sticky govern sharing.
+                let allowed = match &node.action {
+                    Action::Descend(_) => 0o3000,
+                    Action::Fill(..) => 0o1000,
+                    _ => 0,
+                };
+                let omitted = extras.special_bits & !allowed != 0;
+                let permissions = node.permissions | (extras.special_bits & allowed);
+                let links = extras.links;
+                let mut key = None;
+                if extras.links > 1 && matches!(node.action, Action::Fill(..) | Action::Symlink(_)) {
+                    if extras.inode == 0 || extras.device == 0 {
+                        restored.hard_link(&place().path(&work.folders), "missing inode or device");
+                    } else {
+                        key = Some((extras.device, extras.inode));
+                    }
+                }
+                let finish = Finish { permissions, modified: node.modified, extras };
+                let first = key.and_then(|id| groups.get_mut(&id));
                 let is_special = matches!(node.action, Action::LeaveOut);
                 let made = match node.action {
                     Action::Fill(size, planned) => {
@@ -355,26 +440,29 @@ impl Repository {
                             Err(Unplaced { blob, before }) => (before, Some(blob)),
                         };
                         if !files.insert(name.to_path_buf()) {
-                            Err(io::Error::from_raw_os_error(EEXIST))
-                        } else {
-                            match place().stage(folder, &names, work.files.len()) {
-                                Err(error) => Err(error),
-                                Ok((staged, created)) => {
-                                    let metadata = created.metadata().map_err(|error| {
-                                        let actual = place().path(&work.folders).with_file_name(&staged);
-                                        in_file(&root.path.join(actual), error)
-                                    })?;
-                                    // Even an empty file gets one part to set its length and marks.
-                                    let file = work.files.len();
-                                    let parts_left = AtomicUsize::new(add_parts(&mut work.parts, file, &pieces));
-                                    work.files.push(FileToFill {
-                                        place: place(), pieces, unplaced, size, finish, parts_left, staged,
-                                        identity: Identity::of(&metadata), published: false,
-                                    });
-                                    Ok(())
+                            restored.miss(root, &place().path(&work.folders), io::Error::from_raw_os_error(EEXIST), Missing::Entry)?;
+                            continue;
+                        }
+                        if let Some((item, used)) = first {
+                            if let First::File(i) = *item {
+                                let other = &work.files[i];
+                                if other.finish == finish && other.size == size && unplaced.is_none() && other.unplaced.is_none()
+                                    && share_write(&other.pieces, &pieces, *used, links)
+                                {
+                                    *used += 1;
+                                    restored.list(|| place().path(&work.folders), false, omitted);
+                                    work.aliases.push((place(), i));
+                                    continue;
                                 }
                             }
+                            restored.hard_link(&place().path(&work.folders), "conflicting records");
                         }
+                        let next = work.files.len();
+                        let result = work.stage(folder, place(), pieces, unplaced, size, finish);
+                        if result.is_ok() && let Some(id) = key {
+                            groups.entry(id).or_insert((First::File(next), 1));
+                        }
+                        result
                     }
                     Action::Descend(_) => {
                         let made = folder.make_folder(name, 0o700);
@@ -383,18 +471,75 @@ impl Repository {
                         made.map(|()| restored.folders += 1)
                     }
                     Action::Symlink(leads_to) => {
-                        work.links.push((place(), leads_to, node.modified));
+                        if let Some((item, used)) = first {
+                            if let First::Link(i) = *item {
+                                let other = &mut work.links[i];
+                                if *used < links && other.finish == finish && other.leads_to == leads_to {
+                                    *used += 1;
+                                    restored.list(|| place().path(&work.folders), false, omitted);
+                                    other.aliases.push(place());
+                                    continue;
+                                }
+                            }
+                            restored.hard_link(&place().path(&work.folders), "conflicting records");
+                        } else if let Some(id) = key {
+                            groups.insert(id, (First::Link(work.links.len()), 1));
+                        }
+                        work.links.push(Symlink { place: place(), leads_to, finish, aliases: Vec::new() });
                         Ok(())
                     }
                     Action::LeaveOut => Ok(()),
                 };
                 match made {
-                    Ok(()) => restored.list(|| place().path(&work.folders), extras, is_special, owner),
+                    Ok(()) => restored.list(|| place().path(&work.folders), is_special, omitted),
                     Err(error) => restored.miss(root, &place().path(&work.folders), error, Missing::Entry)?,
                 }
             }
         }
         Ok(waiting)
+    }
+
+    /// Do not reopen a shared inode for writing. If the first write failed, recover each other name independently.
+    fn link_files(&self, index: &Index, work: &mut Work, root: &Root, restored: &mut Restored,
+                  marks: &BTreeMap<usize, usize>) -> Result<(), Error> {
+        let mut sources = RecentFolders::new(1);
+        let mut destinations = RecentFolders::new(1);
+        let start = work.files.len();
+        work.parts.clear();
+        for (alias, i) in std::mem::take(&mut work.aliases) {
+            let first = &work.files[i];
+            let to = destinations.at(root, &work.folders, alias.parent)?;
+            if !first.published {
+                restored.hard_link(&alias.path(&work.folders), "the first file was not fully restored");
+            } else {
+                let source = sources.at(root, &work.folders, first.place.parent)?;
+                match source.hard_link(&first.place.name, first.identity, to, &alias.name) {
+                    Ok(()) => {
+                        if let Some(&line) = marks.get(&i) {
+                            let failure = match &restored.missing[line].1 {
+                                Missing::Owner(ids, error) => Missing::Owner(*ids, io::Error::other(error.to_string())),
+                                Missing::Attributes(error) => Missing::Attributes(io::Error::other(error.to_string())),
+                                Missing::Marks(error) => Missing::Marks(io::Error::other(error.to_string())),
+                                _ => return Err(in_file(root.path, io::Error::other("inconsistent file metadata report"))),
+                            };
+                            restored.add_missing(&alias.path(&work.folders), failure);
+                        }
+                        restored.files += 1;
+                        restored.bytes += size_of(&first.pieces);
+                        continue;
+                    }
+                    Err(error) => restored.hard_link(&alias.path(&work.folders), error),
+                }
+            }
+            let path = alias.path(&work.folders);
+            if let Err(error) = work.stage(to, alias, first.pieces.clone(), None, first.size, first.finish.clone()) {
+                restored.miss(root, &path, error, Missing::Entry)?;
+            }
+        }
+        if work.files.len() > start {
+            self.fill(index, work, start, root, restored)?;
+        }
+        Ok(())
     }
 
     fn siblings(&self, found: &Found, from: &Path, index: &Index) -> Result<BTreeSet<Vec<u8>>, Error> {
@@ -409,7 +554,9 @@ impl Repository {
         Ok(reserved(&open_tree(&mut Packs::new(self), index, &id)?))
     }
 
-    fn fill(&self, index: &Index, work: &mut Work, root: &Root, restored: &mut Restored) -> Result<(), Error> {
+    /// For each whole file missing metadata, remember its report line for later hard links.
+    fn fill(&self, index: &Index, work: &mut Work, start: usize, root: &Root, restored: &mut Restored) -> Result<BTreeMap<usize, usize>, Error> {
+        let mut marks = BTreeMap::new();
         let has_failed = AtomicBool::new(false);
         let ends = in_parallel(&work.parts, || (Packs::new(self), RecentFolders::new(1)), |(reader, open), part| {
             if has_failed.load(Ordering::Relaxed) {
@@ -444,7 +591,7 @@ impl Repository {
         let mut ends = ends.into_iter();
         let mut receipts = Vec::new();
         let mut parts = work.parts.iter().peekable();
-        for (i, file) in work.files.iter_mut().enumerate() {
+        for (i, file) in work.files.iter_mut().enumerate().skip(start) {
             let mut whole = PartEnd::default();
             receipts.clear();
             while let Some(expected) = parts.next_if(|part| part.file == i) {
@@ -457,33 +604,48 @@ impl Repository {
                     part,
                     read: end.first.is_none() && end.unread == 0,
                     written: end.unwritten.is_none(),
-                    marked: end.unmarked.is_none(),
+                    marked: true,
                 });
                 whole.add(end);
             }
             let written = size_of(&file.pieces);
             let decision = judge(i, file.pieces.len(), &receipts, file.unplaced.is_none(), file.size, written)
                 .ok_or_else(inconsistent)?;
-            let before = restored.missing.len();
-            restored.add_file(file, whole, &work.folders, written);
-            if file.parts_left.load(Ordering::Acquire) != 0 || decision.missing != (restored.missing.len() != before) {
+            if file.parts_left.load(Ordering::Acquire) != 0 {
                 return Err(inconsistent());
             }
+            let before = restored.missing.len();
             if decision.count {
                 let folder = open.at(root, &work.folders, file.place.parent)?;
-                let metadata = folder.entry(&file.staged).and_then(|entry| entry.metadata())
-                    .map_err(|error| in_file(&root.path.join(file.place.path(&work.folders)), error))?;
-                if Identity::of(&metadata) != file.identity || metadata.nlink() > 1 || metadata.len() != written {
+                let failure = |error| in_file(&root.path.join(file.place.path(&work.folders)), error);
+                // Keep the owner and private mode until both the contents and the new name are certain.
+                let ready = folder.file(&file.staged, file.identity).map_err(failure)?;
+                if ready.metadata().map_err(failure)?.len() != written {
                     return Err(inconsistent());
                 }
-                match folder.publish_file(&file.staged, &file.place.name) {
+                match folder.publish_file(&file.staged, &file.place.name, file.identity) {
                     Ok(()) => {
                         file.published = true;
                         restored.files += 1;
                         restored.bytes += written;
+                        whole.unmarked = match file.finish.apply(&ready) {
+                            Ok(missing) => missing,
+                            Err(error) if is_about_one_entry(&error) => Some(Missing::Marks(error)),
+                            Err(error) => return Err(failure(error)),
+                        };
+                        if whole.unmarked.is_some() {
+                            marks.insert(i, before);
+                            receipts.last_mut().ok_or_else(inconsistent)?.marked = false;
+                        }
                     }
                     Err(error) => restored.miss(root, &file.place.path(&work.folders), error, Missing::Name)?,
                 }
+            }
+            restored.add_file(file, whole, &work.folders, written);
+            let report = judge(i, file.pieces.len(), &receipts, file.unplaced.is_none(), file.size, written)
+                .ok_or_else(inconsistent)?;
+            if (report.missing || !file.published) != (restored.missing.len() != before) {
+                return Err(inconsistent());
             }
             if !file.published {
                 let path = file.place.path(&work.folders);
@@ -493,7 +655,7 @@ impl Repository {
         if parts.next().is_some() || ends.next().is_some() {
             return Err(inconsistent());
         }
-        Ok(())
+        Ok(marks)
     }
 }
 
@@ -603,6 +765,19 @@ impl RecentFolders {
     }
 }
 
+impl Work {
+    fn stage(&mut self, folder: &OpenFolder, place: Place, pieces: Vec<Piece>, unplaced: Option<Id>, size: Option<u64>, finish: Finish) -> io::Result<()> {
+        let file = self.files.len();
+        let names = self.reserved.get(&place.parent).ok_or_else(|| io::Error::other("missing sibling names"))?;
+        let (staged, created) = place.stage(folder, names, file)?;
+        let identity = Identity::of(&created.metadata()?);
+        // An empty file needs a part too, to set its length and marks.
+        let parts_left = AtomicUsize::new(add_parts(&mut self.parts, file, &pieces));
+        self.files.push(FileToFill { place, identity, pieces, unplaced, size, finish, parts_left, staged, published: false });
+        Ok(())
+    }
+}
+
 impl FileToFill {
     fn fill(&self, reader: &mut Packs, index: &Index, folder: &OpenFolder, part: &Part,
             path: impl Fn() -> PathBuf) -> Result<(Identity, Part, PartEnd), Error> {
@@ -636,17 +811,13 @@ impl FileToFill {
                 }
             }
         }
-        // Only the last writer sets the length and marks. The caller decides the name after joining.
+        // Only the last writer sets the length. The caller decides the name and permissions after joining.
         if self.parts_left.fetch_sub(1, Ordering::AcqRel) == 1 {
             // Pieces that were not written may be the last.
             if let Err(error) = file.set_len(size_of(&self.pieces)) {
                 end.unwritten = Some(if_it_is_the_file(error)?);
             }
-            if let Err(error) = self.finish.apply(&file) {
-                end.unmarked = Some(if_it_is_the_file(error)?);
-            }
         }
-        // Report the file opened here, as well as the range we were asked to write.
         Ok((self.identity, *part, end))
     }
 }
@@ -657,18 +828,66 @@ impl PartEnd {
         self.first = self.first.take().or(next.first);
         self.unwritten = self.unwritten.take().or(next.unwritten);
         self.failed_before_last |= next.failed_before_last;
-        self.unmarked = self.unmarked.take().or(next.unmarked);
     }
 }
 
+/// The descriptor can also be an O_PATH handle to the link itself. No lookup by name.
+fn set_owner(file: &File, ids: (u32, u32)) -> io::Result<()> {
+    const AT_EMPTY_PATH: u32 = 0x1000;
+    const AT_SYMLINK_NOFOLLOW: u32 = 0x100;
+    let (user, group) = ids;
+    if user == u32::MAX || group == u32::MAX {
+        return Err(io::Error::other("invalid or missing user or group number"));
+    }
+    let before = file.metadata()?;
+    if (before.uid(), before.gid()) == ids {
+        return Ok(());
+    }
+    if before.uid() != user && !before.is_symlink() {
+        // Do not transfer even temporary owner rights to the next account.
+        file.set_permissions(Permissions::from_mode(0))?;
+    }
+    done(linux::fchownat(file.as_raw_fd() as u32, b"\0", user, group, AT_EMPTY_PATH | AT_SYMLINK_NOFOLLOW))?;
+    let kept = file.metadata()?;
+    if (kept.uid(), kept.gid()) != ids {
+        return Err(io::Error::other(format!("the file system kept user {} and group {}", kept.uid(), kept.gid())));
+    }
+    Ok(())
+}
+
 impl Finish {
-    fn apply(&self, file: &File) -> io::Result<()> {
-        file.set_permissions(Permissions::from_mode(self.permissions))?;
-        let kept = file.metadata()?.mode() & 0o777;
+    fn apply(&self, file: &File) -> io::Result<Option<Missing>> {
+        if let Some(ids) = self.extras.owner
+            && let Err(error) = set_owner(file, ids)
+        {
+            file.set_permissions(Permissions::from_mode(0))?;
+            return Ok(Some(Missing::Owner(ids, error)));
+        }
+        let acl = attributes::apply(file, self.extras.attributes.as_deref());
+        let restricted = || file.set_permissions(Permissions::from_mode(self.permissions & 0o700));
+        let (access, missing) = match acl {
+            Err(error) => {
+                restricted()?;
+                return Ok(Some(Missing::Attributes(error)));
+            }
+            Ok(result) => result,
+        };
+        // chmod would change the ACL mask. Check what installing the ACL actually did.
+        let mode = file.metadata()?.mode() & 0o7777;
+        if access && mode & 0o777 != self.permissions & 0o777 {
+            restricted()?;
+            return Ok(Some(Missing::Attributes(io::Error::other("the access list disagrees with the saved permissions"))));
+        }
+        if mode != self.permissions {
+            file.set_permissions(Permissions::from_mode(self.permissions))?;
+        }
+        let kept = file.metadata()?.mode() & 0o7777;
         if kept != self.permissions {
+            restricted()?;
             return Err(io::Error::other(format!("the file system keeps {kept:03o} in place of {:03o}", self.permissions)));
         }
-        set_modified(file, self.modified)
+        set_modified(file, self.modified)?;
+        Ok(missing.map(Missing::Attributes))
     }
 }
 
@@ -703,7 +922,14 @@ impl Restored {
         Ok(())
     }
 
+    fn hard_link(&mut self, path: &Path, error: impl std::fmt::Display) {
+        self.add_missing(path, Missing::Entry(io::Error::other(format!("hard link: {error}"))));
+    }
+
     fn add_missing(&mut self, path: &Path, what: Missing) {
+        if let Missing::Owner(ids, _) = &what {
+            *self.owners.entry(*ids).or_insert(0) += 1;
+        }
         self.missing.push((path.to_path_buf(), what));
     }
 
@@ -722,26 +948,20 @@ impl Restored {
             self.add_missing(&path(), if end.failed_before_last { Missing::Part(error) } else { Missing::End(error) });
         }
         if let Some(error) = end.unmarked {
-            self.add_missing(&path(), Missing::Marks(error));
+            self.add_missing(&path(), error);
         }
     }
 
-    fn list(&mut self, path: impl Fn() -> PathBuf, extras: repository::Extras, is_special: bool, owner: (u32, u32)) {
+    fn list(&mut self, path: impl Fn() -> PathBuf, is_special: bool, omitted: bool) {
         for (is_there, what) in [
             (is_special, LeftOut::Special),
-            (extras.attributes && !is_special, LeftOut::Attributes),
-            (extras.hard_linked, LeftOut::HardLink),
-            (extras.special_bits && !is_special, LeftOut::SpecialBits),
+            (omitted && !is_special, LeftOut::SpecialBits),
         ] {
             if is_there {
-                self.left_out.push((path(), what));
+                let path = path();
+                self.add_missing(&path, Missing::Omitted(what));
+                self.left_out.push((path, what));
             }
-        }
-        if let Some(other) = extras.owner
-            && other != owner
-            && !is_special
-        {
-            *self.owners.entry(other).or_insert(0) += 1;
         }
     }
 }

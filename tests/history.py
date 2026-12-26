@@ -230,7 +230,7 @@ def empty_source(parent):
 
     listings = program("snapshots", repository)
     expect("all marks visible", listings.stdout.count(b"[incomplete]"), 5)
-    for command, args, stream in (("list", [], "stderr"), ("restore", [parent / "rescued"], "stdout")):
+    for command, args, stream in (("list", [], "stderr"), ("restore", ["--path", source, parent / "rescued"], "stdout")):
         run = program(command, repository, "latest", *args)
         expect(f"{command} latest", (run.returncode, b"[incomplete]" in getattr(run, stream)), (0, True))
 

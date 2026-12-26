@@ -52,6 +52,35 @@ impl OpenFolder {
         Ok(OpenFolder { file })
     }
 
+    /// A restore destination may have several components. O_NOFOLLOW checks just one per call.
+    pub(crate) fn destination(path: &Path) -> io::Result<OpenFolder> {
+        let mut here = Self::on_the_way(Path::new("."))?;
+        for part in path.components() {
+            let file = here.entry(Path::new(part.as_os_str()))?;
+            if !file.metadata()?.is_dir() {
+                return Err(io::Error::other("a part of the target path is a link or is not a folder"));
+            }
+            here = Self { file };
+        }
+        here.folder(Path::new("."))
+    }
+
+    /// Link the entry itself, even for a symlink. Never replace an existing name.
+    pub(crate) fn hard_link(&self, name: &Path, expected: Identity, to: &OpenFolder, new: &Path) -> io::Result<()> {
+        let check = |folder: &OpenFolder, name: &Path| {
+            if Identity::of(&folder.entry(name)?.metadata()?) != expected {
+                return Err(io::Error::other("the entry was exchanged"));
+            }
+            Ok(())
+        };
+        check(self, name)?;
+        let old = path_text(name.as_os_str().as_bytes())?;
+        let dest = path_text(new.as_os_str().as_bytes())?;
+        done(linux::linkat(self.descriptor(), &old, to.descriptor(), &dest, 0))?;
+        check(to, new)?;
+        check(self, name)
+    }
+
     /// A folder that need not be readable, since only one name in it is looked up.
     pub(crate) fn on_the_way(path: &Path) -> io::Result<OpenFolder> {
         let file = OpenOptions::new().read(true).custom_flags((O_PATH | O_DIRECTORY) as i32).open(path)?;
@@ -178,15 +207,21 @@ impl OpenFolder {
 
     /// A restored file must never replace another file. Where rename can't refuse an occupied name,
     /// a hard link can. Both names then refer to the same whole file until the old name is removed.
-    pub(crate) fn publish_file(&self, old: &Path, new: &Path) -> io::Result<()> {
+    pub(crate) fn publish_file(&self, old: &Path, new: &Path, expected: Identity) -> io::Result<()> {
         match self.rename_exclusive(old, new) {
-            Err(error) if matches!(error.raw_os_error(), Some(EINVAL | ENOSYS | EOPNOTSUPP)) => {}
-            answer => return answer,
+            Ok(()) => {
+                if Identity::of(&self.entry(new)?.metadata()?) != expected {
+                    return Err(io::Error::other("the restored file was exchanged"));
+                }
+                Ok(())
+            }
+            Err(error) if matches!(error.raw_os_error(), Some(EINVAL | ENOSYS | EOPNOTSUPP)) => {
+                // Check both names before removing the only copy we wrote.
+                self.hard_link(old, expected, self, new)?;
+                self.remove_file(old)
+            }
+            Err(error) => Err(error),
         }
-        let from = path_text(old.as_os_str().as_bytes())?;
-        let to = path_text(new.as_os_str().as_bytes())?;
-        done(linux::linkat(self.descriptor(), &from, self.descriptor(), &to, 0))?;
-        self.remove_file(old)
     }
 
     fn rename_exclusive(&self, old: &Path, new: &Path) -> io::Result<()> {

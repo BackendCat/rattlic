@@ -66,8 +66,8 @@ On a healthy disk, `./rattlic.sh check --read-data /mnt/backup` tests every piec
 
 **Another user** needs a readable repository and access through the folders above it and the destination.
 For `Permission denied`, use a private copy readable by that account and a destination under its own home.
-New files belong to the user doing the restore. Owners, access lists, extended attributes, hard links,
-special permission bits and special files are left out. Use restic if you need them.
+Use `--path` to select the folder you saved. A full restore of an absolute path also tries to
+restore every folder above it, including folders owned by root.
 
 ## `init`
 
@@ -91,9 +91,9 @@ Saves each `PATH`, a file or a folder of this machine with all that lies in it, 
 the full one: after `rattlic backup R photos` it is `/home/ada/photos`, where restic would write `/photos`.
 
 It saves the names and contents, times, rights, owners, extended attributes with access lists, links, devices, pipes, and
-which files are hard links of each other. **Not saved** are the time when a file was made, what `chattr` sets, and that a
-file has holes: these are saved as zeros. `rattlic restore` puts back less than `restic restore` does, as
-[the limits](../README.md#limits) say.
+which files are hard links of each other. It records modification and change times and uses the
+modification time for the last access. It does not save creation time or what `chattr` sets.
+Holes are saved as zeros. See [the limits](../README.md#limits) for what comes back.
 
 | Line starts with | Means |
 |---|---|
@@ -111,7 +111,11 @@ The rules for marking gaps and removing snapshots stay the same.
 A line with `missing:` stands for one of these:
 
 - It could not be read. Nothing of it is in the snapshot.
-- Some extended attributes could not be read. The file itself can still be saved.
+- Some extended attributes could not be read. This includes a disk refusing to list them.
+  Backup can still save the file. If the access list may be missing, backup clears group, other
+  and special bits in the saved mode. Otherwise the group could get the rights of a named user.
+  If ownership, permissions or change time changed during this read, backup drops the uncertain
+  attributes and reports the change. Repeat the backup once the files are still.
 - The file changed while it was read. What was read is saved, and may be a mix of old and new.
 - The names of one file, which are hard links, were read with different contents, since it changed in between. Both
   contents are in the snapshot, but restic restores one file for all its names, so one content is lost.
@@ -309,17 +313,54 @@ name only after all its pieces are restored, its size agrees and the disk confir
 If the snapshot or the disk has that name, it tries `.damaged-2`, `.damaged-3` and so on.
 Look for the saved name and the path under `TARGET.incomplete` on a `missing:` line (status 1) or an
 `unfinished:` line if an error stopped the restore (status 2).
-Missing permissions or times alone do not change the name. Each hard link is still restored as a separate file.
+Missing permissions, ownership or times alone do not change the name.
 A symbolic link keeps its target. It may now lead nowhere, or a previously dangling link may now lead to a damaged file.
+
+**Owners.** Restore uses the saved user and group numbers on files, folders and symbolic links.
+Check that these numbers still name the right accounts before sharing anything. The outer target
+stays private to the account doing the restore. On Linux, root can normally restore other owners.
+Other users can usually restore their own files and groups they belong to. A full snapshot
+can include system folders above your home. Select your own folder with `--path` to skip them.
+
+If ownership fails, look for `missing:` with the path and both numbers. The old `left out:` count
+now covers failed changes. Restore returns 1 and keeps `TARGET.incomplete`. It withholds permissions
+on files and folders with the wrong owner. To recover the bytes, the account that owns the copy
+can give itself access with `chmod u+rwX` on the affected paths. Check any links first.
+For the original owners, retry as root in a fresh private location with a trusted backup.
+
+**Extended attributes.** On files and folders, restore writes Linux `user.*` values and POSIX access
+and default ACLs. It checks the bytes on disk. If it cannot rule out inherited ACLs on the new
+target, it stops before writing the files, with status 2.
+An unreadable list, a failed write, an attribute on a symbolic link or another namespace
+(including file capabilities) means status 1 and a `missing:` line for the entry.
+The target keeps its `.incomplete` name.
+
+**Hard links.** Names for the same file or symbolic link share one inode again, even across folders.
+Only names in the selection count. A missing name outside it is fine. The totals and the free space check
+count each name separately. If records disagree, a file is damaged or the disk refuses a hard link,
+read the `missing:` lines. Separate copies can change independently.
+
+**Special files and modes.** Restore keeps sticky bits on files and folders and setgid on
+folders. It skips devices, pipes, sockets, all setuid bits and setgid on files.
+For scripts that accepted status 0 with `left out:`, these omissions
+now give status 1. The old lines stay, each with a separate `missing:` line. The folder keeps
+its `.incomplete` name. Backup still leaves out sockets.
+
+**For scripts.** A restore no longer ends with `complete, but for what is said to be left out:`.
+Look for `complete:` on success and `NOT COMPLETE` with `missing:` for a partial restore.
+Hard links and attributes that came back have no `left out:` line. Failures name the entry
+on a `missing:` line. For missing owners or attributes the totals can now say
+`whole, apart from file metadata`.
 
 **Never copy the whole folder over good files.** A file that already had a name ending in `.damaged` may be whole. Read the report.
 
 **One file or folder.** Give `--path PATH` with the path inside the snapshot, as printed by `find` or `list`.
 It goes straight under the restore folder. Without this option the whole tree goes there.
 
-**Deep folders** come back whole, however long their paths are. If the shell says "Argument list too long", give `--path` a folder further up.
+**Deep folders.** Restore opens one component at a time. A filesystem can still refuse a long path.
+If the shell says "Argument list too long", give `--path` a folder further up.
 
-**A new target.** Choose a place only you can write to. Both `TARGET` and `TARGET.incomplete` must be absent.
+**A new target.** Choose a place only you can write to. Avoid symbolic links anywhere in the target path. Both `TARGET` and `TARGET.incomplete` must be absent.
 The restore starts under the second name. It gives the folder its final name after all files are whole and synced.
 If something is missing or the restore stops early, keep what you have and try again under a new name.
 A link can still point outside the restored folder. Check where it leads before you use it.
@@ -328,8 +369,9 @@ A link can still point outside the restored folder. Check where it leads before 
 Use `--skip-space-check` only if the disk can take more because it compresses. The disk can still fill up.
 The error says where the restore stopped.
 
-**Privacy.** Prefer a private Linux file system. On some mounts, including NTFS, a file only you could read
-may become readable and writable by everyone, even under `TARGET.incomplete`. Check the rights before you share the disk.
+**Privacy.** Choose a private Linux file system. Restore checks that only your account has
+access to the new outer folder before creating anything in it. Avoid mounts that ignore Linux
+permissions. Check the rights before you share the disk.
 If only times or permissions are missing, the count at the end says that the files are whole apart from that.
 
 ## `forget`
@@ -552,7 +594,7 @@ The same goes for copying: don't let `rsync` or a cloud client copy the reposito
 | `incomplete:` | a gap found by `backup` or one it could not rule out | 1 |
 | `kept:` | `forget --keep-last` left this snapshot, because of a missing file after an unchecked backup, a loss of at least half its files or bytes, or a future date | 1 |
 | `missing:` | this was in the snapshot, and is not in the target, or not whole. For `backup`: it is not in the snapshot, or not as it was | 1 |
-| `left out:` | a restore never makes this, such as owners or devices. For `backup`, see the exceptions above, including `lost+found` | |
+| `left out:` | restore could not set an owner or skipped a special entry or bit. For `backup`, see the exceptions above, including `lost+found` | 1 for restore |
 | `not finished:` | a file whose copy or backup was cut off. It is not looked at, and may be the last snapshot | |
 
 ## The status

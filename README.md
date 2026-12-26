@@ -59,7 +59,8 @@ language like Rust whose compiler checks proofs about the code.
 4. **Find the snapshot.** Run `./rattlic snapshots /mnt/backup`. Compare host, folder and time, and note the id.
 5. **Restore to another disk** than the one that lost the files, into a folder that does not exist yet.
    Run `./rattlic restore /mnt/backup ID /mnt/new/restored`.
-   For a part, add `--path PATH`, as `find` or `list` prints it.
+   For a part, add `--path PATH`, as `find` or `list` prints it. For your own files this also
+   avoids asking for ownership of system folders above them.
 6. **Read the lines** that start with `missing:`, `fault:`, `left out:` and `not finished:`, and look whether your files
    are there. If not, keep what you have, and look in all snapshots for a part of the name:
 
@@ -240,8 +241,16 @@ cost of opening the repository can change the result.
   [rustic](https://github.com/rustic-rs/rustic) do.
 - **`backup` does not compress.** Texts took four times as much room as with restic. It reads every file each time, and
   can't leave files out.
-- **Not restored**, but listed: owners, extended attributes, access lists, devices, sockets, pipes, the setuid, setgid
-  and sticky bits, and hard links between files.
+- Restore keeps hard links between files or symbolic links in the selection. The space
+  check counts each name separately. If a link fails, check for separate copies before editing.
+- Restore checks Linux user attributes and POSIX access lists on files and folders. It reports other
+  attributes as missing, including file capabilities.
+- Restore uses numeric owners and groups, including on symbolic links. If it cannot set them,
+  it names the entries, keeps `TARGET.incomplete` and returns 1. Restoring another account's
+  files usually needs root. [Details](docs/commands.md#restore).
+- Restore keeps sticky bits and setgid on folders. It skips devices, sockets, pipes,
+  all setuid bits and setgid on files. **For scripts**, these omissions now mean status 1
+  and `TARGET.incomplete`. Each has both a `left out:` and a `missing:` line.
 - 60 MB of index files take 430 MB of [memory](docs/commands.md#what-it-needs-and-refuses).
 
 ## Commands
@@ -288,7 +297,7 @@ reads, writes and removes, and is only tested, by killing it and cutting it off 
   available even if a power cut interrupts removal.
 - **The cryptography, hexadecimal, Base64 and JSON** do what the specifications beside them say.
 
-The backup checks one answer per supplied name and compares names, permissions and modification times
+The backup checks one answer per supplied name and compares names, owners, attributes, permissions and modification times
 when reading back a tree. The restore checks piece ranges and file lengths. Tests cover the directory
 walk, reading index files, writing to disk and reporting what happened.
 

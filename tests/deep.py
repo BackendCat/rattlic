@@ -44,9 +44,9 @@ def check_deep(parent):
     single, whole = parent / "single", parent / "whole"
     run = program("restore", "--path", path, repository, "latest", single)
     expect("one file", (run.returncode, (single / "buried").read_bytes()), (0, b"found"))
-    run = program("restore", repository, "latest", whole, before=LIMIT)
-    expect("a whole backup", (run.returncode, run.stderr), (0, b""))
-    expect_same("deep files, links, permissions and times", contents(whole / source.relative_to("/")), contents(source))
+    run = program("restore", repository, "latest", "--path", source, whole, before=LIMIT)
+    expect("the whole source", (run.returncode, run.stderr), (0, b""))
+    expect_same("deep files, links, permissions and times", contents(whole / source.name), contents(source))
     for folder in (whole, source):
         remove(folder)
     print("900 folders with 1024 descriptors: find, list, one file and all")

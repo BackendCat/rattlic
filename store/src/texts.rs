@@ -101,7 +101,7 @@ fn node(node: &NewNode, zone: &Zone) -> Value {
         }
     }
     if !node.attributes.is_empty() {
-        let attributes = node.attributes.iter().map(|(name, value)| object([("name", text(name.as_bytes())), ("value", base64(value))]));
+        let attributes = node.attributes.iter().map(|a| object([("name", text(&a.name)), ("value", base64(&a.value))]));
         members.push(("extended_attributes", Value::Array(attributes.collect())));
     }
     if let NewContent::Device(device) = node.content {

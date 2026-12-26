@@ -193,11 +193,11 @@ class TwoYears:
             return
         self.restores += 1
         target = self.root / "restore"
-        run = self.program("restore", self.repo, self.ids[day], target)
+        run = self.program("restore", self.repo, self.ids[day], "--path", self.root, target)
         if not target.exists():
             self.require(False, f"cannot get night {day} back")
         else:
-            got = files(target)
+            got = {self.root.parent.relative_to("/") / name: value for name, value in files(target).items()}
             if day not in QUIET:
                 got.pop(self.busy.relative_to("/"), None)
             self.require(got == self.expected[day], f"wrong files or bytes from night {day}")
@@ -458,8 +458,8 @@ class TwoYears:
                 # Get the accidental deletion back from the backup itself.
                 target = self.root / "rescue"
                 if self.ids.get(314) in after:
-                    self.program("restore", self.repo, self.ids[314], target).check_returncode()
-                    shutil.copytree(target / self.home.relative_to("/") / "letters", self.home / "letters")
+                    self.program("restore", self.repo, self.ids[314], "--path", self.home, target).check_returncode()
+                    shutil.copytree(target / self.home.name / "letters", self.home / "letters")
             if day >= 480:
                 self.require(self.ids.get(479) in after, "last readable copy lost during permanent failure")
             if day in (45, 90, 155, 250, 285, 345, 479, 510, 730):

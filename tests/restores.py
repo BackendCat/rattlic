@@ -43,12 +43,14 @@ def expect_parts(repository, parent, snapshot, wanted):
     odd = [b"/source/" + folder + b"/" + name for folder in (b"odd files", b"odd folders") for name in ODD_NAMES]
     for path in [b"/source", b"source/many/7/", b"/source/holes", b"/source/closed", b"/source/links/2", b"//source//empty", *odd]:
         run = program("restore", repository, snapshot, "--path", os.fsdecode(path), target)
-        expect(f"restoring {path}", (run.returncode, run.stderr), (0, b""))
+        partial = path == b"/source"
+        expect(f"restoring {path}", (run.returncode, run.stderr), (int(partial), b""))
         top = b"/" + b"/".join(part for part in path.split(b"/") if part)
         above = top[: top.rindex(b"/")]
         below = {entry[len(above):]: wanted[entry] for entry in wanted if entry == top or entry.startswith(top + b"/")}
-        expect_same(f"only {path}", contents(target), below)
-        remove(target)
+        actual = parent / "part.incomplete" if partial else target
+        expect_same(f"only {path}", contents(actual), below)
+        remove(actual)
 
 
 def expect_restores(repository, parent, sources):
@@ -62,10 +64,10 @@ def expect_restores(repository, parent, sources):
         run = program("check", *depth, repository)
         expect(f"check {depth}", (run.returncode, run.stdout.splitlines()[-1], run.stderr), (0, b"no faults", b""))
 
-    ours, theirs = parent / "ours", parent / "theirs"
+    ours, theirs = parent / "ours.incomplete", parent / "theirs"
     for snapshot in snapshots:
-        run = program("restore", repository, snapshot["id"], ours)
-        expect("the restore", (run.returncode, run.stderr), (0, b""))
+        run = program("restore", repository, snapshot["id"], parent / "ours")
+        expect("the restore", (run.returncode, run.stderr), (1, b""))
         restic(repository, "restore", snapshot["id"], "--target", theirs)
         found, wanted = contents(ours), contents(theirs)
         left_out = {path for path, entry in wanted.items() if entry == ("special",)}
@@ -73,10 +75,15 @@ def expect_restores(repository, parent, sources):
         remove(theirs)
 
         report = run.stdout.decode().splitlines()
-        reasons = sorted(line.removeprefix("left out: ").split(": ")[0].strip("'").removeprefix("source/") for line in report[1:-2])
-        expect("the end", report[-1], f"complete, but for what is said to be left out: {ours}")
+        reasons = sorted(line.removeprefix("left out: ").split(": ")[0].strip("'").removeprefix("source/") for line in report if line.startswith("left out: "))
+        expect("the end", report[-1], f"NOT COMPLETE, as the lines say that start with `missing:`: {ours}")
         expect("whether the holes take room", os.stat(ours / "source" / "holes").st_blocks * 512 < 10_000_000, True)
-        expect("what is left out", reasons, ["holes", "holes too", "later", "mode 2711", "mode 4755", "pipe"])
+        expect("what is left out", reasons, ["mode 2711", "mode 4755", "pipe"])
+        missing = sorted(line for line in report if line.startswith("missing: "))
+        expect("no other omissions", missing, ["missing: source/pipe: a device, socket or pipe is not restored",
+                                               "missing: special permission bits of 'source/mode 2711'",
+                                               "missing: special permission bits of 'source/mode 4755'"])
+        expect("user attribute", os.getxattr(ours / "source" / "later", "user.note"), b"attribute")
         expect_same("the source", found, sources[snapshot["id"]])
         bits = {os.lstat(ours / "source" / name).st_mode & 0o7000 for name in ("mode 4755", "mode 2711")}
         expect("the setuid and setgid bits", bits, {0})
@@ -123,9 +130,9 @@ def check_with(parent, version, compression):
     for index in (repository / "index").iterdir():
         index.unlink()
     run = program("restore", repository, "latest", parent / "ours")
-    expect("a restore without any index file", (run.returncode, run.stderr), (0, b""))
-    expect_same("without any index file", contents(parent / "ours"), sources[last])
-    remove(parent / "ours")
+    expect("a restore without any index file", (run.returncode, run.stderr), (1, b""))
+    expect_same("without any index file", contents(parent / "ours.incomplete"), sources[last])
+    remove(parent / "ours.incomplete")
     remove(repository)
     remove(source)
     print(f"version {version}, compression {compression}: every snapshot is restored as restic does it, also after a prune, and without an index")

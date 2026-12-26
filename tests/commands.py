@@ -43,6 +43,10 @@ def back_up(repository, source, password=PASSWORD):
 
 def expect_same_listing(what, repository, source):
     ours, theirs = (nodes(repository, it["id"], source) for it in snapshots(repository)[-2:])
+    # A filesystem may list attributes in either order.
+    for listing in (ours, theirs):
+        for entry in listing:
+            entry.get("extended_attributes", []).sort(key=lambda a: a["name"])
     expect(what, ours, theirs)
 
 

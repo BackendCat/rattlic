@@ -129,7 +129,7 @@ def try_cuts(life, operation, args, kept):
                     assert len(new) <= int(operation == "backup")
                     book = {k: before[k] for k in visible - new}
                     for k in new:
-                        book[k] = Save((), None, None, False, life.full(life.files))
+                        book[k] = Save(("", (str(life.src),)), None, None, False, life.full(life.files))
                     audit(PROGRAM, disk, book)
                     counts["images"] += 1
 

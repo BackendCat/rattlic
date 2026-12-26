@@ -39,14 +39,14 @@ def check(root, damage, named):
     assert ids() == {old, new}
     real = run("forget", "--keep-last", "1", "--", repo, *([old] if named else []))
     target = root / "out"
-    saved = run("restore", repo, old if damage else new, target)
+    saved = run("restore", repo, old if damage else new, "--path", letter, target)
     print(damage, "trial", trial.returncode, "expiry", real.returncode,
           "ids", len(ids()), "fallback restore", saved.returncode, flush=True)
     assert real.returncode == trial.returncode == (2 if damage else 0), real
     assert ids() == ({old, new} if damage else {new})
     assert not damage or os.fsencode(pack) in real.stderr
     saved.check_returncode()
-    assert (target / letter.relative_to("/")).read_bytes() == (b"good" if damage else b"oops")
+    assert (target / letter.name).read_bytes() == (b"good" if damage else b"oops")
 
 if __name__ == "__main__":
     for case in (None, "zeros", "payload"):

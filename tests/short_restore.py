@@ -19,7 +19,7 @@ def check_names(root):
     middle = repo.blob("data", b"CD")
     pack = repo.close_pack()
     first, last = [repo.blob("data", part) for part in (b"AB", b"EF")]
-    files = [node(name, "file", size=6, content=[first, last], links=2, inode=3, device_id=1)
+    files = [node(name, "file", size=6, mode=0o777, content=[first, last], links=2, inode=3, device_id=1)
              for name in ("six", "twin")]
     files += [node("six.damaged", "file", size=2, content=[first]),
               node("six.damaged-2", "file", size=2, content=[last]),
@@ -27,13 +27,20 @@ def check_names(root):
               node("alias", "symlink", linktarget="middle.damaged")]
     repo.finish(repo.tree(files))
     path = repo.pack_path(pack)
-    def fail(pid, fd, *_):
+    def fail(call, pid, fd, *_):
+        if call == SYNCFS:
+            for name in ("six.damaged-3", "twin.damaged"):
+                if (out / name).exists():
+                    observed.append((name, (out / name).stat().st_mode & 0o077))
+            return
         if os.readlink(f"/proc/{pid}/fd/{fd}") == str(path):
             return errno.EIO
     target, out = root / "T", root / "T.incomplete"
     for options in ([], ["--path", "/six"]):
         command = ["restore", *options, repo.folder, "latest", target]
-        run = watched([PROGRAM, *command], PREAD64, fail, PASSWORD.encode())
+        observed = []
+        run = watched_calls([PROGRAM, *command], [PREAD64, SYNCFS], fail, PASSWORD.encode())
+        expect("private at sync", set(observed), {("six.damaged-3", 0)} if options else {("six.damaged-3", 0), ("twin.damaged", 0)})
         expect("partial", (run.returncode, target.exists()), (1, False))
         expect("short has no saved name", (out / "six").exists(), False)
         expect("recovered bytes", (out / "six.damaged-3").read_bytes(), b"ABEF")
@@ -42,6 +49,9 @@ def check_names(root):
         expect("no hard link success", b"is restored as a file" in run.stdout, False)
         if not options:
             expect("siblings", [(out / name).read_bytes() for name in ("six.damaged", "six.damaged-2")], [b"AB", b"EF"])
+            expect("no whole alias", (out / "twin").exists(), False)
+            for name in ("six.damaged-3", "twin.damaged"):
+                expect("private pieces", (out / name).stat().st_mode & 0o077, 0)
             expect("two names", (out / "twin.damaged").samefile(out / "six.damaged-3"), False)
             expect("middle read failed", (out / "middle.damaged").read_bytes(), b"AB\0\0EF")
             expect("middle named", b"on disk: middle.damaged" in run.stdout, True)
@@ -105,6 +115,49 @@ def check_stops(root):
     remove(out)
 
 
+def check_publish(root):
+    """An acknowledged rename or link is no substitute for the destination entry."""
+    repo = Forged(root / "publish", PASSWORD)
+    piece = repo.blob("data", b"only")
+    repo.finish(repo.tree([node("file", "file", size=4, content=[piece])]))
+    target, out = root / "T", root / "T.incomplete"
+    command = [PROGRAM, "restore", repo.folder, "latest", target]
+    for fake in (RENAMEAT2, LINKAT):
+        def lie(call, *_):
+            return 0 if call == fake else errno.ENOSYS
+        run = watched_calls(command, [RENAMEAT2, LINKAT], lie, PASSWORD.encode())
+        expect("false success", (run.returncode, target.exists()), (2, False))
+        expect("last bytes kept", (out / "file.damaged").read_bytes(), b"only")
+        remove(out)
+
+
+def check_retry(root):
+    """Even the second pass, after a hard link failed, must stage under an unused name."""
+    repo = Forged(root / "retry", PASSWORD)
+    piece = repo.blob("data", b"only")
+    names = [node(n, "file", size=4, content=[piece], links=2, device_id=1, inode=3) for n in ("a", "b")]
+    names.append(node("b.damaged", "file", size=4, content=[piece]))
+    repo.finish(repo.tree(names))
+    target, out = root / "T", root / "T.incomplete"
+    command = [PROGRAM, "restore", repo.folder, "latest", target]
+    for error in (None, errno.ENOSPC):
+        def deny(call, pid, fd, *_):
+            if call == LINKAT:
+                return errno.EPERM
+            if os.readlink(f"/proc/{pid}/fd/{fd}") == str(out / "b.damaged-2"):
+                return error
+        run = watched_calls(command, [LINKAT, PWRITE64], deny, PASSWORD.encode())
+        expect("link refused", (run.returncode, target.exists()), (2 if error else 1, False))
+        for name in ("a", "b.damaged"):
+            expect("previously published", (out / name).read_bytes(), b"only")
+        if error:
+            expect("staged retry", ((out / "b").exists(), (out / "b.damaged-2").exists()), (False, True))
+            expect("stopped retry named", b"unfinished: b, on disk: b.damaged-2" in run.stderr, True)
+        else:
+            expect("separate retry", ((out / "b").read_bytes(), (out / "b").samefile(out / "a")), (b"only", False))
+        remove(out)
+
+
 def check_same_size(root):
     repo = Forged(root / "pair", PASSWORD)
     lost = repo.blob("data", b"lost")
@@ -158,5 +211,7 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as parent:
         check_names(Path(parent))
         check_stops(Path(parent))
+        check_publish(Path(parent))
+        check_retry(Path(parent))
         check_same_size(Path(parent))
         check_workers(Path(parent))

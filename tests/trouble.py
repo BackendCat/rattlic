@@ -17,6 +17,7 @@ from forge import Forged, node
 from helpers import PASSWORD, PROGRAM, contents, expect, program, remove
 from watched import text_at, watched
 
+FTRUNCATE = 77
 PWRITE64, FCHMOD, OPENAT, SYMLINKAT, UTIMENSAT, SYNCFS, RENAMEAT2 = 18, 91, 257, 266, 280, 306, 316
 
 
@@ -103,7 +104,7 @@ def check_damaged_stop(parent):
     expect("untouched", (out / "a.damaged").read_bytes(), b"other")
     expect("damaged", (out / "a.damaged-2").read_bytes(), bytes(4))
     remove(out)
-    for call, name in [(FCHMOD, "a.damaged"), (SYNCFS, "a.damaged")]:
+    for call, name in [(FTRUNCATE, "a.damaged"), (SYNCFS, "a.damaged")]:
         def stop(process, *_):
             os.kill(process, signal.SIGKILL)
             while is_running(process):
@@ -217,7 +218,8 @@ def check_pipes(parent):
     (parent / "disk").mkdir()
     before = ["unshare", "--user", "--map-root-user", "--mount", "sh", "-c", script, "sh"]
     run = program("restore", it.folder, "latest", parent / "disk" / "target", before=before)
-    expect("pipes on a disk for one entry", (run.returncode, run.stdout.count(b"\nleft out: ")), (0, 10))
+    expect("pipes on a disk for one entry", (run.returncode, run.stdout.count(b"\nleft out: "),
+                                             run.stdout.count(b"\nmissing: ")), (1, 10, 10))
     for name in names(parent):
         remove(parent / name)
 
@@ -297,7 +299,7 @@ def check_targets(repository, parent):
     second.rmdir()
     second.symlink_to(repository / "index")
     run = program("restore", repository, "latest", second / "target")
-    expect("a target behind a link", (run.returncode, b"in the repository itself" in run.stderr), (2, True))
+    expect("a target behind a link", (run.returncode, b"a part of the target path is a link" in run.stderr), (2, True))
     second.unlink()
     expect("the repository after that", contents(repository), before)
     (repository / "data").rename(second)

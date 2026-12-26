@@ -71,7 +71,12 @@ def expect_restored(what, repository, name, source, parent):
         expect(f"{what}, a hard link", os.path.samefile(*[theirs / source.name / name for name in ("holes", "holes too")]), True)
     remove(theirs)
     run = program("restore", repository, name, "--path", source, ours)
-    expect(f"{what}, by us", (run.returncode, run.stderr), (0, b""))
+    expect(f"{what}, by us", (run.returncode, run.stderr), (1, b""))
+    expect("no publication with a skipped pipe or bit", ours.exists(), False)
+    ours = parent / "ours.incomplete"
+    if (source / "later").exists():
+        expect(f"{what}, our attribute", os.getxattr(ours / source.name / "later", "user.note"), b"attribute")
+        expect(f"{what}, our hard link", (ours / source.name / "holes").samefile(ours / source.name / "holes too"), True)
     found = contents(ours / source.name)
     expect_same(f"{what}, by us", found, {path: entry for path, entry in wanted.items() if entry != ("special",)})
     remove(ours)
@@ -318,13 +323,13 @@ def check_copies(repository, parent):
     expect_sound(copy)
 
     # An index file or a pack that is lost is not relied on.
-    tree = snapshot(copy)["tree"]
+    tree = tree_of(copy, snapshot(copy)["id"], parent)
     for path in (copy / "data").glob("*/*"):
         path.unlink()
     run = program("backup", copy, file)
     expect("a backup into a damaged repository", (run.returncode, b"fault: " in run.stdout, b"\ncomplete: " in run.stdout), (1, True, True))
-    expect("the same tree", snapshot(copy)["tree"], tree)
-    run = program("restore", copy, "latest", parent / "ours")
+    expect("the same tree", tree_of(copy, snapshot(copy)["id"], parent), tree)
+    run = program("restore", copy, "latest", "--path", file, parent / "ours")
     expect("its restore", (run.returncode, b"\ncomplete" in run.stdout), (0, True))
     for folder in ("ours", "copy", "file"):
         remove(parent / folder)

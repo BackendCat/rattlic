@@ -53,20 +53,31 @@ pub enum Content {
     Special,
 }
 
+#[derive(Clone, Drop, PartialEq)]
+pub struct Attribute {
+    pub name: Vec<u8>,
+    pub value: Vec<u8>,
+}
+
 /// What a backup keeps of an entry and `Node` does not.
-#[derive(Clone, Copy)]
+#[derive(Clone, Drop, PartialEq)]
 pub struct Extras {
-    /// It has the setuid, setgid or sticky bit.
-    pub special_bits: bool,
-    pub attributes: bool,
-    /// It is a file with more than one name.
-    pub hard_linked: bool,
+    /// Setuid, setgid and sticky in Unix mode positions.
+    pub special_bits: u32,
+    /// None means an unreadable list. Never apply mode bits as if a missing ACL were empty.
+    pub attributes: Option<Vec<Attribute>>,
+    /// A shared inode is meaningful only on the same saved device.
+    pub inode: u64,
+    pub device: u64,
+    pub links: u64,
     /// The numbers of its user and its group.
     pub owner: Option<(u32, u32)>,
 }
 
-/// Go's bits for setuid, setgid and sticky.
-const SPECIAL_BITS: u32 = 1 << 23 | 1 << 22 | 1 << 20;
+/// Go keeps setuid and setgid in bits 23 and 22, and sticky in bit 20.
+fn special_bits(mode: u32) -> u32 {
+    (mode >> 12) & 0o6000 | (mode >> 11) & 0o1000
+}
 
 pub fn read_tree(text: &[u8]) -> Option<Tree>
     ensures plain { (tree : _) → result ≡ Some tree → specs.HavePlainNames tree.nodes }
@@ -118,30 +129,46 @@ fn node(entry: &Value) -> Option<Node>
         None => None,
     };
     let owner = match (optional_field(entry, b"uid")?, optional_field(entry, b"gid")?) {
-        (Some(user), Some(group)) => Some((number(user)?, number(group)?)),
-        _ => None,
+        (None, None) => None,
+        // The kernel reserves all ones for "leave unchanged". Keep the bytes, but flag a missing number too.
+        (user, group) => Some((user.and_then(number).unwrap_or(u32::MAX), group.and_then(number).unwrap_or(u32::MAX))),
     };
-    let is_file = match &content {
-        Content::File(_) => true,
-        _ => false,
+    let device_id = match optional_field(entry, b"device_id")? {
+        Some(device) => Some(device.as_u64()?),
+        None => None,
+    };
+    let inode = match optional_field(entry, b"inode")? {
+        Some(inode) => inode.as_u64()?,
+        None => 0,
     };
     Some(Node {
         name,
         content,
         size,
-        device_id: match optional_field(entry, b"device_id")? {
-            Some(device) => Some(device.as_u64()?),
-            None => None,
-        },
+        device_id,
         permissions: mode & 0o777,
         modified: read_time(field(entry, b"mtime")?.as_text()?)?,
         extras: Extras {
-            special_bits: mode & SPECIAL_BITS != 0,
-            attributes: optional_field(entry, b"extended_attributes")?.is_some(),
-            hard_linked: is_file && links > 1,
+            special_bits: special_bits(mode),
+            attributes: attributes(optional_field(entry, b"extended_attributes")?),
+            inode,
+            device: device_id.unwrap_or(0),
+            links,
             owner,
         },
     })
+}
+
+fn attributes(value: Option<&Value>) -> Option<Vec<Attribute>> {
+    let mut attributes = Vec::new();
+    if let Some(value) = value {
+        for item in items(value)? {
+            let name = field(item, b"name")?.as_text()?.to_vec();
+            let bytes = from_base64(field(item, b"value")?.as_text()?)?;
+            attributes.push(Attribute { name, value: bytes });
+        }
+    }
+    Some(attributes)
 }
 
 fn number(value: &Value) -> Option<u32> {

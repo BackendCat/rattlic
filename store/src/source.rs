@@ -32,7 +32,6 @@ const READ_BYTES: u64 = 1 << 20;
 const LINK_BYTES: usize = 4096;
 /// The most that Linux allows for the names of a file's attributes together, and for the value of each.
 const ATTRIBUTE_BYTES: usize = 64 << 10;
-const ENOTSUP: i32 = 95;
 /// Each of the folders that lie in each other is open meanwhile, and Linux gives a program 1024 open files.
 const DEEPEST: usize = 900;
 
@@ -217,8 +216,8 @@ impl<'a> Source<'a> {
             // A link that leads to the place is saved as the folder that it stands for.
             let below: Vec<Vec<Vec<u8>>> = group.iter().map(|place| place[1..].to_vec()).collect();
             let tree = self.leading_to(&path, &below)?;
-            let metadata = fs::metadata(&path).map_err(failed)?;
-            let attributes = self.attributes(&path, &path);
+            let folder = OpenFolder::on_the_way(&path).map_err(failed)?;
+            let (metadata, attributes) = self.folder_marks(&folder, &path).map_err(failed)?;
             answers.push(Answer::Keep(self.node(&path, NewContent::Folder(tree), &metadata, attributes)));
         }
         self.save_tree(above, &names, answers)
@@ -290,7 +289,10 @@ impl<'a> Source<'a> {
         if !matches!(content, NewContent::Link(_)) {
             self.saved.lock().unwrap().specials += 1;
         }
-        let attributes = self.attributes(&through(&entry), path);
+        let mut attributes = self.attributes(&through(&entry), path);
+        if attributes.changed(&metadata, &entry.metadata()?) {
+            self.miss(path, Unsaved::Changed);
+        }
         Ok(Entry::Done(Answer::Keep(self.node(path, content, &metadata, attributes))))
     }
 
@@ -322,9 +324,9 @@ impl<'a> Source<'a> {
             let Some(piece) = uncut.next_piece(&self.cutter) else { break };
             pieces.push(self.packer.add(Kind::Data, &piece)?);
         }
+        let mut attributes = self.attributes(&through(&file), path);
         let after = file.metadata()?;
-        let marks = |metadata: &Metadata| (metadata.len(), modified(metadata), changed(metadata));
-        if marks(&before) != marks(&after) || size != before.len() {
+        if attributes.changed(&before, &after) || before.len() != after.len() || modified(&before) != modified(&after) || size != before.len() {
             self.miss(path, Unsaved::Changed);
         }
         {
@@ -340,7 +342,6 @@ impl<'a> Source<'a> {
             first.names.push(path.to_path_buf());
             first.is_same_by_all &= first.content == content;
         }
-        let attributes = self.attributes(&through(&file), path);
         Ok(self.node(path, NewContent::File(pieces, size), &before, attributes))
     }
 
@@ -367,18 +368,29 @@ impl<'a> Source<'a> {
         }
         let tree = self.listing(&folder, path, depth + 1, &metadata)?;
         self.saved.lock().unwrap().folders += 1;
-        let attributes = self.attributes(&through(folder.as_file()), path);
+        let (metadata, attributes) = self.folder_marks(&folder, path)?;
         Ok(Answer::Keep(self.node(path, NewContent::Folder(tree), &metadata, attributes)))
     }
 
+    fn folder_marks(&self, folder: &OpenFolder, path: &Path) -> io::Result<(Metadata, Attributes)> {
+        let file = folder.as_file();
+        let before = file.metadata()?;
+        let mut attributes = self.attributes(&through(file), path);
+        if attributes.changed(&before, &file.metadata()?) {
+            self.miss(path, Unsaved::Changed);
+        }
+        Ok((before, attributes))
+    }
+
     /// The entry for what is all saved now.
-    fn node(&self, path: &Path, content: NewContent, metadata: &Metadata, attributes: Vec<(String, Vec<u8>)>) -> NewNode {
+    fn node(&self, path: &Path, content: NewContent, metadata: &Metadata, attributes: Attributes) -> NewNode {
         self.note(path, metadata);
         let name_of = |names: &BTreeMap<u32, Vec<u8>>, number| (number, names.get(&number).cloned().unwrap_or_default());
         NewNode {
             name: path.file_name().unwrap_or_default().as_bytes().to_vec(),
             content,
-            mode: metadata.mode(),
+            // Without the access ACL, the mask would give its rights to the whole owning group.
+            mode: if attributes.lost_access { metadata.mode() & !0o7077 } else { metadata.mode() },
             modified: modified(metadata),
             changed: changed(metadata),
             user: name_of(&self.users, metadata.uid()),
@@ -386,7 +398,7 @@ impl<'a> Source<'a> {
             inode: metadata.ino(),
             file_system: metadata.dev(),
             links: metadata.nlink(),
-            attributes,
+            attributes: attributes.values,
         }
     }
 
@@ -405,20 +417,25 @@ impl<'a> Source<'a> {
     }
 
     /// The extended attributes of what this path leads to, among them the access lists. The second path is its name for people.
-    fn attributes(&self, file: &Path, path: &Path) -> Vec<(String, Vec<u8>)> {
-        let mut attributes = Vec::new();
+    fn attributes(&self, file: &Path, path: &Path) -> Attributes {
+        let mut attributes = Attributes::default();
         let names = match read_attribute(file, None) {
             Ok(names) => names,
             Err(error) => {
                 self.miss(path, Unsaved::Attributes(error));
+                attributes.lost_access = true;
                 return attributes;
             }
         };
         for name in names.split(|byte| *byte == 0).filter(|name| !name.is_empty()) {
             let as_text = str::from_utf8(name).map_err(|_| io::Error::other("the name of one is not UTF-8"));
-            match as_text.and_then(|text| Ok((text.to_string(), read_attribute(file, Some(name))?))) {
-                Ok(attribute) => attributes.push(attribute),
-                Err(error) => self.miss(path, Unsaved::Attributes(error)),
+            match as_text.and_then(|_| read_attribute(file, Some(name))) {
+                Ok(value) => attributes.values.push(repository::Attribute { name: name.to_vec(), value }),
+                Err(error) => {
+                    attributes.lost_access |= name == b"system.posix_acl_access";
+                    let error = io::Error::other(format!("{:?}: {error}", String::from_utf8_lossy(name)));
+                    self.miss(path, Unsaved::Attributes(error));
+                }
             }
         }
         attributes
@@ -436,6 +453,25 @@ impl<'a> Source<'a> {
     }
 }
 
+#[derive(Default)]
+struct Attributes {
+    values: Vec<repository::Attribute>,
+    lost_access: bool,
+}
+
+impl Attributes {
+    /// A mask read before an ACL disappeared is not a set of rights for the owning group.
+    fn changed(&mut self, before: &Metadata, after: &Metadata) -> bool {
+        let marks = |m: &Metadata| (m.ctime(), m.ctime_nsec(), m.mode(), m.uid(), m.gid());
+        if marks(before) == marks(after) {
+            return false;
+        }
+        self.values.clear();
+        self.lost_access = true;
+        true
+    }
+}
+
 /// The path of an open file, also of one that was only opened to look at it, and so of a link itself.
 fn through(file: &File) -> PathBuf {
     PathBuf::from(format!("/proc/self/fd/{}", file.as_raw_fd()))
@@ -450,17 +486,12 @@ fn read_attribute(file: &Path, name: Option<&[u8]>) -> io::Result<Vec<u8>> {
         Some(name) => linux::getxattr(&file, name, &mut value),
         None => linux::listxattr(&file, &mut value),
     };
-    match done(count) {
-        Ok(()) => {
-            value.truncate(count as usize);
-            Ok(value)
-        }
-        Err(error) if error.raw_os_error() == Some(ENOTSUP) => Ok(Vec::new()),
-        Err(error) => Err(error),
-    }
+    done(count)?;
+    value.truncate(count as usize);
+    Ok(value)
 }
 
-fn leads_to(link: &File) -> io::Result<Vec<u8>> {
+pub(crate) fn leads_to(link: &File) -> io::Result<Vec<u8>> {
     let mut path = vec![0; LINK_BYTES];
     let count = linux::readlinkat(link.as_raw_fd() as u32, b"\0", &mut path, LINK_BYTES as u32);
     done(count)?;

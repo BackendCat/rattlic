@@ -6,7 +6,7 @@ use super::pack::Kind;
 
 ghost { from native.List use get_elem? as item_at };
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub struct Piece {
     pub blob: Id,
     /// Where it starts in the file.

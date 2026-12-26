@@ -645,9 +645,6 @@ fn print_restored(restored: &Restored, from: &Path) -> Result<bool, Failure> {
     for (path, what) in &restored.left_out {
         let what = match what {
             LeftOut::Special => "a device, socket or pipe is not restored",
-            LeftOut::Attributes => "its extended attributes are not restored",
-            LeftOut::HardLink if restored.damaged.contains_key(path) => "it had other names, and no hard link is made",
-            LeftOut::HardLink => "it had other names, and is restored as a file of its own",
             LeftOut::SpecialBits => "its setuid, setgid or sticky bit is not restored",
         };
         lines.push(format!("left out: {}: {what}", shown(path)));
@@ -682,6 +679,10 @@ fn print_restored(restored: &Restored, from: &Path) -> Result<bool, Failure> {
             Missing::Size(said, found) => {
                 format!("missing: the size of {path}: it should have {said} bytes, and the index accounts for {found}")
             }
+            Missing::Omitted(LeftOut::Special) => format!("missing: {path}: a device, socket or pipe is not restored"),
+            Missing::Omitted(LeftOut::SpecialBits) => format!("missing: special permission bits of {path}"),
+            Missing::Owner((user, group), error) => format!("missing: the owner of {path}, user {user} and group {group}: {error}"),
+            Missing::Attributes(error) => format!("missing: extended attributes of {path}: {error}"),
             Missing::Marks(error) => format!("missing: the permissions or the time of {path}: {error}"),
         };
         if let Some(disk) = disk {
@@ -701,15 +702,22 @@ fn print_restored(restored: &Restored, from: &Path) -> Result<bool, Failure> {
         lines.push(format!("{files} with {} bytes, {folders} and {links} restored", restored.bytes));
     } else {
         let lacks_marks = restored.missing.iter().any(|(_, what)| matches!(what, Missing::Marks(_)));
-        let apart = if lacks_marks { ", apart from permissions and times" } else { "" };
+        let apart = if restored.missing.iter().any(|(_, what)| matches!(what,
+            Missing::Attributes(_) | Missing::Owner(..) | Missing::Omitted(LeftOut::SpecialBits))) {
+            ", apart from file metadata"
+        } else if lacks_marks {
+            ", apart from permissions and times"
+        } else {
+            ""
+        };
         lines.push(format!("{files} with {} bytes restored whole{apart}", restored.bytes));
         lines.push(format!("{folders} and {links} created"));
     }
     let folder = shown(&restored.folder);
-    let end = match (is_complete, restored.left_out.is_empty() && restored.owners.is_empty()) {
-        (true, true) => format!("complete: {folder}"),
-        (true, false) => format!("complete, but for what is said to be left out: {folder}"),
-        (false, _) => format!("NOT COMPLETE, as the lines say that start with `missing:`: {folder}"),
+    let end = if is_complete {
+        format!("complete: {folder}")
+    } else {
+        format!("NOT COMPLETE, as the lines say that start with `missing:`: {folder}")
     };
     lines.push(end.clone());
     // The restore is done by now, so whoever reads only the error must learn how it ended.

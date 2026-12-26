@@ -4,6 +4,13 @@ use super::{Content, Extras, Id, Index, Named, Node, Piece, Time, Unplaced, plan
 
 ghost { from native.List use get_elem? };
 
+/// Two names may share the first write only for the same complete plan, including every blob in order.
+pub fn share_write(first: &[Piece], next: &[Piece], used: u64, links: u64) -> bool
+    ensures { result ≡ true ↔ (used < links) × (first.now ≡ next.now) }
+{
+    used < links && first == next
+}
+
 const PART_BYTES: u64 = 16 << 20;
 
 #[derive(Clone, Copy)]

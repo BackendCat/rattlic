@@ -21,7 +21,7 @@ pub struct NewNode {
     pub inode: u64,
     pub file_system: u64,
     pub links: u64,
-    pub attributes: Vec<(String, Vec<u8>)>,
+    pub attributes: Vec<repository::Attribute>,
 }
 
 #[derive(Drop)]
@@ -174,7 +174,16 @@ fn same_content(read: &repository::Content, written: &NewContent) -> bool
 fn same_node(read: &repository::Node, node: &NewNode) -> bool
     ensures { result ≡ true ↔ specs.SameNode read.now node.now }
 {
+    let links = match &node.content {
+        NewContent::Folder(_) | NewContent::Pipe => 1,
+        _ => node.links,
+    };
     same_content(&read.content, &node.content) && read.name == node.name
+        && read.extras.links == links
+        && read.extras.owner == Some((node.user.0, node.group.0))
+        && read.extras.inode == node.inode && read.extras.device == node.file_system
+        && read.extras.attributes.as_ref() == Some(&node.attributes)
+        && read.extras.special_bits == node.mode & 0o7000
         && read.permissions == node.mode & 0o777 && read.modified == node.modified
 }
 

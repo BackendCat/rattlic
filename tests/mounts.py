@@ -83,7 +83,7 @@ with tempfile.TemporaryDirectory() as parent:
         folder.mkdir()
         repository = check_all(folder.name, refusing(number), folder)
         taken = folder / "taken"
-        run = refusing(number)("restore", repository, "latest", taken, meanwhile=lambda: taken.exists() or taken.mkdir())
+        run = refusing(number)("restore", "--path", folder / "source", repository, "latest", taken, meanwhile=lambda: taken.exists() or taken.mkdir())
         expect("a target that somebody else makes meanwhile", (run.returncode, list(taken.iterdir())), (2, []))
     print("where a rename can't refuse a name that is taken, all commands work, and look themselves")
 

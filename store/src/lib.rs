@@ -5,6 +5,7 @@
 //! contracts and does no IO.
 
 mod answers;
+mod attributes;
 mod backup;
 mod check;
 mod create;

@@ -89,11 +89,13 @@ class Repository(Forged):
         return {pack["id"] for pack in self.packs if any((blob["type"], blob["id"]) in needed for blob in pack["blobs"])}
 
 
-def restored(folder, snapshot, target):
+def restored(folder, snapshot, target, source=None):
     """With both programs. The times of folders that hold no file of the snapshot's own are not compared."""
     found = []
-    for number, restore in enumerate((lambda to: restic(folder, "restore", "-q", snapshot, "--target", to),
-                                      lambda to: program("restore", folder, snapshot, to))):
+    selection = ["--path", source] if source else []
+    name = f"{snapshot}:{source.parent}" if source else snapshot
+    for number, restore in enumerate((lambda to: restic(folder, "restore", "-q", name, "--target", to),
+                                      lambda to: program("restore", folder, snapshot, *selection, to))):
         to = target / str(number)
         restore(to)
         found.append({path: entry for path, entry in contents(to).items() if entry[0] == "file"})
@@ -288,7 +290,7 @@ def check_restic_repository(parent):
         else:
             expect("backup", program("backup", folder, source).returncode, 0)
     names = [snapshot["id"] for snapshot in json.loads(restic(folder, "snapshots", "--json"))]
-    before = {name: restored(folder, name, target) for name in names}
+    before = {name: restored(folder, name, target, source) for name in names}
     random.shuffle(names)
     while len(names) > 1:
         expect("forget", program("forget", folder, names.pop()).returncode, 0)
@@ -296,7 +298,7 @@ def check_restic_repository(parent):
         expect("prune", (run.returncode, run.stderr), (0, b""))
         check_whole("after a prune", folder)
         for name in names:
-            expect_same("a kept snapshot", restored(folder, name, target), before[name])
+            expect_same("a kept snapshot", restored(folder, name, target, source), before[name])
         restic(folder, "backup", "-q", source)
         names = [snapshot["id"] for snapshot in json.loads(restic(folder, "snapshots", "--json")) if snapshot["id"] in names]
     print("a repository of restic's goes on after each prune")

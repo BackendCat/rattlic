@@ -113,7 +113,10 @@ def audit(exe, repo, history, broken=False):
     for i, s in history.items():
         with tempfile.TemporaryDirectory(dir=repo.parent) as tmp:
             target = Path(tmp) / "out"
-            result = call(exe, "restore", repo, i, target)
+            # Restore the test tree without asking for ownership of system folders above it.
+            source = Path(s.group[1][0])
+            prefix = source.parent.relative_to("/")
+            result = call(exe, "restore", repo, i, "--path", source, target)
             COUNTS["restores"] += 1
             if result.returncode:
                 if broken and result.returncode in (1, 2):
@@ -121,14 +124,14 @@ def audit(exe, repo, history, broken=False):
                     partial = Path(tmp) / "out.incomplete"
                     for p in partial.rglob("*"):
                         if p.is_file() and p.name in "abcde":
-                            name = str(p.relative_to(partial))
+                            name = str(prefix / p.relative_to(partial))
                             if s.files.get(name) != p.read_bytes():
                                 raise Loss("wrong bytes beside damage", name)
                     failures.add(i)
                     COUNTS["diagnosed restores"] += 1
                     continue
                 raise Loss("cannot restore", result.returncode, result.stderr[-240:])
-            actual = {str(p.relative_to(target)): p.read_bytes() for p in target.rglob("*") if p.is_file()}
+            actual = {str(prefix / p.relative_to(target)): p.read_bytes() for p in target.rglob("*") if p.is_file()}
             if not target.is_dir() or actual != s.files:
                 raise Loss("wrong bytes or names", sorted(s.files), sorted(actual))
             COUNTS["file comparisons"] += len(actual)
@@ -326,7 +329,7 @@ class Life:
                     assert r.returncode in (0, 1), r
                     before = self.books[self.repo]
                     new, = ids(disk) - before.keys()
-                    audit(self.exe, disk, before | {new: Save((), None, None, False, self.full(self.files))})
+                    audit(self.exe, disk, before | {new: Save(("", (str(self.src),)), None, None, False, self.full(self.files))})
         else:
             k = "abcde"[a % 5]
             if op in ("vanish", "rename") and self.files:
