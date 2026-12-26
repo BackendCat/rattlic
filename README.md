@@ -135,7 +135,8 @@ stopped, the next one does the rest.
   If a disk's folder vanishes when you unmount it, its files look deleted. Give it a [separate backup](docs/nightly.md).
 - **An old snapshot stays if at least half of its files or bytes would be lost.** A line with `kept:` says what to do.
   [Less than half can still be lost](docs/guarantees.md#what-can-still-be-lost).
-- After a partial backup by restic, which leaves no mark, don't run `forget`.
+- After **each** restic backup, even with status 0, run rattlic on that host with the same paths and read its report before cleanup.
+  Restic alone leaves no warning when a disk goes missing and its folder is empty.
 - **[A script for each night](docs/nightly.md)** backs up, forgets and prunes in the right order.
 - **A secret is not gone after that.** A pack, often 16 MB, stays if one piece is needed, so `prune` may free little, as here.
   Use `restic prune --max-unused 0` to clear unused pieces and change the secret.

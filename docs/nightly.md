@@ -26,11 +26,13 @@ Each night:
 It runs `backup`, `forget --keep-last 30` and `prune`. The first folder is for its notes, and each job needs its own. More folders
 to save go to the end of the line. Adding a path starts a new group. The same retention rules still apply to the old group.
 
-Give a disk that is sometimes away its own job and notes. Run it at a different hour. Save just its folder.
+Give a disk that is sometimes away its own job and notes. Run it at a different hour.
+Save a folder on the disk because rattlic cannot exclude an unreadable `lost+found` at the top of an ext4 disk.
 
-    nightly.sh "$HOME/.local/state/nightly-disk" /mnt/backup/copies "/media/NAME/DISK"
+    nightly.sh "$HOME/.local/state/nightly-disk" /mnt/backup/copies "/media/NAME/DISK/files"
 
-If that folder vanishes, the job reports it and the home job still runs. If you save the folder above it, the files look deleted.
+When the disk is away and `files` is missing, this job stops with status 2 and the home job still runs.
+If you back up `/media/NAME` and the mount point itself vanishes, the files look deleted.
 
 Once a week, at an hour when the other does not run:
 

@@ -9,8 +9,9 @@
 - **Before, a few bad nights could remove the last good copy of a file.** `forget --keep-last N` now excludes incomplete and future
   snapshots from the count. Set aside future dates. If the newest snapshot of a host and paths is incomplete or by rattlic
   0.4 or older, the whole group stays. The report asks for a fresh backup when this stops a removal.
-- A snapshot now records the version that made it. Until a backup by 0.5 or later counts, `backup` compares all counting
-  snapshots of that host and paths. Scripts can run `forget --keep-last` after status 0 or 1 of `rattlic backup`.
+- Snapshots record their writer's version. The comparison includes incomplete backups, which may have the only copy
+  of a file. `--accept-missing` requires an ID from rattlic 0.5 or later and never excuses a loss from a newer snapshot.
+- Before cleanup after restic, make a rattlic backup of the same paths on the same host, even if restic returned 0.
 - `forget --keep-last` keeps a snapshot if at least half its files or bytes would be lost. The status is 1.
 - A backup made with the clock set back is no longer removed at once. `backup` says if the clock looks wrong, with status 1.
 - `backup` refuses if the folder `snapshots` is missing although there are index files or packs.

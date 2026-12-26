@@ -181,19 +181,26 @@ itself cause a mark. Neither does a missing entry known to be absent from all th
 that the line names, if known. See [when the whole group stays](#forget).
 
 **If you no longer need what is missing**, read every `incomplete:` line before using the command below them.
-The backup names every gap. `--accept-missing ID` makes a new backup that may lack what snapshot ID lacks.
+`--accept-missing ID` makes a new backup. It can excuse a gap only if ID lacks the same entry or contents.
 An empty folder in ID excuses only an empty folder. A missing entry in ID excuses either kind of gap.
-What still cannot be read keeps its `missing:` line. A later counting backup by rattlic 0.5 or newer ends the approval.
-If ID does not identify one readable snapshot of the same host and paths, the backup runs without approval and prints `fault:`.
+Use an ID from rattlic 0.5 or later, since restic and older versions can leave out a disk without warning.
+If ID does not name one readable snapshot of that kind for this host and these paths, the backup runs
+without approval and prints `fault:`.
 
-**Which snapshots are compared?** Only unmarked snapshots of this host and these paths that are not from the future count.
-The comparison uses the newest such backup by rattlic 0.5 or later, and any others of those versions it does not
-[replace](#forget), for example after a clock change. It also uses every counting snapshot by restic or rattlic 0.4 or older
-dated after that newest backup. If none of the counting snapshots is by 0.5 or later, it uses them all.
-Each line names the newest snapshot in the comparison that shows the gap, if known.
+**An old ID cannot excuse a new loss.** Suppose the disk was out on Monday, back on Tuesday, then out
+again on Wednesday. Monday's ID cannot accept Wednesday's gap, even if Tuesday's backup was incomplete.
+If the new backup is still marked, you can use the same ID again for older gaps. Once an unmarked
+backup by rattlic 0.5 or newer replaces ID, the approval ends. Anything still unreadable keeps its `missing:` line.
 
-**The clock.** Each snapshot also names the last one before it, as restic does with `parent`. If that one is not older than the start of the
-backup, a line with `fault:` says that the clock looks wrong. The backup is made.
+**Which snapshots are compared?** Take the same host and paths and set aside future dates.
+Start with the newest unmarked backup by rattlic 0.5 or later. Include every snapshot after it,
+even a marked one or one by another program. A file first saved on a bad night may have no other copy.
+If there is no such starting point, compare them all. Each gap names the newest known copy in the comparison.
+
+**The clock.** A snapshot records the last one in the group as its `parent`, even if marked.
+If the parent is as new as the start of the backup or newer, the backup runs and prints a clock warning.
+After a clock change the comparison also includes earlier unmarked backups by rattlic 0.5 or later
+that the starting snapshot cannot [replace](#forget). Check the dates before accepting gaps or removing backups.
 
 ## `snapshots`
 
@@ -316,8 +323,10 @@ and gives the command to accept them all. If that computer is gone, see [what to
 **A clock that was wrong.** A snapshot is only later than another if it is also later than the one that the other names as the one before it.
 So a backup that was made with the clock set back does not go at once. One that names none, or one that is gone or from the future, has only its own time.
 
-**After status 1 of `rattlic backup`** you can still run `forget --keep-last`. Read the backup report for each gap. After restic run it only with status 0:
-restic leaves no mark in a partial backup.
+**Before cleanup after restic**, run `rattlic backup` on the same host with the same paths and read the report.
+Even with status 0, restic can save an empty mount point without a mark. Groups saved only by restic get no
+gap check. After status 0 or 1 of the rattlic backup you can run `forget --keep-last` for the repository
+once you have checked every group.
 
 If a host or a path of a snapshot is not UTF-8, several names may look the same in it. Nobody can tell its group then, so `--keep-last`
 keeps it, and says so.
