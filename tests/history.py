@@ -1,10 +1,15 @@
 """Five successive backups and what each can replace. Usage: tests/history.py PROGRAM"""
 
+import os
 import pathlib
+import socket
 import tempfile
 
 from forge import Forged
-from helpers import PASSWORD, expect, program
+from helpers import PASSWORD, PROGRAM, expect, program
+from watched import watched
+
+GETDENTS64 = 217
 
 
 def lost_folder(parent):
@@ -37,6 +42,46 @@ def lost_folder(parent):
     print("a lost snapshots folder stays missing until repaired")
 
 
+def clock(parent):
+    repository, source = parent / "clock", parent / "source"
+    source.mkdir()
+    made = Forged(repository, PASSWORD)
+    tree = made.tree([])
+    made.index([made.close_pack()])
+    later = "2100-01-01T00:00:00Z"
+    made.snapshot(tree, paths=[str(source)], time=later, hostname="another host")
+    made.snapshot(tree, paths=["/other"], time=later, hostname=socket.gethostname())
+    expect("other groups", program("backup", repository, source).returncode, 0)
+
+    future = made.snapshot(tree, paths=[str(source)], time=later, hostname=socket.gethostname())
+    for night in range(5):
+        run = program("backup", repository, source)
+        expect(f"clock on night {night}", (run.returncode, future.encode() in run.stdout), (1, True))
+    expect("all saved", len(list((repository / "snapshots").iterdir())), 9)
+
+    (repository / "snapshots" / future).unlink()
+    expect("clock in order", program("backup", repository, source).returncode, 0)
+    print("a clock warning lasts only while the group has a later snapshot")
+
+
+def overlap(parent):
+    repository, source = parent / "overlap", parent / "together"
+    source.mkdir()
+    Forged(repository, PASSWORD)
+    runs = []
+
+    def during_walk(process, descriptor, *_):
+        if not runs and os.readlink(f"/proc/{process}/fd/{descriptor}") == str(source):
+            runs.append(program("backup", repository, source).returncode)
+
+    run = watched([PROGRAM, "backup", repository, source], GETDENTS64, during_walk, PASSWORD.encode())
+    expect("both saw a clock in order", [*runs, run.returncode], [0, 0])
+    print("one backup can finish while the other reads")
+
+
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as directory:
-        lost_folder(pathlib.Path(directory))
+        parent = pathlib.Path(directory)
+        lost_folder(parent)
+        clock(parent)
+        overlap(parent)

@@ -18,11 +18,14 @@ use std::collections::BTreeSet;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
+use steps::backup::{clock_warning, same_group};
 
 /// A snapshot that is on the disk with all that it needs.
 pub struct Backup {
     pub id: String,
     pub saved: Saved,
+    /// A snapshot already there whose time is at least this backup's start.
+    pub clock: Option<String>,
     /// How many bytes the repository grew by, without index files.
     pub added: u64,
     /// Files of the repository that can't be read. Nothing in this snapshot relies on them.
@@ -57,12 +60,25 @@ impl Repository {
         let ended = self.under_lock(Sharing::Shared, &maker, renewal, progress, |lock, watch| {
             self.prepare_history()?;
 
-            let mut faults = Vec::new();
+            // Take the time after listing. Another backup may finish before this one does.
+            let mut history = self.snapshots();
+            let started = now();
+            let written = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned().into_bytes();
+            let named: Vec<_> = requests.keys().map(|place| written(place.as_os_str().as_bytes())).collect();
+            let host = written(&maker.hostname);
+            let mut paths = named.clone();
+            paths.sort();
+            for found in &mut history.found {
+                found.snapshot.paths.sort();
+            }
+            let group = history.found.iter().rev().filter(|found| same_group(&host, &paths, &found.snapshot));
+            let clock = group.take(1).find(|last| clock_warning(&started, &last.snapshot.time)).map(|last| last.id.clone());
+            let mut faults = history.faults;
+
             let packs = self.usable_packs(&mut faults);
             self.sync_found()?;
             let packer = Packer::new(self, watch, &packs);
             let source = Source::new(&packer, watch, Cutter::new(&polynomial), &maker.zone, repository, &requests);
-            let started = now();
             let top = source.top(&from_top)?;
             let saved = source.finish();
             let (mut steps, added) = packer.finish()?;
@@ -72,7 +88,6 @@ impl Repository {
             if !steps.may_write_snapshot() {
                 return Err(Error::Unreadable("a piece that this backup needs"));
             }
-            let named: Vec<Vec<u8>> = requests.keys().map(|place| place.as_os_str().as_bytes().to_vec()).collect();
             let text = texts::snapshot(&started, &top, &named, &maker);
             if !read_snapshot(&text).is_some_and(|snapshot| snapshot.tree == top && snapshot.time == started) {
                 return Err(Error::Unreadable("the snapshot"));
@@ -83,13 +98,13 @@ impl Repository {
             if !steps.may_report() {
                 return Err(Error::Unreadable("the snapshot"));
             }
-            Ok((hex(&id), saved, added, faults))
+            Ok((hex(&id), saved, clock, added, faults))
         })?;
         let Ended { done, reason, released } = ended;
         match (done, reason, released) {
             // A signal that came when the snapshot was there already changes nothing.
-            (Ok((id, saved, added, faults)), None | Some(Error::Interrupted), Ok(())) => {
-                Ok(Backup { id, saved, added, faults, zone_fault: maker.zone_fault })
+            (Ok((id, saved, clock, added, faults)), None | Some(Error::Interrupted), Ok(())) => {
+                Ok(Backup { id, saved, clock, added, faults, zone_fault: maker.zone_fault })
             }
             (Ok(_), _, Err(error)) | (Ok(_), Some(error), Ok(())) => Err(Error::UnsureSnapshot(Box::new(error))),
             (Err(error @ Error::UnsureSnapshot(_)), _, _) => Err(error),
