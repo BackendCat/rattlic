@@ -278,8 +278,18 @@ Goes on if something is damaged. A lost piece of a file becomes zeros. If its le
 An entry that can't be read is skipped, and all others are restored. Each of these is listed. If the snapshot itself or
 an entry on the way to `PATH` can't be read, nothing is restored, and the status is 2: try another snapshot.
 
+**Files with missing pieces.** Once a file is written, `restore` adds `.damaged` if it could not read or write
+all the pieces. If the snapshot or the disk has that name, it tries `.damaged-2`, `.damaged-3` and so on.
+The `missing:` line gives the saved name and the path on disk under `TARGET.incomplete`. The status is 1.
+If the name is too long or the disk refuses a rename without replacement, the line explains why the old name stayed.
+Missing permissions or times alone do not change the name. Each hard link is still restored as a separate file.
+A symbolic link keeps its target and may now lead nowhere.
+
+**Never copy the whole folder over good files.** If the restore stops early, even a file with its original name and
+size can be empty or have gaps. A file that already had a name ending in `.damaged` may be whole. Read the report.
+
 **One file or folder.** Give `--path PATH` with the path inside the snapshot, as printed by `find` or `list`.
-It goes straight under `TARGET` with its own name. Without this option the whole tree goes there.
+It goes straight under the restore folder. Without this option the whole tree goes there.
 
 **Deep folders** come back whole, however long their paths are. If the shell says "Argument list too long", give `--path` a folder further up.
 
@@ -503,6 +513,10 @@ The same goes for copying: don't let `rsync` or a cloud client copy the reposito
 | 10 | there is no repository, as for restic |
 | 11 | another program has locked the repository, as for restic |
 | 12 | the password is wrong, as for restic |
+
+On a terminal, `rattlic.sh` restores echo and ends by SIGINT on Ctrl+C. The program itself can still return 2
+when interrupted during `backup`, `forget` or `prune`. A shell can continue on the next line.
+Always check the status before cleanup. A signal after a completed backup leaves the program's own result intact.
 
 ## What it needs and refuses
 

@@ -119,7 +119,9 @@ refused by `repository/src/fields.rt`, since other readers choose differently th
 3. It makes folders and empty files. Each entry remembers its name and the number of its parent. Only a few folders
    stay open, whatever the depth. The others are opened again by name, from an open ancestor or the root of the restore.
    Their inode numbers are not compared, since some network mounts change them. Threads fill the files, refusing a file
-   with another hard link. A lost piece leaves zeros and is noted. An error such as a full disk ends the restore.
+   with another hard link. A lost piece leaves zeros and is noted. The last writer sets the size, permissions and time.
+   If any part failed, it tries to add `.damaged` before the folder times are set. It skips names from the listing,
+   even for links, and uses only a rename that refuses replacement. An error such as a full disk ends the restore.
 4. Only now it makes the links. The time of a link is set on the link itself.
 5. Times and permissions of folders come last, from the inside out, since making something in a folder changes its
    time. They are read back, because some file systems keep another time and report no error. If a folder is gone by

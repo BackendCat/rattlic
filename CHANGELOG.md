@@ -2,7 +2,22 @@
 
 ## 0.6.0
 
+**If you use 0.5.0, stop automatic cleanup and update every writer first.** A missing pack can cost
+the last whole copy. This release includes [both 0.5.1 fixes](#051). Check the repository with
+`rattlic check --read-data REPOSITORY` before cleanup. No conversion is needed. If you go back,
+use at least 0.5.1 and pause cleanup jobs that rely on `--keep-tag`.
+
+- `restore` adds `.damaged` to a file with missing pieces. Read `missing:` for the actual name.
+  It tries numbered suffixes if necessary. A long name, a failed rename or an interruption can leave the original name.
+  Never copy `TARGET.incomplete` over good files. Whole files keep their names.
+  A wrong size no longer makes the report call missing bytes restored. A failed earlier part may leave the end intact.
+
+- Status 4 means `init`, `backup`, `forget` or `prune` changed the repository but could not write its report.
+  Check before retrying. On a terminal `rattlic.sh` now ends by SIGINT on Ctrl+C.
+  The binary alone can still return 2. Check its status before continuing.
+
 - `forget` reports regular file paths disappearing from each group and the newest snapshot with each file.
+  A trial with `--keep-last` prints a command to remove only the listed ids. Repeat the trial after any change.
   Try `--dry-run` for every path. The list matches relative restic paths when possible and flags uncertain counts.
   After removal it shows at most five paths per group and how to try `restic recover` before `prune`.
   Even `forget REPOSITORY ID` now reads listings for the whole group. A real removal holds an exclusive lock
@@ -11,11 +26,17 @@
 - `forget --keep-last N` accepts repeated `--keep-tag NAME` to spare matching snapshots.
   Any requested tag missing from the repository stops removal with status 2.
 
-- A missing indexed pack now stops `forget --keep-last` with status 2. Read the repair advice.
-  Naming ids still removes them despite damage. Check the warning in a trial and run `check --read-data` first.
+- `backup` reads a name just once if a directory listing repeats it. It reports an inaccessible root-only
+  `lost+found` on a disk as `left out:` with status 0 if absent from all snapshots compared and not requested itself. Check it for files recovered by fsck.
 
-- `backup` reports a disk's inaccessible root-only `lost+found` as `left out:` with status 0
-  if absent from all snapshots compared and not requested itself. Check it for files recovered by fsck.
+## 0.5.1
+
+- **Before, `forget --keep-last N` could remove the last whole copy of a file** when a pack that a later snapshot needs was gone from the
+  repository. If a pack that an index file names is missing, it now removes nothing in any group, and the status is 2. It says
+  [how to go on](docs/commands.md#forget), and names a snapshot that can't be whole any more. It looks for the names of the packs. Only
+  `check --read-data` reads their bytes. Naming snapshots by id still removes them without this look.
+- `backup` with one `PATH` given twice could end with status 0 although another file had taken that name in the meantime. It now
+  gives a line with `missing:` and status 1, as it did for a `PATH` given once.
 
 ## 0.5.0
 

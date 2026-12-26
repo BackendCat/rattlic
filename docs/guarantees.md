@@ -75,6 +75,7 @@ snapshots can expire under the usual rules.
 | Promise | Held by | Where |
 |---|---|---|
 | A restored file has the bytes that were saved, or a line with `missing:` names it | proof for each piece, tests for the rest | `open_blob`; `check_damage` in `damage.py`, `check_with` in `restores.py` |
+| A missing piece gets a separate file name, or the report says why the original name stayed | tests after a completed restore | `check_damaged_names` in `damage.py`, `check_damaged_stop` in `trouble.py` |
 | A damaged pack costs only the files that need it | tests | `try_damaged` in `damage.py` |
 | `TARGET` appears only when all is in it, and nothing that exists is replaced | tests | `check_stops` and `check_targets` in `trouble.py` |
 | No repository, however forged, makes `restore` write outside its target | proof for the names, tests for disk operations | `HavePlainNames`, `check_hostile` in `damage.py`, `check_link_swap` in `trouble.py` |

@@ -35,7 +35,7 @@ The script prints its report after `prune` on a normal run. By then it can be to
     rattlic forget --dry-run --keep-last 30 /mnt/backup/copies
 
 Read `disappearing:` and restore any files you need. The trial reserves nothing.
-Only until the next backup does this list apply. Run the trial again after any change.
+The list holds only until the next backup. Run the trial again after any change.
 To remove just those snapshots, use the printed command with the full ids after you check them.
 It bypasses the retention rules. Read the result before running `prune`.
 If files went by mistake, try `restic recover -r /mnt/backup/copies` before pruning.

@@ -80,7 +80,9 @@ language like Rust whose compiler checks proofs about the code.
     1 file with 3000000 bytes, 0 folders and 0 links restored
     complete: /mnt/new/restored
 
-If a piece is damaged, a line with `missing:` names the file, the rest is restored, and the last line says `NOT COMPLETE`.
+If a piece of `trip.jpg` is missing, look for `trip.jpg.damaged`. The `missing:` line gives the actual name.
+The folder stays `TARGET.incomplete`. **Never copy that folder over your files.** A long name or an interruption
+can leave a partial file under its original name.
 
 ## Make a backup
 
@@ -148,6 +150,10 @@ with the newest snapshot that has it. A real run shows the count and up to five 
 A file with changed contents at the same path does not appear here. If the count is unknown,
 check the snapshots before removal. Keep the log private.
 
+If a trial with `--keep-last` finds snapshots to remove, it prints a command with just those ids.
+Check them before you use it. Named removal bypasses the holds below.
+After another backup, repeat the trial.
+
 Here `--keep-last 2` checks every group in the repository. Each removal needs two later snapshots of the same host and paths that count and stay.
 Add `--keep-tag reviewed` to spare snapshots tagged `reviewed`. Repeat it for other tags.
 If any requested tag is missing from the whole repository, nothing goes. Include the option on every run.
@@ -202,7 +208,8 @@ part of a name.
 - `check` finds a changed byte inside a file only with `--read-data`.
 - `restore` puts zeros for a lost piece, and calls the target `TARGET.incomplete` while something is missing.
 - The status is 0 if all was done, 1 if lines with `fault:`, `missing:`, `incomplete:` or `kept:` say what is wrong, and 2 or
-  10 to 12 if not.
+  10 to 12 if the command failed. Status 4 means the repository changed but the report failed.
+  Check what changed before you repeat the command.
 
 [Every option, line and status](docs/commands.md).
 
@@ -247,3 +254,5 @@ that restic escapes. The decoder is
 [rattle-tls](https://github.com/mikekelly/rattle-tls) by Mike Kelly. What was changed: [decoder](third_party/README.md),
 [AES](sealing/third_party/README.md). `LICENSES-OF-OTHERS.txt` in a release has their
 licences, and those of Rattle's library.
+
+AI agents (Claude and Codex) wrote the code, the proofs and the texts. [docs/guarantees.md](docs/guarantees.md) says what is proved, what is tested and what is trusted.
