@@ -158,8 +158,16 @@ def check_moves(repository, parent):
     def swap_above():
         (parent / "above").rename(aside)
         (parent / "above").mkdir()
-    run = restore_watched(repository, parent / "above" / "target", PWRITE64, once(swap_above))
-    expect("the folder above was renamed", (run.returncode, names(parent / "above"), contents(aside / "target")), (0, [], wanted))
+    for call in (PWRITE64, SYNCFS):
+        calls = []
+        def move_parent(*_):
+            calls.append(1)
+            if len(calls) == (3 if call == SYNCFS else 1):
+                swap_above()
+        run = restore_watched(repository, parent / "above" / "target", call, move_parent)
+        expect("the folder above was renamed", (run.returncode, names(parent / "above"), contents(aside / "target")), (2, [], wanted))
+        expect("no promise at the old path", b"does not confirm its name" in run.stderr, True)
+        remove(aside)
     for name in names(parent):
         remove(parent / name)
 

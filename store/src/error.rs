@@ -272,7 +272,7 @@ impl fmt::Display for Error {
                 write!(f, "{path} is not the restored folder: another program renamed that one, and all was restored into it")
             }
             Error::Unsure(folder, error) => {
-                write!(f, "all was restored into {}, but the system does not confirm its name: {error}", shown(folder))
+                write!(f, "all was restored into {}, but the system does not confirm its name: {error}. If a parent was moved, look in the original folder", shown(folder))
             }
             Error::IsRepository(path) => write!(f, "{} is a repository already", shown(path)),
             Error::NotEmpty(path) => {

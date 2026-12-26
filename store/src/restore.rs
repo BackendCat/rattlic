@@ -690,7 +690,14 @@ impl Target {
         if !is_restored(name).map_err(|error| Error::Unsure(self.path.clone(), error))? {
             return Err(Error::Moved(self.path.clone()));
         }
-        restored.sync().map_err(|error| Error::Unsure(self.path.clone(), error))
+        let unsure = |error| Error::Unsure(self.path.clone(), error);
+        restored.sync().map_err(unsure)?;
+        // The open parent may itself have moved, even during the last sync.
+        let there = OpenFolder::destination(&self.path).and_then(|folder| folder.identity()).map_err(unsure)?;
+        if there != restored.identity().map_err(unsure)? {
+            return Err(Error::Moved(self.path.clone()));
+        }
+        Ok(())
     }
 }
 
