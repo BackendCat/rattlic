@@ -1,11 +1,11 @@
 -- The rounds one at a time, and what four lanes give under the round keys of a key.
 
 from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
-from Rattle.aes.specs.Aes128 use after_rounds
-from Rattle.aes.specs.Counter use counter_block
-from Rattle.aes.specs.Lemmas.Masked use IsStream
-from Rattle.aes.specs.Rounds use AreRoundKeys, Fits, IsFitted
-from Rattle.aes.specs.State use HoldsEverywhere, block_of, part
+from Rattle.rattlic_aes.specs.Aes128 use after_rounds
+from Rattle.rattlic_aes.specs.Counter use counter_block
+from Rattle.rattlic_aes.specs.Lemmas.Masked use IsStream
+from Rattle.rattlic_aes.specs.Rounds use AreRoundKeys, Fits, IsFitted
+from Rattle.rattlic_aes.specs.State use HoldsEverywhere, block_of, part
 from Rattle.rattlic_fips197.specs.Aes use
     add_round_key, cipher, cipher_expanded, expanded, round, round_key, rounds
 from native.List use

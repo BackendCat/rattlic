@@ -1,8 +1,8 @@
 -- Counter mode on several blocks at a time.
 
 from Prim.Native.Nat use bit_xor, min, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
-from Rattle.aes.specs.Counter use counter_block, masked, xor
-from Rattle.aes.specs.State use part
+from Rattle.rattlic_aes.specs.Counter use counter_block, masked, xor
+from Rattle.rattlic_aes.specs.State use part
 from Rattle.core.specs.Numbers.Bits use big_endian
 from Rattle.rattlic_fips197.specs.Aes use cipher
 from native.List use

@@ -1,8 +1,8 @@
 -- What the flipped bits of 0x63 do in a round: MixColumns and ShiftRows leave them, and a flipped round key removes them.
 
 from Prim.Native.Nat use bit_xor, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌
-from Rattle.aes.specs.Rounds use Fits, flipped
-from Rattle.aes.specs.State use block_of
+from Rattle.rattlic_aes.specs.Rounds use Fits, flipped
+from Rattle.rattlic_aes.specs.State use block_of
 from Rattle.rattlic_fips197.specs.Aes use
     add_round_key, affine, affine_bit, bit, byte, final_round, inv, mix_byte, mix_column,
     mix_columns, round, round_key, sbox, shift_rows, sub_bytes, times3, xtimes

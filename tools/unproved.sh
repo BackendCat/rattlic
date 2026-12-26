@@ -32,7 +32,7 @@ below=core,std
 roots=()
 for crate in "${crates[@]}"; do
   name=$(basename "$crate")
-  case "$crate" in encoding|sealing/poly1305) name=rattlic_$name ;; esac
+  case "$crate" in encoding|sealing/aes|sealing/poly1305) name=rattlic_$name ;; esac
   roots+=("$name=$(ls "$crate"/src/lib.r[st]),$below")
   below+=,$name
 done

@@ -1,11 +1,11 @@
 -- The buffers as seen by the code. Only the first two copies of each round key are read.
 from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌
-from Rattle.aes.crate.proofs.Lanes use Bytes
-from Rattle.aes.specs.Lemmas.Ranges use
+from Rattle.rattlic_aes.crate.proofs.Lanes use Bytes
+from Rattle.rattlic_aes.specs.Lemmas.Ranges use
     Small, at, from-bytes, valid-cipher
-from Rattle.aes.specs.Lemmas.Schedule use at_place, in_place
-from Rattle.aes.specs.Permute use HasKeys, encrypted, output
-from Rattle.aes.specs.State use part
+from Rattle.rattlic_aes.specs.Lemmas.Schedule use at_place, in_place
+from Rattle.rattlic_aes.specs.Permute use HasKeys, encrypted, output
+from Rattle.rattlic_aes.specs.State use part
 from Rattle.rattlic_fips197.specs.Aes use byte, cipher, expanded, round_key
 from RattleAssembly.Body use IsValid, array, unsigned
 from RattleAssembly.Proofs.Filling use get_or-tabulated, length-tabulated

@@ -1,14 +1,14 @@
 from RattleGenerated.Prelude use ThisTarget
 mod Permute ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
-use Rattle.aes.crate.assembly as assembly
-from Rattle.aes.crate.proofs.Machine use computes
-from Rattle.aes.crate.proofs.Pairs use valid-answer
-from Rattle.aes.crate.needs use counter-stream-returns-goal, permute-schedule-loop-r-preserved-goal, permute-transform-returns-goal
-from Rattle.aes.specs.Lemmas.Schedule use at_place, cipher-is
-from Rattle.aes.specs.State use block_of, part
-from Rattle.aes.specs.Lemmas.Ranges use block-size
-from Rattle.aes.specs.Permute use encrypted, output
+use Rattle.rattlic_aes.crate.assembly as assembly
+from Rattle.rattlic_aes.crate.proofs.Machine use computes
+from Rattle.rattlic_aes.crate.proofs.Pairs use valid-answer
+from Rattle.rattlic_aes.crate.needs use counter-stream-returns-goal, permute-schedule-loop-r-preserved-goal, permute-transform-returns-goal
+from Rattle.rattlic_aes.specs.Lemmas.Schedule use at_place, cipher-is
+from Rattle.rattlic_aes.specs.State use block_of, part
+from Rattle.rattlic_aes.specs.Lemmas.Ranges use block-size
+from Rattle.rattlic_aes.specs.Permute use encrypted, output
 from Rattle.rattlic_fips197.specs.Aes use byte, cipher
 from RattleAssembly.Proofs.Filling use get_or-tabulated, is_tabulated, length-tabulated
 from native.List use

@@ -3,8 +3,8 @@ from Prim.Native.Nat use bit_and, bit_xor, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/�
 from RattleAssembly.Proofs.Lanes use lane-joined, lane-lane, lane-lt
 from RattleAssembly.State use joined, lane, size8, size16
 from RattleAssembly.Vector use in_blocks, look_up
-from Rattle.aes.crate.proofs.Bytes use Table, lookup, vector
-from Rattle.aes.specs.Lemmas.Ranges use sum
+from Rattle.rattlic_aes.crate.proofs.Bytes use Table, lookup, vector
+from Rattle.rattlic_aes.specs.Lemmas.Ranges use sum
 from Rattle.rattlic_fips197.specs.Aes use byte
 from native.Bits use bit_and-two-pow-sub-one
 from native.Bool use ltb

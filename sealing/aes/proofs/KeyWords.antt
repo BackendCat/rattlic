@@ -1,8 +1,8 @@
 from Prim.Native.Nat use bit_and, bit_xor, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
-from Rattle.aes.crate.proofs.Bytes use byte-bit, byte-small, lane-eq, place, read-byte, vector
-from Rattle.aes.crate.proofs.Moves use lanes, rotate-bit
-from Rattle.aes.specs.Rounds use with_round_constant
-from Rattle.aes.specs.State use block_of, byte_at, next_words, part
+from Rattle.rattlic_aes.crate.proofs.Bytes use byte-bit, byte-small, lane-eq, place, read-byte, vector
+from Rattle.rattlic_aes.crate.proofs.Moves use lanes, rotate-bit
+from Rattle.rattlic_aes.specs.Rounds use with_round_constant
+from Rattle.rattlic_aes.specs.State use block_of, byte_at, next_words, part
 from Rattle.core.specs.Numbers.Bits use rotate_right
 from Rattle.rattlic_fips197.specs.Aes use byte, rcon
 from native.Bits use

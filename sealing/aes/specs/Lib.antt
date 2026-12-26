@@ -13,8 +13,8 @@ pub mod Allows
 pub mod Lemmas
 
 pub use Rattle.rattlic_fips197.specs.Aes as fips197
-pub use Rattle.aes.specs.Aes128 as aes128
-pub use Rattle.aes.specs.Counter as counter
-pub use Rattle.aes.specs.State as state
-pub use Rattle.aes.specs.Rounds as rounds
-pub use Rattle.aes.specs.Permute as permute
+pub use Rattle.rattlic_aes.specs.Aes128 as aes128
+pub use Rattle.rattlic_aes.specs.Counter as counter
+pub use Rattle.rattlic_aes.specs.State as state
+pub use Rattle.rattlic_aes.specs.Rounds as rounds
+pub use Rattle.rattlic_aes.specs.Permute as permute

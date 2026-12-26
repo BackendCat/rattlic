@@ -1,11 +1,11 @@
 -- Fast rounds keep each byte in the subfield basis, including after MixColumns.
 -- Only the last round needs the output in the original basis.
 from Prim.Native.Nat use bit_xor, ℕ, ◌%◌, ◌/◌, ◌<◌
-from Rattle.aes.crate.proofs.Lanes use Bytes, block, high, low, permute, pick, plus, same-vector, small
-from Rattle.aes.crate.proofs.Shuffle use
+from Rattle.rattlic_aes.crate.proofs.Lanes use Bytes, block, high, low, permute, pick, plus, same-vector, small
+from Rattle.rattlic_aes.crate.proofs.Shuffle use
     Constants, back, column, column-is, encode, inverse-parts, substitution, table, uniform
-from Rattle.aes.crate.proofs.Bytes use vector, vector-eq
-from Rattle.aes.specs.Lemmas.Ranges use Small, at
+from Rattle.rattlic_aes.crate.proofs.Bytes use vector, vector-eq
+from Rattle.rattlic_aes.specs.Lemmas.Ranges use Small, at
 from Rattle.rattlic_fips197.specs.Aes use
     add_round_key, byte, final_round, mix_byte, round, sbox, sub_bytes
 from std.List use List

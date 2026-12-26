@@ -1,6 +1,6 @@
 -- A byte in a bitsliced state, viewed one digit at a time.
 from Prim.Native.Nat use bit_xor, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
-from Rattle.aes.specs.State use bit_at, block_of, byte_at
+from Rattle.rattlic_aes.specs.State use bit_at, block_of, byte_at
 from Rattle.rattlic_fips197.specs.Aes use byte
 from native.Bits use
     bit_xor-lt-two-pow, eq_of_test_bit-eq_of_lt, test_bit, test_bit-bit_xor, test_bit_def

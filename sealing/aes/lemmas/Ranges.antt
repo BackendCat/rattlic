@@ -1,8 +1,8 @@
 -- Byte bounds needed to invert the specified rounds. The mathematical lists
 -- in the standard have natural number elements.
 from Prim.Native.Nat use bit_xor, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌
-from Rattle.aes.specs.Lemmas.Column use double-is, double-small
-from Rattle.aes.specs.Lemmas.Flipped use sbox-byte
+from Rattle.rattlic_aes.specs.Lemmas.Column use double-is, double-small
+from Rattle.rattlic_aes.specs.Lemmas.Flipped use sbox-byte
 from Rattle.rattlic_fips197.specs.Aes use
     add_round_key, byte, cipher, cipher_expanded, expanded, final_round, key_temp, mix_byte, mix_column,
     mix_columns, next_word, rcon, rcon_bytes, round, round_key, rounds, schedule, shift_rows, sub_bytes,

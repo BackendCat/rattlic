@@ -17,9 +17,9 @@ fn main() {
         count.copy_from_slice(&header[52..56]);
 
         let (text, after) = rest[header[56] as usize..].split_at(u32::from_le_bytes(size) as usize);
-        let mut encrypted = aes::aes256_ctr(&key, &iv, text);
+        let mut encrypted = rattlic_aes::aes256_ctr(&key, &iv, text);
         for _ in 1..u32::from_le_bytes(count) {
-            encrypted = aes::aes256_ctr(&key, &iv, &encrypted);
+            encrypted = rattlic_aes::aes256_ctr(&key, &iv, &encrypted);
         }
         answers.extend_from_slice(&encrypted);
         remaining = after;

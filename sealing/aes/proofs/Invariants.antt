@@ -1,19 +1,19 @@
 from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use bit_and, bit_xor, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
-from Rattle.aes.crate.given use
+from Rattle.rattlic_aes.crate.given use
     cipher-encrypt_four-given, columns-combined-given, columns-mix_columns-given,
     columns-mix_unshifted_columns-given, counter-aes256_ctr-given, counter-counters-given,
     counter-xor-given, keys-expanded_128-given, keys-expanded_256-given, keys-in_all_lanes-given,
     keys-next_key-given, keys-round_keys_128-given, keys-round_keys_256-given,
     keys-with_round_constant-given, permute-schedule-given, state-add_round_key-given, state-shift_rows_twice-given,
     state-unbitslice-given, state-undo_shift_rows-given
-from Rattle.aes.specs.Aes128 use expanded
-from Rattle.aes.specs.Counter use counter_block, masked
-from Rattle.aes.specs.Lemmas.Filled use Filled
-from Rattle.aes.specs.Lemmas.Schedule use AreFittedTo
-from Rattle.aes.specs.Rounds use AreRoundKeys, Fits
-from Rattle.aes.specs.State use HoldsEverywhere, IsDiagonal, block_of, part
+from Rattle.rattlic_aes.specs.Aes128 use expanded
+from Rattle.rattlic_aes.specs.Counter use counter_block, masked
+from Rattle.rattlic_aes.specs.Lemmas.Filled use Filled
+from Rattle.rattlic_aes.specs.Lemmas.Schedule use AreFittedTo
+from Rattle.rattlic_aes.specs.Rounds use AreRoundKeys, Fits
+from Rattle.rattlic_aes.specs.State use HoldsEverywhere, IsDiagonal, block_of, part
 from Rattle.core.specs.Numbers.Bits use of_big_endian, rotate_right
 use Rattle.rattlic_fips197.specs.Aes as fips197
 from Rattle.rattlic_fips197.specs.Aes use round_key, rounds

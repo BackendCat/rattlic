@@ -1,14 +1,14 @@
 from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
-from Rattle.aes.crate.proofs.Lanes use Bytes, replace
-from Rattle.aes.crate.proofs.Pairs use Complete, Valid, bytes, finish, key-at, schedule, start
-from Rattle.aes.crate.proofs.Shuffle use Constants, constant, table, uniform
-use Rattle.aes.crate.proofs.Encoded as E
-from Rattle.aes.specs.Lemmas.Ranges use Small, expanded-small, front, rest, valid-rounds
-from Rattle.aes.specs.Lemmas.Schedule use rounds-next, rounds-zero
-use Rattle.aes.specs.Permute as labels
-from Rattle.aes.specs.Permute use HasKeys, code, encrypted
-from Rattle.aes.specs.State use part
-from Rattle.aes.types use permute-PERMUTATIONS
+from Rattle.rattlic_aes.crate.proofs.Lanes use Bytes, replace
+from Rattle.rattlic_aes.crate.proofs.Pairs use Complete, Valid, bytes, finish, key-at, schedule, start
+from Rattle.rattlic_aes.crate.proofs.Shuffle use Constants, constant, table, uniform
+use Rattle.rattlic_aes.crate.proofs.Encoded as E
+from Rattle.rattlic_aes.specs.Lemmas.Ranges use Small, expanded-small, front, rest, valid-rounds
+from Rattle.rattlic_aes.specs.Lemmas.Schedule use rounds-next, rounds-zero
+use Rattle.rattlic_aes.specs.Permute as labels
+from Rattle.rattlic_aes.specs.Permute use HasKeys, code, encrypted
+from Rattle.rattlic_aes.specs.State use part
+from Rattle.rattlic_aes.types use permute-PERMUTATIONS
 from Rattle.rattlic_fips197.specs.Aes use byte, cipher, cipher_expanded, expanded, final_round, round_key, rounds
 from RattleAssembly.Body use Argument, IsValid, array, passed, shared, unique, unsigned
 from RattleAssembly.Calls use Computes, Entry, Passed, registers_at, saved

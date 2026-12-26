@@ -1,7 +1,7 @@
 -- Each gate applied to words acts independently at each place j.
 from Prim.Native.Nat use bit_and, bit_xor, ℕ, ◌-◌, ◌<◌, ◌^◌
-from Rattle.aes.crate.proofs.Bytes use Table, byte-bit, checked, every, lookup, read-byte
-from Rattle.aes.specs.State use byte_at
+from Rattle.rattlic_aes.crate.proofs.Bytes use Table, byte-bit, checked, every, lookup, read-byte
+from Rattle.rattlic_aes.specs.State use byte_at
 from Rattle.rattlic_fips197.specs.Aes use byte, inv, sbox
 from native.Bits use
     bit_not_of_lt, bit_xor-lt-two-pow, test_bit, test_bit-bit_and, test_bit-bit_not,

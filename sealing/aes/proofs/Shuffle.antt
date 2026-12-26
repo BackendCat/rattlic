@@ -1,8 +1,8 @@
 -- Each of the two copies of each permutation agrees with its first sixteen bytes.
 from Prim.Native.Nat use bit_xor, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌
-from Rattle.aes.crate.proofs.Lanes use Bytes, pick
-from Rattle.aes.crate.proofs.Bytes use Table, checked, every, lookup
-from Rattle.aes.types use permute-PERMUTATIONS
+from Rattle.rattlic_aes.crate.proofs.Lanes use Bytes, pick
+from Rattle.rattlic_aes.crate.proofs.Bytes use Table, checked, every, lookup
+from Rattle.rattlic_aes.types use permute-PERMUTATIONS
 from Rattle.rattlic_fips197.specs.Aes use inv, mix_byte, sbox, xtimes
 from RattleAssembly.Proofs.Lanes use lane-joined
 from RattleAssembly.Proofs.Running use loaded

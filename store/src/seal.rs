@@ -1,7 +1,7 @@
 //! Encrypting, and the random bytes for it.
 
 use crate::error::Error;
-use aes::{aes128_block, aes256_ctr};
+use rattlic_aes::{aes128_block, aes256_ctr};
 use rattlic_poly1305::poly1305;
 use repository::{Keys, unseal};
 use std::io;

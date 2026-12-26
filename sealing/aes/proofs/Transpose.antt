@@ -1,7 +1,7 @@
 -- A place is a word number and a bit index within that word.
 from Prim.Native.Nat use bit_and, bit_xor, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌
-from Rattle.aes.crate.proofs.Bytes use Table, checked, every, lookup
-from Rattle.aes.specs.State use IsTransposed
+from Rattle.rattlic_aes.crate.proofs.Bytes use Table, checked, every, lookup
+from Rattle.rattlic_aes.specs.State use IsTransposed
 from Rattle.rattlic_fips197.specs.Aes use byte
 from native.Bits use digit_laws, test_bit
 from native.Bool use eqb, leb, ltb

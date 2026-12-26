@@ -1,7 +1,7 @@
 //! Runs one block for each line of its input, `BLOCK ARGUMENT..`, and prints the result, so that a script can compare it
 //! with another implementation. Bytes are written in hexadecimal, with `-` for none.
 
-use aes::{aes128_block, aes256_ctr};
+use rattlic_aes::{aes128_block, aes256_ctr};
 use chunking::{Cutter, Polynomial, Uncut};
 use rattlic_encoding::{from_base64, from_hex, to_hex};
 use json::Value;

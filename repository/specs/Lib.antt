@@ -1,8 +1,8 @@
 -- What restic's format document says of its files. A reader has to trust this file.
 
 from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
-from Rattle.aes.specs.Aes128 use cipher
-from Rattle.aes.specs.Counter use ctr
+from Rattle.rattlic_aes.specs.Aes128 use cipher
+from Rattle.rattlic_aes.specs.Counter use ctr
 from Rattle.core.specs.Numbers.Bits use of_little_endian
 from Rattle.core.specs.Traits.Cmp use IsSorted, Ordering, and_then, bool_cmp, list_cmp, nat_cmp
 from Rattle.rattlic_encoding.specs use AreBytes, to_base64, to_hex

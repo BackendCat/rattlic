@@ -15,8 +15,8 @@ pub mod Shuffle
 pub mod Slices
 pub mod Transpose
 from Prim.Native.Nat use bit_xor, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
-from Rattle.aes.crate.invariants use at, exchanged, next_key_word
-from Rattle.aes.crate.needs use
+from Rattle.rattlic_aes.crate.invariants use at, exchanged, next_key_word
+from Rattle.rattlic_aes.crate.needs use
     cipher-aes128_block-returns-goal, cipher-encrypt_four-loop-pair-init-goal,
     cipher-encrypt_four-loop-pair-preserved-goal, cipher-encrypt_four-returns-goal,
     cipher-two_rounds-returns-goal, columns-combined-loop-p-preserved-goal,
@@ -38,29 +38,29 @@ from Rattle.aes.crate.needs use
     state-swaps-returns-goal, state-unbitslice-loop-row-preserved-goal,
     state-unbitslice-returns-goal, state-undo_shift_rows-loop-p-preserved-goal,
     state-undo_shift_rows-returns-goal
-from Rattle.aes.crate.proofs.Bytes use Table, byte-small, lane-eq, lookup, read-byte, xor-byte
-from Rattle.aes.crate.proofs.Circuit use input, plus, substitute, times, toggle
-from Rattle.aes.crate.proofs.Columns use combine, straight, unshifted
-from Rattle.aes.crate.proofs.Expansion use
+from Rattle.rattlic_aes.crate.proofs.Bytes use Table, byte-small, lane-eq, lookup, read-byte, xor-byte
+from Rattle.rattlic_aes.crate.proofs.Circuit use input, plus, substitute, times, toggle
+from Rattle.rattlic_aes.crate.proofs.Columns use combine, straight, unshifted
+from Rattle.rattlic_aes.crate.proofs.Expansion use
     begin, finish-key, long-even, long-odd, previous, put, short-step, start-long, start-short,
     substituted
-from Rattle.aes.crate.proofs.KeyWords use add-constant, advance-key, change, low-bit, repeated
-from Rattle.aes.crate.proofs.Moves use diagonal, rotate-bit, twice, undo
-from Rattle.aes.crate.proofs.Slices use from-rows, next-row, packed, reverse, unpack
-from Rattle.aes.crate.proofs.Transpose use Layer, halves, lower, pairs, singles, transpose, upper
-use Rattle.aes.specs.Aes128 as aes128
-from Rattle.aes.specs.Aes128 use after_rounds
-from Rattle.aes.specs.Counter use counter_block, ctr, masked, xor
-from Rattle.aes.specs.Lemmas.Filled use filled-next, filled-zip
-from Rattle.aes.specs.Lemmas.Flipped use
+from Rattle.rattlic_aes.crate.proofs.KeyWords use add-constant, advance-key, change, low-bit, repeated
+from Rattle.rattlic_aes.crate.proofs.Moves use diagonal, rotate-bit, twice, undo
+from Rattle.rattlic_aes.crate.proofs.Slices use from-rows, next-row, packed, reverse, unpack
+from Rattle.rattlic_aes.crate.proofs.Transpose use Layer, halves, lower, pairs, singles, transpose, upper
+use Rattle.rattlic_aes.specs.Aes128 as aes128
+from Rattle.rattlic_aes.specs.Aes128 use after_rounds
+from Rattle.rattlic_aes.specs.Counter use counter_block, ctr, masked, xor
+from Rattle.rattlic_aes.specs.Lemmas.Filled use filled-next, filled-zip
+from Rattle.rattlic_aes.specs.Lemmas.Flipped use
     after-even, after-last, after-odd, becomes-fitted-even, becomes-fitted-odd, fits-even, fits-odd,
     sbox-byte
-from Rattle.aes.specs.Lemmas.Masked use
+from Rattle.rattlic_aes.specs.Lemmas.Masked use
     IsStream, kept-lane, masked-by-stream, masked-split, masked-wraps, written-lane, xor-front
-from Rattle.aes.specs.Lemmas.Schedule use
+from Rattle.rattlic_aes.specs.Lemmas.Schedule use
     at_place, fitted-next, key-fits, rounds-next, rounds-zero
-from Rattle.aes.specs.Rounds use Fits, flipped, with_round_constant
-from Rattle.aes.specs.State use block_of, byte_at, part
+from Rattle.rattlic_aes.specs.Rounds use Fits, flipped, with_round_constant
+from Rattle.rattlic_aes.specs.State use block_of, byte_at, part
 from Rattle.core.specs.Lemmas.Auto use with_elements
 from Rattle.core.specs.Numbers.Bits use big_endian, rotate_right
 from Rattle.rattlic_fips197.specs.Aes use

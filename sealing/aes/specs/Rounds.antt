@@ -2,7 +2,7 @@
 -- the S-box leaves the bits of 0x63 flipped. The round keys make up for both.
 
 from Prim.Native.Nat use bit_xor, zero, ℕ, ◌%◌, ◌<◌
-from Rattle.aes.specs.State use HoldsEverywhere, block_of
+from Rattle.rattlic_aes.specs.State use HoldsEverywhere, block_of
 from Rattle.rattlic_fips197.specs.Aes use byte, mix_columns, rcon, round_key, shift_rows
 from native.Bool use eqb
 from native.List use get_or, length, set

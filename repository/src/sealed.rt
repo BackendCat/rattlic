@@ -1,6 +1,6 @@
 //! How restic encrypts and signs: AES-256-CTR, and Poly1305 whose `s` is the nonce under AES-128.
 
-use aes::{aes128_block, aes256_ctr};
+use rattlic_aes::{aes128_block, aes256_ctr};
 
 /// The keys of a repository, or those that a password gives for one key file.
 #[derive(Clone, Copy)]

@@ -3,9 +3,15 @@ load("@rattle//bazel:rules.bzl", "rattle_library")
 package(default_visibility = ["//visibility:public"])
 
 rattle_library(
-    name = "aes",
+    name = "rattlic_aes",
     deps = [
         "//sealing/third_party/rattle-tls:fips197",
         "@rattle//library/std",
     ],
+)
+
+alias(
+    name = "aes",
+    actual = ":rattlic_aes",
+    visibility = ["//visibility:public"],
 )
