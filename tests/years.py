@@ -44,7 +44,7 @@ class Reader:
         messages = set()
         for line in lines[-3:] if status else []:
             if line.startswith(("missing:", "incomplete:", "kept:")):
-                for name in ("busy", "week", "only-on-90", "forever", "late", "drafts", "letters"):
+                for name in ("busy", "week", "only-on-90", "forever", "late", "drafts", "letters", "older"):
                     if "/" + name in line:
                         messages.add(name)
         self.streak = collections.Counter({m: self.streak[m] + 1 for m in messages})
@@ -181,8 +181,28 @@ class TwoYears:
         old.unlink()
         return new
 
+    def nights_of_0_4(self):
+        """What 60 nights of 0.4 left. It wrote no tag and no version of its own. `older` can't be read since the sixth, so each night
+        had status 1, and then its page said not to run `forget`.
+        """
+        (self.home / "older").write_bytes(self.rng.randbytes(128))
+        for night in range(60):
+            if night == 5:
+                (self.home / "older").chmod(0)
+            (self.home / "diary").write_bytes(self.rng.randbytes(128))
+            before = self.names()
+            self.program("backup", self.repo, *self.paths)
+            new, = self.names() - before
+            value = json.loads(unseal((self.snapshots / new).read_bytes())) | {"program_version": "rattlic"}
+            value.pop("tags", None)
+            (self.snapshots / new).unlink()
+            write_named(self.snapshots, seal(json.dumps(value).encode()))
+        self.left = self.names()
+
     def change(self):
         day = self.day
+        if day == 2:
+            (self.home / "older").chmod(0o600)
         if day == 60:
             self.repo.rename(self.root / "away")
         if day == 70:
@@ -271,7 +291,7 @@ class TwoYears:
         the events in the house, independently of what the program called good.
         """
         day = self.day
-        gap = 28 <= day < 35 or 91 <= day <= 122 or 130 <= day < 140 or day >= 480
+        gap = day == 1 or 28 <= day < 35 or 91 <= day <= 122 or 130 <= day < 140 or day >= 480
         if not gap and day not in (158, 160):
             self.recent[tuple(self.paths)].append(self.ids[day])
         if day == 90:  # The other snapshots temporarily have different ids.
@@ -282,6 +302,7 @@ class TwoYears:
             self.require(self.ids.get(158) in after, "the future copy disappeared")
 
     def play(self):
+        self.nights_of_0_4()
         for self.day in range(1, NIGHTS + 1):
             day = self.day
             self.change()
@@ -316,7 +337,7 @@ class TwoYears:
                          "cleanup stopped on a busy night")
             if day not in QUIET:
                 self.require(self.changed and status == 1, "a changing file went unnoticed")
-            alerts = {6: "busy", 28: "week", 91: "only-on-90", 480: "forever", 550: "late"}
+            alerts = {1: "older", 6: "busy", 28: "week", 91: "only-on-90", 480: "forever", 550: "late"}
             if day in alerts:
                 name = alerts[day]
                 self.require(name in heard, f"new problem with {name} buried in the output")
@@ -337,6 +358,9 @@ class TwoYears:
                 after = self.names()
 
             self.check_history(after)
+            if day <= 2:
+                self.require(self.left <= after if day == 1 else len(after) == 31,
+                             "the first night removed what 0.4 left, or the second did not go on")
             if (day % 7 == 1 or day in (27, 29, 59, 70, 90, 129, 140, 158, 159, 161, 174, 175, 214, 215,
                                         254, 314, 359, 369, 371, 399, 400, 420, 479, 480, 726)):
                 skip = {p.name for p in self.home.iterdir() if not os.access(p, os.R_OK)}
