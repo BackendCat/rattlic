@@ -258,7 +258,7 @@ fn backup(folder: &Path, paths: &[&Path], accept_missing: Option<&str>) -> Resul
         });
     }
     if let Some(Mark { gaps, expired }) = &mark {
-        for Gap { previous, path, empty, uncertain } in gaps.iter().take(MOST_LINES) {
+        for Gap { previous, path, empty, uncertain } in gaps {
             let now = if *empty { "is empty" } else { "is not saved" };
             let before = match (uncertain, empty) {
                 (true, _) => "nobody can say what was there in",
@@ -267,9 +267,6 @@ fn backup(folder: &Path, paths: &[&Path], accept_missing: Option<&str>) -> Resul
             };
             let previous = previous.as_ref().map_or("one that can't be read".to_string(), |id| format!("snapshot {id}"));
             lines.push(format!("incomplete: {} {now}, and {before} {previous}", shown(path)));
-        }
-        if gaps.len() > MOST_LINES {
-            lines.push(format!("and {} like these", counted(gaps.len() - MOST_LINES, "more path")));
         }
         if let Some(old) = expired {
             lines.push(format!("`--accept-missing {old}` no longer accepts anything, since a later snapshot counts"));

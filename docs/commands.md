@@ -178,8 +178,8 @@ A file that changed while it was read is saved, and marks nothing. Nor does one 
 **What to do.** Mount the disk, or allow the reading again, and run the backup once more. If a file is gone, `restore` it from the snapshot
 that the line names. Until then each night gives the same lines, and [no old snapshot goes](#forget).
 
-**If you don't need it any more**, look through the lines, of which there are five at most and a count of the others, and use the command
-that they give. `--accept-missing ID` makes a new backup that may lack what snapshot ID lacks. A new gap marks it all the same. Once a later backup
+**If you no longer need what is missing**, read every `incomplete:` line before using the command below them.
+The backup names every gap, even when the earlier snapshot cannot be read. `--accept-missing ID` makes a new backup that may lack what snapshot ID lacks. A new gap marks it all the same. Once a later backup
 counts, ID accepts nothing any more, so an option that stays in a script does no harm. If ID is not there or is of another host or other
 paths, a line with `fault:` says so, nothing is accepted, and the backup is made. What can't be read keeps its line with `missing:`.
 

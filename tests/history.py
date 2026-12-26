@@ -477,7 +477,7 @@ def many_gaps(parent):
             file.chmod(0)
         # The program has a minute. Looking up each file from the top takes several.
         _, lines = save(repository, source, status=1, marked=True)
-        expect("five gaps and a count", (lines.count(b"\nincomplete: "), b"\nand 4995 more paths like these\n" in lines), (5, True))
+        expect("all gaps name the earlier snapshot", lines.count(b" is not saved, and was in snapshot "), len(files))
     print("5000 unreadable files, in one folder or each in its own, are compared at once")
 
 
@@ -545,7 +545,7 @@ def root_devices(parent):
         return
 
     root = parent / "root"
-    disks = ["photos", "mnt/music"]
+    disks = ["photos", "mnt/photos"]
     for name in ["proc", *disks]:
         (root / name).mkdir(parents=True)
     Forged(root / "repo", PASSWORD)
@@ -561,14 +561,30 @@ def root_devices(parent):
         done
         exec chroot . /rattlic backup /repo /
     """
-    for missing in (None, disks[0], None, disks[1], None):
+
+    def backup(missing):
         mounted = [disk for disk in disks if disk != missing]
         command = [*unshare, "sh", "-ec", night, "sh", root, *mounted]
         run = subprocess.run(command, input=PASSWORD.encode(), env={"PATH": os.environ["PATH"]}, capture_output=True, timeout=60)
         check_save(root / "repo", "/", run, 1 if missing else 0, missing is not None)
-        gaps = [line.split()[1] for line in run.stdout.splitlines() if line.startswith(b"incomplete: ")]
-        expect("only the unmounted disk", gaps, [f"/{missing}".encode()] if missing else [])
+        return [line.split()[1] for line in run.stdout.splitlines() if line.startswith(b"incomplete: ")]
+
+    for missing in (None, disks[0], None, disks[1], None):
+        expect("only the unmounted disk", backup(missing), [f"/{missing}".encode()] if missing else [])
     print("a disk under / or /mnt marks the backup only while it is missing")
+
+    caches = [root / f"cache{number}" for number in range(12)]
+    for cache in caches:
+        cache.mkdir()
+        (cache / "file").write_text("temporary")
+    backup(None)
+    for cache in caches:
+        (cache / "file").unlink()
+    gaps = backup("mnt/photos")
+    expect("the unmounted disk is named", b"/mnt/photos" in gaps, True)
+    wanted = [b"/mnt/photos"] + [f"/{cache.name}".encode() for cache in caches]
+    expect("every gap before acceptance", sorted(gaps), sorted(wanted))
+    print("twelve emptied folders under / cannot hide an unmounted disk")
 
 
 def tags(parent):
