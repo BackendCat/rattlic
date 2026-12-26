@@ -56,7 +56,15 @@ were not there the night before come first.
   the snapshot with the command in the report. A loss under half goes through without a word: [an example](guarantees.md#what-can-still-be-lost).
 - `none goes for`, with the paths, in the report: the last snapshot of these is incomplete or by rattlic 0.4 or older, maybe on another computer. The
   status can be 0. Run the command below it there, or the disk fills up.
-- `fault:` the repository is damaged, or the clock looks wrong. Run `check --read-data`, and look at the clock.
+- `fault:` check the clock and run `rattlic check --read-data /mnt/backup/copies`. If it names a damaged pack, stop the jobs.
+  You need restic. Use the file name at the end of the damaged pack's path for `ID`. Use the original files for the backup.
+
+      restic -r /mnt/backup/copies repair packs ID
+      rattlic backup /mnt/backup/copies "$HOME"
+      rattlic check --read-data /mnt/backup/copies
+
+  Don't run `restic repair snapshots --forget` as restic suggests. It removes damaged data from old snapshots.
+  A backup can put the missing bytes back if the originals are still there.
 
 With status 1 all three steps ran. With a higher status the script stopped. Its last lines say why.
 
