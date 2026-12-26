@@ -17,6 +17,7 @@ pub mod Disk
 pub mod Protocol
 -- Which snapshots may be forgotten.
 pub mod Forget
+pub mod History
 pub from Rattle.steps.specs.Forget use
     expire, has_mark, is_later, is_old, is_unclear, later_ones, little_lost, replaced, these
 -- When index files and packs may go.

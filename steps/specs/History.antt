@@ -1,0 +1,66 @@
+-- The latest event comes first. One command may remove several snapshots, one at a time.
+-- Its first-pass survivors are a sublist of what remains after each removal, also after a cut.
+
+from Prim.Native.Nat use ℕ, ◌≤◌
+from Rattle.repository.types use time-Time
+from Rattle.steps.specs use IsAmong
+from Rattle.steps.specs.Forget use expire, later_ones, little_lost, snapshot, these
+from Rattle.steps.types use forget-Loss, forget-Taken
+from std.Bool use true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use some
+from std.Path use ◌≡◌
+
+abbrev pub Inventory : Type 0
+Inventory = List forget-Taken
+
+pub data Part : Inventory → Inventory → Type 0 where
+  empty : Part [] []
+  skip : (one : forget-Taken) {xs ys : Inventory} → Part xs ys → Part xs (one ∷ ys)
+  keep : (one : forget-Taken) {xs ys : Inventory} → Part xs ys → Part (one ∷ xs) (one ∷ ys)
+
+pub data Change : Type 0 where
+  Saved : (one : forget-Taken) → Change
+  Named : (ids : List (List ℕ)) → Change
+  Expired : (count : ℕ) (now : time-Time) (one : forget-Taken)
+      (staying : Inventory) (loss : forget-Loss) (remaining : Inventory) → Change
+
+-- A save can have any date, including one before all others.
+abbrev pub Added : (one : forget-Taken) (before after : Inventory) → Type 0
+Added one before after =
+    (front back : Inventory) × (before ≡ front ++ back) × (after ≡ front ++ one ∷ back)
+
+abbrev pub Changes : Change → Inventory → Inventory → Type 0
+Changes (Saved one) before after =
+    Added one before after × ((other : forget-Taken) → IsAmong other before → ¬ (one.id ≡ other.id))
+Changes (Named ids) before after =
+    (one : forget-Taken) × Added one after before × IsAmong (snapshot one.id) (these ids)
+Changes (Expired count now one staying loss remaining) before after =
+    Added one after before × (remaining ≡ after) × Part staying after
+    × (expire count now one staying loss ≡ some (snapshot one.id))
+
+abbrev pub History : List Change → Inventory → Type 0
+History [] live = live ≡ []
+History (event ∷ past) live =
+    (before : Inventory) × History past before × Changes event before live
+
+abbrev pub saved : List Change → Inventory
+saved [] = []
+saved (Saved one ∷ past) = one ∷ saved past
+saved (Named _ ∷ past) = saved past
+saved (Expired _ _ _ _ _ _ ∷ past) = saved past
+
+abbrev pub NeverNamed : (one : forget-Taken) (events : List Change) → Type 0
+NeverNamed one events =
+    (ids : List (List ℕ)) → IsAmong (Named ids) events → ¬ IsAmong one.id ids
+
+-- The witnesses are from the particular removal, even if a later command named them.
+abbrev pub Replaced : (one : forget-Taken) (events : List Change) → Type 0
+Replaced one events =
+    (count : ℕ) × (now : time-Time) × (staying : Inventory) × (loss : forget-Loss) × (after : Inventory)
+    × IsAmong (Expired count now one staying loss after) events
+    × Part staying after
+    × (count ≤ later_ones now one staying)
+    × (later_ones now one staying ≤ later_ones now one (saved events))
+    × (little_lost loss.files loss.lost_files ≡ true)
+    × (little_lost loss.bytes loss.lost_bytes ≡ true)

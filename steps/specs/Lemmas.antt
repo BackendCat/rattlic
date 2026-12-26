@@ -6,3 +6,4 @@ pub mod Cleaned
 pub mod Forgotten
 pub mod Cleanup
 pub mod Foreign
+pub mod History
