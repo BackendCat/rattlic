@@ -123,11 +123,15 @@ impl Repository {
         Ok((chosen, removals))
     }
 
-    /// Check even packs that contain only file data. No need to open them.
-    fn check_pack_names(&self, packs: &[Pack]) -> Result<(), Error> {
+    /// Check even packs that contain only file data. A directory or a short copy can have the right name.
+    fn check_indexed_packs(&self, packs: &[Pack]) -> Result<(), Error> {
         let present: BTreeSet<_> = self.present_packs()?.into_iter().collect();
         if let Some(pack) = packs.iter().find(|pack| !present.contains(&pack.id)) {
             return Err(Error::Gone(self.pack_path(&pack.id)));
+        }
+        let mut reader = Packs::new(self);
+        for pack in packs {
+            reader.check_pack_length(pack)?;
         }
         Ok(())
     }
@@ -140,7 +144,7 @@ impl Repository {
         }
         let mut faults = Vec::new();
         let packs = self.readable_packs(&mut faults);
-        let missing = self.check_pack_names(&packs).is_err();
+        let missing = self.check_indexed_packs(&packs).is_err();
         let whole = self.with_unlisted(packs, &mut faults);
         let index = whole.index;
         let damaged = missing || !faults.is_empty() || !whole.unread.is_empty();
@@ -280,7 +284,7 @@ impl Repository {
         if let Some(fault) = faults.into_iter().next() {
             return Err(fault);
         }
-        self.check_pack_names(&packs).map_err(|error| match error {
+        self.check_indexed_packs(&packs).map_err(|error| match error {
             Error::Gone(_) => Error::Advised(Box::new(error), "No snapshot expires until this is repaired. If another copy has this pack, \
                 put it back. Otherwise run `restic repair index`, then `rattlic backup` for each set of paths to save what remains".to_string()),
             _ => error,

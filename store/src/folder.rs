@@ -336,6 +336,15 @@ impl<'a> Packs<'a> {
         read().map_err(|error| Error::File(path, error))
     }
 
+    /// Reject an unreadable pack or missing blob bytes without loading the data.
+    pub(crate) fn check_pack_length(&mut self, pack: &Pack) -> Result<(), Error> {
+        let length = self.open_pack(&pack.id)?.length;
+        if pack.blobs.iter().any(|blob| blob.offset > length || blob.length as u64 > length - blob.offset) {
+            return Err(Error::Damaged(self.repository.pack_path(&pack.id), "it is shorter than its index file says"));
+        }
+        Ok(())
+    }
+
     fn open_pack(&mut self, pack: &Id) -> Result<&OpenPack, Error> {
         self.repository.go_on()?;
         let is_open = match &self.open {

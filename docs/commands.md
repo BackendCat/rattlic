@@ -395,7 +395,7 @@ a count of the others.
 **Remove only what you reviewed.** If a trial with `--keep-last` selects any snapshots, its last line gives
 `rattlic forget -- REPOSITORY ID ...` with each full id. Another backup can change the list.
 Stop other writers and repeat the trial after any change. Check the ids and disappearing paths.
-The printed command removes just those ids. It does not check holds, tags or pack names again.
+The printed command removes just those ids. Holds, tags and pack warnings cannot stop it.
 If the list is too long for the shell, run the trial again with a larger number to keep.
 
 **When none goes.** Set aside snapshots from the future. If the newest of a host and its paths is incomplete or was made by
@@ -418,7 +418,8 @@ once you have checked every group.
 If a host or a path of a snapshot is not UTF-8, several names may look the same in it. Nobody can tell its group then, so `--keep-last`
 keeps it, and says so.
 
-A missing pack named by the index stops `--keep-last` with status 2, even for a pack outside the group.
+Before expiry the program opens each indexed pack and checks that its length covers the indexed pieces.
+A missing, unreadable or too short pack stops `--keep-last` with status 2, even outside the group.
 Read the repair advice and run `rattlic check --read-data REPOSITORY` before repair.
 
 1. If another copy of the repository has that pack, put it back.
@@ -429,7 +430,7 @@ Read the repair advice and run `rattlic check --read-data REPOSITORY` before rep
    after each change. There may be more than one such snapshot.
 
 Naming ids still works despite an index or pack warning. The real run prints it **after removal**.
-Check the trial first. Comparing pack names does not detect damaged bytes inside a pack.
+Check the trial first. Checking names and lengths does not detect changed bytes inside a pack.
 An unfinished snapshot file stops `--keep-last`. If `forget` is interrupted during removal, it reports which snapshots went.
 
 Rules like restic's `--keep-daily` are missing. `restic forget` knows none of these rules: for it an

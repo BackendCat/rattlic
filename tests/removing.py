@@ -588,7 +588,13 @@ def check_missing_pack(parent):
     expect("healthy names", warning in program("forget", "--dry-run", repo, ids[0]).stdout, False)
     path = it.pack_path(pack)
     saved = path.read_bytes()
+    path.write_bytes(b"")
+    for flags in (["--dry-run"], []):
+        expect_refused("empty data pack", repo, "shorter", "forget", *flags, "--keep-last", 1, repo)
     path.unlink()
+    path.mkdir()
+    expect_refused("folder instead of data pack", repo, "regular file", "forget", "--keep-last", 1, repo)
+    path.rmdir()
     for flags in (["--dry-run"], []):
         expect_refused("a missing data pack", repo, "restic repair index", "forget", *flags, "--keep-last", 1, repo)
 
