@@ -19,7 +19,7 @@ checks the hash of each supplied piece and progress on each returned page.
 | A page exists exactly for a positive limit and an offset inside the decoded nodes. It is the exact slice starting there, clipped to the remaining length. The next offset is the end of that slice, absent exactly at the last page. | Proof | `Pages::page`, `repository/src/reading.rt` |
 | The catalog comparison succeeds exactly for equal supplied byte lists, zero unfinished names and zero faults. | Proof for the predicate, tests for listing, fixed-width encoding, sorting and concurrent changes | `complete`, `tests/reader.py` |
 | A successful blob lookup gives the requested id. The bytes borrowed from a `Named` have its SHA-256. A size matches exactly when absent or equal to the supplied total. | Proof | `open_blob`, `Named::bytes`, `size_matches` |
-| If the fault list after a tree read is empty, its nodes are the entire decoded list in order. The tree bytes have the requested hash and the decoded listing has no malformed entries. | Proof on return | `readable` in `repository/src/search.rt` |
+| If the fault list after a tree read is empty, its nodes are the entire decoded list in order. The tree bytes have the requested hash and the decoded listing has no rejected entries. | Proof for the decoded list. Tests for the exact names, link targets and metadata decoded from the bytes | `readable` in `repository/src/search.rt` |
 | The walk starts with all supplied nodes. Entering adds the entire child list. A visit removes exactly the first pending sibling, leaving the other frames unchanged. Only an exhausted frame can be left. The walk reports done exactly on an empty stack. | Proof of each step | `Walk` in `store/src/progress.rt` |
 | Delivery starts at byte zero with the full supplied id list. Each successful piece consumes exactly the head id and adds its byte length. Failure leaves the cursor unchanged. Only an empty list gives successful end. | Proof of each step | `Delivery` in `store/src/progress.rt` |
 | An ignored answer or stream receipt fails to compile. | Compiler tests against a working caller | Run `python3 tests/rejected.py` at the repository root with Bazel configured. |
@@ -118,27 +118,27 @@ snapshots can expire under the usual rules.
 | A file's parts cover its pieces once in order. Even an empty file has a final part. Given a complete plan and one checked write per piece, including the zeros of holes, the ranges cover exactly the file length and the bytes have the hashes in the tree | proof | `Partition`, `add_parts`, `Part::slice`, `write_of`, `size_of`, `whole-file` in `repository/lemmas/Ranges.antt` |
 | The test for sharing a write accepts exactly equal ordered piece plans with room for another name in the saved link count | proof of the comparison, tests for device, inode, metadata and linking | `share_write`, `metadata.py` and `damage.py` |
 | The file decision rejects missing, overlapping or misassigned ranges. It counts a file exactly when the plan is complete, any stated size agrees and all parts report successful reads and writes. Failed marks still require a line | proof | `judge`, `Filled`, `Marked` |
-| Hard links in the selection share an inode even if an ACL fails. Conflicting file contents are kept separate and named | tests | `check_links`, `check_identity`, `check_link_failure` and `check_shared_failure` in `metadata.py` |
+| Consistent hard links in the selection share an inode where supported, even if an ACL fails. Conflicting file contents are kept separate and named | tests | `check_links`, `check_identity`, `check_link_failure`, `check_alias_retry` and `check_shared_failure` in `metadata.py` |
 | Restore checks the saved user and group numbers on the open entry itself and reports a mismatch | tests | `check_owners`, `check_denied_owner` and `check_invalid_owner` in `metadata.py` |
 | Linux user attributes and POSIX access and default ACLs are written and read back. A lost access ACL must not turn the mask into rights for the whole group | tests | `check_attributes`, `check_bad_attributes`, `check_acl_failure` and `check_lost_acl` in `metadata.py` |
-| Sticky and directory setgid bits survive. Skipping a device, pipe, socket or privileged bit prevents publication and names the path | tests | `check_folder_mode` and `check_omissions` in `metadata.py` |
+| Sticky and directory setgid bits survive. Omitting a saved device, pipe, socket or privileged bit prevents publication and names the path. A socket already skipped at backup imposes no obligation on restore | tests | `check_folder_mode`, `check_omissions` and `check_live_socket` in `metadata.py` |
 | When the missing list is empty, publication requires no pending folders, one batch for the root plus one per folder, and as many reported files, folders, links and special entries in total as planned entries. The status decision succeeds exactly when both missing and fault lists are empty | proof of the checks on the supplied counts | `Pending::accounted`, `success` |
-| With status 0 every file, folder and symbolic link under the selected path is in `TARGET`, with the named contents. A partial restore names what is missing, including a whole subtree by its folder | proofs above, tests for traversal, workers, disk operations, report and exit status | `check_parts` in `parts.py`, `check_damage` and `check_missing_size` in `damage.py`, `check_failed_part` in `trouble.py`, `check_with` in `restores.py` |
-| Even if stopped, `restore` leaves files under `.damaged` names until all pieces are restored, any stated size agrees and the disk confirms the writes | tests | `short_restore.py`, `check_damaged_names` in `damage.py`, `check_damaged_stop` in `trouble.py` |
+| With a stable target and its parents, status 0 means every file, folder and symbolic link under the selected path is in `TARGET`, with the named contents. A partial restore names what is missing, including a whole subtree by its folder | proofs above, tests for traversal, workers, disk operations, report and exit status | `check_parts` in `parts.py`, `check_damage` and `check_missing_size` in `damage.py`, `check_failed_part` in `trouble.py`, `check_with` in `restores.py` |
+| Even if stopped, `restore` keeps files under `.damaged` names with at most owner access until all pieces are restored, any stated size agrees and the disk confirms the writes. A failed hard link to a damaged file gives no whole name | tests | `short_restore.py`, `check_damaged_names` in `damage.py`, `check_damaged_stop` in `trouble.py` |
 | A damaged pack costs only the files that need it | tests | `try_damaged` in `damage.py` |
-| `TARGET` appears only when all is in it, and nothing that exists is replaced | tests | `check_stops` and `check_targets` in `trouble.py` |
+| With a stable parent and no other writer to the destination, `TARGET` appears only when all is in it. A pre-existing target is refused | tests | `check_stops` and `check_targets` in `trouble.py` |
 | No repository, however forged, makes `restore` write outside its target | proof for the names, tests for disk operations | `HavePlainNames`, `check_hostile` in `damage.py`, `check_link_swap` in `trouble.py` |
 | `restore`, `find` and `list` can follow paths longer than a single system call accepts. The restore filesystem must support that depth | tests | `check_deep` and `check_deeper` in `deep.py` |
-| What `find` shows is in that snapshot, at that path | proof, and tests for what is printed | `HasAtPath`; `check_history` in `find.py` |
+| What `find` shows is in that snapshot, at that path | proof for paths in the decoded trees, tests for name decoding and output | `HasAtPath`; `check_history` in `find.py` |
 | `find` misses nothing, or says what it could not search | tests | `check_history` and `check_damage` in `find.py` |
 | `versions` gives each content a line or reports a gap. It combines sightings only for the same ordered piece ids | proof for name matches and each addition to the list, tests for paths, calls and lines | `matching`, `account`, `real`, `paths` and `damage` in `versions.py` |
 | `versions` gives status 0 only after reading every listed snapshot | proof for comparing the lists of ids, tests for their source and the exit status | `complete`, `damage` in `versions.py` |
 | If the export folder or a parent is moved and the final check cannot find the same folder at the given path, `versions --save` reports the change and returns 2 | tests | `versions.py` |
 | `versions --save` replaces no existing file | proof for the two system call requests, tests for their use on Linux | `exclusive.rt`, `output` in `versions.py` |
 
-The proofs start with the decoded entries and the selected parent. For a partial file plan they identify
-the prefix and the next piece. Tests check that the planner uses the right index entries and stops only
-when it has to. Rust opens the trees, matches folder numbers to directories and connects each job to
+The proofs start with the decoded entries and the selected parent. For file plans they tie the lengths to data
+entries in the supplied index. A partial plan stops at a missing entry or an offset overflow.
+Tests check the index against the repository. Rust opens the trees, matches folder numbers to directories and connects each job to
 a worker and its report. Equal totals alone cannot detect counting one entry twice and skipping another.
 We test the hash constant for a 512 KiB hole.
 We rely on the disk to keep the bytes written, supply zeros in unwritten ranges of a new file and keep
@@ -152,7 +152,7 @@ A fatal error can stop the command before it lists individual losses.
 | After "complete", a power cut takes nothing of the snapshot | proof of the order, tests for `store` | `backup_steps_allowed`, `sync_before_report`; `check_power_cuts` in `interrupted.py` |
 | `backup` changes and removes nothing that is there, apart from locks of programs that have ended, also if it is killed | tests | `check_kills_at_each_step` in `interrupted.py` |
 | For each distinct name in a completed folder listing, the backup saves a node, records a missing entry or records a deliberate omission. The backup stops if answer names differ in number, order or spelling | proof for the ordered names and answers supplied, tests for listing, sorting, coalescing repeats and worker decisions | `account`, `not-silent`, `check_repeated_name` and `check_changing_files` in `interrupted.py` |
-| For a tree that passes the read-back check, the restore reader returns the saved nodes in order, with the same names, content, attribute names and values, user and group numbers, inode and device ids, link counts except for folders and pipes, all twelve permission bits and modification times. Content here means file piece ids, child tree id, link target or the indication that a file is special | proof of the check and how it extends up a path, tests for passing the child ids and writing the checked bytes | `reads_back`, `at-leaf`, `through-folder` |
+| For a tree that passes the read-back check, the decoded tree used in that check has the saved nodes in order, with the same names, content, attribute names and values, user and group numbers, inode and device ids, link counts except for folders and pipes, all twelve permission bits and modification times. Content here means file piece ids, child tree id, link target or the indication that a file is special | proof of agreement with one decoding and how it extends up a path. Tests for the decoding on restore, passing child ids and writing the checked bytes | `reads_back`, `at-leaf`, `through-folder` |
 | An accepted snapshot has the root tree id and the ordered paths supplied for writing, in their UTF-8 spelling | proof of the check, tests for choosing the requests and spelling | `checked_snapshot`, `NamesTree`, `NamesPaths` |
 | On a completed backup, each final missing entry has a `missing:` line and makes the status 1. Deliberate omissions have a `left out:` line and alone allow 0 | proof of adding entries to the reports, moving eligible recovery folders and deciding the status, tests for eligibility, sorting, printing and returning it | `account`, `report_recovery`, `has_problem`, `check_changing_files` in `interrupted.py` and `lost_and_found` in `history.py` |
 | The backup names every [gap](commands.md#incomplete-snapshots) that marks it `incomplete`, including an uncertain one | proof of the decision, tests for the comparison and report | `needs_mark`, `unreadable`, `empty_source`, `devices`, `root_devices`, `many_gaps` and `relative` in `history.py` |
@@ -162,7 +162,7 @@ A fatal error can stop the command before it lists individual losses.
 | If the second listing before a backup compares gaps lacks any earlier snapshot id, the backup stops before writing a snapshot. Another backup may add ids | tests | `missing_history` in `history.py` |
 | With visible packs but no visible snapshot, `nightly.sh` stops before `backup` with status 2 | tests | `check_lost_snapshots` in `years.py` |
 | If the last snapshot of the same host and paths is not older than the backup's start, a line with `fault:` says that the clock looks wrong | proof of the comparison, tests | `is_later`; `clock` in `history.py` |
-| If folders changed while the backup ran, one line says how many. The status stays | proof of the comparison, tests | `folder_changed`; `moves` and `crossing` in `history.py` |
+| One line counts observed folders whose timestamps differ at recheck or whose recheck failed. The count alone does not change the status | proof of the comparison, tests | `folder_changed`; `moves` and `crossing` in `history.py` |
 | A new snapshot relies on no pack that is missing, cut short or has a damaged header | tests | `check_damaged_packs` and `check_copies` in `backups.py` |
 | restic restores our backups, and we restic's, with the same bytes | tests | `check_beside_restic` in `backups.py`, `check_with` in `restores.py` |
 
@@ -246,9 +246,9 @@ disk are tested. A scan cannot protect against damage after the read.
 | After a killed `backup`, the next `backup` can run. An unfinished snapshot can block cleanup | tests | `check_kills_at_each_step` in `interrupted.py`, `check_left_snapshots` in `strange.py` |
 | Ctrl+C or a termination soon ends `backup`, `prune` and `forget`, and gives the lock back | tests | `check_signals` in `strange.py` and in `interrupted.py` |
 | A backup beside a `prune`, also by restic or rattlic 0.3.0: one refuses, or both end well | proof of the rule, tests | `snapshots_stay_whole`; `check_others` in `stopping.py` |
-| Backups at the same time are all whole | tests | `check_together` in `interrupted.py` |
+| Concurrent backups of distinct paths can both finish with their files intact. Overlapping runs of the same group may miss each other in the gap comparison | tests | `check_together` in `interrupted.py` |
 | A running `backup` or `prune` renews its lock while the disk responds and the renewal thread can run | tests, with a shorter time | all of `renewal.py` |
-| If its lock is lost, a `backup` writes no snapshot that it calls complete, and a `prune` ends before the next removal | tests | `check_ignored_lock` in `stopping.py`, all of `renewal.py` |
+| If a lock check detects a lost lock, `backup` stops before writing its snapshot and `prune` stops before further removals. A loss after the check may go unnoticed | tests | `check_ignored_lock` in `stopping.py`, all of `renewal.py` |
 | If two programs find the same dead lock, both go on | tests | `check_lock_that_two_remove` in `strange.py` |
 | A reader that encounters a missing piece during removal reports trouble. An id absent from every listing can go unnoticed | tests | `check_readers` in `stopping.py`, `check_prune` in `trouble.py` |
 | After each of restic's commands that write, both programs go on, also with our `forget` and `prune` | tests | `check_commands` in `commands.py` |
@@ -291,7 +291,7 @@ disk are tested. A scan cannot protect against damage after the read.
 - **One moment for all files.** Stop programs that write, or export a database first.
 - **A target that others can write to.** `restore` follows no link that somebody puts in place of a folder. But another program can still move a
   folder or write into it. Restore into a place that only you can write to.
-- **Snapshots that the disk or network share leaves out of every listing.** `prune` and `forget` stop if two listings differ. If a
+- **Snapshots that the disk or network share leaves out of every listing.** `prune` and `forget --keep-last` stop if the two sets of snapshot ids differ. If a
   snapshot is missing in the same way each time, `prune` can remove what only it needs.
 - **Devices, pipes, sockets or privileged attributes** after `restore`. File capabilities,
   setuid and setgid on files are never installed. Skipping them now means status 1.

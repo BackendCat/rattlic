@@ -155,6 +155,9 @@ as with restic. For photos, music and films there is hardly a difference.
 program is killed or the power fails before, there may be no new snapshot. The next backup goes on from what is in an index file
 already, and saves the rest again. Up to about 1 GB may then lie there twice: [`prune` says so](#prune).
 
+**Run backups of the same host and paths one at a time.** Two runs can each compare against the
+same older snapshot. Neither can warn about a file that only the other run saved.
+
 **Locks.** Several backups may run at the same time, also restic's. While one runs, `restic prune` and `restic check`
 refuse, and while they run, `backup` refuses with status 11 and says who holds the lock and since when. A backup that was
 killed leaves its lock file. The next backup goes on, but those commands of restic that need the repository for themselves
@@ -166,7 +169,7 @@ A lock that a restart or a power cut left is removed by the next `backup`, `forg
 the message says so. The lock has a hash of `/etc/machine-id` for that, and never the id itself. Where there is no such id, or for the lock of
 another machine, the message names the file. Delete it only if you are sure that its program does not run any more, on any machine.
 
-**Never remove the lock of a program that may still be alive**, also not of one that is paused. If the lock of a backup is gone, the backup
+**Never remove the lock of a program that may still be alive**, also not of one that is paused. If the backup notices its lock is gone, it
 stops and writes no snapshot, since a `prune` may have removed what it relies on. But between its last look at the lock and what it
 does then, that can't be excluded. After such a loss, run `check`. If index files are wrong, `restic repair index --read-all-packs` writes them anew.
 
@@ -313,7 +316,9 @@ name only after all its pieces are restored, its size agrees and the disk confir
 If the snapshot or the disk has that name, it tries `.damaged-2`, `.damaged-3` and so on.
 Look for the saved name and the path under `TARGET.incomplete` on a `missing:` line (status 1) or an
 `unfinished:` line if an error stopped the restore (status 2).
-Missing permissions, ownership or times alone do not change the name.
+Until then only the restoring account has access to the file. Missing permissions, ownership or
+times alone do not change the name. Choose a destination that distinguishes all saved names.
+For instance, a disk that ignores case can give two different paths the same name.
 A symbolic link keeps its target. It may now lead nowhere, or a previously dangling link may now lead to a damaged file.
 
 **Owners.** Restore uses the saved user and group numbers on files, folders and symbolic links.
@@ -323,8 +328,8 @@ Other users can usually restore their own files and groups they belong to. A ful
 can include system folders above your home. Select your own folder with `--path` to skip them.
 
 If ownership fails, look for `missing:` with the path and both numbers. The old `left out:` count
-now covers failed changes. Restore returns 1 and keeps `TARGET.incomplete`. It withholds permissions
-on files and folders with the wrong owner. To recover the bytes, the account that owns the copy
+now covers failed changes. Restore returns 1 and keeps `TARGET.incomplete`. It withholds permissions, extended attributes
+and modification times on files and folders with the wrong owner. To recover the bytes, the account that owns the copy
 can give itself access with `chmod u+rwX` on the affected paths. Check any links first.
 For the original owners, retry as root in a fresh private location with a trusted backup.
 
@@ -344,7 +349,7 @@ read the `missing:` lines. Separate copies can change independently.
 folders. It skips devices, pipes, sockets, all setuid bits and setgid on files.
 For scripts that accepted status 0 with `left out:`, these omissions
 now give status 1. The old lines stay, each with a separate `missing:` line. The folder keeps
-its `.incomplete` name. Backup still leaves out sockets.
+its `.incomplete` name. A socket already left out by backup causes no restore error.
 
 **For scripts.** A restore no longer ends with `complete, but for what is said to be left out:`.
 Look for `complete:` on success and `NOT COMPLETE` with `missing:` for a partial restore.
