@@ -1,22 +1,21 @@
 # Changes
 
-## Unreleased
+## 0.5.0
 
-- `backup` tags a snapshot `incomplete` when previously saved entries can't be read or a requested folder
-  or mount with contents is now empty. Restore access and try again. Use `--accept-missing ID` only after
-  checking the gaps in that backup. `snapshots`, `list` and `restore` show the mark.
-- `backup` records the parent, warns about clock order and reports folders that changed during the walk.
-  It refuses to recreate a missing snapshots folder while indexes or packs remain.
+An old backup goes only when good ones have taken its place. [What that means, and what can still be lost](docs/guarantees.md#when-an-old-backup-goes).
 
-- `forget --keep-last` counts only later backups without the tag `incomplete`. Future snapshots stay and do not
-  count. A replacement must also be later than the parent if it is still there and its date has passed.
-- A snapshot that would lose at least half its files or bytes stays. Read the `kept:` lines and check the missing
-  or shortened files before removing it by id. Future dates and these losses give status 1, also with `--dry-run`.
-  If a folder listing can't be read, no snapshot goes automatically.
-- `restore` brings back deeply nested folders even when the whole path is too long for one system call.
-- Someone who could replace a folder with a link during a restore could make it overwrite a file outside the target.
-  `restore` now refuses to follow the link. Keep the destination private.
-- When there is too little room, `restore` suggests taking one file or folder with `--path`.
+- `backup` gives a snapshot the tag `incomplete` if it lacks what an earlier one has, because that can't be read any more or a disk is not
+  mounted. It names the files, the snapshot that has them, and the command that accepts the loss: `backup --accept-missing ID`.
+- `forget --keep-last N` counts neither incomplete snapshots nor those from the future. **Before, a few bad nights could remove the last good
+  copy of a file.** A script that ran it only after status 0 can now run it after 1 too.
+- It keeps a snapshot if half of its files or bytes would be lost. A line with `kept:` says so, and the status is 1.
+- A backup made with the clock set back is no longer removed at once. `backup` says if the clock looks wrong, with status 1.
+- `backup` refuses if the folder `snapshots` is missing although there are index files or packs.
+- `backup` says how many folders changed while it ran, since a file that was moved meanwhile may not be in the snapshot.
+- `restore` brings back files whose path is longer than the system takes.
+- **`restore` could be led out of the target** by another program that put a link in place of a folder while it ran. It follows none now.
+- `restore` goes on if the disk refuses a link, and names it. If there is too little room, it names `--path`.
+- [A script for each night](docs/nightly.md), tested over two years of nights, and [how to recover on another computer](docs/commands.md#recover-on-another-computer).
 
 ## 0.4.0
 
