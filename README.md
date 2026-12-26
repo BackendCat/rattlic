@@ -1,9 +1,8 @@
 # rattlic
 
 Gets files back from a [restic](https://restic.net) backup, checks whether a backup is whole, makes new ones that
-restic can read, and removes old ones. It needs no restic for that, though restic frees more room. Proofs cover the
-check, so that no fault means that each piece of each file has a place in the index, and the removal: nothing goes that
-a remaining snapshot needs.
+restic can read, and removes old ones. It needs no restic for that, though restic frees more room. A clean `check` means the index lists every piece.
+Use `check --read-data` to check the bytes too.
 
 [![proved build](https://github.com/BackendCat/rattlic/actions/workflows/proved.yml/badge.svg)](https://github.com/BackendCat/rattlic/actions/workflows/proved.yml)
 [![release](https://img.shields.io/github/v/release/BackendCat/rattlic)](https://github.com/BackendCat/rattlic/releases/latest)
@@ -157,9 +156,9 @@ After another backup, repeat the trial.
 Here `--keep-last 2` checks every group in the repository. Each removal needs two later snapshots of the same host and paths that count and stay.
 Add `--keep-tag reviewed` to spare snapshots tagged `reviewed`. Repeat it for other tags.
 If any requested tag is missing from the whole repository, nothing goes. Include the option on every run.
-With ids, `forget` removes just the named snapshots. **Neither can be
-undone**: try `--dry-run` first. If something needed for the decision is unreadable, nothing is removed. If `prune` is
-stopped, the next one does the rest.
+With ids, `forget` can remove the named snapshots even if a pack is missing.
+**Removal cannot be undone.** Try `--dry-run` first. Check the repository with
+`check --read-data` before removing anything. If `prune` is stopped, the next one does the rest.
 
 - If a [gap](docs/commands.md#incomplete-snapshots) remains unaccepted, it tags the snapshot `incomplete`.
   A marked backup can hold the only copy of a file. The comparison includes marked snapshots dated after
@@ -226,8 +225,9 @@ reads, writes and removes, and is only tested, by killing it and cutting it off 
 - **`forget --keep-last N`** requires N later snapshots that count and stay. Each removal must lose less than half
   of the files and less than half of the bytes by the program's measure, or lose nothing,
   whatever the order of backups, removals and wrong clocks before. What the disk says of tags, times and files is tested.
-- **`prune`** removes no pack that has a copy of anything that a snapshot needs. Wherever it is stopped, also by a power
-  cut, each snapshot stays whole, whatever backups and prunes follow, if all heed the locks.
+- **`prune`** removes no pack that has a copy of anything that a snapshot needs. If the starting checks pass
+  and writers follow the [disk model](docs/architecture.md#how-a-prune-ends-well-or-tells), the pieces remain
+  available even if a power cut interrupts removal.
 - **The cryptography, hexadecimal, Base64 and JSON** do what the specifications beside them say.
 
 No proof covers names, sizes and times, or how index files are read: only tests find a mistake there.

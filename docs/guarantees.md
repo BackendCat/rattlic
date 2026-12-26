@@ -122,7 +122,7 @@ snapshots can expire under the usual rules.
 | If a folder listing can't be read, `--keep-last` removes nothing | tests | `check_unreadable` in `removing.py` |
 | A snapshot whose host or paths are not UTF-8 goes only if it is named, since its group is not sure | proof, tests | `unclear-ones-stay`; `check_unclear_names` in `strange.py` |
 | If an id is unknown or a snapshot can't be read, none goes | tests | `check_forget` in `removing.py` |
-| After `prune`, each snapshot can still be restored whole | proof, and tests for `store` | `gone-had-nothing-needed`, `snapshots_stay_whole`; `check_random` in `pruning.py` |
+| If the starting checks pass and writers follow the [disk model](architecture.md#how-a-prune-ends-well-or-tells), `prune` preserves each piece that a snapshot needs | proof, and tests for `store` | `gone-had-nothing-needed`, `snapshots_stay_whole`; `check_random` in `pruning.py` |
 | `prune` removes no snapshot | proof, and tests for `store` | `snapshots_stay`; `check_kills` in `stopping.py` |
 | If `prune` can't read all that decides, or index files contradict each other, it removes nothing, and names the file | tests | `check_refusals` in `pruning.py`, `check_index_files` in `strange.py` |
 | A pack that no index file names goes only if nothing in it is needed. If it can't be read, it stays, and the rest goes on | proof of the choice, tests | `unnamed_packs`; `check_unlisted_copies` and `check_stray_files` in `strange.py` |
@@ -130,7 +130,7 @@ snapshots can expire under the usual rules.
 | The bytes that `prune` names as free, or as grown, are those on the disk | tests | `check_random` and `check_growth` in `pruning.py` |
 | A `forget` that stops names the snapshots that went | tests | `check_stopped_forget` in `stopping.py` |
 | If a pack or an index file is lost or damaged, `prune` names the command of restic that helps, and that costs nothing that could still be restored | tests | `check_ways_out` in `strange.py` |
-| `--dry-run` changes nothing, and tells what the real run does | tests | `check_random` in `pruning.py`, `check_keep_last` in `removing.py` |
+| `--dry-run` changes nothing, and shows what the real run would do at that time | tests | `check_random` in `pruning.py`, `check_keep_last` in `removing.py` |
 | Nothing behind a symbolic link in the repository is removed | tests | `check_links` in `strange.py` |
 
 **In a script**
@@ -138,7 +138,8 @@ snapshots can expire under the usual rules.
 | Promise | Held by | Where |
 |---|---|---|
 | 0: all was done and no fault was found. 1: it was done as far as possible, and lines with `fault:`, `missing:`, `incomplete:` or `kept:` say what is wrong | tests | `check_changing_files` in `interrupted.py`, `try_damaged` in `damage.py`, `check_stray_files` in `strange.py` |
-| 2: it was not done, or not all of it, and the standard error says why. Also if the report can't be written | tests | `check_refusals` in `pruning.py`, `check_closed_output` in `trouble.py` |
+| 2: it was not done, or not all of it, and the standard error says why. Also for a failed report if the repository did not change | tests | `check_refusals` in `pruning.py`, `check_closed_output` in `trouble.py` |
+| 4: a repository change succeeded but the report could not be written | tests | `check_reports` in `removing.py` |
 | 10, 11 and 12: no repository, locked, wrong password, as for restic | tests | `check_password_sources` in `repositories.py`, `check_locks_after_restart` in `strange.py`, `check_refusals` in `backups.py` |
 
 ## Together
