@@ -39,14 +39,14 @@ def name_of(content):
     return hashlib.sha256(content).hexdigest()
 
 
-def key_file(password, master=MASTER):
-    """Takes little work to open, so that a test can open it often."""
+def key_file(password, master=MASTER, n=2, r=1, p=1):
+    """Takes little work to open, so that a test can open it often, unless other numbers are given."""
     encode = lambda data: base64.b64encode(data).decode()
     salt = os.urandom(64)
-    derived = hashlib.scrypt(password.encode(), salt=salt, n=2, r=1, p=1, dklen=64)
+    derived = hashlib.scrypt(password.encode(), salt=salt, n=n, r=r, p=p, dklen=64, maxmem=2**31 - 1)
     keys = {"mac": {"k": encode(master[32:48]), "r": encode(master[48:])}, "encrypt": encode(master[:32])}
     data = encode(seal(json.dumps(keys).encode(), derived))
-    return json.dumps({"kdf": "scrypt", "N": 2, "r": 1, "p": 1, "salt": encode(salt), "data": data}).encode()
+    return json.dumps({"kdf": "scrypt", "N": n, "r": r, "p": p, "salt": encode(salt), "data": data}).encode()
 
 
 def write_named(folder, content):

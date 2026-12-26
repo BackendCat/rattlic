@@ -8,7 +8,10 @@ the last whole copy. This release includes [both 0.5.1 fixes](#051). Check the r
 use at least 0.5.1 and pause cleanup jobs that rely on `--keep-tag`.
 
 - `init` refuses a new password of 4095 bytes or more typed at a terminal, which can cut it short.
-  Use `RESTIC_PASSWORD_FILE`. Opening an existing repository is unchanged.
+  Use `RESTIC_PASSWORD_FILE`. This typing limit does not apply when opening a repository.
+
+- A key file can ask for days of work. rattlic now skips files over the [work limit](docs/commands.md#what-it-needs-and-refuses).
+  If your own key exceeds it, use restic to open the repository.
 
 - `restore` adds `.damaged` to a file with missing pieces. Read `missing:` for the actual name.
   It tries numbered suffixes if necessary. A long name, a failed rename or an interruption can leave the original name.

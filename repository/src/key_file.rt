@@ -10,7 +10,7 @@ use kdf::{ScryptParams, scrypt};
 pub enum KeyError {
     /// The file or what is sealed in it is not in restic's format.
     Malformed,
-    /// It asks for another function than scrypt, or for more memory than `kdf::MEMORY_LIMIT`.
+    /// It asks for another function than scrypt, for more memory than `kdf::MEMORY_LIMIT`, or for more than `MOST_WORK`.
     Unsupported,
     /// Another password, or a damaged file: the two can't be told apart.
     Refused,
@@ -29,6 +29,9 @@ pub fn open_key_file(password: &[u8], file: &[u8]) -> Result<Keys, KeyError>
     let Some(params) = ScryptParams::new(settings.n, settings.r, settings.p) else {
         return Err(KeyError::Unsupported);
     };
+    if settings.n.saturating_add(32).saturating_mul(settings.r).saturating_mul(settings.p) > MOST_WORK {
+        return Err(KeyError::Unsupported);
+    }
 
     let keys = split(&scrypt(password, &settings.salt, params, 64));
     let Some(text) = unseal(&keys, &settings.sealed) else { return Err(KeyError::Refused) };
@@ -37,6 +40,11 @@ pub fn open_key_file(password: &[u8], file: &[u8]) -> Result<Keys, KeyError>
         None => Err(KeyError::Malformed),
     }
 }
+
+/// The most that `(N + 32) * r * p` of a key file may be, about 7 seconds. The 32 is for the hashing around the steps.
+/// Whoever can write into the repository chooses the numbers, and needs no password for that. restic takes those that
+/// need half a second on the machine that makes the file, about 2^21.
+const MOST_WORK: u64 = 1 << 24;
 
 #[derive(Drop)]
 struct Settings {

@@ -532,6 +532,8 @@ Always check the status before cleanup. A signal after a completed backup leaves
 
 - Index files are held in memory: 60 MB of them take about 430 MB. If memory runs out for a file, that is told as a
   fault. Elsewhere it ends the program.
+- A key file whose scrypt numbers `(N + 32) * r * p` are over 2^24, about 7 seconds of work, is refused. Those of restic
+  need about half a second. All key files are tried in turn.
 - Zstandard windows over 8 MiB and dictionaries are refused. restic uses neither.
 - If a `prune` runs at the same time, a restore can miss data, and says what. [Run it again](#prune), into another `TARGET`.
 - Nobody measured whether timing tells something about the key. Keys are not wiped from memory.

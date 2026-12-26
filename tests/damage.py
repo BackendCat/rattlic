@@ -12,10 +12,11 @@ import re
 import shutil
 import sys
 import tempfile
+import time
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 
-from forge import Forged, key_file, name_of, node
+from forge import Forged, key_file, name_of, node, write_named
 from helpers import PASSWORD, contents, expect, expect_ends_well, expect_same, program, remove, restic
 
 
@@ -347,6 +348,36 @@ def check_hostile(parent):
     remove(it.folder)
 
 
+def check_costly_keys(parent):
+    """Whoever can write into the folder can add a key file, without the password."""
+    it = Forged(parent / "costly", PASSWORD)
+    it.finish(it.tree([]))
+    [cheap] = (it.folder / "keys").iterdir()
+
+    def only_key(content):
+        for path in (it.folder / "keys").iterdir():
+            path.unlink()
+        write_named(it.folder / "keys", content)
+
+    # Those at the limit are taken, with a large table and with many small ones, and one more is not.
+    honest = cheap.read_bytes()
+    for n, r, p in (1 << 15, 8, 63), (1 << 12, 8, 508), (32, 1, 1 << 18):
+        only_key(key_file(PASSWORD, n=n, r=r, p=p))
+        expect(f"a key file with {n}, {r}, {p}", program("snapshots", it.folder).returncode, 0)
+    for n, r, p in (1 << 15, 8, 64), (1 << 12, 8, 509), (32, 1, (1 << 18) + 1), (2, 1, 1 << 22), (1 << 22, 1, 1 << 22):
+        settings = json.loads(honest) | {"N": n, "r": r, "p": p}
+        only_key(json.dumps(settings).encode())
+        started = time.monotonic()
+        run = program("snapshots", it.folder)
+        expect(f"a key file with {n}, {r}, {p}: {run.stderr}", (run.returncode, b"or for too much work" in run.stderr), (2, True))
+        expect(f"{n}, {r}, {p} are refused before the work", time.monotonic() - started < 1, True)
+    # Key files are tried by their names, and the costly one is tried first.
+    (it.folder / "keys" / ("0" * 64)).write_bytes(json.dumps(settings).encode())
+    write_named(it.folder / "keys", honest)
+    expect("another key file opens it", program("snapshots", it.folder).returncode, 0)
+    remove(it.folder)
+
+
 numbers = [int(argument) for argument in sys.argv[1:-1]]
 random.seed(numbers[0] if numbers else 1)
 with tempfile.TemporaryDirectory() as parent:
@@ -355,3 +386,4 @@ with tempfile.TemporaryDirectory() as parent:
     check_missing_size(pathlib.Path(parent))
     check_damaged_names(pathlib.Path(parent))
     check_hostile(pathlib.Path(parent))
+    check_costly_keys(pathlib.Path(parent))
