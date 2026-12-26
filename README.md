@@ -206,7 +206,8 @@ With ids, `forget` can remove the named snapshots even if a pack is missing.
 part of a name.
 
 - `check` finds a changed byte inside a file only with `--read-data`.
-- `restore` puts zeros for a lost piece, and calls the target `TARGET.incomplete` while something is missing.
+- `restore` leaves zeros for a lost piece of known length. If its length is unknown, the file ends there.
+  Read `missing:` for the name on disk. The folder stays `TARGET.incomplete` while something is missing.
 - The status is 0 if all was done, 1 if lines with `fault:`, `missing:`, `incomplete:` or `kept:` say what is wrong, and 2 or
   10 to 12 if the command failed. Status 4 means the repository changed but the report failed.
   Check what changed before you repeat the command.
