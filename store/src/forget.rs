@@ -33,6 +33,8 @@ pub struct Chosen {
 pub enum Held {
     Future,
     Incomplete { count: usize, since: String },
+    /// Made by rattlic 0.4 or older, which did not always say what it lacked.
+    Older,
     Missing(Measured),
 }
 
@@ -121,16 +123,20 @@ impl Repository {
         let mut reader = Packs::new(self);
         let mut removals = Vec::new();
         for mut group in groups.into_values() {
-            // While the newest one is marked, nothing goes. Those before it may lack the same without a mark, if others made them.
+            // While the newest one is marked, nothing goes. Those before it may lack the same without a mark, if others made them. Nor does
+            // anything go while rattlic 0.4 or older made the newest, since no backup has compared itself with those yet.
             let not_future = group.iter().rev().filter(|one| !is_later(&one.time, &now));
             let marked: Vec<Id> = not_future.take_while(|one| one.marked).map(|one| one.id).collect();
+            let newest = group.iter().rfind(|one| !is_later(&one.time, &now)).map(|one| one.id);
+            let is_older = newest.is_some_and(|id| snapshots[&id].by_rattlic && !snapshots[&id].has_judged);
             if !marked.is_empty() {
                 group.iter_mut().for_each(|one| one.marked = false);
             }
             let mut old: BTreeSet<Id> = group.iter().filter(|one| is_old(count, dates(one), one, &group)).map(|one| one.id).collect();
-            if let (Some(newest), Some(first), false) = (marked.first(), marked.last(), old.is_empty()) {
-                let since = String::from_utf8_lossy(&snapshots[first].written_time).into_owned();
-                held.insert(*newest, Held::Incomplete { count: marked.len(), since });
+            let since = marked.last().map(|first| String::from_utf8_lossy(&snapshots[first].written_time).into_owned());
+            let hold = since.map(|since| Held::Incomplete { count: marked.len(), since }).or(is_older.then_some(Held::Older));
+            if let (Some(newest), Some(hold), false) = (newest, hold, old.is_empty()) {
+                held.insert(newest, hold);
                 old.clear();
             }
             let (candidates, staying): (Vec<_>, Vec<_>) = group.into_iter().partition(|one| old.contains(&one.id));

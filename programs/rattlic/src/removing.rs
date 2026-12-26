@@ -32,11 +32,19 @@ pub fn forget(folder: &Path, ids: &[&Path], keep_last: Option<&[u8]>, is_trial: 
     }
     let mut kept = Vec::new();
     for (one, reason) in &held {
+        let paths: Vec<_> = one.snapshot.paths.iter().map(|path| quoted(path)).collect();
+        let none_goes = format!("none goes for {} on {}", paths.join(" "), quoted(&one.snapshot.hostname));
         let why = match reason {
             Held::Incomplete { count, since } => {
-                let (host, paths) = (quoted(&one.snapshot.hostname), one.snapshot.paths.iter().map(|path| quoted(path)).collect::<Vec<_>>());
                 let why = format!("{} since {since}", counted(*count, "incomplete snapshot"));
-                lines.push(format!("none goes for {} on {host}: {why}, and the disk fills up. {}", paths.join(" "), way_on(folder, &one.id, &paths)));
+                lines.push(format!("{none_goes}: {why}, and the disk fills up. {}", way_on(folder, &one.id, &paths)));
+                continue;
+            }
+            Held::Older => {
+                let why = "rattlic 0.4 or older made the last snapshot, and may have left something out without a mark";
+                let command = format!("rattlic backup -- {} {}", shown(folder), paths.join(" "));
+                lines.push(format!("{none_goes}: {why}. A backup with this version there finds that out:\n    {command}"));
+                lines.push("if that computer is gone, look what the last one lacks, and remove older ones by their ids".to_string());
                 continue;
             }
             Held::Future => "it is from the future, so check the clock".to_string(),

@@ -4,6 +4,7 @@ import json
 import os
 import pathlib
 import shutil
+import shlex
 import socket
 import subprocess
 import tempfile
@@ -397,6 +398,34 @@ def vouching(parent):
     print("a snapshot of ours vouches only for older ones, and what was deleted on purpose marks nothing")
 
 
+def older_last(parent):
+    """`forget` looks at all hosts and paths, and a backup is compared only with those of its own."""
+    for version in UNMARKING:
+        repository, docs, _, nights = nights_without_marks(parent, "docs", version, 5, 35)
+        is_older = version == "rattlic"
+        others = [rewritten(repository, name, hostname="another computer") for name in nights[:20]]
+        nights = nights[20:]
+        for options in (["--dry-run"], []) if is_older else ():
+            # Before the first backup of ours.
+            run = program("forget", *options, "--keep-last", 3, repository)
+            expect(f"what goes with {options}", (run.returncode, len(list((repository / "snapshots").iterdir()))), (0, 40))
+            commands = {tuple(shlex.split(line)) for line in run.stdout.decode().splitlines() if line.startswith("    ")}
+            expect("the command", commands, {("rattlic", "backup", "--", str(repository), str(docs))})
+            expect("for each of them", (run.stdout.count(b"none goes for "), run.stdout.count(b"if that computer is gone")), (2, 2))
+
+        # Now the folder around it is saved, which makes a group of its own.
+        home = parent / f"home {version}"
+        home.mkdir()
+        docs.rename(home / "docs")
+        ours = [save(repository, home, status=1)[0] for _ in range(4)]
+        run = program("forget", "--keep-last", 3, repository)
+        left = {path.name for path in (repository / "snapshots").iterdir()}
+        expect(f"what stays: {run.stdout}", left, {*others, *nights, *ours[1:]} if is_older else {*others[17:], *nights[17:], *ours[1:]})
+        expect("why", run.stdout.count(b"none goes for "), 2 if is_older else 0)
+        expect("by id", program("forget", repository, others[-1]).returncode, 0)
+    print("nothing goes while rattlic 0.4 or older made the last snapshot of a host and its paths")
+
+
 def one_bad_night(parent):
     repository, source = parent / "one bad night", parent / "nightly"
     source.mkdir()
@@ -589,6 +618,7 @@ if __name__ == "__main__":
         versions(parent)
         first_night(parent)
         vouching(parent)
+        older_last(parent)
         one_bad_night(parent)
         restic_in_between(parent)
         many_gaps(parent)
