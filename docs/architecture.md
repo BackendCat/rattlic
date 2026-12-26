@@ -19,11 +19,14 @@ What a user may rely on is in [the promises](guarantees.md). This page says how 
            |                          |                    |            |              |
            v                          v                    v            v              v
     +----------------+   +--------------------+   +------------+   +----------+   +--------------------+
-    |  third_party/  |   |  sealing/          |   |  json      |   | encoding |   |  hashing/          |
+    |  third_party/  |   |  sealing/          |   |  json      |   | encoding |   |  hashing/cost      |
     |  zstd_decoder  |   |  aes, poly1305     |   |            |   | hex,     |   |  sha256, kdf       |
     |  PROVED: no    |   |  PROVED            |   |  PROVED    |   | Base64   |   |  PROVED            |
     |  overflow      |   |                    |   |            |   | PROVED   |   |                    |
     +----------------+   +--------------------+   +------------+   +----------+   +--------------------+
+
+`hashing/cost` checks the scrypt parameters before a key is derived. The table and blocks must fit in 1 GiB.
+`sha256` and `kdf` come from [passhash](https://github.com/BackendCat/passhash).
 
 Two more crates serve what changes a repository, and use the standard library, `steps` also `repository`: `chunking` cuts
 files into pieces, and `steps` knows which file may be written or removed next. Both are PROVED, as far as "How a backup ends

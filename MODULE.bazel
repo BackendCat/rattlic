@@ -10,3 +10,12 @@ local_path_override(
     module_name = "rattle",
     path = ".cache/upstream/rattle",  # .bazelrc has this path too.
 )
+
+# SHA-256 and scrypt from passhash v0.3.0.
+bazel_dep(name = "passhash", version = "0.3.0")
+archive_override(
+    module_name = "passhash",
+    urls = ["https://github.com/BackendCat/passhash/archive/6b1ea952a0d8c188460449b521560f891eab5dfa.tar.gz"],
+    integrity = "sha256-/iXco5gsLlXVp+U7Vw6YsfllGDl5gxaOAns6wmn9Oio=",
+    strip_prefix = "passhash-6b1ea952a0d8c188460449b521560f891eab5dfa",
+)

@@ -1,0 +1,2 @@
+pub mod Allows
+pub use Rattle.kdf.specs.Scrypt as scrypt

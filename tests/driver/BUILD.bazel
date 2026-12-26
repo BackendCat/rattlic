@@ -6,8 +6,9 @@ rattle_binary(
     deps = [
         "//chunking",
         "//encoding",
-        "//hashing/kdf",
-        "//hashing/sha256",
+        "//hashing/cost",
+        "@passhash//hashing/kdf",
+        "@passhash//hashing/sha256",
         "//json",
         "//repository",
         "//sealing/aes",

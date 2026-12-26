@@ -5,7 +5,7 @@ package(default_visibility = ["//visibility:public"])
 rattle_library(
     name = "unpacking",
     deps = [
-        "//hashing/sha256",
+        "@passhash//hashing/sha256",
         "//repository",
         "//third_party/zstd_decoder",
         "@rattle//library/std",

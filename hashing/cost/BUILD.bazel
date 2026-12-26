@@ -1,0 +1,7 @@
+load("@rattle//bazel:rules.bzl", "rattle_library")
+
+rattle_library(
+    name = "cost",
+    visibility = ["//visibility:public"],
+    deps = ["@passhash//hashing/kdf", "@rattle//library/std"],
+)

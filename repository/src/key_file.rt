@@ -4,13 +4,13 @@ use super::fields::{field, read};
 use super::sealed::{Keys, unseal};
 use encoding::from_base64;
 use json::Value;
-use kdf::{ScryptParams, scrypt};
+use cost::{ScryptParams, scrypt};
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum KeyError {
     /// The file or what is sealed in it is not in restic's format.
     Malformed,
-    /// It asks for another function than scrypt, for more memory than `kdf::MEMORY_LIMIT`, or for more than `MOST_WORK`.
+    /// It asks for another function than scrypt, for more memory than `cost::MEMORY_LIMIT`, or for more than `MOST_WORK`.
     Unsupported,
     /// Another password, or a damaged file: the two can't be told apart.
     Refused,

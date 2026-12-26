@@ -3,14 +3,21 @@
 # That is for tests only: in a build without proofs, even safe code can corrupt memory. Nobody's files should meet it.
 # Usage: tools/unproved.sh FOLDER
 # The compiler's checkout is `.cache/upstream`, where `bazel build --output_groups=code` has built the library.
+# Use the passhash sources fetched by the proved build.
 # RATTLE_LIBRARY names another folder with the built library.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
 upstream=.cache/upstream/rattle
+passhash=$(bazel info output_base)/external/passhash+
+if [[ ! -d "$passhash/hashing" ]]; then
+  echo "Build //programs/rattlic with Bazel first to fetch passhash." >&2
+  exit 1
+fi
 library=(core os access heap global alloc std)
 # In the order in which they use each other.
-crates=(third_party/zstd_decoder hashing/sha256 hashing/kdf encoding json sealing/poly1305 sealing/aes chunking repository unpacking steps store)
+crates=(third_party/zstd_decoder "$passhash/hashing/sha256" "$passhash/hashing/kdf" hashing/cost
+        encoding json sealing/poly1305 sealing/aes chunking repository unpacking steps store)
 out=.scratch/unproved
 mkdir -p $out
 

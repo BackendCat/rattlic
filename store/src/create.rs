@@ -8,7 +8,7 @@ use crate::save::save;
 use crate::seal::{random, seal};
 use crate::texts::{self, Maker, Stretching};
 use chunking::{Polynomial, chosen};
-use kdf::{ScryptParams, scrypt};
+use cost::{ScryptParams, scrypt};
 use repository::{Id, Keys};
 use sha256::sha256;
 use std::io;

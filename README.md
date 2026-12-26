@@ -246,7 +246,8 @@ You need [Bazelisk](https://bazel.build/install/bazelisk) as `bazel`, and Rattle
 
 ## License
 
-[MIT](LICENSE). The cryptography is ported from [RustCrypto](https://github.com/RustCrypto), and the cutting of files
+[MIT](LICENSE). SHA-256 and scrypt come from [passhash](https://github.com/BackendCat/passhash).
+The cryptography is ported from [RustCrypto](https://github.com/RustCrypto), and the cutting of files
 from [restic/chunker](https://github.com/restic/chunker) by Alexander Neumann. Go's library has the list of characters
 that restic escapes. The decoder is
 [zstd-decoder](https://github.com/olivetty/zstd-decoder) by olivetty, which follows

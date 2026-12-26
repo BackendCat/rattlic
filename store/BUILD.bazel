@@ -7,8 +7,8 @@ rattle_library(
     deps = [
         "//chunking",
         "//encoding",
-        "//hashing/kdf",
-        "//hashing/sha256",
+        "//hashing/cost",
+        "@passhash//hashing/sha256",
         "//json",
         "//repository",
         "//sealing/aes",

@@ -1,0 +1,49 @@
+//! Limit scrypt costs before using the numbers from a repository.
+//! Adapted from RustCrypto scrypt 0.12.0, src/params.rs (MIT or Apache-2.0).
+#![targets("x86_64-linux")]
+#![total]
+
+/// The most bytes that a call may use for its table and its blocks.
+pub const MEMORY_LIMIT: usize = 1 << 30;
+
+/// The cost: `n` steps over blocks of `128 * r` bytes, `p` times.
+#[derive(Clone, Copy)]
+pub struct ScryptParams {
+    n: usize,
+    r: usize,
+    p: usize,
+    ghost valid: { (1 < n) × (1 ≤ r) × (1 ≤ p) × (128 * r * (n + p) ≤ 2 ^ 30) },
+    ghost power: { specs.scrypt.IsPowerOfTwo n },
+}
+
+impl ScryptParams {
+    /// `None` if `n` is not a power of two above 1, if `r` or `p` is 0, or if they need more than `MEMORY_LIMIT`.
+    pub fn new(n: u64, r: u64, p: u64) -> Option<ScryptParams>
+        ensures {
+            (it : _) → result ≡ Some it
+                → (it.n ≡ n) × (it.r ≡ r) × (it.p ≡ p) × specs.scrypt.IsPowerOfTwo n
+        }
+    {
+        // No factor may pass this, so the products below fit a word.
+        let most = (MEMORY_LIMIT / 128) as u64;
+        if n < 2 || r < 1 || p < 1 || n > most || r > most || p > most || !n.is_power_of_two() {
+            return None;
+        }
+
+        let (n, r, p) = (n as usize, r as usize, p as usize);
+        if 128 * r * (n + p) > MEMORY_LIMIT {
+            return None;
+        }
+        Some(ScryptParams { n, r, p })
+    }
+}
+
+/// The first `count` bytes of the key. Aborts if the heap cannot hold the table of `128 * r * n` bytes.
+pub fn scrypt(password: &[u8], salt: &[u8], params: ScryptParams, count: usize) -> Vec<u8>
+    requires { count ≤ (2 ^ 32 - 1) * 32 }
+    ensures value { result ≡ specs.scrypt.scrypt password.now salt.now params.n params.r params.p count }
+    ensures length { length result ≡ count }
+{
+    let ScryptParams { n, r, p } = params;
+    kdf::scrypt(password, salt, n, r, p, count)
+}

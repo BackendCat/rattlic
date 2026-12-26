@@ -23,6 +23,7 @@ print() {
   printed[$hash]=$1
   cat "$2"
 }
+print "BackendCat/passhash" hashing/licenses/passhash-MIT
 print "RustCrypto, from which the cryptography was ported: hmac" hashing/licenses/hmac-MIT
 for crate in pbkdf2 salsa20 scrypt sha2; do print "RustCrypto: $crate" "hashing/licenses/$crate-MIT"; done
 for crate in aes ctr poly1305; do print "RustCrypto: $crate" "sealing/licenses/$crate-MIT"; done
