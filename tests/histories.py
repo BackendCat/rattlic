@@ -162,7 +162,7 @@ def history(root, rng, count, mounts, nights):
         if writer != "new":
             pending, keep = keep or pending, None
         elif pending:
-            keep, pending = pending, None
+            keep, pending = keep or pending, None
         nights.append(f"{day} {writer} {' '.join(actions)}" + (f" keep={keep}" if keep else ""))
         try:
             if writer == "restic":

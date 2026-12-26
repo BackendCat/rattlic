@@ -269,12 +269,13 @@ def stale_approval(parent):
     save(repository, source, status=1, accept=reviewed)
     original.chmod(0o600)
     added.write_text("not born when reviewed")
-    full, lines = save(repository, source, accept=reviewed)
+    newest, lines = save(repository, source, accept=reviewed)
     expect("quiet when complete", b"no longer accepts" in lines, False)
     for file in (original, added):
         file.chmod(0)
-        _, lines = save(repository, source, status=1, marked=True, accept=reviewed)
-        expect("a new loss", (full.encode() in lines, b"no longer accepts" in lines), (True, True))
+        current, lines = save(repository, source, status=1, marked=True, accept=reviewed)
+        expect("a new loss", (f"was in snapshot {newest}".encode() in lines, b"no longer accepts" in lines), (True, True))
+        newest = current  # The marked backup still has the next file.
         file.chmod(0o600)
     print("a standing option cannot excuse the loss of a new or recovered file")
 
@@ -425,6 +426,26 @@ def older_last(parent):
         expect("why", run.stdout.count(b"none goes for "), 2 if is_older else 0)
         expect("by id", program("forget", repository, others[-1]).returncode, 0)
     print("nothing goes while rattlic 0.4 or older made the last snapshot of a host and its paths")
+
+
+def unreviewed_gap(parent):
+    repo, disk = parent / "unchecked", parent / "disk"
+    disk.mkdir()
+    Forged(repo, PASSWORD)
+    photo = disk / "photo"
+    photo.write_text("only on an older snapshot")
+    full, _ = save(repo, disk)
+    # 0.4 wrote "rattlic". A tag added later cannot make it a review.
+    full = rewritten(repo, full, program_version="rattlic", tags=["incomplete"])
+    photo.unlink()
+    empty, _ = save(repo, disk, status=1, marked=True)
+    empty = rewritten(repo, empty, program_version="rattlic", tags=None)
+    reviewed, lines = save(repo, disk, status=1, marked=True, accept=empty)
+    for phrase in ("nothing was accepted", "command below", f"in snapshot {full}", f"--accept-missing {reviewed}"):
+        expect("an old snapshot can show a loss but cannot approve one", phrase.encode() in lines, True)
+    save(repo, disk, accept=reviewed)
+    save(repo, disk)
+    print("even a tagged older snapshot can have the only copy of a file")
 
 
 def disk_on_a_marked_night(parent):
@@ -664,6 +685,7 @@ if __name__ == "__main__":
         first_night(parent)
         vouching(parent)
         older_last(parent)
+        unreviewed_gap(parent)
         disk_on_a_marked_night(parent)
         one_bad_night(parent)
         restic_in_between(parent)
