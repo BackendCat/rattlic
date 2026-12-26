@@ -2,15 +2,16 @@
 # Builds the program without proofs, runs its tests, and removes all that they wrote, also when one fails or is interrupted.
 # Usage: tests/run.sh [TEST]..., where a test is readings, find, deep, trouble, damage, repositories, terminal, backups, history, interrupted, removing, pruning, stopping, strange, renewal, mounts, zones, commands, compare, restores or years. Without one, all are run.
 # They need Python 3.14, restic, and 2 GB in TMPDIR, or 500 MB without `restores`. If RATTLIC_0_3 names the released program of version
-# 0.3.0, `stopping` tries its backup beside a prune.
+# 0.3.0, `stopping` tries its backup beside a prune. RATTLIC_PROGRAM names a built program to test, such as that of a release.
+# Without it, one is built without proofs.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
 [ $# -gt 0 ] || set -- readings find deep trouble damage repositories terminal backups history interrupted removing pruning stopping strange renewal mounts zones commands compare restores years
-tools/unproved.sh programs/rattlic
+[ -n "${RATTLIC_PROGRAM:-}" ] || tools/unproved.sh programs/rattlic
 tools/unproved.sh tests/driver
 tools/unproved.sh tests/renewing
-program=$PWD/.scratch/unproved/rattlic
+program=${RATTLIC_PROGRAM:-$PWD/.scratch/unproved/rattlic}
 driver=$PWD/.scratch/unproved/driver
 renewing=$PWD/.scratch/unproved/renewing
 
