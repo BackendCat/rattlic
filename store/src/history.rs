@@ -201,7 +201,7 @@ impl Lookup<'_> {
             return Earlier::Present;
         }
         let Content::Folder(tree) = &node.content else { return Earlier::Nonempty(false) };
-        let mount = matches!((node.device_id, folder.device), (Some(own), Some(above)) if own != above);
+        let mount = node.device_id.is_some() && node.device_id != folder.device;
         if accepting || requested || mount { or_unknown(self.content(tree, mount)) } else { Earlier::Present }
     }
 

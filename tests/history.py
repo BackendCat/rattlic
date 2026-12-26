@@ -3,7 +3,9 @@
 import json
 import os
 import pathlib
+import shutil
 import socket
+import subprocess
 import tempfile
 
 from forge import Forged, node, unseal
@@ -155,6 +157,10 @@ def crossing(parent):
 def save(repository, source, status=0, marked=False, accept=None):
     options = ["--accept-missing", accept] if accept else []
     run = program("backup", *options, repository, source)
+    return check_save(repository, source, run, status, marked)
+
+
+def check_save(repository, source, run, status, marked):
     expect(f"backup of {source}: {run.stdout}", (run.returncode, run.stderr), (status, b""))
     prefix = run.stdout.split()[-1].decode()
     [file] = (repository / "snapshots").glob(prefix + "*")
@@ -340,6 +346,39 @@ def devices(parent):
     print("a device boundary matters even below a requested folder")
 
 
+def root_devices(parent):
+    unshare = ["unshare", "-Urm"]
+    if not shutil.which("unshare") or subprocess.run([*unshare, "true"], capture_output=True).returncode:
+        print("skipped disks under / and /mnt: unshare -Urm unavailable")
+        return
+
+    root = parent / "root"
+    disks = ["photos", "mnt/music"]
+    for name in ["proc", *disks]:
+        (root / name).mkdir(parents=True)
+    Forged(root / "repo", PASSWORD)
+    shutil.copy(PROGRAM, root / "rattlic")
+    # Each night starts with empty mount points in a new namespace.
+    night = """
+        cd "$1"
+        shift
+        mount --rbind /proc proc
+        for disk in "$@"; do
+            mount -t tmpfs none "$disk"
+            echo saved > "$disk/file"
+        done
+        exec chroot . /rattlic backup /repo /
+    """
+    for missing in (None, disks[0], None, disks[1], None):
+        mounted = [disk for disk in disks if disk != missing]
+        command = [*unshare, "sh", "-ec", night, "sh", root, *mounted]
+        run = subprocess.run(command, input=PASSWORD.encode(), env={"PATH": os.environ["PATH"]}, capture_output=True, timeout=60)
+        check_save(root / "repo", "/", run, 1 if missing else 0, missing is not None)
+        gaps = [line.split()[1] for line in run.stdout.splitlines() if line.startswith(b"incomplete: ")]
+        expect("only the unmounted disk", gaps, [f"/{missing}".encode()] if missing else [])
+    print("a disk under / or /mnt marks the backup only while it is missing")
+
+
 def tags(parent):
     repository, source = parent / "tags", parent / "tagged"
     source.mkdir()
@@ -388,4 +427,5 @@ if __name__ == "__main__":
         unreadable_listing(parent)
         relative(parent)
         devices(parent)
+        root_devices(parent)
         tags(parent)
