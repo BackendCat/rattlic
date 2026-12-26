@@ -79,9 +79,51 @@ def overlap(parent):
     print("one backup can finish while the other reads")
 
 
+def moves(parent):
+    repository, source = parent / "moves", parent / "moving"
+    child = source / "child"
+    child.mkdir(parents=True)
+    Forged(repository, PASSWORD)
+    (child / "keep").write_text("never moved")
+    for night in range(5):
+        def move(process, descriptor, *_):
+            if os.readlink(f"/proc/{process}/fd/{descriptor}") == str(child):
+                # Leave the names and mtime alone. Only ctime changes.
+                for folder in (source, child):
+                    folder.chmod(0o700 if night % 2 else 0o750)
+
+        run = watched([PROGRAM, "backup", repository, source], GETDENTS64, move, PASSWORD.encode())
+        expect(f"changed folders on night {night}", (run.returncode, run.stdout.count(b"2 folders changed"), run.stdout.count(b"moved")), (0, 1, 1))
+        quiet = program("backup", repository, source)
+        expect("reading names alone", (quiet.returncode, b"moved" in quiet.stdout), (0, False))
+    print("one warning for all changed folders, none for reading them")
+
+
+def crossing(parent):
+    repository, source = parent / "cross", parent / "live"
+    first, middle, last = (source / name for name in "abc")
+    for folder in (first, middle, last):
+        folder.mkdir(parents=True)
+    Forged(repository, PASSWORD)
+    for night in range(5):
+        (last / "traveller").write_text("missed")
+
+        def move(process, descriptor, *_):
+            if os.readlink(f"/proc/{process}/fd/{descriptor}") == str(middle) and (last / "traveller").exists():
+                (last / "traveller").rename(first / "traveller")
+
+        run = watched([PROGRAM, "backup", repository, source], GETDENTS64, move, PASSWORD.encode())
+        expect(f"moved into a folder already closed on night {night}", (run.returncode, run.stdout.count(b"1 folder changed")), (0, 1))
+        expect("neither listing had the file", b"traveller" in program("list", repository, "latest").stdout, False)
+        (first / "traveller").unlink()
+    print("a move across a finished and a pending folder gives one warning")
+
+
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as directory:
         parent = pathlib.Path(directory)
         lost_folder(parent)
         clock(parent)
         overlap(parent)
+        moves(parent)
+        crossing(parent)

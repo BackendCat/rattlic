@@ -80,8 +80,9 @@ impl Repository {
             let packer = Packer::new(self, watch, &packs);
             let source = Source::new(&packer, watch, Cutter::new(&polynomial), &maker.zone, repository, &requests);
             let top = source.top(&from_top)?;
-            let saved = source.finish();
+            let mut saved = source.finish();
             let (mut steps, added) = packer.finish()?;
+            saved.check_folders();
 
             watch.go_on()?;
             lock.expect_held()?;

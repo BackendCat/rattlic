@@ -20,3 +20,10 @@ pub fn same_group(host: &[u8], paths: &[Vec<u8>], other: &repository::Snapshot) 
 {
     host == other.hostname.as_slice() && paths == other.paths.as_slice()
 }
+
+/// Reading the names can advance the access time, so it has no part in this test.
+pub fn folder_changed(before: &repository::Time, after: &repository::Time, metadata_before: &repository::Time, metadata_after: &repository::Time) -> bool
+    ensures { result ≡ false ↔ (before.now ≡ after.now) × (metadata_before.now ≡ metadata_after.now) }
+{
+    before != after || metadata_before != metadata_after
+}

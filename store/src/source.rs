@@ -44,6 +44,8 @@ const SYSFS: u64 = 0x62656572;
 pub struct Saved {
     pub files: usize,
     pub folders: usize,
+    pub changed_folders: usize,
+    observed: Vec<(PathBuf, Time, Time)>,
     pub links: usize,
     pub specials: usize,
     /// Of all files.
@@ -52,6 +54,31 @@ pub struct Saved {
     pub missing: Vec<(PathBuf, Unsaved)>,
     /// What a backup leaves out on purpose.
     pub left_out: Vec<(PathBuf, Skipped)>,
+}
+
+impl Saved {
+    /// A move into a folder already closed can escape both listings.
+    pub(crate) fn check_folders(&mut self) {
+        for (path, written, status) in std::mem::take(&mut self.observed) {
+            if !folder_now(&path).is_ok_and(|after| {
+                !steps::backup::folder_changed(&written, &modified(&after), &status, &changed(&after))
+            }) {
+                self.changed_folders += 1;
+            }
+        }
+    }
+}
+
+fn folder_now(path: &Path) -> io::Result<Metadata> {
+    if path.as_os_str().as_bytes().len() < 4096 {
+        return fs::symlink_metadata(path);
+    }
+    // A path longer than Linux accepts can still be saved by opening one folder at a time.
+    let mut folder = OpenFolder::on_the_way(Path::new("/"))?;
+    for name in path.iter().skip(1) {
+        folder = folder.folder(Path::new(name))?;
+    }
+    folder.as_file().metadata()
 }
 
 #[derive(Debug)]
@@ -171,8 +198,9 @@ impl<'a> Source<'a> {
         if places.iter().any(Vec::is_empty) {
             let root = Path::new("/");
             let id = OpenFolder::at(root).map_err(Failure::from).and_then(|folder| {
-                self.note(root, &folder.as_file().metadata()?);
-                self.listing(&folder, root, 0)
+                let before = folder.as_file().metadata()?;
+                self.note(root, &before);
+                self.listing(&folder, root, 0, &before)
             });
             return id.map_err(|failure| match failure {
                 Failure::Here(error) => Error::File(root.to_path_buf(), error),
@@ -204,12 +232,13 @@ impl<'a> Source<'a> {
     }
 
     /// Saves all that lies in the folder, and gives its tree.
-    fn listing(&self, folder: &OpenFolder, path: &Path, depth: usize) -> Result<Id, Failure> {
+    fn listing(&self, folder: &OpenFolder, path: &Path, depth: usize, before: &Metadata) -> Result<Id, Failure> {
         if depth > DEEPEST {
             return Err(io::Error::other(format!("it lies in more than {DEEPEST} folders")).into());
         }
         let names = folder.names()?;
         let nodes = self.entries(folder, path, names, depth)?;
+        self.saved.lock().unwrap().observed.push((path.to_path_buf(), modified(before), changed(before)));
         Ok(self.save_tree(&nodes)?)
     }
 
@@ -334,7 +363,7 @@ impl<'a> Source<'a> {
             self.skip(path, Skipped::System);
             return Ok(None);
         }
-        let tree = self.listing(&folder, path, depth + 1)?;
+        let tree = self.listing(&folder, path, depth + 1, &metadata)?;
         self.saved.lock().unwrap().folders += 1;
         let attributes = self.attributes(&through(folder.as_file()), path);
         Ok(Some(self.node(path, NewContent::Folder(tree), &metadata, attributes)))

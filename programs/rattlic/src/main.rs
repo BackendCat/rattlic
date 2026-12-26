@@ -221,6 +221,10 @@ fn backup(folder: &Path, paths: &[&Path]) -> Result<bool, Failure> {
     if let Some(last) = &clock {
         lines.push(format!("fault: snapshot {last} of this host and paths is as new as this backup or newer. Check the clock before using latest or forgetting snapshots"));
     }
+    if saved.changed_folders > 0 {
+        let folders = counted(saved.changed_folders, "folder");
+        lines.push(format!("{folders} changed during backup. A file moved meanwhile may be missing from the snapshot"));
+    }
     for (path, what) in &saved.left_out {
         let what = match what {
             Skipped::Socket => "a socket has nothing to save",
