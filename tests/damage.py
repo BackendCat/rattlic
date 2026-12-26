@@ -296,12 +296,17 @@ def check_damaged_names(parent):
         expect_ends_well("lost piece", run, {1})
         out = parent / "out.incomplete"
         folder = out if more else out / "box"
-        for name, disk in [("a", "a.damaged-4")] + ([] if more else [("b", "b.damaged"), (long, "file-2.damaged")]):
+        names = [("a", "a.damaged-4")]
+        if not more:
+            # A deferred hard link can change the number assigned to the long name.
+            fallback, = [p.name for p in folder.iterdir() if re.fullmatch(r"file-[0-9]+\.damaged", p.name)]
+            names.extend([("b", "b.damaged"), (long, fallback)])
+        for name, disk in names:
             saved = name if more else "box/" + name
             actual = disk if more else "box/" + disk
             line, = [line for line in run.stdout.splitlines() if line.startswith(b"missing: ") and
                      ("pieces of " + saved + ",").encode() in line]
-            expect("actual name", ("on disk: " + actual).encode() in line, True)
+            expect("actual name", line.rpartition(b", on disk: ")[2], actual.encode())
             path = folder / disk
             expect("contents", path.read_bytes(), b"safe" + bytes(4))
             marks = path.stat()
