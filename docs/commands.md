@@ -344,8 +344,10 @@ Links and folders do not cover regular files. This list says nothing about which
 Groups with no disappearing files are silent. A single zero means none disappear in any group.
 For a backup by another program, a missing full path may have a shorter spelling. For example,
 for `/home/ada/photos` the list tries `/ada/photos` before `/photos`. Only the list uses this match.
-If two paths lead to the same name, or no spelling matches (as with `restic backup .`),
+If two paths lead to the same name or the matches leave part of the tree unexplained,
 `names differ` names the snapshot. The count is unknown and the list can miss files or include ones that stay.
+Check backups made with `restic backup .` yourself. A single child named like its parent can look
+exactly like a backup of the parent from one level up.
 
 Each `last in this group:` line gives the newest snapshot with the file and its path as in `list`.
 Use `--dry-run` to see them all and restore before removal. The real run shows the first five per group

@@ -515,6 +515,17 @@ def check_relative_names(parent):
     run = program("forget", "--keep-last", 1, it.folder)
     expect("a match only for the list", (run.returncode, names_in(it.folder / "snapshots")), (1, {old, new}))
 
+    # A backup of dot inside photos can itself contain a photos folder.
+    it = Forged(parent / "dot with a matching child", PASSWORD)
+    tree = it.tree([file("a"), node("photos", "dir", subtree=it.tree([file("a")]))])
+    old = it.snapshot(tree, paths=["/home/ada/photos"], time="2020-01-01T00:00:00Z")
+    it.snapshot(under("home/ada/photos", file("a")), paths=["/home/ada/photos"], program_version="rattlic 0.5.0")
+    it.index([it.close_pack()])
+    for args in ([it.folder, old], ["--keep-last", 1, it.folder]):
+        run = program("forget", "--dry-run", *args)
+        expect("a matching child cannot explain its sibling", (run.returncode, b"count unknown" in run.stdout,
+               run.stdout.count(b"names differ in snapshot " + old[:8].encode())), (0, True, 1))
+
 
 def check_missing_pack(parent):
     it = Forged(parent / "missing data", PASSWORD)

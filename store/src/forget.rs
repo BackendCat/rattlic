@@ -9,7 +9,7 @@ use crate::loss::{Coverage, Disappearing, Measured};
 use crate::maker::now;
 use crate::remove::Removed;
 use crate::texts::Maker;
-use repository::{Id, Index, Pack};
+use repository::{Content, Id, Index, Pack, open_tree};
 use std::ffi::OsStr;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
@@ -217,6 +217,39 @@ impl Repository {
                     }
                     Err(_) => return None,
                 }
+            }
+        }
+
+        // A backup of dot can have a child named like the source. Every branch
+        // must lead to a requested root, and nested matches must agree.
+        let mut parents = BTreeSet::new();
+        for (short, full) in &used {
+            for parent in short.ancestors().skip(1) {
+                if let Some(base) = used.get(parent) {
+                    if base.join(short.strip_prefix(parent).ok()?) != *full {
+                        return None;
+                    }
+                    break;
+                }
+                parents.insert(parent);
+            }
+        }
+        let mut reader = Packs::new(self);
+        let mut waiting = vec![(PathBuf::from("/"), one.snapshot.tree)];
+        while let Some((folder, tree)) = waiting.pop() {
+            if used.contains_key(&folder) {
+                continue;
+            }
+            for node in open_tree(&mut reader, index, &tree).ok()?.nodes {
+                let child = folder.join(OsStr::from_bytes(&node.name));
+                if used.contains_key(&child) {
+                    continue;
+                }
+                let Content::Folder(id) = node.content else { return None };
+                if !parents.contains(child.as_path()) {
+                    return None;
+                }
+                waiting.push((child, id));
             }
         }
         Some(aliases)
