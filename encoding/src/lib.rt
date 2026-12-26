@@ -1,11 +1,12 @@
 //! Bytes as text: hexadecimal and Base64, both from RFC 4648.
 //!
 //! Both readers accept one text for each list of bytes, the one that the writer gives. So an id has one spelling.
+//!
+//! The bytes can be a key, so no symbol is looked up in a table, and the only branches ask whether there is a symbol at all:
+//! which memory a program reads, and which way it goes, can be seen by other programs on the same processor.
 
 #![targets("x86_64-linux")]
 #![total]
-
-const HEX_DIGITS: [u8; 16] = *b"0123456789abcdef";
 
 /// Two lowercase digits for each byte.
 pub fn to_hex(bytes: &[u8]) -> Vec<u8>
@@ -13,10 +14,17 @@ pub fn to_hex(bytes: &[u8]) -> Vec<u8>
 {
     let mut text = Vec::new();
     for &byte in bytes {
-        text.push(HEX_DIGITS[(byte / 16) as usize]);
-        text.push(HEX_DIGITS[(byte % 16) as usize]);
+        text.push(hex_digit(byte / 16));
+        text.push(hex_digit(byte % 16));
     }
     text
+}
+
+fn hex_digit(value: u8) -> u8
+    requires { value < 16 }
+    ensures { result ≡ specs.hex_digit value }
+{
+    48 + value + 39 * (value >= 10) as u8
 }
 
 /// `None` if the text is not what `to_hex` gives for some bytes. Uppercase digits are refused.
@@ -38,14 +46,11 @@ fn hex_value(digit: u8) -> Option<u8>
     ensures read { (value : _) → result ≡ Some value → (value < 16) × (specs.hex_digit value ≡ digit) }
     ensures refused { result ≡ None → (value : ℕ) → value < 16 → specs.hex_digit value ≢ digit }
 {
-    match digit {
-        b'0'..=b'9' => Some(digit - b'0'),
-        b'a'..=b'f' => Some(digit - b'a' + 10),
-        _ => None,
-    }
+    let is_number = within(digit, b'0', b'9');
+    let is_letter = within(digit, b'a', b'f');
+    let value = is_number * digit.wrapping_sub(48) + is_letter * digit.wrapping_sub(87);
+    if is_number + is_letter == 1 { Some(value) } else { None }
 }
-
-const BASE64_SYMBOLS: [u8; 64] = *b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
 /// Four symbols for three bytes. The last group is filled up with `=`.
 pub fn to_base64(bytes: &[u8]) -> Vec<u8>
@@ -82,7 +87,7 @@ fn base64_symbol(value: u8) -> u8
     requires { value < 64 }
     ensures { result ≡ specs.base64_symbol value }
 {
-    BASE64_SYMBOLS[value as usize]
+    65 + value + 6 * (value >= 26) as u8 - 75 * (value >= 52) as u8 - 15 * (value >= 62) as u8 + 3 * (value >= 63) as u8
 }
 
 /// `None` if the text is not the Base64 of some bytes, with its padding and nothing else, not even a line break.
@@ -130,12 +135,19 @@ fn base64_value(symbol: u8) -> Option<u8>
     ensures read { (value : _) → result ≡ Some value → (value < 64) × (specs.base64_symbol value ≡ symbol) }
     ensures refused { result ≡ None → (value : ℕ) → value < 64 → specs.base64_symbol value ≢ symbol }
 {
-    match symbol {
-        b'A'..=b'Z' => Some(symbol - b'A'),
-        b'a'..=b'z' => Some(symbol - b'a' + 26),
-        b'0'..=b'9' => Some(symbol - b'0' + 52),
-        b'+' => Some(62),
-        b'/' => Some(63),
-        _ => None,
-    }
+    let is_capital = within(symbol, b'A', b'Z');
+    let is_small = within(symbol, b'a', b'z');
+    let is_number = within(symbol, b'0', b'9');
+    let is_plus = (symbol == b'+') as u8;
+    let is_slash = (symbol == b'/') as u8;
+    let letter = is_capital * symbol.wrapping_sub(65) + is_small * symbol.wrapping_sub(71);
+    let value = letter + is_number * symbol.wrapping_add(4) + 62 * is_plus + 63 * is_slash;
+    if is_capital + is_small + is_number + is_plus + is_slash == 1 { Some(value) } else { None }
+}
+
+/// 1 if the symbol lies between these two, and 0 if not.
+fn within(symbol: u8, first: u8, last: u8) -> u8
+    ensures { result ≡ cond (leb first symbol && leb symbol last) 1 0 }
+{
+    (symbol >= first) as u8 * (symbol <= last) as u8
 }
