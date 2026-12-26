@@ -1,5 +1,10 @@
 # Changes
 
+## Unreleased
+
+- AES-256 in counter mode now encrypts eight blocks at once with AVX2. This speeds up
+  backups, full data checks and restores. The repository format stays the same.
+
 ## 0.6.0
 
 **If you use 0.5.0, stop automatic cleanup and update every writer first.** A missing pack can cost

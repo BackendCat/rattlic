@@ -43,7 +43,7 @@ def cases():
     for border in [80, 96, 112, 128, 192, 256, 512, 4096]:
         sizes.extend([border - 1, border, border + 1])
     for width in [8, 16, 32, 64, 96, 128]:
-        for distance in [1, 2, 3, 4, 5]:
+        for distance in range(1, 10):
             iv = ((1 << width) - distance).to_bytes(16, "big")
             for size in sizes:
                 yield comparison(size, iv)

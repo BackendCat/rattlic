@@ -290,6 +290,17 @@ only one that uses the decoder, and `repository` can be proved, read and used wi
 `hashing` and `sealing` know nothing of each other or of restic. The one thing that restic does in its own way, a
 Poly1305 whose nonce is encrypted with AES-128, is put together in `repository/src/sealed.rt`.
 
+In `sealing/aes`, counter mode builds eight consecutive big-endian counters at a time.
+The AVX2 code in `specs/Permute.antt` encrypts them in four registers. Each half of a
+register holds one block. The shuffles select bytes in registers. Memory addresses and
+loop counts depend only on public values. The proof covers the result, not timing.
+`proofs/Machine.antt` connects the instruction sequence to FIPS 197. The portable
+body of `transform` calls the original four-block cipher twice.
+
+To compare the proved binary with the standard vectors and Python's `cryptography`,
+build `//sealing/aes/tests:ctr` and run
+`python3 sealing/aes/tests/counter.py bazel-bin/sealing/aes/tests/ctr`.
+
 ## Where to read the promises
 
 | Question | Read |

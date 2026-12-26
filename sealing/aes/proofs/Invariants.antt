@@ -6,7 +6,7 @@ from Rattle.aes.crate.given use
     columns-mix_unshifted_columns-given, counter-aes256_ctr-given, counter-counters-given,
     counter-xor-given, keys-expanded_128-given, keys-expanded_256-given, keys-in_all_lanes-given,
     keys-next_key-given, keys-round_keys_128-given, keys-round_keys_256-given,
-    keys-with_round_constant-given, state-add_round_key-given, state-shift_rows_twice-given,
+    keys-with_round_constant-given, permute-schedule-given, state-add_round_key-given, state-shift_rows_twice-given,
     state-unbitslice-given, state-undo_shift_rows-given
 from Rattle.aes.specs.Aes128 use expanded
 from Rattle.aes.specs.Counter use counter_block, masked
@@ -186,4 +186,11 @@ counter-aes256_ctr = record {
       ≡ masked now.key.now (of_big_endian now.iv.now) now.text.now
           ((length now.text.now + 15) / 16);
   loop-rest-measure = λ now. length now.rest;
+}
+
+abbrev pub permute-schedule {𝓁} : permute-schedule-given {𝓁, _}
+permute-schedule = record {
+  loop-r = λ now.
+      (i half : ℕ) → i < now.r → half < 2
+      → part (get_or now.keys i []) half ≡ round_key (fips197.expanded now.key.now) i;
 }

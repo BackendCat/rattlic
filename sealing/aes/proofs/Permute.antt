@@ -1,0 +1,126 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Permute ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+use Rattle.aes.crate.assembly as assembly
+from Rattle.aes.crate.proofs.Machine use computes
+from Rattle.aes.crate.proofs.Pairs use valid-answer
+from Rattle.aes.crate.needs use counter-stream-returns-goal, permute-schedule-loop-r-preserved-goal, permute-transform-returns-goal
+from Rattle.aes.specs.Lemmas.Schedule use at_place, cipher-is
+from Rattle.aes.specs.State use block_of, part
+from Rattle.aes.specs.Lemmas.Ranges use block-size
+from Rattle.aes.specs.Permute use encrypted, output
+from Rattle.fips197.specs.Aes use byte, cipher
+from RattleAssembly.Proofs.Filling use get_or-tabulated, is_tabulated, length-tabulated
+from native.List use
+    drop, drop-drop, drop-take, ext_get_or, get_or-append, get_or-append_right, get_or-drop, get_or-take,
+    length, lengths, take, take-append_of_le, take-take, take_of_length-le
+from native.List use get_or-set-ne, get_or-set_same
+from std.List use List, [], ◌++◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+pub permute-schedule-loop-r-preserved {𝓁} : permute-schedule-loop-r-preserved-goal {𝓁}
+permute-schedule-loop-r-preserved known i h before inside =
+    let r = known.loop-r.r in
+    let keys = known.loop-r.keys in
+    let next = known.unbitslice-keys.result in
+    let standard = known.expanded_256-expanded.result in
+    let order : (i < r) ⊎ (i ≡ r) = omega in
+    elim order [
+      | inl earlier ↦
+          ap (λ k. part k h) (get_or-set-ne keys r i next [] λ same. omega)
+          ∙ known.loop-r.invariant i h earlier inside
+      | inr same ↦
+          rw (same, get_or-set_same keys r next [] omega)
+            (sym (known.unbitslice-keys.ensures.value h omega)
+              ∙ ap (λ k. block_of k h) (sym (at_place standard r _ [] known.element-expanded.is))
+              ∙ known.expanded_256-expanded.ensures.value r omega h omega)
+    ]
+
+-- Reading a lane recovers the sixteen bytes of one AES output.
+pub counter-stream-returns {𝓁} : counter-stream-returns-goal {𝓁}
+counter-stream-returns known l inside =
+    let key = known.args.key.now in
+    let blocks = known.counters-blocks.result in
+    let all = encrypted key blocks in
+    let exact : length all ≡ 128 = length-tabulated 128 _ in
+    ap (λ xs. part xs l) known.transform.ensures.value
+    ∙ ext_get_or 0 (part all l) (cipher key (part blocks l))
+        (grind (lengths, block-size key (part blocks l))) (λ i hi.
+          let small : i < 16 = grind lengths in
+          get_or-take 16 (drop (16 * l) all) i 0 small ∙ get_or-drop (16 * l) all i 0
+          ∙ get_or-tabulated 128 (output key blocks) _ omega
+          ∙ grind_qf only (small))
+    ∙ ap (cipher key) (known.counters-blocks.ensures.value l inside)
+
+abbrev Four : List ℕ → List ℕ → List ℕ → Type 0
+Four key xs ys = (l : ℕ) → l < 4 → part ys l ≡ cipher key (part xs l)
+
+one-byte : (key xs ys : List ℕ) → Four key xs ys → (i : ℕ) → i < 64
+    → byte ys i ≡ output key xs i
+one-byte key xs ys four i hi =
+    let l = i / 16 in
+    let j = i % 16 in
+    let index : 16 * l + j ≡ i = omega in
+    sym (get_or-take 16 (drop (16 * l) ys) j 0 omega ∙ get_or-drop (16 * l) ys j 0
+      ∙ ap (byte ys) index)
+    ∙ ap (λ v. byte v j) (four l omega)
+
+both : (key xs left right : List ℕ) → length left ≡ 64 → length right ≡ 64
+    → Four key (take 64 xs) left → Four key (drop 64 xs) right
+    → left ++ right ≡ encrypted key xs
+both key xs left right front back first second =
+    is_tabulated 128 (output key xs) _ (grind lengths) λ i bound.
+      let split : (i < 64) ⊎ (64 ≤ i) = omega in
+      elim split [
+        | inl early ↦
+            let l = i / 16 in
+            let same : part (take 64 xs) l ≡ part xs l =
+              rw (drop-take, take-take) grind in
+            get_or-append left right 0 i omega ∙ one-byte key _ _ first i early
+            ∙ ap (λ block. byte (cipher key block) (i % 16)) same
+        | inr late ↦
+            let j = i - length left in
+            let place : 64 + 16 * (j / 16) ≡ 16 * (i / 16) = omega in
+            let offset : j % 16 ≡ i % 16 = omega in
+            let same : part (drop 64 xs) (j / 16) ≡ part xs (i / 16) =
+              rw (drop-drop, place) in
+            get_or-append_right left right 0 i omega ∙ one-byte key _ _ second j omega
+            ∙ ap (λ block. byte (cipher key block) (j % 16)) same
+            ∙ ap (byte (cipher key (part xs (i / 16)))) offset
+      ]
+
+pub permute-transform-returns {𝓁} : permute-transform-returns-goal {𝓁}
+permute-transform-returns known =
+    let key = known.args.key.now in
+    let xs = known.args.blocks.old in
+    let left = known.encrypt_four.result in
+    let right = known.encrypt_four-2.result in
+    let front = known.encrypt_four.range-length in
+    let back = known.encrypt_four-2.range-length in
+    let fit = known.round_keys_256-fitted.ensures.value in
+    let size = known.round_keys_256-fitted.range-length in
+    let copied : known.borrow-index.new ≡ left ++ drop 64 xs =
+      known.index-3.ensures.value.1 ∙ ap (λ a. a ++ drop 64 xs) known.copy_from_slice-3.ensures.value in
+    let prefix : take 64 known.borrow-index.new ≡ left =
+      rw copied (take-append_of_le 64 left (drop 64 xs) omega ∙ take_of_length-le left {i = 64} omega) in
+    known.index-4.ensures.value.1
+    ∙ rw (prefix, known.copy_from_slice-4.ensures.value)
+        (both key xs left right front back
+          (λ l h. known.encrypt_four.ensures.value _ fit l h
+            ∙ rw (size, known.copy_from_slice.ensures.value, known.index.ensures.value)
+                (cipher-is key _))
+          (λ l h. known.encrypt_four-2.ensures.value _ fit l h
+            ∙ rw (size, known.copy_from_slice-2.ensures.value, known.index-2.ensures.value)
+                (cipher-is key _)))
+
+pub permute-transform-asm-by_hand {𝓁} : assembly.permute-transform {𝓁}
+permute-transform-asm-by_hand _ blocks keys tables key valid requires = record {
+  result = tt;
+  left = (encrypted key.now blocks.old, tt);
+  is_valid = (tt, (valid-answer key.now blocks.old valid.1.1.1.0, tt));
+  is_allowed = refl;
+  is_only = λ _ others _ same. (refl, λ i. (same i, tt));
+  computes = computes key.now blocks.old tables.now keys.now requires.0 valid.1.0 valid.0
+      valid.1.1.0 requires.1 valid.1.1.1.0;
+}

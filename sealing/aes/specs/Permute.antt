@@ -1,0 +1,148 @@
+-- Each register holds two blocks. Tables and keys are read at public offsets.
+from Prim.Native.Nat use ℕ, ◌%◌, ◌/◌, ◌<◌
+from Rattle.aes.specs.State use part
+from Rattle.fips197.specs.Aes use byte, cipher, expanded, round_key
+from RattleAssembly.Body use Body
+from RattleAssembly.Notation use
+    Instruction, add, at, cmp, equal, imm, indexed, jcc, jmp, label, mov, rax, rdi, rdx, ret, rsi,
+    size8, size16, vaddress, vand, vmov, vpshufb, vpsrl, vreg, vstore, vxor, vzeroupper
+from RattleAssembly.Proofs.Filling use tabulated
+from native.List use get_or
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ◌≡◌
+
+abbrev pub HasKeys : List ℕ → List (List ℕ) → Type 0
+HasKeys key keys =
+    (r half : ℕ) → r < 15 → half < 2 → part (get_or keys r []) half ≡ round_key (expanded key) r
+
+abbrev pub output : List ℕ → List ℕ → ℕ → ℕ
+output key blocks i = byte (cipher key (part blocks (i / 16))) (i % 16)
+
+abbrev pub encrypted : List ℕ → List ℕ → List ℕ
+encrypted key blocks = tabulated 128 (output key blocks)
+
+abbrev pub substitute : ℕ
+substitute = 0
+
+abbrev pub last : ℕ
+last = 1
+
+-- Registers 0, 6, 8 and 9 hold the four pairs. Before the first round,
+-- registers 1 and 2 map the input nibbles to the new basis.
+abbrev initial : ℕ → List Instruction
+initial x = [
+    vxor size8 x x (vreg 5),
+    vpsrl size16 4 x 4,
+    vand size8 3 x (vreg 7),
+    vand size8 4 4 (vreg 7),
+    vpshufb 3 1 (vreg 3),
+    vpshufb 4 2 (vreg 4),
+    vxor size8 x 3 (vreg 4)
+]
+
+-- For a + w(a + j), set b = a + j. The norm is N = aj + db^2.
+-- For nonzero a, b, j we have N/j = a + db + d/(1/a + 1/b).
+-- Exchange a and j for N/a. Bit 7 handles zero in the shuffles.
+abbrev invert : ℕ → List Instruction
+invert x = [
+    vpsrl size16 3 x 4,
+    vand size8 2 x (vreg 7),
+    vand size8 3 3 (vreg 7),
+    vxor size8 x 2 (vreg 3),
+    vpshufb 4 10 (vreg 2),
+    vpshufb 5 10 (vreg 3),
+    vpshufb 15 10 (vreg x),
+    vpshufb x 12 (vreg x),
+    vxor size8 4 4 (vreg 15),
+    vxor size8 5 5 (vreg 15),
+    vxor size8 2 2 (vreg x),
+    vxor size8 3 3 (vreg x),
+    vpshufb 4 11 (vreg 4),
+    vpshufb 5 11 (vreg 5),
+    vxor size8 2 2 (vreg 4),
+    vxor size8 3 3 (vreg 5)
+]
+
+-- The masks combine ShiftRows and the rotations within a column.
+abbrev ordinary : ℕ → List Instruction
+ordinary x = invert x ++ [
+    vmov 4 (vaddress (at rdx 416)),
+    vmov 15 (vaddress (at rdx 448)),
+    vpshufb 5 15 (vreg 2),
+    vpshufb 4 4 (vreg 3),
+    vpshufb 2 14 (vreg 2),
+    vpshufb 3 13 (vreg 3),
+    vxor size8 x 2 (vreg 3),
+    vxor size8 2 4 (vreg 5),
+    vxor size8 3 2 (vreg x),
+    vpshufb 2 2 (vaddress (at rdx 288)),
+    vpshufb 3 3 (vaddress (at rdx 320)),
+    vpshufb 4 x (vaddress (at rdx 352)),
+    vpshufb 5 x (vaddress (at rdx 384)),
+    vxor size8 4 4 (vreg 5),
+    vxor size8 2 2 (vreg 1),
+    vxor size8 x 3 (vreg 4),
+    vxor size8 x x (vreg 2)
+]
+
+abbrev finish : ℕ → List Instruction
+finish x = invert x ++ [
+    vpshufb 2 13 (vreg 2),
+    vpshufb 3 14 (vreg 3),
+    vxor size8 x 2 (vreg 3),
+    vxor size8 x x (vaddress (at rdx 544)),
+    vpshufb x x (vaddress (at rdx 288)),
+    vxor size8 x x (vreg 1)
+]
+
+-- rdi points to the counters, rsi to the schedule and rdx to the tables.
+-- Each round converts its key once. MixColumns preserves a constant column,
+-- so the affine constant can be folded into the key.
+abbrev pub code : List Instruction
+code = [
+    vmov 0 (vaddress (at rdi 0)),
+    vmov 6 (vaddress (at rdi 32)),
+    vmov 8 (vaddress (at rdi 64)),
+    vmov 9 (vaddress (at rdi 96)),
+    vmov 7 (vaddress (at rdx 0)),
+    vmov 1 (vaddress (at rdx 32)),
+    vmov 2 (vaddress (at rdx 64)),
+    vmov 10 (vaddress (at rdx 96)),
+    vmov 11 (vaddress (at rdx 128)),
+    vmov 12 (vaddress (at rdx 160)),
+    vmov 13 (vaddress (at rdx 192)),
+    vmov 14 (vaddress (at rdx 224)),
+    vmov 5 (vaddress (at rsi 0)),
+    mov rax (imm 64)
+] ++ initial 0 ++ initial 6 ++ initial 8 ++ initial 9 ++ [
+    label substitute,
+    cmp rax (imm 896),
+    jcc equal last,
+    vmov 1 (vaddress (at rdx 32)),
+    vmov 2 (vaddress (at rdx 64)),
+    vmov 3 (vaddress (indexed rsi rax size8 0)),
+    vpsrl size16 4 3 4,
+    vand size8 3 3 (vreg 7),
+    vand size8 4 4 (vreg 7),
+    vpshufb 3 1 (vreg 3),
+    vpshufb 4 2 (vreg 4),
+    vxor size8 1 3 (vreg 4),
+    vxor size8 1 1 (vaddress (at rdx 256))
+] ++ ordinary 0 ++ ordinary 6 ++ ordinary 8 ++ ordinary 9 ++ [
+    add rax (imm 64),
+    jmp substitute,
+    label last,
+    vmov 13 (vaddress (at rdx 480)),
+    vmov 14 (vaddress (at rdx 512)),
+    vmov 1 (vaddress (at rsi 896))
+] ++ finish 0 ++ finish 6 ++ finish 8 ++ finish 9 ++ [
+    vstore (at rdi 0) 0,
+    vstore (at rdi 32) 6,
+    vstore (at rdi 64) 8,
+    vstore (at rdi 96) 9,
+    vzeroupper,
+    ret
+]
+
+abbrev pub body : Body
+body = record { code = code; Claims = Unit }

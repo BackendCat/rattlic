@@ -8,6 +8,7 @@ mod cipher;
 mod columns;
 mod counter;
 mod keys;
+mod permute;
 mod sbox;
 mod state;
 

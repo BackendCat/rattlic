@@ -1,10 +1,12 @@
 -- AES-128, and AES-256 in counter mode. AES-256 itself is `sealing/third_party/rattle-tls/specs/Aes.antt`. A reader has to trust
--- that file, `Aes128`, `Counter` and `Allows`. `State` and `Rounds` only serve the contracts of private functions.
+-- that file, `Aes128`, `Counter` and `Allows`.
+-- `State`, `Rounds` and `Permute` serve the contracts of private functions.
 
 pub mod Aes128
 pub mod Counter
 pub mod State
 pub mod Rounds
+pub mod Permute
 -- What each function may do besides computing.
 pub mod Allows
 -- Theorems about the definitions. AnTT checks them, so a reader can skip their proofs.
@@ -15,3 +17,4 @@ pub use Rattle.aes.specs.Aes128 as aes128
 pub use Rattle.aes.specs.Counter as counter
 pub use Rattle.aes.specs.State as state
 pub use Rattle.aes.specs.Rounds as rounds
+pub use Rattle.aes.specs.Permute as permute

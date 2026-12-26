@@ -1,0 +1,141 @@
+-- Byte bounds needed to invert the specified rounds. The mathematical lists
+-- in the standard have natural number elements.
+from Prim.Native.Nat use bit_xor, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌
+from Rattle.aes.specs.Lemmas.Column use double-is, double-small
+from Rattle.aes.specs.Lemmas.Flipped use sbox-byte
+from Rattle.fips197.specs.Aes use
+    add_round_key, byte, cipher, cipher_expanded, expanded, final_round, key_temp, mix_byte, mix_column,
+    mix_columns, next_word, rcon, rcon_bytes, round, round_key, rounds, schedule, shift_rows, sub_bytes,
+    rot_word, sub_word, word, xor_word, xtimes
+from native.Bits use bit_xor-lt-two-pow
+from native.Bool use eqb, ltb
+from native.List use drop, get_elem?, length, take
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use some
+from std.Path use refl, subst, sym, ◌≡◌
+
+abbrev pub Small : List ℕ → Type 0
+Small [] = Unit {0}
+Small (b ∷ rest) = (b < 256) × Small rest
+
+pub from-bytes : (xs : List ℕ) → ((i b : ℕ) → get_elem? xs i ≡ some b → b < 256) → Small xs
+from-bytes [] _ = tt
+from-bytes (b ∷ xs) all = (all 0 b refl, from-bytes xs λ i. all (suc i))
+
+pub at : (xs : List ℕ) → Small xs → (i : ℕ) → byte xs i < 256
+at [] _ _ = omega
+at (_ ∷ xs) small zero = small.0
+at (_ ∷ xs) small (suc i) = at xs small.1 i
+
+pub joined : (xs ys : List ℕ) → Small xs → Small ys → Small (xs ++ ys)
+joined [] ys _ right = right
+joined (x ∷ xs) ys left right = (left.0, joined xs ys left.1 right)
+
+pub front : (n : ℕ) (xs : List ℕ) → Small xs → Small (take n xs)
+front zero xs small = tt
+front (suc n) [] _ = tt
+front (suc n) (x ∷ xs) small = (small.0, front n xs small.1)
+
+pub rest : (n : ℕ) (xs : List ℕ) → Small xs → Small (drop n xs)
+rest zero xs small = small
+rest (suc n) [] _ = tt
+rest (suc n) (x ∷ xs) small = rest n xs small.1
+
+choose : (test : Bool) (a b : List ℕ) → Small a → Small b → Small (cond test a b)
+choose true _ _ p _ = p
+choose false _ _ _ q = q
+
+pub sum : {a b : ℕ} → a < 256 → b < 256 → bit_xor a b < 256
+sum {a} {b} = bit_xor-lt-two-pow 8 a b
+
+word-small : (xs : List ℕ) (i : ℕ) → Small xs → Small (word xs i)
+word-small xs i p = (at xs p _, (at xs p _, (at xs p _, (at xs p _, tt))))
+
+xor-small : (x y : List ℕ) → Small x → Small y → Small (xor_word x y)
+xor-small x y p q =
+    let f = at x p in
+    let g = at y q in
+    (sum (f 0) (g 0), (sum (f 1) (g 1), (sum (f 2) (g 2), (sum (f 3) (g 3), tt))))
+
+sub-small : (xs : List ℕ) → Small (sub_word xs)
+sub-small xs = (sbox-byte _, (sbox-byte _, (sbox-byte _, (sbox-byte _, tt))))
+
+constant : (i : ℕ) → Small (rcon i)
+constant i =
+    let small : Small rcon_bytes = (omega, (omega, (omega, (omega, (omega, (omega, (omega, (omega, (omega, (omega, tt)))))))))) in
+    (at rcon_bytes small (i - 1), (omega, (omega, (omega, tt))))
+
+temp : (i : ℕ) (w : List ℕ) → Small w → Small (key_temp i w)
+temp i w small =
+    let low = sub_word (rot_word w) in
+    let high = rcon (i / 8) in
+    let half = eqb (i % 8) 4 in
+    choose (eqb (i % 8) 0) (xor_word low high) (cond half (sub_word w) w)
+      (xor-small low high (sub-small (rot_word w)) (constant (i / 8)))
+      (choose half (sub_word w) w (sub-small w) small)
+
+schedule-small : (key : List ℕ) (n : ℕ) → Small key → Small (schedule key n)
+unfolding schedule
+schedule-small key zero _ = tt
+schedule-small key (suc n) valid =
+    let xs = schedule key n in
+    let p = schedule-small key n valid in
+    let a = word xs (n - 8) in
+    let b = word xs (n - 1) in
+    joined xs (next_word key xs n) p (choose (ltb n 8) (word key n) (xor_word a (key_temp n b)) (word-small key n valid)
+      (xor-small a (key_temp n b) (word-small xs (n - 8) p) (temp n b (word-small xs (n - 1) p))))
+
+pub expanded-small : (key : List ℕ) → Small key → Small (expanded key)
+unfolding expanded
+expanded-small key = schedule-small key 60
+
+pub key-small : (keys : List ℕ) (n : ℕ) → Small keys → Small (round_key keys n)
+key-small keys n p = front 16 (drop (16 * n) keys) (rest (16 * n) keys p)
+
+double : {a : ℕ} → a < 256 → xtimes a < 256
+double {a} p = subst (λ x. x < 256) (sym (double-is a p)) (double-small a)
+
+mixed : {a b c d : ℕ} → a < 256 → b < 256 → c < 256 → d < 256 → mix_byte a b c d < 256
+mixed pa pb pc pd = sum (double pa) (sum (sum (double pb) pb) (sum pc pd))
+
+column : (a b c d : ℕ) → a < 256 → b < 256 → c < 256 → d < 256 → Small (mix_column a b c d)
+column a b c d p q r s =
+    (mixed p q r s, (mixed q r s p, (mixed r s p q, (mixed s p q r, tt))))
+
+columns : (xs : List ℕ) → Small xs → Small (mix_columns xs)
+columns xs p =
+    let f = at xs p in
+    let group : (i : ℕ) → Small (mix_column (byte xs i) (byte xs (i + 1)) (byte xs (i + 2)) (byte xs (i + 3))) =
+          λ i. column _ _ _ _ (f i) (f (i + 1)) (f (i + 2)) (f (i + 3)) in
+    let col = λ (i : ℕ). mix_column (byte xs i) (byte xs (i + 1)) (byte xs (i + 2)) (byte xs (i + 3)) in
+    joined (col 0) (col 4 ++ (col 8 ++ col 12)) (group 0)
+      (joined (col 4) (col 8 ++ col 12) (group 4) (joined (col 8) (col 12) (group 8) (group 12)))
+
+pub shifted : (s : List ℕ) → Small (shift_rows (sub_bytes s))
+shifted s =
+    (sbox-byte _, (sbox-byte _, (sbox-byte _, (sbox-byte _, (sbox-byte _, (sbox-byte _, (sbox-byte _, (sbox-byte _, (sbox-byte _, (sbox-byte _, (sbox-byte _, (sbox-byte _, (sbox-byte _, (sbox-byte _, (sbox-byte _, (sbox-byte _, tt))))))))))))))))
+
+pub added : (s k : List ℕ) → Small s → Small k → Small (add_round_key s k)
+added s k p q =
+    let f : (i : ℕ) → bit_xor (byte s i) (byte k i) < 256 = λ i. sum (at s p i) (at k q i) in
+    (f 0, (f 1, (f 2, (f 3, (f 4, (f 5, (f 6, (f 7, (f 8, (f 9, (f 10, (f 11, (f 12, (f 13, (f 14, (f 15, tt))))))))))))))))
+
+pub valid-rounds : (keys input : List ℕ) (n : ℕ) → Small keys → Small input → Small (rounds keys input n)
+unfolding rounds
+valid-rounds keys input zero p q = added input (round_key keys 0) q (key-small keys 0 p)
+valid-rounds keys input (suc n) p q =
+    let state = rounds keys input n in
+    let bytes = shift_rows (sub_bytes state) in
+    added (mix_columns bytes) (round_key keys (suc n)) (columns bytes (shifted state)) (key-small keys (suc n) p)
+
+pub valid-cipher : (key input : List ℕ) → Small key → Small (cipher key input)
+unfolding cipher cipher_expanded
+valid-cipher key input p =
+    let keys = expanded key in
+    let state = rounds keys input 13 in
+    added (shift_rows (sub_bytes state)) (round_key keys 14) (shifted state) (key-small keys 14 (expanded-small key p))
+
+pub block-size : (key input : List ℕ) → length (cipher key input) ≡ 16
+unfolding cipher cipher_expanded
+block-size key input = refl

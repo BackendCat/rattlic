@@ -3,9 +3,15 @@ mod proofs ⦃this_target : ThisTarget⦄ where
 pub mod Bytes
 pub mod Circuit
 pub mod Columns
+pub mod Encoded
 pub mod Expansion
 pub mod KeyWords
+pub mod Lanes
+pub mod Machine
 pub mod Moves
+pub mod Pairs
+pub mod Permute
+pub mod Shuffle
 pub mod Slices
 pub mod Transpose
 from Prim.Native.Nat use bit_xor, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
@@ -52,7 +58,7 @@ from Rattle.aes.specs.Lemmas.Flipped use
 from Rattle.aes.specs.Lemmas.Masked use
     IsStream, kept-lane, masked-by-stream, masked-split, masked-wraps, written-lane, xor-front
 from Rattle.aes.specs.Lemmas.Schedule use
-    at_place, fitted-next, key-fits, rounds-next, rounds-zero, stream-is
+    at_place, fitted-next, key-fits, rounds-next, rounds-zero
 from Rattle.aes.specs.Rounds use Fits, flipped, with_round_constant
 from Rattle.aes.specs.State use block_of, byte_at, part
 from Rattle.core.specs.Lemmas.Auto use with_elements
@@ -241,7 +247,7 @@ counter-xor-loop-i-preserved known =
 
 pub counter-xor-returns {𝓁} : counter-xor-returns-goal {𝓁}
 counter-xor-returns known =
-    let all : known.loop-i.i ≡ 64 = omega (known.loop-i.is-between, known.loop-i-test.is) in
+    let all : known.loop-i.i ≡ 128 = omega (known.loop-i.is-between, known.loop-i-test.is) in
     filled-zip bit_xor known.args.left.now known.args.right.now known.loop-i.mixed grind grind
       λ i inside. known.loop-i.invariant i grind
 
@@ -282,30 +288,28 @@ counter-aes256_ctr-loop-rest-preserved known =
     let n = known.loop-rest.counter in
     let rest = known.loop-rest.rest.now in
     let after = known.in-Some.field-0.1.now in
-    let stream = known.encrypt_four.result in
-    let got : (64 ≤ length rest)
-        × (known.in-Some.field-0.0.now ≡ take 64 rest)
-        × (after ≡ drop 64 rest) =
+    let stream = known.stream.result in
+    let got : (128 ≤ length rest)
+        × (known.in-Some.field-0.0.now ≡ take 128 rest)
+        × (after ≡ drop 128 rest) =
       grind (known.split_first_chunk.ensures.value, known.in-Some.is) in
     let more = (length after + 15) / 16 in
-    let count : (length rest + 15) / 16 ≡ 4 + more = grind (got.0, got.2, lengths) in
-    let is_stream : IsStream key n 4 stream =
-      stream-is key n _ known.counters.result stream
-        (ap (λ n. n - 1) known.round_keys_256-keys.range-length) known.counters.ensures.value
-        (known.encrypt_four.ensures.value _ known.round_keys_256-keys.ensures.value) in
-    let written : known.xor.result ≡ xor (take 64 rest) (take 64 stream) =
+    let count : (length rest + 15) / 16 ≡ 8 + more = grind (got.0, got.2, lengths) in
+    let is_stream : IsStream key n 8 stream =
+      known.stream.ensures.value in
+    let written : known.xor.result ≡ xor (take 128 rest) (take 128 stream) =
       known.xor.ensures.value
       ∙ ap (λ text. xor text stream) got.1
-      ∙ ap (xor (take 64 rest)) (sym (take_of_length-le stream {i = 64} grind)) in
+      ∙ ap (xor (take 128 rest)) (sym (take_of_length-le stream {i = 128} grind)) in
     let pushed : known.borrow-extend_from_slice.new ≡ known.loop-rest.output ++ known.xor.result =
       grind with_elements in
     let split : masked key n rest ((length rest + 15) / 16)
         ≡ known.xor.result ++ masked key known.wrapping_add-counter.result after more =
       ap (masked key n rest) count
-      ∙ masked-split key n 4 rest stream more is_stream
+      ∙ masked-split key n 8 rest stream more is_stream
       ∙ rw (sym written, sym got.2) refl
       ∙ ap (λ behind. known.xor.result ++ behind)
-          (masked-wraps key (n + 4) _ after more
+          (masked-wraps key (n + 8) _ after more
             (sym (grind known.wrapping_add-counter.ensures.value))) in
     ap (λ output. output ++ masked key known.wrapping_add-counter.result after more) pushed
     ∙ append_assoc known.loop-rest.output known.xor.result _
@@ -318,14 +322,12 @@ counter-aes256_ctr-returns known =
     let key = known.args.key.now in
     let n = known.loop-rest.counter in
     let rest = known.loop-rest.rest.now in
-    let stream = known.encrypt_four-2.result in
-    let short : length rest ≤ 64 =
+    let stream = known.stream-2.result in
+    let short : length rest ≤ 128 =
       grind (known.split_first_chunk.ensures.value, known.in-None.is) in
-    let is_stream : IsStream key n 4 stream =
-      stream-is key n _ known.counters-2.result stream
-        (ap (λ n. n - 1) known.round_keys_256-keys.range-length) known.counters-2.ensures.value
-        (known.encrypt_four-2.ensures.value _ known.round_keys_256-keys.ensures.value) in
-    let behind = drop known.len-2.result (replicate 64 0) in
+    let is_stream : IsStream key n 8 stream =
+      known.stream-2.ensures.value in
+    let behind = drop known.len-2.result (replicate 128 0) in
     let filled : known.borrow-index.new ≡ rest ++ behind =
       known.index.ensures.value.1
       ∙ ap (λ front. front ++ behind) known.copy_from_slice.ensures.value in
@@ -338,7 +340,7 @@ counter-aes256_ctr-returns known =
       grind with_elements in
     pushed
     ∙ ap (λ last. known.loop-rest.output ++ last)
-        (front ∙ sym (masked-by-stream key n 4 rest stream is_stream short))
+        (front ∙ sym (masked-by-stream key n 8 rest stream is_stream short))
     ∙ known.loop-rest.invariant
 
 -- ---- Keys

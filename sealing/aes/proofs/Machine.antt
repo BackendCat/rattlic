@@ -1,0 +1,175 @@
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.aes.crate.proofs.Lanes use Bytes, replace
+from Rattle.aes.crate.proofs.Pairs use Complete, Valid, bytes, finish, key-at, schedule, start
+from Rattle.aes.crate.proofs.Shuffle use Constants, constant, table, uniform
+use Rattle.aes.crate.proofs.Encoded as E
+from Rattle.aes.specs.Lemmas.Ranges use Small, expanded-small, front, rest, valid-rounds
+from Rattle.aes.specs.Lemmas.Schedule use rounds-next, rounds-zero
+use Rattle.aes.specs.Permute as labels
+from Rattle.aes.specs.Permute use HasKeys, code, encrypted
+from Rattle.aes.specs.State use part
+from Rattle.aes.types use permute-PERMUTATIONS
+from Rattle.fips197.specs.Aes use byte, cipher, cipher_expanded, expanded, final_round, round_key, rounds
+from RattleAssembly.Body use Argument, IsValid, array, passed, shared, unique, unsigned
+from RattleAssembly.Calls use Computes, Entry, Passed, registers_at, saved
+from RattleAssembly.Proofs.Filling use IsFilled, fills, unfilled
+from RattleAssembly.Proofs.Running use Contents, From, Job, begin, job, loaded, run, stored, within
+from RattleAssembly.State use Registers, rax, rdi, rdx, rsi, size8
+from std.List use List, [], ◌∷◌
+from std.Option use none
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+mod _ (key blocks tables : List ℕ) (keys : List (List ℕ)) where
+  abbrev pub arguments : List Argument
+  arguments = [ unique (array (unsigned size8) 128) blocks,
+      shared (array (array (unsigned size8) 64) 15) keys,
+      shared (array (unsigned size8) 576) tables,
+      shared (array (unsigned size8) 32) key ]
+
+  abbrev pub call : List Passed
+  call = passed arguments (encrypted key blocks, tt)
+
+  mod _ (has : HasKeys key keys) (fit : IsValid (array (array (unsigned size8) 64) 15) keys)
+      (valid : Valid 128 blocks) (small : Valid 576 tables) (same : tables ≡ permute-PERMUTATIONS)
+      (valid-key : Valid 32 key) where
+    mod _ (entry : Entry) (c : Contents)
+        (bounds : entry.general rdi + 128 < 2 ^ 64 × entry.general rsi + 960 < 2 ^ 64
+            × entry.general rdx + 576 < 2 ^ 64)
+        (constants : (k : ℕ) → c 2 k ≡ byte tables k)
+        (expanded-keys : (k : ℕ) → c 1 k ≡ schedule keys k) where
+      abbrev this : Job
+      this = job code call none entry
+
+      permutation : (n h : ℕ) → n < 18 → h < 2 → Bytes h (loaded size8 (32 * n) 32 (c 2)) (table n)
+      permutation = constant (λ i. constants i ∙ ap (λ l. byte l i) same)
+          (λ i hi. rw (constants i) (small.1 i hi))
+
+      -- The two conversion tables and one multiplication table are reloaded.
+      -- Their registers hold other values between rounds.
+      abbrev Fixed : Registers → ℕ → Type 0
+      Fixed s = Constants (s.vector 7) (loaded size8 32 32 (c 2)) (loaded size8 64 32 (c 2))
+          (s.vector 10) (s.vector 11) (s.vector 12) (s.vector 13) (s.vector 14) (loaded size8 448 32 (c 2))
+
+      abbrev Kept : Registers → Type 0
+      Kept s = (saved s ≡ saved (registers_at entry))
+          × (s.general rdi ≡ entry.general rdi)
+          × (s.general rsi ≡ entry.general rsi)
+          × (s.general rdx ≡ entry.general rdx)
+          × ((h : ℕ) → h < 2 → Fixed s h)
+
+      abbrev state-of : ℕ → ℕ → ℕ → List ℕ
+      state-of n p h = rounds (expanded key) (part blocks (2 * p + h)) n
+
+      size : (n p h : ℕ) → Small (state-of n p h)
+      size n p h =
+          valid-rounds _ _ n (expanded-small key (bytes key valid-key))
+            (front 16 _ (rest (16 * (2 * p + h)) blocks (bytes blocks valid)))
+
+      abbrev Pair : ℕ → ℕ → ℕ → Type 0
+      Pair n p v = (h : ℕ) → h < 2 → E.Encoded h v (state-of n p h)
+
+      abbrev After : ℕ → Registers → Type 0
+      After n s = Pair n 0 (s.vector 0) × Pair n 1 (s.vector 6)
+          × Pair n 2 (s.vector 8) × Pair n 3 (s.vector 9)
+
+      last-round : (n : ℕ) (xs : List ℕ) → n ≡ 13
+          → final_round (rounds (expanded key) xs n) (round_key (expanded key) 14) ≡ cipher key xs
+      unfolding cipher cipher_expanded
+      last-round n xs last = rw last
+
+      -- Four consecutive stores cover the output and nothing beyond it.
+      written : (a b d e : ℕ)
+          → Complete key blocks 0 a → Complete key blocks 1 b
+          → Complete key blocks 2 d → Complete key blocks 3 e
+          → (i : ℕ) → i < 128
+          → stored size8 96 32 e (stored size8 64 32 d
+              (stored size8 32 32 b (stored size8 0 32 a (c 0)))) i ≡ byte (encrypted key blocks) i
+      written a b d e one two three four =
+          let empty : IsFilled 0 (c 0) (byte (encrypted key blocks)) (c 0) = unfilled in
+          let first = fills {size = size8} {count = 32} {value = a} empty (finish key blocks 0 omega one) in
+          let second = fills {size = size8} {count = 32} {value = b} first (finish key blocks 1 omega two) in
+          let third = fills {size = size8} {count = 32} {value = d} second (finish key blocks 2 omega three) in
+          (fills {size = size8} {count = 32} {value = e} third (finish key blocks 3 omega four)).below
+
+      by_rounds : (fuel n : ℕ) (s : Registers)
+          → n < 14 → 14 ≤ n + fuel → Kept s → s.general rax ≡ 64 * (n + 1)
+          → After n s → From this labels.substitute s c
+      by_rounds zero n s below enough kept offset state = absurd omega
+      by_rounds (suc fuel) n s below enough kept offset state =
+          let fixed = kept.4 in
+          let parts = λ (p v : ℕ) (pair : Pair n p v) (h : ℕ) (hh : h < 2).
+            E.invert hh (fixed h hh) {xs = state-of n p h} (pair h hh) in
+          run (
+            λ last.
+              let done : n ≡ 13 = grind_qf in
+              let end = λ (p v : ℕ) (pair : Pair n p v) (h : ℕ) (hh : h < 2).
+                let final = E.last hh {xs = state-of n p h} (parts p v pair h hh) (size n p h)
+                    (key-at has fit expanded-keys 14 h omega hh)
+                    (permutation 15 h omega hh) (permutation 16 h omega hh)
+                    (permutation 17 h omega hh) (permutation 9 h omega hh) in
+                replace final.1 (last-round n _ done) in
+              run (
+                within 2 480 omega (within 2 512 omega (within 1 896 omega (
+                within 2 544 omega (within 2 288 omega (
+                within 2 544 omega (within 2 288 omega (
+                within 2 544 omega (within 2 288 omega (
+                within 2 544 omega (within 2 288 omega (
+                within 0 0 omega (within 0 32 omega (within 0 64 omega (within 0 96 omega (
+                  kept.0, tt, (written _ _ _ _ (end 0 _ state.0) (end 1 _ state.1)
+                      (end 2 _ state.2) (end 3 _ state.3), tt)
+                )))))))))))))))),
+            λ more.
+              let ordinary : n + 1 < 14 = grind_qf in
+              let next = λ (p v : ℕ) (pair : Pair n p v) (h : ℕ) (hh : h < 2).
+                let step = E.ordinary hh (fixed h hh) {xs = state-of n p h}
+                    (parts p v pair h hh) (size n p h) (key-at has fit expanded-keys (n + 1) h omega hh)
+                    (permutation 8 h omega hh) (permutation 13 h omega hh)
+                    (permutation 9 h omega hh) (permutation 10 h omega hh)
+                    (permutation 11 h omega hh) (permutation 12 h omega hh) in
+                E.replace step.1 (sym (rounds-next (expanded key) (part blocks (2 * p + h)) n)) in
+              within 2 32 omega (within 2 64 omega (within 1 (64 * (n + 1)) omega (within 2 256 omega (
+                within 2 416 omega (within 2 448 omega (within 2 288 omega (within 2 320 omega (
+                  within 2 352 omega (within 2 384 omega (
+                within 2 416 omega (within 2 448 omega (within 2 288 omega (within 2 320 omega (
+                  within 2 352 omega (within 2 384 omega (
+                within 2 416 omega (within 2 448 omega (within 2 288 omega (within 2 320 omega (
+                  within 2 352 omega (within 2 384 omega (
+                within 2 416 omega (within 2 448 omega (within 2 288 omega (within 2 320 omega (
+                  within 2 352 omega (within 2 384 omega (
+                    by_rounds fuel (n + 1) _ omega omega kept omega
+                      (next 0 _ state.0, next 1 _ state.1, next 2 _ state.2, next 3 _ state.3)
+                )))))))))))))))))))))))))))))
+
+    pub computes : Computes code call none
+    computes = begin omega λ entry known.
+        let passes = known.passes in
+        let memory = byte tables in
+        let fixed = λ (h : ℕ) (hh : h < 2).
+          let read = λ (n : ℕ) (hn : n < 18).
+            constant {memory = memory} (λ k. ap (λ t. byte t k) same) small.1 n h hn hh in
+          let all : Constants (loaded size8 0 32 memory) (loaded size8 32 32 memory)
+              (loaded size8 64 32 memory) (loaded size8 96 32 memory) (loaded size8 128 32 memory)
+              (loaded size8 160 32 memory) (loaded size8 192 32 memory) (loaded size8 224 32 memory)
+              (loaded size8 448 32 memory) h = record {
+            mask = uniform 0 15 refl (read 0 omega);
+            first = read 1 omega;
+            second = read 2 omega;
+            inverse = read 3 omega;
+            divide = read 4 omega;
+            multiply = read 5 omega;
+            left = read 6 omega;
+            right = read 7 omega;
+            twice = read 14 omega;
+          } in all in
+        let initial = λ (p : ℕ) (hp : p < 4) (h : ℕ) (hh : h < 2).
+          let input = start {memory = byte blocks} blocks valid (λ i. refl) p h hp hh in
+          let first = E.initial hh (fixed h hh) input
+              (key-at {memory = schedule keys} has fit (λ i. refl) 0 h omega hh) in
+          E.replace first.1 (sym (rounds-zero (expanded key) (part blocks (2 * p + h)))) in
+        within 0 0 omega (within 0 32 omega (within 0 64 omega (within 0 96 omega (
+          within 2 0 omega (within 2 32 omega (within 2 64 omega (within 2 96 omega (
+            within 2 128 omega (within 2 160 omega (within 2 192 omega (within 2 224 omega (
+              within 1 0 omega (by_rounds entry _ omega (λ i. refl) (λ i. refl) 14 0 _ omega omega
+                (refl, refl, refl, refl, fixed) refl
+                (initial 0 omega, initial 1 omega, initial 2 omega, initial 3 omega))
+          ))))))))))))

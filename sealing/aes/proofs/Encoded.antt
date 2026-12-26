@@ -1,0 +1,89 @@
+-- Fast rounds keep each byte in the subfield basis, including after MixColumns.
+-- Only the last round needs the output in the original basis.
+from Prim.Native.Nat use bit_xor, ℕ, ◌%◌, ◌/◌, ◌<◌
+from Rattle.aes.crate.proofs.Lanes use Bytes, block, high, low, permute, pick, plus, same-vector, small
+from Rattle.aes.crate.proofs.Shuffle use
+    Constants, back, column, column-is, encode, inverse-parts, substitution, table, uniform
+from Rattle.aes.crate.proofs.Bytes use vector, vector-eq
+from Rattle.aes.specs.Lemmas.Ranges use Small, at
+from Rattle.fips197.specs.Aes use
+    add_round_key, byte, final_round, mix_byte, round, sbox, sub_bytes
+from std.List use List
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+abbrev pub Encoded : ℕ → ℕ → List ℕ → Type 0
+Encoded h v xs = Bytes h v (λ i. encode (byte xs i))
+
+pub replace : {h v : ℕ} {xs ys : List ℕ} → Encoded h v xs → xs ≡ ys → Encoded h v ys
+replace input same = record { at = λ i hi. input.at i hi ∙ ap (λ xs. encode (byte xs i)) same }
+
+abbrev pub Parts : ℕ → List ℕ → Type 0
+Parts h xs = (v u : ℕ) × Bytes h v (λ i. (inverse-parts (encode (byte xs i))).0)
+    × Bytes h u (λ i. (inverse-parts (encode (byte xs i))).1)
+
+-- The four masks rotate a shifted column by zero, one, two and three places.
+pub column-vector : (xs key : List ℕ) → Small xs
+    → vector (λ i. column (byte xs (table 9 i)) (byte xs (table 10 i)) (byte xs (table 11 i))
+        (byte xs (table 12 i)) (byte key i)) ≡ vector (λ i. encode (byte (round xs key) i))
+column-vector xs key valid =
+    let s = λ (j i : ℕ). sbox (byte xs (table j i)) in
+    vector-eq _ (λ i. encode (bit_xor (mix_byte (s 9 i) (s 10 i) (s 11 i) (s 12 i)) (byte key i)))
+      λ i hi. column-is _ _ _ _ _ (at xs valid _) (at xs valid _) (at xs valid _) (at xs valid _)
+
+mod _ {h : ℕ} (half : h < 2) {v7 v8 v9 v10 v11 v12 v13 v14 v15 : ℕ}
+    (t : Constants v7 v8 v9 v10 v11 v12 v13 v14 v15 h) where
+  abbrev pub convert : {v : ℕ} {xs : List ℕ} → Bytes h v (byte xs) → (w : ℕ) × Encoded h w xs
+  convert {v} {xs} input =
+      let z = plus half (permute half t.first (low half input t.mask))
+          (permute half t.second (high half input t.mask)) in
+      (_, record {
+        at = λ i hi.
+          let top : byte xs i / 16 % 16 ≡ byte xs i / 16 = omega (small input i hi) in
+          z.at i hi ∙ ap (λ k. bit_xor (pick (table 1) (byte xs i % 16)) (pick (table 2) k)) (sym top);
+      })
+
+  abbrev pub initial : {v k : ℕ} {xs key : List ℕ} → Bytes h v (byte xs) → Bytes h k (byte key)
+      → (w : ℕ) × Encoded h w (add_round_key xs key)
+  initial {v} {k} {xs} {key} input round-key =
+      convert {xs = add_round_key xs key} (block (plus half input round-key) (add_round_key xs key) refl)
+
+  abbrev pub invert : {v : ℕ} {xs : List ℕ} → Encoded h v xs → Parts h xs
+  invert input =
+      let a = low half input t.mask in
+      let j = high half input t.mask in
+      let b = plus half a j in
+      let ia = permute half t.inverse a in
+      let ij = permute half t.inverse j in
+      let ib = permute half t.inverse b in
+      let d = permute half t.multiply b in
+      let right = plus half (plus half a d) (permute half t.divide (plus half ia ib)) in
+      let left = plus half (plus half j d) (permute half t.divide (plus half ij ib)) in
+      (_, _, right, left)
+
+  abbrev pub ordinary : {k m a b c d e : ℕ} {xs key : List ℕ}
+      → Parts h xs → Small xs → Bytes h k (byte key)
+      → Bytes h m (table 8) → Bytes h a (table 13)
+      → Bytes h b (table 9) → Bytes h c (table 10) → Bytes h d (table 11) → Bytes h e (table 12)
+      → (w : ℕ) × Encoded h w (round xs key)
+  ordinary {k} {m} {a} {b} {c} {d} {e} {xs} {key} parts valid round-key offset twice rows one two three =
+      let with-key = plus half (convert {xs = key} round-key).1 (uniform 8 (encode 99) refl offset) in
+      let single = plus half (permute half t.right parts.2) (permute half t.left parts.3) in
+      let double = plus half (permute half twice parts.3) (permute half t.twice parts.2) in
+      let triple = plus half double single in
+      let others = plus half (permute half single two) (permute half single three) in
+      let first = plus half (permute half double rows) with-key in
+      let rest = plus half (permute half triple one) others in
+      (_, same-vector (plus half rest first) (column-vector xs key valid))
+
+mod _ {h : ℕ} (half : h < 2) where
+  abbrev pub last : {k a b c d : ℕ} {xs key : List ℕ}
+      → Parts h xs → Small xs → Bytes h k (byte key)
+      → Bytes h a (table 15) → Bytes h b (table 16) → Bytes h c (table 17) → Bytes h d (table 9)
+      → (w : ℕ) × Bytes h w (byte (final_round xs key))
+  last {k} {a} {b} {c} {d} {xs} {key} parts valid round-key left right offset rows =
+      let linear = plus half (permute half left parts.2) (permute half right parts.3) in
+      let changed = plus half linear (uniform 17 99 refl offset) in
+      let equal : vector (λ i. back (byte xs i)) ≡ sub_bytes xs =
+        vector-eq _ (λ i. sbox (byte xs i)) λ i hi. substitution _ (at xs valid i) in
+      let substituted = block changed (sub_bytes xs) equal in
+      (_, block (plus half (permute half substituted rows) round-key) _ refl)

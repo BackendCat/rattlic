@@ -52,7 +52,7 @@ fn expanded_128(key: &[u8; 16]) -> [State; 11]
 }
 
 /// The same for AES-256, where every other round key has no `RotWord` and no round constant.
-fn expanded_256(key: &[u8; 32]) -> [State; 15]
+pub fn expanded_256(key: &[u8; 32]) -> [State; 15]
     ensures { specs.rounds.AreStandardKeys (specs.fips197.expanded key.now) result }
 {
     let (first, second) = key.split_at(16);

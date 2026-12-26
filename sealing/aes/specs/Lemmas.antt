@@ -1,4 +1,6 @@
+pub mod Column
 pub mod Filled
 pub mod Flipped
 pub mod Masked
+pub mod Ranges
 pub mod Schedule

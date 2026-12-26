@@ -1,0 +1,15 @@
+from Prim.Native.Nat use bit_xor, ℕ, ◌%◌, ◌*◌, ◌<◌
+from Rattle.fips197.specs.Aes use xtimes
+from native.Bits use bit_xor-lt-two-pow, bit_xor-zero, test_bit, test_bit_def
+from std.Bool use cond
+from std.Path use ◌≡◌
+
+-- The carry goes to positions 0, 1, 3 and 4.
+abbrev pub doubled : ℕ → ℕ
+doubled b = bit_xor (b * 2 % 256) (cond (test_bit b 7) 27 0)
+
+pub double-is : (b : ℕ) → b < 256 → xtimes b ≡ doubled b
+double-is b small = grind_qf (test_bit_def b 7, bit_xor-zero (b * 2 % 256))
+
+pub double-small : (b : ℕ) → doubled b < 256
+double-small b = bit_xor-lt-two-pow 8 _ _ omega grind_qf

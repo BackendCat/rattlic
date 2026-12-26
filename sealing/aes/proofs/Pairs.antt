@@ -1,0 +1,84 @@
+-- The buffers as seen by the code. Only the first two copies of each round key are read.
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌
+from Rattle.aes.crate.proofs.Lanes use Bytes
+from Rattle.aes.specs.Lemmas.Ranges use
+    Small, at, from-bytes, valid-cipher
+from Rattle.aes.specs.Lemmas.Schedule use at_place, in_place
+from Rattle.aes.specs.Permute use HasKeys, encrypted, output
+from Rattle.aes.specs.State use part
+from Rattle.fips197.specs.Aes use byte, cipher, expanded, round_key
+from RattleAssembly.Body use IsValid, array, unsigned
+from RattleAssembly.Proofs.Filling use get_or-tabulated, length-tabulated
+from RattleAssembly.Proofs.Lanes use lane-joined
+from RattleAssembly.Proofs.Running use loaded
+from RattleAssembly.State use lane, size8
+from native.List use drop, get_or, get_or-drop, get_or-take
+from native.Nat use mod-eq_of_lt
+from std.List use List, []
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+abbrev pub Valid : ℕ → List ℕ → Type 0
+Valid n = IsValid (array (unsigned size8) n)
+
+pub bytes : {n : ℕ} (xs : List ℕ) → Valid n xs → Small xs
+bytes xs valid = from-bytes xs λ i b there.
+    rw (← at_place xs i b 0 there) (valid.1 i (omega (in_place xs i b there, valid.0)))
+
+abbrev pub schedule : List (List ℕ) → ℕ → ℕ
+schedule keys i = byte (get_or keys (i / 64) []) (i % 64)
+
+pub key-at : {key : List ℕ} {keys : List (List ℕ)} {memory : ℕ → ℕ}
+    → HasKeys key keys
+    → IsValid (array (array (unsigned size8) 64) 15) keys
+    → ((k : ℕ) → memory k ≡ schedule keys k)
+    → (r h : ℕ) → r < 15 → h < 2
+    → Bytes h (loaded size8 (64 * r) 32 memory) (byte (round_key (expanded key) r))
+key-at {key} {keys} {memory} has valid reads r h hr hh = record {
+  at = λ i hi.
+    let index = 16 * h + i in
+    let row : (64 * r + index) / 64 ≡ r = omega in
+    let offset : (64 * r + index) % 64 ≡ index = omega in
+    let xs = get_or keys r [] in
+    let read : memory (64 * r + index) ≡ byte xs index = rw (reads _, row, offset) in
+    lane-joined size8 index 32 _ omega
+      ∙ ap (λ b. b % 256) read
+      ∙ mod-eq_of_lt ((valid.1 r hr).1 index omega)
+      ∙ sym (get_or-take 16 (drop (16 * h) xs) i 0 hi ∙ get_or-drop (16 * h) xs i 0)
+      ∙ ap (λ l. byte l i) (has r h hr hh);
+}
+
+pub start : {memory : ℕ → ℕ} (blocks : List ℕ) → Valid 128 blocks
+    → ((k : ℕ) → memory k ≡ byte blocks k)
+    → (p h : ℕ) → p < 4 → h < 2
+    → Bytes h (loaded size8 (32 * p) 32 memory) (byte (part blocks (2 * p + h)))
+start blocks valid reads p h hp hh = record {
+  at = λ i hi.
+    let index = 16 * h + i in
+    let at : 32 * p + index ≡ 16 * (2 * p + h) + i = omega in
+    lane-joined size8 index 32 _ omega
+      ∙ rw (reads _) (mod-eq_of_lt (valid.1 _ omega))
+      ∙ ap (byte blocks) at
+      ∙ sym (get_or-take 16 (drop (16 * (2 * p + h)) blocks) i 0 hi ∙ get_or-drop (16 * (2 * p + h)) blocks i 0);
+}
+
+pub valid-answer : (key blocks : List ℕ) → Valid 32 key → Valid 128 (encrypted key blocks)
+valid-answer key blocks valid =
+    (length-tabulated 128 _, λ i hi.
+      rw (get_or-tabulated 128 (output key blocks) i hi)
+        (at _ (valid-cipher key _ (bytes key valid)) _))
+
+abbrev pub Complete : List ℕ → List ℕ → ℕ → ℕ → Type 0
+Complete key blocks p v =
+    (h : ℕ) → h < 2 → Bytes h v (byte (cipher key (part blocks (2 * p + h))))
+
+pub finish : (key blocks : List ℕ) (p : ℕ) {v : ℕ}
+    → p < 4 → Complete key blocks p v
+    → (i : ℕ) → i < 32 → lane size8 i v ≡ byte (encrypted key blocks) (32 * p + i)
+finish key blocks p {v} hp done i hi =
+    let index : 16 * (i / 16) + i % 16 ≡ i = omega in
+    let which : (32 * p + i) / 16 ≡ 2 * p + i / 16 = omega in
+    let offset : (32 * p + i) % 16 ≡ i % 16 = omega in
+    ap (λ k. lane size8 k v) (sym index)
+    ∙ (done (i / 16) omega).at (i % 16) omega
+    ∙ sym (get_or-tabulated 128 (output key blocks) (32 * p + i) omega
+        ∙ rw (which, offset) refl)
