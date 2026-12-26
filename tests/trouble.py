@@ -138,6 +138,7 @@ def check_small_disks(repository, parent):
 
     run = on_disk("size=2m")
     expect("too few bytes", (run.returncode, b"2800000 bytes" in run.stderr, b"target" in run.stdout), (2, True, False))
+    expect("how to recover less", b"--path PATH" in run.stderr, True)
     run = on_disk("size=2m", "--skip-space-check")
     expect("a disk that gets full", (run.returncode, os.strerror(errno.ENOSPC).encode() in run.stderr), (2, True))
     expect("what is there then", run.stdout.endswith(b"\ntarget.incomplete\n"), True)

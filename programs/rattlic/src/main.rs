@@ -85,11 +85,13 @@ impl From<Error> for Failure {
             Error::WrongPassword => WRONG_PASSWORD,
             _ => NOT_DONE,
         };
-        let message = if let Error::NoRoom(..) = error {
-            format!("{error}\nif it can take more, because it compresses, add `--skip-space-check`")
-        } else {
-            error.to_string()
-        };
+        let mut message = error.to_string();
+        if matches!(error, Error::NoRoom(..) | Error::TooManyEntries(..)) {
+            message.push_str("\ntry a larger disk or restore one file or folder with `--path PATH`");
+        }
+        if matches!(error, Error::NoRoom(..)) {
+            message.push_str("\nif it can take more, because it compresses, add `--skip-space-check`");
+        }
         Failure { message, status }
     }
 }
