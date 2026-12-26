@@ -269,6 +269,7 @@ def check_first_backup(parent):
     letter.chmod(0)
     try:
         run = program("backup", repository, source)
+        expect("a first gap is visible", b"[incomplete]" in program("snapshots", repository).stdout, True)
         expect("the first backup missed a letter", (run.returncode, b"missing:" in run.stdout), (1, True))
     finally:
         letter.chmod(0o600)

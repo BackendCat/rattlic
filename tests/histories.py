@@ -65,6 +65,8 @@ class Model:
             for path in missing | empty:
                 item = path / "file" if path in empty else path
                 if item not in self.last:
+                    if path in missing and not accept and all(n in self.marked for n in self.live):
+                        gaps[path] = None
                     continue
                 previous = self.last[item]
                 if accept and accept >= previous and item not in self.live[accept][1]:
@@ -76,7 +78,7 @@ class Model:
             for line in lines.decode().splitlines():
                 if line.startswith("incomplete: "):
                     words = shlex.split(line)
-                    told[Path(words[1])] = words[-1]
+                    told[Path(words[1])] = None if "no earlier unmarked snapshot" in line else words[-1]
                 if line.startswith("missing: "):
                     absent.add(Path(shlex.split(line)[1].removesuffix(":")))
             expect("missing", absent, missing)

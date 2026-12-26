@@ -243,6 +243,29 @@ def empty_source(parent):
     print("five empty saves name the original until recovery or acceptance")
 
 
+def first_denial(parent):
+    repo, source = parent / "initial", parent / "letters"
+    blocked = source / "private"
+    blocked.mkdir(parents=True)
+    (blocked / "letter").write_text("saved later")
+    (source / "other").touch()
+    Forged(repo, PASSWORD)
+    blocked.chmod(0)
+    try:
+        for _ in range(2):
+            marked, lines = save(repo, source, status=1, marked=True)
+            expect("no invented prior copy", b"no earlier unmarked snapshot" in lines and b"was in snapshot" not in lines, True)
+            expect("visible in snapshots", b"[incomplete]" in program("snapshots", repo).stdout, True)
+        expire(repo, 1, [], held=True)
+        save(repo, source, accept=marked, status=1)
+        save(repo, source, status=1)
+    finally:
+        blocked.chmod(0o700)
+    saved, _ = save(repo, source)
+    expect("letter after recovery", restic(repo, "dump", saved, blocked / "letter"), "saved later")
+    print("first denied folder marked until approval or recovery")
+
+
 def unreadable(parent):
     repository, source = parent / "rights", parent / "private"
     source.mkdir()
@@ -257,7 +280,7 @@ def unreadable(parent):
     save(repository, source, status=1, accept=marked)
     save(repository, source, status=1)
     for night in range(5):
-        save(repository, file, status=1)
+        save(repository, file, status=1, marked=True)
     file.chmod(0o600)
     save(repository, file)
     file.chmod(0)
@@ -265,7 +288,7 @@ def unreadable(parent):
     save(repository, file, status=1, accept=marked)
     save(repository, file, status=1)
     file.chmod(0o600)
-    print("an unreadable file marks only while it had a readable predecessor")
+    print("an unreadable file marks before a baseline or after a readable predecessor")
 
 
 def named_gaps(parent):
@@ -409,7 +432,7 @@ def vouching(parent):
 
         # On its first night the clock was set back, so it was compared with nothing.
         repository, source, file, nights = nights_without_marks(parent, "clock", version, 5, 5, year=2100)
-        first, lines = save(repository, source, status=1)
+        first, lines = save(repository, source, status=1, marked=True)
         expect("a clock set back", b"the clock looks wrong" in lines, True)
         nights = [rewritten(repository, name, time=f"2020-01-{day:02}T00:00:00Z") for day, name in enumerate(nights, 1)]
         rewritten(repository, first, time="2001-01-01T00:00:00Z", parent=nights[-1])
@@ -461,7 +484,9 @@ def older_last(parent):
         home = parent / f"home {version}"
         home.mkdir()
         docs.rename(home / "docs")
-        ours = [save(repository, home, status=1)[0] for _ in range(4)]
+        reviewed, _ = save(repository, home, status=1, marked=True)
+        ours = [reviewed, save(repository, home, status=1, accept=reviewed)[0]]
+        ours.extend(save(repository, home, status=1)[0] for _ in range(2))
         run = program("forget", "--keep-last", 3, repository)
         left = {path.name for path in (repository / "snapshots").iterdir()}
         # Only the other host has a copy of file 7. Its fifth night is
@@ -774,6 +799,7 @@ if __name__ == "__main__":
         moves(parent)
         crossing(parent)
         empty_source(parent)
+        first_denial(parent)
         unreadable(parent)
         named_gaps(parent)
         stale_approval(parent)

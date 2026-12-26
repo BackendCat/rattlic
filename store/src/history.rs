@@ -157,9 +157,8 @@ struct Lookup<'a> {
 impl Repository {
     pub(crate) fn compare(&self, history: History<'_>, requests: &Requests, saved: &mut Saved, packs: &[Pack], faults: &mut Vec<Error>) -> Option<Mark> {
         let History { previous, accept, expired, uncertain, .. } = history;
-        if previous.is_empty() && !uncertain {
-            return None;
-        }
+        // A marked night alone cannot establish that a missing entry was never saved.
+        let no_baseline = previous.iter().all(|found| found.incomplete());
         let missing = saved.missing.iter().filter_map(|(path, what)| match what {
             Unsaved::Entry(_) | Unsaved::LeftOut | Unsaved::Replaced => Some((path, false)),
             Unsaved::Changed | Unsaved::Attributes(_) => None,
@@ -197,6 +196,17 @@ impl Repository {
         if uncertain {
             saved.recovery.clear();
             asked.iter_mut().for_each(|one| one.answer(Earlier::Unknown, None));
+        }
+        // Until the first unmarked night, a denied entry is a gap in its own right.
+        // An empty folder can be intentional. A root-only recovery folder has its own notice.
+        if no_baseline && !uncertain {
+            for one in &mut asked {
+                if !one.empty && one.gap.is_none() && !saved.recovery.contains(one.path)
+                    && needs_mark(Earlier::Unknown, false, one.requested, one.accepted_through.is_some())
+                {
+                    one.gap = Some(Gap { previous: None, path: one.path.clone(), empty: false, uncertain: false });
+                }
+            }
         }
         let gaps: Vec<_> = asked.into_iter().filter_map(|one| one.gap).collect();
         if gaps.is_empty() { None } else { Some(Mark { gaps, expired: expired.map(|named| named.id.clone()) }) }

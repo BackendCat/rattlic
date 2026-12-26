@@ -245,6 +245,25 @@ def literal(job):
     assert len(set(first.parent.iterdir()) - {first}) == 1
 
 
+def denied(job):
+    folder = job.source / "private"
+    folder.mkdir()
+    (folder / "letter").write_text("Sunday")
+    folder.chmod(0)
+    try:
+        for _ in range(2):
+            run = job.run()
+            assert run.returncode == 1 and job.steps == STEPS, run
+            lines = job.problems.read_text().splitlines()
+            assert [line.split(":")[0] for line in lines] == ["incomplete", "missing"], lines
+            assert all(str(folder) in line and line in run.stdout for line in lines)
+            assert "--accept-missing" in job.report.read_text()
+    finally:
+        folder.chmod(0o700)
+    assert job.run().returncode == 0
+    assert not job.problems.read_bytes()
+
+
 def refused(job):
     partial = job.repo / "snapshots" / ("0" * 64 + ".partial")
     partial.write_bytes(b"unfinished")
@@ -297,7 +316,7 @@ def main(args):
         raise SystemExit(__doc__)
     observations(args[0] if args else None, observe)
     if not observe:
-        for check in ([nights, literal, refused, held, short_report] if args else [statuses, summary, failures, unsafe, recovery]):
+        for check in ([nights, literal, denied, refused, held, short_report] if args else [statuses, summary, failures, unsafe, recovery]):
             with tempfile.TemporaryDirectory() as folder:
                 check(Job(Path(folder).resolve(), args[0] if args else None))
         print("Nightly checks passed.")

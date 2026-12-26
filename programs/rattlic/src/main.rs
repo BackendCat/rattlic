@@ -332,6 +332,10 @@ fn backup(folder: &Path, paths: &[&Path], accept_missing: Option<&str>) -> Resul
     }
     if let Some(Mark { gaps, expired }) = &mark {
         for Gap { previous, path, empty, uncertain } in gaps {
+            if previous.is_none() && !*uncertain {
+                lines.push(format!("incomplete: {} is not saved, and there is no earlier unmarked snapshot to compare", shown(path)));
+                continue;
+            }
             let now = if *empty { "is empty" } else { "is not saved" };
             let before = match (uncertain, empty) {
                 (true, _) => "nobody can say what was there in",
