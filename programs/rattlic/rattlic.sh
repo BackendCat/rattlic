@@ -7,6 +7,7 @@ if [ -t 0 ]; then
   settings=$(stty -g)
   trap 'stty "$settings"' EXIT
   trap 'exit 130' HUP TERM
+  trap 'exit 131' QUIT
   trap 'stty "$settings"; trap - INT; kill -INT $$' INT
   stty -echo
 fi

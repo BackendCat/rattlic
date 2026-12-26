@@ -28,7 +28,7 @@ def on_terminal(command, typed, prompts=PROMPTS, **variables):
     process, terminal = pty.fork()
     if process == 0:
         # Whoever starts this script in the background has them ignored, and Ctrl+C would do nothing.
-        for number in (signal.SIGINT, signal.SIGHUP):
+        for number in (signal.SIGINT, signal.SIGHUP, signal.SIGQUIT):
             signal.signal(number, signal.SIG_DFL)
         signal.alarm(100)
         os.execvpe(command[0], [str(part) for part in command], environment | {"RATTLIC": PROGRAM} | variables)
@@ -137,6 +137,8 @@ with tempfile.TemporaryDirectory() as parent:
     ]:
         expect(what, (status == (-signal.SIGINT if what.startswith("Ctrl+C") else 2), is_made, wanted in shown, b"secr" in shown), (True, False, True, False))
 
+    status, is_made, shown = init(b"\x1c")
+    expect("Ctrl+\\ at the question", (status, is_made, b"password: " in shown), (131, False, True))
     status, is_made, shown = init(b"secret\n", b"secret\n")
     last = b"Without this password nobody can open the backup. Keep it where you can get it even if this computer is gone and the backup is still locked."
     expect("init", (status, is_made, shown.splitlines()[-1], b"secret" in shown), (0, True, last, False))

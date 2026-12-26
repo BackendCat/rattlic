@@ -83,6 +83,14 @@ def check_forget(parent):
     expect_refused("the latest", folder, "name each snapshot by the first 8 digits", "forget", folder, "latest")
     expect_refused("an unknown id", folder, "there is no snapshot", "forget", folder, ids[0][:8], "0" * 64)
     expect_refused("none to keep", folder, "takes a number from 1 on", "forget", "--keep-last", 0, folder)
+    before = contents(folder)
+    run = program("--dry-run", "prune", folder)
+    expect("option first", (run.returncode, run.stdout, run.stderr), (2, b"", b"give --dry-run behind the command\n"))
+    for command, option, value in (("forget", "--keep-last", "1"), ("backup", "--accept-missing", ids[0]),
+                                   ("restore", "--path", "/"), ("list", "--host", "h")):
+        run = program(command, option, value, option, value, folder)
+        expect("option twice", (run.returncode, run.stdout, run.stderr), (2, b"", f"{option} can be given once\n".encode()))
+    expect_same("nothing changed", contents(folder), before)
     for arguments in (["forget", folder], ["forget", "--keep-last", 1, folder, ids[0]],
                       ["forget", "--keep-last", 1, folder, ids[0], "--"], ["forget", "--keep-last", 1, folder, "--", ids[0]], ["snapshots", "--keep-last", 1, folder],
                       ["forget", "--keep-last", 1, "--keep-last", 1, folder], ["forget", "--host", "h", folder, ids[0]]):

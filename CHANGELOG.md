@@ -4,6 +4,9 @@
 
 - **Update every backup and cleanup job together.** There is no repository conversion. Older programs
   can still read the files, but they can miss a hold and expire the only good copy.
+- Put options after the command. A misplaced option now gets a one-line explanation. A repeated
+  `--path`, `--host`, `--keep-last` or `--accept-missing` is now named as a duplicate.
+  The password prompt in `rattlic.sh` restores terminal echo after Ctrl+\.
 - **Check the first backup.** A denied file or folder now marks it `[incomplete]`, even on repeated
   attempts. Restore access or review the gaps before using `--accept-missing`. A clean `check --read-data`
   only covers what was saved. The [recovery steps](README.md#if-you-have-just-lost-your-files) explain

@@ -208,6 +208,9 @@ impl<'a> Given<'a> {
 fn run(arguments: &[OsString]) -> Result<bool, Failure> {
     let usage = || Failure::from(USAGE.to_string());
     let (command, others) = arguments.split_first().ok_or_else(usage)?;
+    if command.as_bytes().starts_with(b"--") && !matches!(command.as_bytes(), b"--help" | b"--version") {
+        return Err(format!("give {} behind the command", quoted(command.as_bytes())).into());
+    }
     let given = Given::read(others).ok_or_else(usage)?;
     let is_help = matches!(command.as_bytes(), b"help" | b"--help" | b"-h") && others.is_empty();
     if is_help || given.flags.contains(&&b"--help"[..]) {
@@ -215,6 +218,10 @@ fn run(arguments: &[OsString]) -> Result<bool, Failure> {
         return Ok(false);
     }
     if let Some(option) = given.flags.iter().find(|flag| !FLAGS.contains(flag)) {
+        // An option with a value lands among the flags only the second time.
+        if matches!(*option, b"--path" | b"--host" | b"--keep-last" | b"--accept-missing") {
+            return Err(format!("{} can be given once", quoted(option)).into());
+        }
         return Err(format!("there is no option {}: `rattlic --help` prints all", quoted(option)).into());
     }
     // A script may give a variable that has no value, and does not mean all by it.

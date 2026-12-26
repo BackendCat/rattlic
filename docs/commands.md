@@ -15,7 +15,7 @@
     rattlic --version
 
 `--help` prints all of them, also after a command. An option that is not known ends the program, and is named. A value stands behind a space, as in
-`--keep-last 7`. Options may stand in any place. What follows `--` is no option, for a name that starts with one. Only `init`,
+`--keep-last 7`. Options may stand anywhere behind the command, up to `--`. Put names that start with `--` after it. Only `init`,
 `backup`, `forget` and `prune` write into the repository. No file in it is ever changed. Only `forget` and `prune` remove
 what another run has made, apart from the lock files of programs that have ended.
 
