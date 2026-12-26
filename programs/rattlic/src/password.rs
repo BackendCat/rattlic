@@ -18,6 +18,10 @@ const TCGETS: u32 = 0x5401;
 
 /// The password, from the same places in the same order as restic has them.
 pub fn password() -> Result<Vec<u8>, String> {
+    read_password(false)
+}
+
+fn read_password(new: bool) -> Result<Vec<u8>, String> {
     if let Some(path) = set(FILE) {
         let path = PathBuf::from(path);
         let text = std::fs::read(&path).map_err(|error| format!("{}: {error}", quoted(path.as_os_str().as_bytes())))?;
@@ -26,17 +30,17 @@ pub fn password() -> Result<Vec<u8>, String> {
     if let Some(password) = set(VARIABLE) {
         return Ok(password.into_vec());
     }
-    typed_password("password: ")
+    typed_password("password: ", new)
 }
 
 /// The same for a new repository. On a terminal it is asked for once more, since nobody saw a mistake in it. That holds for the
 /// variable too: a shell's `read -s` filled it. What is in a file can be looked at.
 pub fn new_password() -> Result<Vec<u8>, String> {
-    let first = password()?;
+    let first = read_password(true)?;
     if first.is_empty() {
         return Err("the password is empty, and restic opens no such repository without a special option".to_string());
     }
-    if set(FILE).is_some() || !io::stdin().is_terminal() || typed_password("the new password once more: ")? == first {
+    if set(FILE).is_some() || !io::stdin().is_terminal() || typed_password("the new password once more: ", true)? == first {
         return Ok(first);
     }
     let first_one = if set(VARIABLE).is_some() { format!("the one in {VARIABLE}") } else { "the first one".to_string() };
@@ -80,15 +84,15 @@ fn password_in(text: &[u8]) -> Vec<u8> {
 }
 
 /// One line, without its end.
-fn typed_password(prompt: &str) -> Result<Vec<u8>, String> {
+fn typed_password(prompt: &str, new: bool) -> Result<Vec<u8>, String> {
     // The standard library can read a terminal's settings but not change them.
     if io::stdin().is_terminal() && shows_what_is_typed() {
         return Err("the terminal would show the password. Run `rattlic.sh` in place of `rattlic`, which hides it".to_string());
     }
-    typed_line(prompt).map_err(|error| format!("the password can't be read: {error}"))
+    typed_line(prompt, new).map_err(|error| format!("the password can't be read: {error}"))
 }
 
-fn typed_line(prompt: &str) -> io::Result<Vec<u8>> {
+fn typed_line(prompt: &str, new: bool) -> io::Result<Vec<u8>> {
     let is_terminal = io::stdin().is_terminal();
     if is_terminal {
         write!(io::stderr(), "{prompt}")?;
@@ -98,6 +102,10 @@ fn typed_line(prompt: &str) -> io::Result<Vec<u8>> {
     if is_terminal {
         // It only ends the line of the prompt.
         let _ = writeln!(io::stderr());
+        // Linux can discard the end of both entries and still deliver 4095 bytes and a newline.
+        if new && line.len() >= 4096 {
+            return Err(io::Error::other("the terminal may have cut the password short. Use RESTIC_PASSWORD_FILE. Nothing was made"));
+        }
     }
     for end in [b'\n', b'\r'] {
         if line.last() == Some(&end) {

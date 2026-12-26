@@ -74,7 +74,9 @@ fails, it removes what it made.
 
 On a terminal it asks twice for the password, and once if `RESTIC_PASSWORD` is set, to compare the two, since nobody saw what
 was typed into the variable. It doesn't ask if `RESTIC_PASSWORD_FILE` is set: a file can be looked at. An empty password is
-refused. Without the password nobody can read the backups, so keep it in another place than they are.
+refused. A terminal may cut a line short. For 4095 bytes or more before Enter, use `RESTIC_PASSWORD_FILE`.
+This limit applies only to a new password typed at a terminal.
+Without the password nobody can read the backups, so keep it in another place than they are.
 
 A repository on NTFS, NFS or a mount of `rclone` works. There a file can't get its name in a call that fails if the name is
 taken, so the program looks first. In a repository no two files with different content can get one name. NFS and `rclone`

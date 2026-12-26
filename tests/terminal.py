@@ -72,8 +72,32 @@ def check_progress(parent):
     print(f"a backup on a terminal says {len(told)} times how far it is")
 
 
+def check_long_lines(parent):
+    """Linux can drop the end of the line and still give the reader a newline."""
+    limit = b"x" * 4095
+    for number, (typed, variables) in enumerate([
+        ([limit + b"extra\n"], {"RESTIC_PASSWORD": limit.decode()}),
+        ([limit + b"\n"], {}),
+        ([limit + b"extra\n"], {}),
+        ([b"ok\n", limit + b"\n"], {}),
+    ]):
+        repo = parent / str(number)
+        status, message = on_terminal([WRAPPER, "init", repo], typed, **variables)
+        expect(f"possibly cut line {number}", (status, repo.exists(), b"RESTIC_PASSWORD_FILE" in message), (2, False, True))
+
+    short = limit[:-1] + b"\n"
+    repo = parent / "just below"
+    expect("one byte less", on_terminal([WRAPPER, "init", repo], [short, short])[0], 0)
+    file = parent / "long"
+    file.write_bytes(limit + b"\n")
+    repo = parent / "from file"
+    expect("long line from a file", on_terminal([WRAPPER, "init", repo], [], RESTIC_PASSWORD_FILE=str(file))[0], 0)
+    expect("open as before", on_terminal([WRAPPER, "snapshots", repo], [limit + b"\n"])[0], 0)
+
+
 with tempfile.TemporaryDirectory() as parent:
     parent = pathlib.Path(parent)
+    check_long_lines(parent)
     check_progress(parent)
     repository = parent / "repository"
 
