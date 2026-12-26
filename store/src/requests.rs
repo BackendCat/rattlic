@@ -48,7 +48,8 @@ pub(crate) fn requests(paths: &[PathBuf]) -> Result<Requests, Error> {
         if metadata.is_symlink() {
             return Err(Error::IsLink(place.clone(), fs::canonicalize(&place).map_err(failed)?));
         }
-        requests.insert(place, Thing::of(&metadata));
+        // A repeated PATH must not erase what had that name when we first looked.
+        requests.entry(place).or_insert(Thing::of(&metadata));
     }
     Ok(requests)
 }

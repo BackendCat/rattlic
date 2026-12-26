@@ -434,6 +434,20 @@ def check_replaced_requests(repository, parent):
     found = back_up_while(lambda: become_link(asked / "inner"), asked, asked / "inner" / "file")
     expect("a file in a folder that becomes a link", found, (1, [lost]))
     put_back(asked / "inner")
+
+    # A second copy of the same argument must not hide a replacement between the two looks.
+    file = asked / "inner" / "file"
+    looks = itertools.count()
+
+    def replace(process, folder, name, *_):
+        if text_at(process, name) == os.fsencode(file) and next(looks) == 1:
+            file.rename(outside)
+            file.write_text("another")
+
+    run = watched([PROGRAM, "backup", repository, file, file], 332, replace, PASSWORD.encode())  # statx
+    lines = [line for line in run.stdout.splitlines() if line.startswith(b"missing: ")]
+    expect("a request given twice", (outside.exists(), run.returncode, lines), (True, 1, [replaced % os.fsencode(file)]))
+    outside.unlink()
     remove(asked)
     print("a request that becomes a link, or lies behind one, is named")
 
