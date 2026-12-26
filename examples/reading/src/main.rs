@@ -96,6 +96,7 @@ fn run() -> Result<bool, Error> {
                 }
                 io::stdout().write_all(checked::payload(piece))
             })?;
+            io::stdout().flush().map_err(|e| Error::Reading(path.clone(), format!("standard output: {e}")))?;
             eprintln!("complete {size}");
             Ok(true)
         }

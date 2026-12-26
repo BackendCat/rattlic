@@ -87,6 +87,12 @@ def check(parent):
         ("/link", b"None"), ("/no-size", b"Some(6)"), ("/z", b"None"))])
     expect("stopped", invoke(folder, "stop", key, "/", status=1, why=b"consumer stopped")[0].splitlines(), lines[:1])
     expect("stream", invoke(folder, "stream", key, "/file", watch=True), (b"firstSECONDfirstfirst", b"complete 21\n"))
+    # A short piece without a newline can stay buffered after write_all.
+    with open("/dev/full", "wb") as full:
+        failed = subprocess.run([PROGRAM, folder, "stream", key, "/no-size"], input=PASSWORD,
+                                stdout=full, stderr=subprocess.PIPE, timeout=30)
+    expect("final write failed", failed.returncode, 2)
+    expect("no receipt on failure", b"complete " in failed.stderr, False)
     expect("zero", invoke(folder, "stream", key, "/d/empty"), (b"", b"complete 0\n"))
     invoke(folder, "fail", key, "/file", status=2, why=b"sink closed")
     invoke(folder, "stream", key, "link", status=2, why=b"regular file")
