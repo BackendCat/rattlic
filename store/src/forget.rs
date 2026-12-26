@@ -6,7 +6,7 @@ use crate::lock::Sharing;
 use crate::remove::Removed;
 use crate::texts::Maker;
 use encoding::from_hex;
-use repository::Id;
+use repository::{INCOMPLETE, Id};
 use std::collections::BTreeSet;
 use std::time::Duration;
 use steps::{Removal, Taken, all_but_last, is_unclear, these};
@@ -78,7 +78,8 @@ fn taken(found: &Found) -> Taken {
     let snapshot = &found.snapshot;
     let mut paths = snapshot.paths.clone();
     paths.sort();
-    Taken { id: id_of(&found.id), time: snapshot.time, host: snapshot.hostname.clone(), paths }
+    let marked = snapshot.tags.iter().any(|tag| tag.as_slice() == INCOMPLETE.as_bytes());
+    Taken { id: id_of(&found.id), time: snapshot.time, marked, host: snapshot.hostname.clone(), paths }
 }
 
 /// The id of a snapshot that was found, whose digits are therefore right.

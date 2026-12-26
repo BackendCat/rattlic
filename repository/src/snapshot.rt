@@ -5,6 +5,9 @@ use super::fields::{field, id, items, optional_field, read};
 use super::time::{Time, read_time};
 use json::Value;
 
+/// A backup with this tag cannot take the place of an older one.
+pub const INCOMPLETE: &str = "incomplete";
+
 #[derive(Drop)]
 pub struct Snapshot {
     pub tree: Id,
@@ -12,6 +15,7 @@ pub struct Snapshot {
     /// As it is written, in the local time of the machine that made the backup.
     pub written_time: Vec<u8>,
     pub paths: Vec<Vec<u8>>,
+    pub tags: Vec<Vec<u8>>,
     pub hostname: Vec<u8>,
 }
 
@@ -24,11 +28,18 @@ pub fn read_snapshot(text: &[u8]) -> Option<Snapshot>
     for path in items(field(&file, b"paths")?)? {
         paths.push(path.as_text()?.to_vec());
     }
+    let mut tags = Vec::new();
+    if let Some(values) = optional_field(&file, b"tags")? {
+        for tag in items(values)? {
+            tags.push(tag.as_text()?.to_vec());
+        }
+    }
     Some(Snapshot {
         tree: id(field(&file, b"tree")?)?,
         time: read_time(written_time)?,
         written_time: written_time.to_vec(),
         paths,
+        tags,
         hostname: match optional_field(&file, b"hostname")? {
             Some(name) => name.as_text()?.to_vec(),
             None => Vec::new(),

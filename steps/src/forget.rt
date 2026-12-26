@@ -8,6 +8,7 @@ use repository::{Id, Time};
 pub struct Taken {
     pub id: Id,
     pub time: Time,
+    pub marked: bool,
     pub host: Vec<u8>,
     /// In the order of their bytes, so that the same paths are one group in whatever order they were given.
     pub paths: Vec<Vec<u8>>,
