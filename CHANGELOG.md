@@ -13,6 +13,8 @@
 - **[Reader API changes](docs/library.md).** Handle partial answers and stream receipts explicitly.
   Use `folder` for all children, or follow each page's `next`. Inventory gives a `reported_size`.
   The reader checks piece contents during streaming. The example shows how to check the final write.
+- If you import the crates `encoding`, `aes`, `fips197` or `poly1305` directly, add `rattlic_` to
+  each name. The build labels stay the same. This avoids name clashes with other libraries.
 - `list` and `find` now warn and return 1 for missing pieces and conflicting file sizes. They can still
   show other entries. A size they cannot determine is shown as unknown.
 

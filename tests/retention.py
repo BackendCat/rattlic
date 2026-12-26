@@ -2,6 +2,7 @@
 
 import os
 from pathlib import Path
+import shlex
 import subprocess
 import tempfile
 
@@ -96,6 +97,38 @@ def relabelled(parent):
     print("a gap stays known after restic tag --add, --set and --remove, and goes by --accept-missing")
 
 
+def accept_folder(parent):
+    """Follow both printed commands after a label change has replaced the snapshot id."""
+    repo, source, disk = parent / "new repo", parent / "home", parent / "other disk"
+    Forged(repo, PASSWORD)
+    source.mkdir()
+    disk.mkdir()
+    for i in range(5):
+        (source / str(i)).write_bytes(bytes([i]) * 1024)
+    lost = disk / "only"
+    lost.write_text("only here")
+    expect("first save", program("backup", repo, source, disk).returncode, 0)
+    good, = (repo / "snapshots").iterdir()
+    lost.unlink()
+    expect("empty disk", program("backup", repo, source, disk).returncode, 1)
+    restic(repo, "tag", "--set", "nightly", "--tag", "incomplete")
+    held = program("forget", "--keep-last", 1, repo)
+    expect("held", (good.exists(), b"none goes for" in held.stdout), (True, True))
+
+    def follow(report):
+        line, = [s for s in report.stdout.decode().splitlines() if s.strip().startswith("rattlic backup ")]
+        tool, command, *args = shlex.split(line)
+        expect("advice", (tool, command), ("rattlic", "backup"))
+        return program(command, *args)
+
+    backup = follow(held)
+    expect("review", (backup.returncode, b"--accept-missing" in backup.stdout, b"other disk" in backup.stdout), (1, True, True))
+    expect("accept", follow(backup).returncode, 0)
+    expect("expiry", program("forget", "--keep-last", 1, repo).returncode, 0)
+    expect("released", good.exists(), False)
+    print("after a tag change the printed commands still allow accepting an empty source")
+
+
 def overlapping(parent):
     """The last copies can live on different nights, even with a shared subtree."""
     repo = parent / "mixed"
@@ -165,5 +198,6 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as folder:
         week(Path(folder))
         relabelled(Path(folder))
+        accept_folder(Path(folder))
         overlapping(Path(folder))
         memory(Path(folder))

@@ -402,11 +402,11 @@ Restic can rebuild the index and save unreferenced trees in a new snapshot.
 Use the id and full path from `find`, including the tree id at the front, with `restore --path`.
 Recovery cannot replace missing bytes. A tree already in use may only appear in another snapshot.
 
-**A last look.** For each candidate, count regular files and their bytes. Only snapshots in the same
-group outside the candidate set provide cover, and only if they [count](#forget): not the incomplete ones and not those from the
-future. A candidate that survives this check cannot help another one go.
+**A last look.** For each candidate, count regular files and their bytes. Only snapshots that [count](#forget) in
+the same group outside the candidate set can replace a file. This excludes incomplete and future
+snapshots. A candidate that survives this check cannot help another one go.
 
-- If a snapshot outside the candidate set in this group lists the same pieces in the same order, at any path, nothing of the file is lost.
+- If one of these replacements lists the same pieces in the same order, at any path, nothing of the file is lost.
 - Otherwise, if such snapshots have a file at the same path, only a decrease from the original size to the largest remaining size counts as lost bytes.
 - Else the file and all its bytes count as lost.
 
@@ -423,7 +423,7 @@ a count of the others.
     kept: 513da67c  2026-11-23T20:00:01+01:00  laptop  /home/ada/photos  No replacement for /home/ada/photos/trip.jpg. The latest backup has no gap check. Check the source before removing snapshot 513da67c...
 
 This counts toward the same five lines. The path is one example. Check all the files in that snapshot.
-The newest candidate with a missing regular file stays unless a snapshot outside the age selection has
+The newest candidate with a missing regular file stays unless a snapshot that counts outside the age selection has
 a regular file at the same stored path or the same pieces anywhere in the group. A move can still cost
 the old name. An intentional deletion can cause this message on every run. Check the mounts and access
 rights. If the files were meant to go, make a rattlic backup of the same paths on that host and read
