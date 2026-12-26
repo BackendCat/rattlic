@@ -3,10 +3,10 @@
 from Prim.Native.Nat use ℕ
 from Rattle.repository.specs.Lemmas.Among use among-behind, among-cons, among-none, first-among
 from Rattle.steps.specs use IsAmong
-from Rattle.steps.specs.Forget use expire, is_later, is_unclear, later_ones, little_lost, snapshot, these
+from Rattle.steps.specs.Forget use expire, is_later, is_unclear, later_ones, little_lost, snapshot, these, unless_held
 from Rattle.steps.types use Snapshot, forget-Dates, forget-Loss, forget-Taken, removal-Removal
 from native.Bool use leb
-from std.Bool use false, true
+from std.Bool use Bool, false, true
 from std.List use List, [], ◌∷◌
 from std.Logic use inl, inr
 from std.Option use some
@@ -25,6 +25,18 @@ only-named-ones-go (id ∷ more) removal there =
           let (is, among) = only-named-ones-go more removal behind in
           (is, among-behind removal.id id more among)
     ]
+
+-- Each emitted removal comes from the original plan and is outside the hold set.
+-- This is pointwise, so it holds even if execution stops after any prefix.
+pub only-unheld-go : (plan : List removal-Removal) (held : List ℕ → Bool)
+    (planned removed : removal-Removal)
+    → IsAmong planned plan
+    → unless_held planned (held planned.id) ≡ some removed
+    → IsAmong removed plan × (held removed.id ≡ false)
+only-unheld-go plan held planned removed there goes =
+    let same : planned ≡ removed = grind only goes in
+    (subst (λ it. IsAmong it plan) same there,
+      subst (λ (it : removal-Removal). held it.id ≡ false) same (grind only goes))
 
 pub only-old-ones-go : (count : ℕ) (dates : forget-Dates) (one : forget-Taken)
     (staying : List forget-Taken) (loss : forget-Loss) (removal : removal-Removal)

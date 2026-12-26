@@ -30,7 +30,7 @@ usage: rattlic init REPOSITORY
        rattlic check [--read-data] REPOSITORY
        rattlic restore [--host HOST] [--skip-space-check] [--path PATH] REPOSITORY SNAPSHOT TARGET
        rattlic forget [--dry-run] REPOSITORY SNAPSHOT...
-       rattlic forget [--dry-run] --keep-last N REPOSITORY
+       rattlic forget [--dry-run] --keep-last N [--keep-tag NAME]... REPOSITORY
        rattlic prune [--dry-run] REPOSITORY
        rattlic --version
 
@@ -44,6 +44,8 @@ It tags the snapshot `incomplete` for gaps it finds or cannot rule out. Read eve
 ones of the same host and paths to replace it. Future snapshots stay and do not count. Of the rest, incomplete ones
 do not count. If the newest is incomplete or by rattlic 0.4 or older, the whole group stays. A snapshot also stays
 if at least half its files or bytes would be lost.
+With `--keep-last`, repeat `--keep-tag NAME` to spare any snapshot with a matching literal tag. If any
+requested tag is absent from the repository, nothing goes and the status is 2.
 Both forms show regular file paths disappearing from each group and their newest snapshot. Use `--dry-run`
 for all paths instead of the first five. A change of contents at the same path is not shown.
 What they needed is still there. `prune` removes the packs that hold nothing needed, and leaves unneeded data in the others, so to get
@@ -132,6 +134,7 @@ struct Given<'a> {
     host: Option<&'a [u8]>,
     accept_missing: Option<&'a str>,
     keep_last: Option<&'a [u8]>,
+    keep_tags: BTreeSet<Vec<u8>>,
     places: Vec<&'a Path>,
 }
 
@@ -146,6 +149,14 @@ impl<'a> Given<'a> {
                 b"--host" if given.host.is_none() => given.host = Some(arguments.next()?.as_bytes()),
                 b"--accept-missing" if given.accept_missing.is_none() => given.accept_missing = Some(arguments.next()?.to_str()?),
                 b"--keep-last" if given.keep_last.is_none() => given.keep_last = Some(arguments.next()?.as_bytes()),
+                b"--keep-tag" => {
+                    let tag = arguments.next()?.as_bytes();
+                    // A missing value must not turn a trial into an actual removal.
+                    if tag.is_empty() || tag.starts_with(b"--") {
+                        return None;
+                    }
+                    given.keep_tags.insert(tag.to_vec());
+                }
                 flag if flag.starts_with(b"--") => given.flags.push(flag),
                 _ => given.places.push(Path::new(argument)),
             }
@@ -174,7 +185,7 @@ fn run(arguments: &[OsString]) -> Result<bool, Failure> {
     if given.host.is_some() && command != "list" && command != "restore" {
         return Err(usage());
     }
-    if given.keep_last.is_some() && command != "forget" {
+    if given.keep_last.is_some() && command != "forget" || !given.keep_tags.is_empty() && given.keep_last.is_none() {
         return Err(usage());
     }
     if let Some(id) = given.accept_missing
@@ -197,7 +208,7 @@ fn run(arguments: &[OsString]) -> Result<bool, Failure> {
             restore(folder, snapshot, given.host, path.unwrap_or(Path::new("/")), target, room)
         }
         (b"forget", flags @ ([] | [b"--dry-run"]), None, [folder, ids @ ..]) if ids.is_empty() == given.keep_last.is_some() => {
-            forget(folder, ids, given.keep_last, !flags.is_empty())
+            forget(folder, ids, given.keep_last, given.keep_tags, !flags.is_empty())
         }
         (b"prune", flags @ ([] | [b"--dry-run"]), None, [folder]) => prune(folder, !flags.is_empty()),
         (b"--version", [], None, []) => {

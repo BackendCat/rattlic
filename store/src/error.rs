@@ -117,6 +117,7 @@ pub enum Error {
     Unsaid,
     /// No snapshot has this id.
     NoSuchSnapshot(String),
+    UnknownTags(Vec<String>),
     NotAccepted(String),
     /// What removes files ended because of the error, when so much was gone.
     PruneStopped(Removed, Box<Error>),
@@ -324,6 +325,7 @@ impl fmt::Display for Error {
             }
             Error::Unsaid => write!(f, "the new index files would not say what the old ones do: this is a mistake in rattlic"),
             Error::NotAccepted(id) => write!(f, "`--accept-missing {id}` needs a readable snapshot of this host and paths checked by rattlic 0.5 or later, so nothing was accepted. For any gaps the command below gives the right id"),
+            Error::UnknownTags(tags) => write!(f, "no snapshot has these requested tags: {}", tags.join(", ")),
             Error::NoSuchSnapshot(id) => write!(f, "there is no snapshot {id}"),
             Error::ForgetStopped(gone, error) if gone.is_empty() => write!(f, "nothing was removed: {error}"),
             Error::ForgetStopped(gone, error) => {

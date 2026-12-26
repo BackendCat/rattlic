@@ -5,6 +5,9 @@
 - `forget` reports regular file paths disappearing from each group and the newest snapshot with each file.
   Try `--dry-run` for every path. After removal the report shows at most five per group. Status is unchanged.
 
+- `forget --keep-last N` accepts repeated `--keep-tag NAME` to spare matching snapshots.
+  Any requested tag missing from the repository stops removal with status 2.
+
 ## 0.5.0
 
 [When an old backup goes and what can still be lost](docs/guarantees.md#when-an-old-backup-goes).

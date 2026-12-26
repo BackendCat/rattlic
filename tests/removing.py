@@ -361,6 +361,67 @@ def check_losses(parent):
     print("the byte threshold, changed types, empty snapshots and many held at once")
 
 
+def check_holds(parent):
+    it = Forged(parent / "tag holds", PASSWORD)
+    repo = it.folder
+    folder = repo / "snapshots"
+    a, b, c = [node(name, "file", size=1, content=[it.blob("data", name.encode())]) for name in "abc"]
+    it.close_pack()
+    # Allowing the tagged candidate to cover /a would newly expose the first snapshot.
+    first = it.snapshot(it.tree([a]), time="2020-01-01T00:00:00Z")
+    tagged = it.snapshot(it.tree([a, b, c]), time="2020-01-02T00:00:00Z", tags=["reviewed", "x"])
+    other = it.snapshot(it.tree([b, c]), time="2020-01-02T00:00:00Z", tags=["reviewed again"])
+    now = it.snapshot(it.tree([b, c]))
+    away = it.snapshot(it.tree([]), hostname="elsewhere", tags=["other host"])
+    it.index([*it.packs, it.close_pack()])
+    base = ["forget", "--keep-last", 1, repo]
+    args = [*base, "--keep-tag", "other host", "--keep-tag", "reviewed", "--keep-tag", "reviewed"]
+    before = names_in(folder)
+    for flags in ([], ["--dry-run"]):
+        expect_refused("all typos", repo, "bad, typo", *args, *flags, "--keep-tag", "typo", "--keep-tag", "bad")
+    for invalid in (["forget", repo, other, "--keep-tag", "x"], [*base, "--keep-tag", ""],
+                    [*base, "--keep-tag", "--dry-run"], ["snapshots", repo, "--keep-tag", "x"]):
+        expect("misplaced tag", program(*invalid).returncode, 2)
+    plain = program(*base, "--dry-run")
+    planned = {line.split()[3].decode() for line in plain.stdout.splitlines() if line.startswith(b"would be removed: ")}
+    expect("base plan", planned, {tagged[:8], other[:8]})
+    for flags in (["--dry-run"], []):
+        run = program(*args, *flags)
+        expect("still a loss hold", run.returncode, 1)
+        expect("held tags", {line.split()[-1].decode() for line in run.stdout.splitlines() if line.startswith(b"held by tag: ")},
+               {tagged[:8], away[:8]})
+        expect("no extra removal", names_in(folder), before if flags else {first, tagged, now, away})
+        expect("a survivor shields the path", b"last copy: " in run.stdout, False)
+    print("tags subtract from the original plan even across hosts, ties and a loss hold")
+
+
+def check_reviewed(parent):
+    it = Forged(parent / "reviewed copy", PASSWORD)
+    repo, item = it.folder, parent / "item"
+    item.write_text("GOOD")
+    expect("good", program("backup", repo, item).returncode, 0)
+    first, = names_in(repo / "snapshots")
+    item.write_text("OOPS")
+    expect("replacement", program("backup", repo, item).returncode, 0)
+    newest, = names_in(repo / "snapshots") - {first}
+    args = ["forget", "--keep-last", "1", "--keep-tag", "reviewed", repo]
+    restic(repo, "tag", "--add", "reviewed", first)
+    reviewed, = names_in(repo / "snapshots") - {newest}
+    expect("preview", program(*args, "--dry-run").returncode, 0)
+    restic(repo, "tag", "--remove", "reviewed", reviewed)
+    expect_refused("changed since preview", repo, "reviewed", *args)
+    old, = names_in(repo / "snapshots") - {newest}
+    restic(repo, "tag", "--add", "reviewed", old)
+    held, = names_in(repo / "snapshots") - {newest}
+    expect("normal hold", program(*args).returncode, 0)
+    expect("original bytes", restic(repo, "dump", held, item), "GOOD")
+    target = parent / "restored"
+    expect("restore", program("restore", "--path", item, repo, held, target).returncode, 0)
+    expect("held version", (target / "item").read_text(), "GOOD")
+    expect("release hold", program("forget", "--keep-last", 1, repo).returncode, 0)
+    expect("only OOPS remains", names_in(repo / "snapshots"), {newest})
+
+
 def check_disappearing(parent):
     for named in (True, False):
         it = Forged(parent / f"disappearing {named}", PASSWORD)
@@ -503,6 +564,8 @@ def main():
         check_truncated(parent)
         check_shrinking(parent)
         check_losses(parent)
+        check_holds(parent)
+        check_reviewed(parent)
         check_disappearing(parent)
         check_unreadable(parent)
         check_keep_last(parent)

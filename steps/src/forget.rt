@@ -26,6 +26,13 @@ pub fn these(ids: &[Id]) -> Vec<Removal>
     removals
 }
 
+/// Apply a hold only to an already approved removal.
+pub fn unless_held(planned: Removal, held: bool) -> Option<Removal>
+    ensures { result ≡ specs.unless_held planned held }
+{
+    if held { None } else { Some(planned) }
+}
+
 /// The clock at the start of the command and the time of this snapshot's parent, if still present.
 #[derive(Clone, Copy)]
 pub struct Dates {

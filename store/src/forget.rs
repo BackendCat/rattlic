@@ -1,6 +1,7 @@
 //! Forgetting snapshots.
 
-use crate::error::Error;
+use crate::error::{Error, hex};
+use crate::quoted::quoted;
 use crate::folder::{Found, Packs, Repository, Snapshots};
 use crate::history::{Times, id_of, taken};
 use crate::lock::Sharing;
@@ -18,7 +19,7 @@ pub enum Unwanted {
     /// Those with these ids, which are given in full.
     These(BTreeSet<String>),
     /// All but the last ones of each group with the same host and paths.
-    AllButLast(usize),
+    AllButLast(usize, BTreeSet<Vec<u8>>),
 }
 
 /// Snapshots, the oldest first.
@@ -27,6 +28,7 @@ pub struct Chosen {
     pub going: Vec<Found>,
     /// Those of which nobody can say what group they are in. They stay, unless they were named.
     pub unclear: Vec<Found>,
+    pub tagged: Vec<String>,
     pub disappearing: Vec<Disappearing>,
     pub held: Vec<(Found, Held)>,
 }
@@ -69,6 +71,7 @@ impl Repository {
         if let Some(fault) = faults.into_iter().next() {
             return Err(fault);
         }
+        let mut tagged = BTreeSet::new();
         let mut disappearing = Vec::new();
         let mut reasons = BTreeMap::new();
         let removals = match unwanted {
@@ -79,22 +82,35 @@ impl Repository {
                 disappearing = self.named_paths(&found, ids)?;
                 these(&ids.iter().map(|id| id_of(id)).collect::<Vec<Id>>())
             }
-            Unwanted::AllButLast(count) => {
+            Unwanted::AllButLast(count, tags) => {
                 if let Some(path) = unfinished.into_iter().next() {
                     return Err(Error::UnfinishedSnapshot(path));
                 }
-                self.expiring(*count, &found, &mut reasons, &mut disappearing)?
+                let mut missing = tags.clone();
+                for one in &found {
+                    for tag in &one.snapshot.tags {
+                        if tags.contains(tag) {
+                            missing.remove(tag);
+                            tagged.insert(id_of(&one.id));
+                        }
+                    }
+                }
+                if !missing.is_empty() {
+                    return Err(Error::UnknownTags(missing.iter().map(|tag| quoted(tag)).collect()));
+                }
+                self.expiring(*count, &found, &tagged, &mut reasons, &mut disappearing)?
             }
         };
         let gone: BTreeSet<Id> = removals.iter().map(|removal| *removal.id()).collect();
-        let mut chosen = Chosen { going: Vec::new(), unclear: Vec::new(), held: Vec::new(), disappearing };
+        let tagged = tagged.iter().map(|id| hex(id)).collect();
+        let mut chosen = Chosen { going: Vec::new(), unclear: Vec::new(), held: Vec::new(), disappearing, tagged };
         for one in found {
             let id = id_of(&one.id);
             if gone.contains(&id) {
                 chosen.going.push(one);
             } else if let Some(reason) = reasons.remove(&id) {
                 chosen.held.push((one, reason));
-            } else if matches!(unwanted, Unwanted::AllButLast(_)) && is_unclear(&taken(&one)) {
+            } else if matches!(unwanted, Unwanted::AllButLast(..)) && is_unclear(&taken(&one)) {
                 chosen.unclear.push(one);
             }
         }
@@ -132,7 +148,8 @@ impl Repository {
     }
 
     fn expiring(
-        &self, count: usize, found: &[Found], held: &mut BTreeMap<Id, Held>, reports: &mut Vec<Disappearing>,
+        &self, count: usize, found: &[Found], tagged: &BTreeSet<Id>,
+        held: &mut BTreeMap<Id, Held>, reports: &mut Vec<Disappearing>,
     ) -> Result<Vec<Removal>, Error> {
         let now = now();
         let mut groups: BTreeMap<_, Vec<Taken>> = BTreeMap::new();
@@ -186,7 +203,10 @@ impl Repository {
             for one in candidates.iter().rev() {
                 let measured = coverage.measure(&mut reader, &index, snapshots[&one.id].tree, Some(one.id))?;
                 match expire(count, dates(one), one, &staying, measured.loss) {
-                    Some(removal) => removals.push(removal),
+                    Some(planned) => match steps::unless_held(planned, tagged.contains(&one.id)) {
+                        Some(removal) => removals.push(removal),
+                        None => spared.push(one.id),
+                    },
                     None => {
                         spared.push(one.id);
                         held.insert(one.id, Held::Missing(measured));

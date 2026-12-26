@@ -132,6 +132,8 @@ with the newest snapshot that has it. A real run shows the count and up to five 
 A file with changed contents at the same path does not appear here.
 
 Here `--keep-last 2` checks every group in the repository. Each removal needs two later snapshots of the same host and paths that count and stay.
+Add `--keep-tag reviewed` to spare snapshots tagged `reviewed`. Repeat it for other tags.
+If any requested tag is missing from the whole repository, nothing goes. Include the option on every run.
 With ids, `forget` removes just the named snapshots. **Neither can be
 undone**: try `--dry-run` first. If something needed for the decision is unreadable, nothing is removed. If `prune` is
 stopped, the next one does the rest.
@@ -174,7 +176,7 @@ stopped, the next one does the rest.
     rattlic list [--host HOST] REPOSITORY SNAPSHOT [PATH]
     rattlic check [--read-data] REPOSITORY
     rattlic restore [--host HOST] [--skip-space-check] [--path PATH] REPOSITORY SNAPSHOT TARGET
-    rattlic forget [--dry-run] REPOSITORY SNAPSHOT... | --keep-last N REPOSITORY
+    rattlic forget [--dry-run] REPOSITORY SNAPSHOT... | --keep-last N [--keep-tag NAME]... REPOSITORY
     rattlic prune [--dry-run] REPOSITORY
 
 `SNAPSHOT` is the start of an id, or `latest`, the last one of all hosts and paths, or of `HOST`. `NAME` is a

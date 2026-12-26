@@ -8,7 +8,7 @@
     rattlic check [--read-data] REPOSITORY
     rattlic restore [--host HOST] [--skip-space-check] [--path PATH] REPOSITORY SNAPSHOT TARGET
     rattlic forget [--dry-run] REPOSITORY SNAPSHOT...
-    rattlic forget [--dry-run] --keep-last N REPOSITORY
+    rattlic forget [--dry-run] --keep-last N [--keep-tag NAME]... REPOSITORY
     rattlic prune [--dry-run] REPOSITORY
     rattlic --version
 
@@ -310,6 +310,22 @@ with `--dry-run` first, which says what would go and changes nothing.
 
 [When an old backup goes](guarantees.md#when-an-old-backup-goes) says what that means for your files, and what can still be lost.
 
+**Keep a reviewed version.** For example, if you already tagged snapshots with restic, try
+
+    rattlic forget --dry-run --keep-last 7 --keep-tag reviewed --keep-tag monthly /mnt/backup
+
+A snapshot with either tag stays. Give each tag separately, in full, with the same case.
+Commas are literal. An empty name or one beginning with `--` is refused so that a missing value
+cannot swallow `--dry-run`. If even one requested tag occurs nowhere in the repository,
+the command reports the unmatched names and exits with 2 before removing anything.
+A match in one group suffices. Other groups still have their usual expiry.
+
+The result is the ordinary removal plan minus all matching snapshots. A hold cannot make
+another snapshot eligible. `held by tag:` names each match without changing the status.
+The list of disappearing paths takes account of these survivors. A trial does not reserve a plan.
+The real command checks tags again under lock. Retagging can change a snapshot's id.
+Use the option on every cleanup run. Omitting it, naming ids or using another client bypasses the hold.
+
 **Which files disappear?** Both forms count regular file paths absent from every snapshot that stays
 in the group (host and sorted backup paths). Even an empty file counts. A rename loses the old name,
 even if every byte stays. A regular file at the same path with different contents hides that change.
@@ -358,7 +374,7 @@ keeps it, and says so.
 
 An unfinished snapshot file stops `--keep-last`. If `forget` is interrupted during removal, it reports which snapshots went.
 
-Rules like restic's `--keep-daily` are missing, and tags other than `incomplete` are not looked at. `restic forget` knows none of these rules: for it an
+Rules like restic's `--keep-daily` are missing. `restic forget` knows none of these rules: for it an
 incomplete snapshot counts like any other.
 
 ## `prune`

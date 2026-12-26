@@ -8,7 +8,7 @@ use std::time::Duration;
 use store::{Chosen, Held, Kept, LOCK_RENEWAL_SECONDS, Measured, Snapshots, Unwanted, quoted};
 
 /// Has one line for each snapshot that goes. Either there are ids, or `keep_last` is given.
-pub fn forget(folder: &Path, ids: &[&Path], keep_last: Option<&[u8]>, is_trial: bool) -> Result<bool, Failure> {
+pub fn forget(folder: &Path, ids: &[&Path], keep_last: Option<&[u8]>, tags: BTreeSet<Vec<u8>>, is_trial: bool) -> Result<bool, Failure> {
     let count = keep_last.map(count).transpose()?;
     if ids.iter().any(|id| id.as_os_str().len() < LEAST_DIGITS) {
         return Err(format!("name each snapshot by the first {LEAST_DIGITS} digits of its id or more, as `snapshots` prints them").into());
@@ -17,15 +17,18 @@ pub fn forget(folder: &Path, ids: &[&Path], keep_last: Option<&[u8]>, is_trial: 
     let snapshots = repository.snapshots();
     let digits = digits(&snapshots.ids, LEAST_DIGITS);
     let unwanted = match count {
-        Some(count) => Unwanted::AllButLast(count),
+        Some(count) => Unwanted::AllButLast(count, tags),
         None => Unwanted::These(full_ids(&snapshots, ids)?),
     };
 
     let renewal = Duration::from_secs(LOCK_RENEWAL_SECONDS);
     let chosen = if is_trial { repository.unwanted(&unwanted)? } else { repository.forget(&unwanted, renewal)? };
-    let Chosen { going: found, unclear, held, disappearing } = chosen;
+    let Chosen { going: found, unclear, held, disappearing, tagged } = chosen;
     let what = if is_trial { "would be removed" } else { "removed" };
     let mut lines: Vec<String> = found.iter().map(|found| format!("{what}: {}", described(found, digits))).collect();
+    for id in tagged {
+        lines.push(format!("held by tag: {}", &id[..digits]));
+    }
     for group in disappearing {
         let paths: Vec<_> = group.paths.iter().map(|path| quoted(path)).collect();
         let which = format!("for {} on {}", paths.join(" "), quoted(&group.host));

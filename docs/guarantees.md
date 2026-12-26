@@ -11,6 +11,8 @@ program turns into lines and a status.
 
 Nothing goes by itself. `backup` removes no snapshot, nor does `prune`, and `forget` with ids removes those that you name.
 `forget --keep-last N` needs **N later snapshots of the same host and paths that count and stay**.
+Adding `--keep-tag` can only subtract from that plan. Every removal, even before an interruption,
+belongs to the original plan and has none of the requested tags. This is a per-command hold.
 A snapshot counts unless it has the tag `incomplete` or is from the future. A partial backup without a tag still counts.
 Proxmox Backup Server and Kopia also exclude backups that did not finish.
 
@@ -109,6 +111,7 @@ snapshots can expire under the usual rules.
 |---|---|---|
 | `forget` with ids removes just those that you name | proof, and tests for how they are read | `only-named-ones-go`; `check_forget` in `removing.py` |
 | [When the last copy of a path can go](#when-an-old-backup-goes), including files saved on marked nights | tests | `histories.py` and `check_history` in `years.py` |
+| The plan with tag holds is a subset of the original plan and excludes every held id | proof per removal given the original decision and hold flag. Tests for tag matching and the final set | `unless_held`, `only-unheld-go` in `steps/lemmas/Forgotten.antt`, `check_holds` and `check_reviewed` in `removing.py` |
 | With `--keep-last N`, each snapshot that goes has N later ones that count and stay, and loses less than half of its files and less than half of its bytes, or none | proof, for the dates, tags and sums that `store` hands over | `expire`, `gone-was-replaced` in `steps/lemmas/History.antt` |
 | While the last snapshot of a host and paths that is not from the future is incomplete or by rattlic 0.4 or older, `--keep-last` removes none of them, and a line says so if one is due | tests | `first_night`, `older_last` and `one_bad_night` in `history.py`, `check_history` in `removing.py` |
 | A snapshot never named for removal stays if every expiry used at least N and fewer than N later backups ever qualified to replace it | proof, for the same | `last-good-ones-stay` in `steps/lemmas/History.antt` |
@@ -192,7 +195,7 @@ snapshots can expire under the usual rules.
 - **Owners, attributes, devices and hard links** after `restore`. Use restic.
 - **That others can read what root wrote.** It is root's. Run all commands as one user.
 - **A good copy of the repository made while a command writes.** Copy when nothing runs.
-- **That a tag keeps a snapshot forever.** Even an incomplete one can go after enough later backups that count and stay, if the other checks pass. Other tags have no effect.
+- **That a tag keeps a snapshot forever.** Even an incomplete one can go after enough later backups that count and stay, if the other checks pass. Other tags only hold a snapshot on runs of `forget --keep-last` that name them with `--keep-tag`.
 - **`prune` on a full disk.** It needs room for its lock, and up to some megabytes for index files. Free some first.
 - **That packs on a bind mount are only yours.** A symbolic link in the repository is refused, but a mount can't be told from a folder.
 - **A message if there is far too little memory.** A signal can end the program then, without a line. The status is not 0, and `backup` may leave its
