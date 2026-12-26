@@ -29,10 +29,17 @@ language like Rust whose compiler checks proofs about the code.
    /proc/cpuinfo` must not print 0. It needs no libraries, so a rescue system is enough.
 
    ```sh
-   curl -LO https://github.com/BackendCat/rattlic/releases/download/v0.4.0/rattlic-0.4.0-linux-x86_64.tar.gz
-   echo "004e63b6fd0055079eb0c0f93d9341776f7d26ece27ad674fe9e60e84bbbeeeb  rattlic-0.4.0-linux-x86_64.tar.gz" | sha256sum -c
-   tar -xf rattlic-0.4.0-linux-x86_64.tar.gz
-   cd rattlic-0.4.0-linux-x86_64
+   curl -LO "https://github.com/BackendCat/rattlic/releases/download/v0.5.0/rattlic-0.5.0-linux-x86_64.tar.gz{,.sha256}"
+   sha256sum -c rattlic-0.5.0-linux-x86_64.tar.gz.sha256 && tar -xf rattlic-0.5.0-linux-x86_64.tar.gz
+   cd rattlic-0.5.0-linux-x86_64
+   ```
+
+   That shows only that it arrived whole. With [gh](https://cli.github.com) 2.68 or later and `gh auth login`, this shows
+   that [our workflow](.github/workflows/release.yml) on GitHub built it from this tag, not that it is right:
+
+   ```sh
+   gh attestation verify ../rattlic-0.5.0-linux-x86_64.tar.gz --repo BackendCat/rattlic \
+     --signer-workflow BackendCat/rattlic/.github/workflows/release.yml --source-ref refs/tags/v0.5.0
    ```
 
 3. **Give the password** without leaving it in the shell's history. This line waits for it and shows nothing:
