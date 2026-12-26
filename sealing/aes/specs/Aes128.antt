@@ -1,8 +1,8 @@
 -- AES-128: FIPS 197 with Nk = 4 and Nr = 10. The rounds and the parts of the key schedule are those of AES-256, in
--- `Rattle.fips197.specs.Aes`.
+-- `Rattle.rattlic_fips197.specs.Aes`.
 
 from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌-◌, ◌/◌
-from Rattle.fips197.specs.Aes use final_round, rcon, rot_word, round_key, rounds, sub_word, word, xor_word
+from Rattle.rattlic_fips197.specs.Aes use final_round, rcon, rot_word, round_key, rounds, sub_word, word, xor_word
 from native.Bool use eqb, ltb
 from std.Bool use cond
 from std.List use List, [], ◌++◌

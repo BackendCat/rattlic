@@ -15,8 +15,8 @@ from Rattle.aes.specs.Lemmas.Schedule use AreFittedTo
 from Rattle.aes.specs.Rounds use AreRoundKeys, Fits
 from Rattle.aes.specs.State use HoldsEverywhere, IsDiagonal, block_of, part
 from Rattle.core.specs.Numbers.Bits use of_big_endian, rotate_right
-use Rattle.fips197.specs.Aes as fips197
-from Rattle.fips197.specs.Aes use round_key, rounds
+use Rattle.rattlic_fips197.specs.Aes as fips197
+from Rattle.rattlic_fips197.specs.Aes use round_key, rounds
 from native.Bool use eqb
 from native.List use get_or, length
 from std.Bool use cond

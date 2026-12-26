@@ -1,5 +1,5 @@
 from Prim.Native.Nat use bit_xor, ℕ, ◌%◌, ◌*◌, ◌<◌
-from Rattle.fips197.specs.Aes use xtimes
+from Rattle.rattlic_fips197.specs.Aes use xtimes
 from native.Bits use bit_xor-lt-two-pow, bit_xor-zero, test_bit, test_bit_def
 from std.Bool use cond
 from std.Path use ◌≡◌

@@ -1,7 +1,7 @@
 -- Each register holds two blocks. Tables and keys are read at public offsets.
 from Prim.Native.Nat use ℕ, ◌%◌, ◌/◌, ◌<◌
 from Rattle.aes.specs.State use part
-from Rattle.fips197.specs.Aes use byte, cipher, expanded, round_key
+from Rattle.rattlic_fips197.specs.Aes use byte, cipher, expanded, round_key
 from RattleAssembly.Body use Body
 from RattleAssembly.Notation use
     Instruction, add, at, cmp, equal, imm, indexed, jcc, jmp, label, mov, rax, rdi, rdx, ret, rsi,

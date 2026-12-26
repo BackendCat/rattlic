@@ -6,7 +6,7 @@ from Rattle.aes.crate.proofs.Shuffle use
     Constants, back, column, column-is, encode, inverse-parts, substitution, table, uniform
 from Rattle.aes.crate.proofs.Bytes use vector, vector-eq
 from Rattle.aes.specs.Lemmas.Ranges use Small, at
-from Rattle.fips197.specs.Aes use
+from Rattle.rattlic_fips197.specs.Aes use
     add_round_key, byte, final_round, mix_byte, round, sbox, sub_bytes
 from std.List use List
 from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌

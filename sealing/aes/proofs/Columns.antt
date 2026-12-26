@@ -5,7 +5,7 @@ from Rattle.aes.crate.proofs.Bytes use
 from Rattle.aes.crate.proofs.Moves use lanes, move-byte
 from Rattle.aes.specs.Lemmas.Column use double-is, double-small, doubled
 from Rattle.aes.specs.State use IsCombined, block_of, byte_at
-from Rattle.fips197.specs.Aes use byte, mix_byte, mix_columns, shift_rows, xtimes
+from Rattle.rattlic_fips197.specs.Aes use byte, mix_byte, mix_columns, shift_rows, xtimes
 from native.Bits use
     bit_xor-lt-two-pow, bit_xor_assoc, bit_xor_comm, digit_laws, eq_of_test_bit-eq,
     test_bit, test_bit-bit_xor, test_bit-mod-two-pow, test_bit-mul-two

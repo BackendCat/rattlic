@@ -4,7 +4,7 @@ from Rattle.aes.crate.proofs.Moves use lanes, rotate-bit
 from Rattle.aes.specs.Rounds use with_round_constant
 from Rattle.aes.specs.State use block_of, byte_at, next_words, part
 from Rattle.core.specs.Numbers.Bits use rotate_right
-from Rattle.fips197.specs.Aes use byte, rcon
+from Rattle.rattlic_fips197.specs.Aes use byte, rcon
 from native.Bits use
     bit_and-one, bit_xor-lt-two-pow, bit_xor-zero, bit_xor_assoc, test_bit, test_bit-bit_and,
     test_bit-bit_xor, test_bit-cond, test_bit-mod-two-pow, test_bit-mul-two-pow, test_bit-zero,

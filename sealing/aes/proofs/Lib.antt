@@ -63,7 +63,7 @@ from Rattle.aes.specs.Rounds use Fits, flipped, with_round_constant
 from Rattle.aes.specs.State use block_of, byte_at, part
 from Rattle.core.specs.Lemmas.Auto use with_elements
 from Rattle.core.specs.Numbers.Bits use big_endian, rotate_right
-from Rattle.fips197.specs.Aes use
+from Rattle.rattlic_fips197.specs.Aes use
     add_round_key, expanded, final_round, rcon_bytes, round, round_key, rounds, sbox, shift_rows
 from RattleLanguage.Target use address_space
 from native.Bits use bit_xor-lt-two-pow, bit_xor_assoc, test_bit

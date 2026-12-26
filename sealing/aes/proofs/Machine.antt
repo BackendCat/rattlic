@@ -9,7 +9,7 @@ use Rattle.aes.specs.Permute as labels
 from Rattle.aes.specs.Permute use HasKeys, code, encrypted
 from Rattle.aes.specs.State use part
 from Rattle.aes.types use permute-PERMUTATIONS
-from Rattle.fips197.specs.Aes use byte, cipher, cipher_expanded, expanded, final_round, round_key, rounds
+from Rattle.rattlic_fips197.specs.Aes use byte, cipher, cipher_expanded, expanded, final_round, round_key, rounds
 from RattleAssembly.Body use Argument, IsValid, array, passed, shared, unique, unsigned
 from RattleAssembly.Calls use Computes, Entry, Passed, registers_at, saved
 from RattleAssembly.Proofs.Filling use IsFilled, fills, unfilled

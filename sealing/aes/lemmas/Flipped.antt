@@ -3,7 +3,7 @@
 from Prim.Native.Nat use bit_xor, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌
 from Rattle.aes.specs.Rounds use Fits, flipped
 from Rattle.aes.specs.State use block_of
-from Rattle.fips197.specs.Aes use
+from Rattle.rattlic_fips197.specs.Aes use
     add_round_key, affine, affine_bit, bit, byte, final_round, inv, mix_byte, mix_column,
     mix_columns, round, round_key, sbox, shift_rows, sub_bytes, times3, xtimes
 from native.Bits use bit_laws, bit_xor-lt-two-pow, digit_laws, eq_of_test_bit-eq

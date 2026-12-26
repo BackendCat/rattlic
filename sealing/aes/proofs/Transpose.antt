@@ -2,7 +2,7 @@
 from Prim.Native.Nat use bit_and, bit_xor, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌
 from Rattle.aes.crate.proofs.Bytes use Table, checked, every, lookup
 from Rattle.aes.specs.State use IsTransposed
-from Rattle.fips197.specs.Aes use byte
+from Rattle.rattlic_fips197.specs.Aes use byte
 from native.Bits use digit_laws, test_bit
 from native.Bool use eqb, leb, ltb
 from std.Bool use Bool, cond, true, ◌&&◌

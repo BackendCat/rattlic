@@ -4,7 +4,7 @@ from Prim.Native.Nat use bit_xor, min, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌
 from Rattle.aes.specs.Counter use counter_block, masked, xor
 from Rattle.aes.specs.State use part
 from Rattle.core.specs.Numbers.Bits use big_endian
-from Rattle.fips197.specs.Aes use cipher
+from Rattle.rattlic_fips197.specs.Aes use cipher
 from native.List use
     drop, drop-append_of_le, drop-drop, drop-take, drop_of_length-le, length, lengths, take,
     take-append_of_le, take-take, take_of_length-le

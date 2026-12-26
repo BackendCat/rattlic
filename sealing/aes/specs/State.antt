@@ -2,7 +2,7 @@
 
 from Prim.Native.Nat use bit_and, bit_xor, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌
 from Rattle.core.specs.Numbers.Bits use of_little_endian
-from Rattle.fips197.specs.Aes use add_round_key, byte, word, xor_word, xtimes
+from Rattle.rattlic_fips197.specs.Aes use add_round_key, byte, word, xor_word, xtimes
 from native.Bits use test_bit
 from native.List use drop, get_or, take
 from std.List use List, [], ◌++◌, ◌∷◌

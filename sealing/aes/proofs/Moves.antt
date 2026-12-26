@@ -4,7 +4,7 @@ from Rattle.aes.crate.proofs.Bytes use
     byte-bit, byte-small, checked, every, lane-eq, lookup, place, read-byte, vector
 from Rattle.aes.specs.State use IsDiagonal, block_of, byte_at
 from Rattle.core.specs.Numbers.Bits use rotate_right
-from Rattle.fips197.specs.Aes use byte, shift_rows
+from Rattle.rattlic_fips197.specs.Aes use byte, shift_rows
 from native.Bits use
     digit_laws, test_bit, test_bit-bit_and, test_bit-bit_or, test_bit-div-two-pow,
     test_bit-mod-two-pow, test_bit-mul-two-pow-add_of_le, test_bit-mul-two-pow-add_of_lt,

@@ -6,7 +6,7 @@ from Rattle.aes.specs.Lemmas.Ranges use
 from Rattle.aes.specs.Lemmas.Schedule use at_place, in_place
 from Rattle.aes.specs.Permute use HasKeys, encrypted, output
 from Rattle.aes.specs.State use part
-from Rattle.fips197.specs.Aes use byte, cipher, expanded, round_key
+from Rattle.rattlic_fips197.specs.Aes use byte, cipher, expanded, round_key
 from RattleAssembly.Body use IsValid, array, unsigned
 from RattleAssembly.Proofs.Filling use get_or-tabulated, length-tabulated
 from RattleAssembly.Proofs.Lanes use lane-joined

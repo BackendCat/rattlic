@@ -4,8 +4,8 @@ from Rattle.aes.crate.proofs.Bytes use Table, lookup
 use Rattle.aes.specs.Aes128 as short
 from Rattle.aes.specs.Rounds use flipped, with_round_constant
 from Rattle.aes.specs.State use HoldsEverywhere, next_words
-use Rattle.fips197.specs.Aes as long
-from Rattle.fips197.specs.Aes use
+use Rattle.rattlic_fips197.specs.Aes as long
+from Rattle.rattlic_fips197.specs.Aes use
     byte, key_temp, rcon, rot_word, round_key, sub_bytes, sub_word, word, xor_word
 from native.Bits use bit_xor-zero, bit_xor_cancel_right
 from native.Bool use eqb, ltb

@@ -3,7 +3,7 @@ from Prim.Native.Nat use bit_xor, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<�
 from Rattle.aes.crate.proofs.Lanes use Bytes, pick
 from Rattle.aes.crate.proofs.Bytes use Table, checked, every, lookup
 from Rattle.aes.types use permute-PERMUTATIONS
-from Rattle.fips197.specs.Aes use inv, mix_byte, sbox, xtimes
+from Rattle.rattlic_fips197.specs.Aes use inv, mix_byte, sbox, xtimes
 from RattleAssembly.Proofs.Lanes use lane-joined
 from RattleAssembly.Proofs.Running use loaded
 from RattleAssembly.State use size8

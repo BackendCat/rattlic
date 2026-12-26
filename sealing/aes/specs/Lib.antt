@@ -12,7 +12,7 @@ pub mod Allows
 -- Theorems about the definitions. AnTT checks them, so a reader can skip their proofs.
 pub mod Lemmas
 
-pub use Rattle.fips197.specs.Aes as fips197
+pub use Rattle.rattlic_fips197.specs.Aes as fips197
 pub use Rattle.aes.specs.Aes128 as aes128
 pub use Rattle.aes.specs.Counter as counter
 pub use Rattle.aes.specs.State as state

@@ -3,7 +3,7 @@
 
 from Prim.Native.Nat use bit_xor, suc, zero, ℕ, ◌%◌, ◌+◌, ◌/◌, ◌^◌
 from Rattle.core.specs.Numbers.Bits use big_endian, of_big_endian
-from Rattle.fips197.specs.Aes use cipher
+from Rattle.rattlic_fips197.specs.Aes use cipher
 from native.List use drop, length, take
 from std.List use List, [], zip_with, ◌++◌
 

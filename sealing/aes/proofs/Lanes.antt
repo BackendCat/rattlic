@@ -5,7 +5,7 @@ from RattleAssembly.State use joined, lane, size8, size16
 from RattleAssembly.Vector use in_blocks, look_up
 from Rattle.aes.crate.proofs.Bytes use Table, lookup, vector
 from Rattle.aes.specs.Lemmas.Ranges use sum
-from Rattle.fips197.specs.Aes use byte
+from Rattle.rattlic_fips197.specs.Aes use byte
 from native.Bits use bit_and-two-pow-sub-one
 from native.Bool use ltb
 from native.Nat use mod-eq_of_lt

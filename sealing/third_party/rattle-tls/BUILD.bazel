@@ -2,7 +2,13 @@ load("@rattle//bazel:rules.bzl", "rattle_library")
 
 # This file, src/lib.rt and specs/Lib.antt are ours. ../README.md says what is copied.
 rattle_library(
-    name = "fips197",
+    name = "rattlic_fips197",
     visibility = ["//visibility:public"],
     deps = ["@rattle//library/std"],
+)
+
+alias(
+    name = "fips197",
+    actual = ":rattlic_fips197",
+    visibility = ["//visibility:public"],
 )

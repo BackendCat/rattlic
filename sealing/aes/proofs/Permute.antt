@@ -9,7 +9,7 @@ from Rattle.aes.specs.Lemmas.Schedule use at_place, cipher-is
 from Rattle.aes.specs.State use block_of, part
 from Rattle.aes.specs.Lemmas.Ranges use block-size
 from Rattle.aes.specs.Permute use encrypted, output
-from Rattle.fips197.specs.Aes use byte, cipher
+from Rattle.rattlic_fips197.specs.Aes use byte, cipher
 from RattleAssembly.Proofs.Filling use get_or-tabulated, is_tabulated, length-tabulated
 from native.List use
     drop, drop-drop, drop-take, ext_get_or, get_or-append, get_or-append_right, get_or-drop, get_or-take,
