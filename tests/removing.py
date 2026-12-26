@@ -146,16 +146,17 @@ def check_stalled(parent):
     paths = ["/a b", "/c"]
     it.snapshot(tree, time="2020-01-01T00:00:00Z", paths=paths)
     for day in (2, 3):
-        latest = it.snapshot(tree, time=f"2020-01-0{day}T00:00:00Z", paths=paths, tags=["incomplete"])
+        it.snapshot(tree, time=f"2020-01-0{day}T00:00:00Z", paths=paths, tags=["incomplete"])
     for flags in (["--dry-run"], []):
         run = program("forget", *flags, "--keep-last", 2, it.folder)
         expect("marks stop expiry", run.returncode, 0)
         expect("the count and first date", b"2 incomplete snapshots since 2020-01-02" in run.stdout, True)
         command = run.stdout.decode().split("rattlic backup ")[1].splitlines()[0]
-        expect("review the latest", shlex.split(command), ["--accept-missing", latest, "--", str(it.folder), *paths])
+        expect("ask for a new backup", shlex.split(command), ["--", str(it.folder), *paths])
+        expect("no blind acceptance", b"--accept-missing" in run.stdout, False)
     run = program("forget", "--keep-last", 3, it.folder)
-    expect("too few even without marks", b"--accept-missing" in run.stdout, False)
-    print("when marks alone stop expiry the warning names the latest and the first date")
+    expect("too few even without marks", b"none goes for" in run.stdout, False)
+    print("when marks alone stop expiry the warning gives the first date and asks for a new backup")
 
 
 def check_clock(parent):

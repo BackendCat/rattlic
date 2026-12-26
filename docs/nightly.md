@@ -55,7 +55,7 @@ were not there the night before come first.
 - `kept:` an old snapshot has files that are nowhere else, and they are half of it or more. Get them back with `restore`, or remove
   the snapshot with the command in the report. A loss under half goes through without a word: [an example](guarantees.md#what-can-still-be-lost).
 - `none goes for`, with the paths, in the report: the last snapshot of these is incomplete or by rattlic 0.4 or older, maybe on another computer. The
-  status can be 0. Run the command below it there, or the disk fills up.
+  status can be 0. Run the suggested backup on that computer and read its full report before accepting any loss.
 - `fault:` check the clock and run `rattlic check --read-data /mnt/backup/copies`. If it names a damaged pack, stop the jobs.
   You need restic. Use the file name at the end of the damaged pack's path for `ID`. Use the original files for the backup.
 

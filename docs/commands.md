@@ -302,11 +302,12 @@ If that is half of the files or half of the bytes, the snapshot stays, and the s
 **Use that command only if you meant to delete these files.** A snapshot from the future has such a line too. There are five at most, and
 a count of the others.
 
-**When none goes.** While the last snapshot of a host and paths is incomplete, all of them stay. If one is due, a line with `none goes for` says how many
-incomplete ones there are and since when, with the command that accepts what the last one lacks. The next whole backup sets the rest free.
+**When none goes.** Set aside snapshots from the future. If the newest of a host and its paths is incomplete or was made by
+rattlic 0.4 or older, the whole group stays. When a snapshot would otherwise be due, a line with `none goes for` says why.
+For incomplete backups it gives the number in a row and when they began. This line alone leaves the status at 0.
 
-The same goes while the last one is by rattlic 0.4 or older, which could leave something out without a mark. The line has the command for the backup that
-finds that out. It has to run on that computer, with these paths. If that computer is gone, see [what to do](guarantees.md#what-we-do-not-promise).
+Run the backup it suggests on that computer with those paths. Only the [backup report](#incomplete-snapshots) names the gaps
+and gives the command to accept them all. If that computer is gone, see [what to do](guarantees.md#what-we-do-not-promise).
 
 **A clock that was wrong.** A snapshot is only later than another if it is also later than the one that the other names as the one before it.
 So a backup that was made with the clock set back does not go at once. One that names none, or one that is gone or from the future, has only its own time.

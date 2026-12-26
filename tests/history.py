@@ -332,6 +332,7 @@ def expire(repository, count, gone, held=False):
     after = {path.name for path in (repository / "snapshots").iterdir()}
     expect(f"what goes: {run.stdout} {run.stderr}", (run.returncode, before - after), (0, set(gone)))
     expect("whether it says that marks hold it", b"none goes for " in run.stdout, held)
+    return run.stdout
 
 
 def first_night(parent):
@@ -435,7 +436,9 @@ def one_bad_night(parent):
     good = [save(repository, source)[0] for _ in range(5)]
     file.chmod(0)
     save(repository, source, status=1, marked=True)
-    expire(repository, 3, [], held=True)
+    lines = expire(repository, 3, [], held=True)
+    command = next(line for line in lines.decode().splitlines() if line.startswith("    "))
+    expect("review the gaps first", shlex.split(command), ["rattlic", "backup", "--", str(repository), str(source)])
     file.chmod(0o600)
     save(repository, source)
     expire(repository, 3, good[:3])

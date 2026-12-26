@@ -1,6 +1,6 @@
 //! The commands that remove something: `forget` and `prune`.
 
-use crate::{Failure, LEAST_DIGITS, MOST_LINES, as_faults, chosen, counted, described, digits, open, print, shown, way_on};
+use crate::{Failure, LEAST_DIGITS, MOST_LINES, as_faults, chosen, counted, described, digits, open, print, shown};
 use std::collections::BTreeSet;
 use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
@@ -33,16 +33,17 @@ pub fn forget(folder: &Path, ids: &[&Path], keep_last: Option<&[u8]>, is_trial: 
     let mut kept = Vec::new();
     for (one, reason) in &held {
         let paths: Vec<_> = one.snapshot.paths.iter().map(|path| quoted(path)).collect();
+        let command = format!("rattlic backup -- {} {}", shown(folder), paths.join(" "));
         let none_goes = format!("none goes for {} on {}", paths.join(" "), quoted(&one.snapshot.hostname));
         let why = match reason {
             Held::Incomplete { count, since } => {
                 let why = format!("{} since {since}", counted(*count, "incomplete snapshot"));
-                lines.push(format!("{none_goes}: {why}, and the disk fills up. {}", way_on(folder, &one.id, &paths)));
+                let advice = "Run this backup there to see each gap and the command to accept them all";
+                lines.push(format!("{none_goes}: {why}, and the disk fills up. {advice}:\n    {command}"));
                 continue;
             }
             Held::Older => {
                 let why = "rattlic 0.4 or older made the last snapshot, and may have left something out without a mark";
-                let command = format!("rattlic backup -- {} {}", shown(folder), paths.join(" "));
                 lines.push(format!("{none_goes}: {why}. A backup with this version there finds that out:\n    {command}"));
                 lines.push("if that computer is gone, look what the last one lacks, and remove older ones by their ids".to_string());
                 continue;
