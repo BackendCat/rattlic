@@ -85,24 +85,29 @@ can leave a partial file under its original name.
 
 ## Get one good file back
 
-A document no longer opens, and last night's backup may already hold the broken one. `versions` lists each
-different content of that file once, with the first and last snapshot that has it. It writes nothing.
+A document no longer opens, and last night's backup may already hold the broken one. Follow steps 1 and 2
+[above](#if-you-have-just-lost-your-files). The script hides your password as you type. Replace `/mnt/backup`
+with your repository folder. Use the file path from `./rattlic.sh find /mnt/backup thesis.docx`.
 
-    $ ./rattlic versions /mnt/backup /home/ada/thesis/thesis.docx
+This lists versions without writing anything. Each line groups copies with the same pieces in the same order.
+Identical bytes split into different pieces can appear twice.
+
+    $ ./rattlic.sh versions /mnt/backup /home/ada/thesis/thesis.docx
     list based on pack headers only. Use --read-data to verify or --save to recover
     bb9112be...  first 2026-12-08T21:00:00Z  last 2026-12-09T21:00:00Z  4096 bytes  present (unchecked)  /home/ada/thesis/thesis.docx in 717aa598 on laptop
     bb685f36...  first 2026-12-04T21:00:00Z  last 2026-12-07T21:00:00Z  61540 bytes  present (unchecked)  /home/ada/thesis/thesis.docx in 102b4b68 on laptop
     78b4bc30...  first 2026-12-01T21:00:00Z  last 2026-12-03T21:00:00Z  48213 bytes  present (unchecked)  /home/ada/thesis/thesis.docx in f6b5ac09 on laptop
 
 Here the file shrank to 4096 bytes on 8 December. (The ids are cut short here. The program prints 64 digits.)
-Save every version into a new folder on a healthy disk, and open them, newest first:
+Choose an existing private folder on a healthy disk outside the backup in place of `/mnt/new`.
+Leave it alone during the save. The command makes `copies` and checks the data as it writes.
 
-    $ ./rattlic versions --save all --to /mnt/new/copies /mnt/backup /home/ada/thesis/thesis.docx
+    $ ./rattlic.sh versions --save all --to /mnt/new/copies /mnt/backup /home/ada/thesis/thesis.docx
     ...
     saved: bb685f36...  /mnt/new/copies/bb685f36064c9566-thesis.docx
 
-Each piece is checked as it is written, and no existing file is replaced. The program can't tell which version is
-the good one. That is for you to see. [Moved files, one version only, and what the words mean](docs/versions.md).
+No existing file is replaced. Read any `fault:` or `missing:` lines. Open the `saved:` paths in the order
+shown, newest sighting first. Check your last good edit before putting a copy back. [Moved files, one version only, and what the words mean](docs/versions.md).
 
 ## Make a backup
 

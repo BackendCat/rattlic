@@ -40,9 +40,12 @@ usage: rattlic init REPOSITORY
 
 NAME is the name of a file or a folder, or a part of it, in capitals or small letters. All snapshots are searched.
 SNAPSHOT is the start of a snapshot's id, or `latest` for the last of all hosts and paths, or of HOST.
-PATH is a file or a folder of the snapshot, as `list` prints it. Without it, all is meant. What follows `--` is no option.
-`versions` follows links inside each snapshot. Give old paths with `--also`. It checks pack headers.
-Use `--read-data` to verify the bytes, or `--save` to verify and write new copies without replacing files.
+PATH is a file or a folder of the snapshot, as `list` prints it. Where optional, omitting it means all. What follows `--` is no option.
+`versions` needs a file path from `find`. It follows links inside each snapshot and checks pack headers.
+Give old paths with `--also`. Use `--read-data` to verify the bytes of all versions.
+Use `--save all` or `--save ID` with the full 64 digits at the start of a version line. Each copy is checked.
+`--to FOLDER` can make a folder outside the repository if its parent exists. Existing files stay.
+After `--also` or `--to`, use ./ for names starting with --.
 For `backup` give a path on this machine. The program reads its contents too.
 `backup` checks missing entries and empty folders against earlier backups of the same host and paths.
 Read `left out:` too. A disk's lost+found may hold files recovered by fsck.
@@ -65,7 +68,7 @@ On a terminal, `init` asks for it once more. `rattlic.sh`, which lies beside the
 Names and paths are printed as a shell takes them.
 Only `init`, `backup`, `forget` and `prune` change the repository. `backup` changes and removes nothing that is in it.
 
-ends with 0  all is well, and all was done, also if `find` finds nothing
+ends with 0  all is well, and all was done, also if `find` or a `versions` list finds nothing
           1  it was done as far as possible, and lines that start with `fault:`, `missing:`, `incomplete:` or `kept:` say what is wrong
           2  it was not done, or not all of it, and the standard error says why and what is there
           4  the repository changed but the report could not be written. Check before repeating
