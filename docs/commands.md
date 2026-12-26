@@ -539,7 +539,8 @@ Always check the status before cleanup. A signal after a completed backup leaves
   open the repository with restic. Keep the key file.
 - Zstandard windows over 8 MiB and dictionaries are refused. restic uses neither.
 - If a `prune` runs at the same time, a restore can miss data, and says what. [Run it again](#prune), into another `TARGET`.
-- scrypt reads memory at places that depend on the password, as RFC 7914 prescribes. For the rest we ran `snapshots` as in
-  `tests/secret_time.txt` with the password and the keys marked. In the machine code, built by Rattle at 3237c14 for x86-64 with AVX2, no other
-  jump, address or division depended on them up to the right codes. That is no proof, and behind the codes times depend on the content.
-- Keys are not wiped from memory, and can get into the swap. No core file is written, and your other programs can't read that memory.
+- scrypt uses password-dependent memory access. In the earlier `snapshots` runs listed in `tests/secret_time.txt`,
+  the test found no unlisted dependence before authentication with Rattle 3237c14 on x86-64 with AVX2.
+  This does not establish constant time. After authentication, processing depends on repository content.
+- Keys can remain in memory or swap. The program asks Linux to disable core dumps at startup.
+  If the request fails it warns and continues. A crash could then leave a dump containing keys.

@@ -2,9 +2,9 @@
 
 ## Not released yet
 
-- A crash no longer leaves a core file with keys, and your other programs can't read the memory of this one. Before, that was possible. If
-  rattlic crashed at your place, look with `coredumpctl list rattlic` and remove those files.
-- Reading the repository's keys no longer depends on their characters by a table or a branch.
+- The command asks Linux to disable core dumps before reading a password. If that fails it warns and continues.
+  Earlier dumps are unchanged and may contain keys.
+- Reading repository keys now avoids table lookups indexed by their Base64 characters. The repository format is unchanged.
 
 ## 0.6.0
 
