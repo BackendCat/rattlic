@@ -37,6 +37,8 @@ So only complete backups count. Proxmox Backup Server and Kopia did that before 
 - **What a partial backup by restic lacks.** It has no mark, so it counts like a whole one, and nothing holds the older ones if it is the last. So
   run `forget --keep-last` after restic only with status 0. The next `rattlic backup` looks at restic's snapshots too, and is incomplete if one of
   them has what it lacks.
+- **A disk whose folder vanishes when you unmount it.** If you save the folder above it, the files look deleted.
+  Give the disk a [backup of its own](nightly.md). Use its folder as the only `PATH` and separate notes.
 - **A backup between two errors of the clock.** One night the clock is far ahead, and a later night it is set back. The snapshot of that later
   night can go too early. The older ones and the newest stay.
 - **Bytes that changed under the same name.** If a program or a disk spoils a file and it keeps its size, it counts as there. After N nights only

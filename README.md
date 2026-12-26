@@ -129,8 +129,9 @@ A snapshot goes when 2 later ones of the same host and paths count. With ids, `f
 undone**: try `--dry-run` first. If something needed for the decision is unreadable, nothing is removed. If `prune` is
 stopped, the next one does the rest.
 
-- **Bad backups push out nothing.** A snapshot that lacks what an earlier one has gets the tag `incomplete`, and does not count.
+- If rattlic [detects a gap](docs/commands.md#incomplete-snapshots) since the last backup, it tags the snapshot `incomplete`. It does not count.
   While it is the last one, nothing of its host and paths goes, nor while the last one is by rattlic 0.4 or older.
+  If a disk's folder vanishes when you unmount it, its files look deleted. Give it a [separate backup](docs/nightly.md).
 - **An old snapshot stays if half of its files or bytes would be lost.** A line with `kept:` says what to do.
   [Less than half can still be lost](docs/guarantees.md#what-can-still-be-lost).
 - After a partial backup by restic, which leaves no mark, don't run `forget`.

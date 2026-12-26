@@ -26,6 +26,12 @@ Each night:
 It runs `backup`, `forget --keep-last 30` and `prune`. The first folder is for its notes, and each job needs its own. More folders
 to save go to the end of the line. If you add one, the older snapshots become a group of their own and all stay, up to 30.
 
+Give a disk that is sometimes away its own job and notes. Run it at a different hour. Save just its folder.
+
+    nightly.sh "$HOME/.local/state/nightly-disk" /mnt/backup/copies "/media/NAME/DISK"
+
+If that folder vanishes, the job reports it and the home job still runs. If you save the folder above it, the files look deleted.
+
 Once a week, at an hour when the other does not run:
 
     rattlic check --read-data /mnt/backup/copies
