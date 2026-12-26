@@ -396,6 +396,8 @@ pub(crate) fn names(folder: &Path) -> Result<Names, Error> {
             }
         }
         names.ids.sort();
+        // A repeated entry must not count as another snapshot for --keep-last.
+        names.ids.dedup();
         names.unfinished.sort();
         names.left_behind.sort();
         names.others.sort();

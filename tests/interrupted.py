@@ -344,12 +344,16 @@ def check_full_disk(repository, source, parent):
 
 def check_repeated_name(repository, source):
     """Replay one batch of directory entries. A tree with duplicate names cannot be restored."""
+    listing = source
     calls = 0
     refused = None
 
     def repeat(process, descriptor, *_):
         nonlocal calls, refused
-        if os.readlink(f"/proc/{process}/fd/{descriptor}") != str(source):
+        # The first listing supplies display widths. Replay the one used for expiry.
+        if listing != source and not any((listing.parent / "locks").iterdir()):
+            return
+        if os.readlink(f"/proc/{process}/fd/{descriptor}") != str(listing):
             return
         calls += 1
         if calls != 2:
@@ -380,6 +384,19 @@ def check_repeated_name(repository, source):
     expect("restore repeated listing", run.returncode, 0)
     expect_same("each file", contents(target / source.name), contents(source))
     remove(target)
+
+    # Counting the newest snapshot twice would let --keep-last remove the older one.
+    it = Forged(source.parent / "two", PASSWORD)
+    tree = it.tree([])
+    it.index([it.close_pack()])
+    for day in (1, 2):
+        it.snapshot(tree, time=f"2020-01-0{day}T00:00:00Z")
+    listing = it.folder / "snapshots"
+    before = set(listing.iterdir())
+    calls = 0
+    run = watched([PROGRAM, "forget", "--keep-last", "2", it.folder], 217, repeat, PASSWORD.encode())
+    expect("replayed the snapshot folder", calls >= 3, True)
+    expect("kept two distinct snapshots", (run.returncode, set(listing.iterdir())), (0, before))
 
 
 def check_changing_files(repository, source, parent):
