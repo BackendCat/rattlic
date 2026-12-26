@@ -4,7 +4,7 @@ use crate::listing::WholeIndex;
 use crate::open_folder::OpenFolder;
 use crate::room::{Extent, Free, Room};
 use crate::work::in_parallel;
-use repository::restore::{Part, add_parts, is_hole, write_of};
+use repository::restore::{Decision, Part, Receipt, add_parts, is_hole, judge, success, write_of};
 use repository::{Content, Id, Index, Kind, Piece, Time, Tree, Unplaced, open_tree, plan, size_of};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{OsStr, OsString};
@@ -355,7 +355,7 @@ impl Repository {
         let has_failed = AtomicBool::new(false);
         let ends = in_parallel(&work.parts, || (Packs::new(self), RecentFolders::new(1)), |(reader, open), part| {
             if has_failed.load(Ordering::Relaxed) {
-                return Ok(PartEnd::default());
+                return Ok(None);
             }
             let file = &work.files[part.file];
             let end = open.at(root, &work.folders, file.place.parent).and_then(|folder| {
@@ -373,17 +373,48 @@ impl Repository {
             if end.is_err() {
                 has_failed.store(true, Ordering::Relaxed);
             }
-            end
+            end.map(|result| Some((*part, result)))
         });
 
-        // The parts of a file follow each other.
-        let mut ends = work.parts.iter().zip(ends).peekable();
+        // A cancelled part cannot stand for success. Return the original error even if it sorted after a cancellation.
+        let inconsistent = || in_file(root.path, io::Error::other("inconsistent restore results"));
+        if has_failed.load(Ordering::Relaxed) {
+            for end in ends {
+                end?;
+            }
+            return Err(inconsistent());
+        }
+        if ends.len() != work.parts.len() {
+            return Err(inconsistent());
+        }
+        let mut ends = ends.into_iter();
+        let mut receipts = Vec::new();
+        let mut parts = work.parts.iter().peekable();
         for (i, file) in work.files.iter().enumerate() {
             let mut whole = PartEnd::default();
-            while let Some((_, end)) = ends.next_if(|(part, _)| part.file == i) {
-                whole.add(end?);
+            receipts.clear();
+            while parts.next_if(|part| part.file == i).is_some() {
+                let result = ends.next().ok_or_else(inconsistent)??;
+                let (part, end) = result.ok_or_else(inconsistent)?;
+                receipts.push(Receipt {
+                    part,
+                    read: end.first.is_none() && end.unread == 0,
+                    written: end.unwritten.is_none(),
+                    marked: end.unmarked.is_none(),
+                });
+                whole.add(end);
             }
-            restored.add_file(file, whole, &work.folders);
+            let written = size_of(&file.pieces);
+            let decision = judge(i, file.pieces.len(), &receipts, file.unplaced.is_none(), file.size, written)
+                .ok_or_else(inconsistent)?;
+            let before = restored.missing.len();
+            restored.add_file(file, whole, &work.folders, written, decision);
+            if file.parts_left.load(Ordering::Acquire) != 0 || decision.missing != (restored.missing.len() != before) {
+                return Err(inconsistent());
+            }
+        }
+        if ends.next().is_some() {
+            return Err(inconsistent());
         }
         Ok(())
     }
@@ -574,6 +605,11 @@ impl Finish {
 }
 
 impl Restored {
+    /// Includes faults even when every file could be restored.
+    pub fn succeeded(&self) -> bool {
+        success(self.missing.len(), self.faults.len())
+    }
+
     fn new(folder: &Path, faults: Vec<Error>, unlisted_packs: usize) -> Restored {
         Restored {
             folder: folder.to_path_buf(),
@@ -603,12 +639,10 @@ impl Restored {
         self.missing.push((path.to_path_buf(), what));
     }
 
-    fn add_file(&mut self, file: &FileToFill, end: PartEnd, folders: &[Folder]) {
+    fn add_file(&mut self, file: &FileToFill, end: PartEnd, folders: &[Folder], written: u64, decision: Decision) {
         let path = || file.place.path(folders);
-        let written = size_of(&file.pieces);
         let size = file.size.unwrap_or(written);
-        let is_filled = end.first.is_none() && end.unwritten.is_none() && file.unplaced.is_none() && size == written;
-        if is_filled {
+        if decision.count {
             self.files += 1;
             self.bytes += written;
         }

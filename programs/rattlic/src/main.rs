@@ -661,5 +661,5 @@ fn print_restored(restored: &Restored, from: &Path) -> Result<bool, Failure> {
     lines.push(end.clone());
     // The restore is done by now, so whoever reads only the error must learn how it ended.
     print(&lines).map_err(|error| format!("{error}\nthis is about the report. The restore ended: {end}"))?;
-    Ok(!is_complete || !restored.faults.is_empty())
+    Ok(!restored.succeeded())
 }

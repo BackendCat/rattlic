@@ -1,5 +1,6 @@
 -- What restic's format document says of its files. A reader has to trust this file.
 
+from Rattle.repository.types use restore-Receipt
 from Rattle.repository.types use restore-Part
 from Prim.Native.Nat use ◌<◌
 from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌≤◌
@@ -447,3 +448,19 @@ Partition file start limit (part ∷ rest) =
     (part.file ≡ file) × (part.start ≡ start)
     × (((part.end ≡ limit) × (rest ≡ []) × ((start < limit) ⊎ (start ≡ 0)))
        ⊎ ((start < part.end) × (part.end < limit) × Partition file part.end limit rest))
+
+abbrev pub ranges : List restore-Receipt → List restore-Part
+ranges [] = []
+ranges (r ∷ rest) = r.part ∷ ranges rest
+
+abbrev pub SoundParts : List restore-Receipt → Type 0
+SoundParts [] = Unit {0}
+SoundParts (r ∷ rest) = (r.read ≡ true) × (r.written ≡ true) × SoundParts rest
+
+abbrev pub Marked : List restore-Receipt → Type 0
+Marked [] = Unit {0}
+Marked (r ∷ rest) = (r.marked ≡ true) × Marked rest
+
+abbrev pub Filled : List restore-Receipt → Bool → Option ℕ → ℕ → Type 0
+Filled ends placed size written =
+    (placed ≡ true) × ((size ≡ none) ⊎ (size ≡ some written)) × SoundParts ends

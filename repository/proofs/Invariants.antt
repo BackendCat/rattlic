@@ -1,5 +1,7 @@
 from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
+from Rattle.repository.crate.given use restore-judge-given
+from Rattle.repository.specs use Filled, Marked, SoundParts, ranges
 from Rattle.repository.crate.given use restore-add_parts-given
 from Rattle.repository.types use restore-Part
 from Rattle.repository.specs use Partition
@@ -325,4 +327,20 @@ restore-add_parts = record {
           × ((more : List restore-Part)
               → Partition now.file now.start (length now.pieces.now) more
               → Partition now.file 0 (length now.pieces.now) (done ++ more)));
+}
+
+abbrev pub restore-judge {𝓁} : restore-judge-given {𝓁, _}
+restore-judge = record {
+  loop-end = λ now.
+      (now.start ≤ now.pieces)
+      × (Partition now.file 0 now.pieces (ranges now.ends.now)
+          → ((now.end-iterator ≡ []) × (now.start ≡ now.pieces))
+            ⊎ Partition now.file now.start now.pieces (ranges now.end-iterator))
+      × (now.pieces ≡ 0 → length now.end-iterator ≤ 1)
+      × (((now.count ≡ true) × SoundParts now.end-iterator)
+          ↔ Filled now.ends.now now.placed now.size now.written)
+      × (((now.marked ≡ true) × Marked now.end-iterator) ↔ Marked now.ends.now)
+      × ((now.end-iterator ≡ [] → now.start ≡ now.pieces → Partition now.file 0 now.pieces (ranges now.ends.now))
+          × (Partition now.file now.start now.pieces (ranges now.end-iterator)
+             → Partition now.file 0 now.pieces (ranges now.ends.now)));
 }

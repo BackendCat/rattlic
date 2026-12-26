@@ -83,3 +83,61 @@ pub fn is_hole(piece: &Piece) -> bool
 {
     piece.blob == HOLE && piece.length == HOLE_BYTES
 }
+
+/// Returned with the worker's own range, never matched to a range by zip.
+#[derive(Clone, Copy)]
+pub struct Receipt {
+    pub part: Part,
+    pub read: bool,
+    pub written: bool,
+    pub marked: bool,
+}
+
+#[derive(Clone, Copy)]
+pub struct Decision {
+    pub count: bool,
+    pub missing: bool,
+}
+
+/// A malformed stream of worker results is an internal error. Even a zero-byte file must have an end.
+pub fn judge(file: usize, pieces: usize, ends: &[Receipt], placed: bool, size: Option<u64>, written: u64) -> Option<Decision>
+    ensures accepted { specs.Partition file 0 pieces (specs.ranges ends.now) → result ≢ None }
+    ensures covered {
+        (d : _) → result ≡ Some d → specs.Partition file 0 pieces (specs.ranges ends.now)
+    }
+    ensures count {
+        (d : _) → result ≡ Some d
+        → (d.count ≡ true ↔ specs.Filled ends.now placed size written)
+    }
+    ensures lines {
+        (d : _) → result ≡ Some d
+        → (d.missing ≡ false ↔ specs.Filled ends.now placed size written × specs.Marked ends.now)
+    }
+{
+    if ends.is_empty() || (pieces == 0 && ends.len() != 1) {
+        return None;
+    }
+    let mut start = 0;
+    let mut count = placed && size.unwrap_or(written) == written;
+    let mut marked = true;
+    for end in ends {
+        let part = end.part;
+        if part.file != file || part.start != start || (pieces != 0 && part.end <= start) || part.end > pieces {
+            return None;
+        }
+        start = part.end;
+        count = count && end.read && end.written;
+        marked = marked && end.marked;
+    }
+    if start != pieces {
+        return None;
+    }
+    Some(Decision { count, missing: !count || !marked })
+}
+
+/// The exit decision also includes faults that cost no file.
+pub fn success(missing: usize, faults: usize) -> bool
+    ensures { result ≡ true ↔ (missing ≡ 0) × (faults ≡ 0) }
+{
+    missing == 0 && faults == 0
+}
