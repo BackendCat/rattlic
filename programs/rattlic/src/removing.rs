@@ -33,12 +33,18 @@ pub fn forget(folder: &Path, ids: &[&Path], keep_last: Option<&[u8]>, tags: BTre
         lines.push(format!("held by tag: {}", &id[..digits]));
     }
     let mut lost = false;
+    let mut uncertain = false;
     for group in disappearing {
+        let known = group.unreadable.is_empty() && group.differing.is_empty();
+        if known && group.files.is_empty() {
+            continue;
+        }
         let paths: Vec<_> = group.paths.iter().map(|path| quoted(path)).collect();
         let which = format!("for {} on {}", paths.join(" "), quoted(&group.host));
-        if group.unreadable.is_empty() && group.differing.is_empty() {
+        if known {
             lines.push(format!("disappearing: {} {which}", counted(group.files.len(), "file")));
         } else {
+            uncertain = true;
             lines.push(format!("disappearing: count unknown {which}"));
             for id in &group.differing {
                 lines.push(format!("disappearing: names differ in snapshot {}. Some paths may stay or be missing from this list", &id[..digits]));
@@ -56,6 +62,9 @@ pub fn forget(folder: &Path, ids: &[&Path], keep_last: Option<&[u8]>, tags: BTre
         if group.files.len() > limit {
             lines.push(format!("and {} more in this group", group.files.len() - limit));
         }
+    }
+    if !lost && !uncertain {
+        lines.push("disappearing: 0 files in all groups".to_string());
     }
     if !is_trial && lost {
         lines.push(format!("These snapshot ids are gone. Before prune, restic recover -r {} can bring files back in a new snapshot", shown(folder)));

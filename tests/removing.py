@@ -582,6 +582,18 @@ def check_recover(parent):
             expect("all names recovered", sum(line.startswith(b"file ") for line in listing.stdout.splitlines()), count)
 
 
+def check_quiet_groups(parent):
+    it = Forged(parent / "quiet", PASSWORD)
+    tree = it.tree([node("a", "file", size=0, content=[])])
+    old = [it.snapshot(tree, hostname=h, paths=["/a"], time="2020-01-01T00:00:00Z") for h in "abc"]
+    for host in "ab":
+        it.snapshot(tree, hostname=host, paths=["/a"])
+    it.index([it.close_pack()])
+    for ids, wanted in [(old, b"disappearing: 1 file for /a on c"), (old[:2], b"disappearing: 0 files in all groups")]:
+        run = program("forget", "--dry-run", it.folder, *ids)
+        expect("one line", [line for line in run.stdout.splitlines() if line.startswith(b"disappearing: ")], [wanted])
+
+
 def check_advice(parent):
     it = Forged(parent / "repair", PASSWORD)
     it.finish(it.tree([]))
@@ -705,6 +717,7 @@ def main():
         check_missing_pack(parent)
         check_group_label(parent)
         check_recover(parent)
+        check_quiet_groups(parent)
         check_advice(parent)
         check_unreadable(parent)
         check_keep_last(parent)
