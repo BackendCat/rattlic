@@ -131,7 +131,8 @@ def check_choice(parent):
     [first] = (path.name for path in (it.folder / "snapshots").iterdir())
     restores = lambda snapshot: program("restore", it.folder, snapshot, parent / "target")
 
-    unreadable = it.folder / "snapshots" / (first[:11] + "0" * 53)
+    twelfth = "1" if first[11] == "0" else "0"
+    unreadable = it.folder / "snapshots" / (first[:11] + twelfth + "0" * 52)
     unreadable.write_bytes(b"damaged")
     listed = program("snapshots", it.folder).stdout.decode().splitlines()
     expect("the shown digits tell the two apart", listed[0].split()[0], first[:12])
