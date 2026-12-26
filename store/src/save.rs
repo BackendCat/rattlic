@@ -34,11 +34,44 @@ pub(crate) fn save(folder: &OpenFolder, name: &str, bytes: &[u8], mode: u32) -> 
 }
 
 impl Repository {
+    /// Before the first pack, so even a stopped backup leaves a place for snapshots.
+    pub(crate) fn prepare_history(&self) -> Result<(), Error> {
+        let snapshots = self.folder.join("snapshots");
+        let index = self.folder.join("index");
+        let data = self.folder.join("data");
+        let exists = is_folder(&snapshots)?;
+        if exists && (is_folder(&data)? && is_folder(&index)? || !paths_in(&snapshots)?.is_empty()) {
+            return Ok(());
+        }
+        let has_index = is_folder(&index)? && !paths_in(&index)?.is_empty();
+        let mut faults = Vec::new();
+        let has_pack = is_folder(&data)? && !self.unlisted_packs(&[], &mut faults).is_empty();
+        if !steps::backup::may_start_history(has_index, has_pack) {
+            if exists {
+                return Ok(());
+            }
+            return Err(Error::Damaged(snapshots, "the snapshots folder is missing but indexes or packs remain. Recover the folder before backing up or pruning, or start a new repository"));
+        }
+        if let Some(fault) = faults.into_iter().next() {
+            return Err(fault);
+        }
+        for path in [data, index, snapshots] {
+            self.folder_to_fill(&path).map_err(|error| Error::File(path, error))?;
+        }
+        Ok(())
+    }
+
     /// Saves a file that has its hash as its name, in this folder of the repository.
     pub(crate) fn save_named(&self, folder: &str, bytes: &[u8]) -> Result<Id, Error> {
         let id = sha256(bytes);
         let path = self.folder.join(folder);
-        let saved = self.folder_to_fill(&path).and_then(|(open, mode)| save(&open, &hex(&id), bytes, mode));
+        // Never recreate a snapshots folder that went away during the walk.
+        let destination = if folder == "snapshots" {
+            OpenFolder::at(&path).and_then(|open| Ok((open, self.modes()?.0)))
+        } else {
+            self.folder_to_fill(&path)
+        };
+        let saved = destination.and_then(|(open, mode)| save(&open, &hex(&id), bytes, mode));
         saved.map_err(|error| Error::File(path.join(hex(&id)), error))?;
         Ok(id)
     }
@@ -67,8 +100,7 @@ impl Repository {
 
     /// The folder and the mode of its files. A copy of a repository may lack folders that had no file.
     fn folder_to_fill(&self, path: &Path) -> io::Result<(OpenFolder, u32)> {
-        let group_reads = fs::metadata(self.folder.join("config"))?.mode() & GROUP_READS != 0;
-        let (file_mode, folder_mode) = if group_reads { (FILE_MODE | GROUP_READS, FOLDER_MODE | GROUP_USES) } else { (FILE_MODE, FOLDER_MODE) };
+        let (file_mode, folder_mode) = self.modes()?;
         let above = OpenFolder::at(path.parent().unwrap_or(path))?;
         match above.make_folder(Path::new(path.file_name().unwrap_or_default()), folder_mode) {
             Err(error) if error.kind() != io::ErrorKind::AlreadyExists => return Err(error),
@@ -76,5 +108,10 @@ impl Repository {
             _ => above.sync_names()?,
         }
         Ok((OpenFolder::at(path)?, file_mode))
+    }
+
+    fn modes(&self) -> io::Result<(u32, u32)> {
+        let group_reads = fs::metadata(self.folder.join("config"))?.mode() & GROUP_READS != 0;
+        Ok(if group_reads { (FILE_MODE | GROUP_READS, FOLDER_MODE | GROUP_USES) } else { (FILE_MODE, FOLDER_MODE) })
     }
 }

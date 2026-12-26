@@ -55,6 +55,8 @@ impl Repository {
         let maker = Maker::here().map_err(Error::NoMachine)?;
 
         let ended = self.under_lock(Sharing::Shared, &maker, renewal, progress, |lock, watch| {
+            self.prepare_history()?;
+
             let mut faults = Vec::new();
             let packs = self.usable_packs(&mut faults);
             self.sync_found()?;

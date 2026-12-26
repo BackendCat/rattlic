@@ -1,0 +1,8 @@
+//! What the observations made during a backup mean.
+
+/// A copy can lack empty folders. Once it has data, making a new snapshots folder would hide a loss from prune.
+pub fn may_start_history(has_index: bool, has_pack: bool) -> bool
+    ensures { result ≡ true ↔ (has_index ≡ false) × (has_pack ≡ false) }
+{
+    !has_index && !has_pack
+}

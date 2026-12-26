@@ -154,7 +154,12 @@ impl Repository {
         paths.extend(["data", "index", "keys", "locks", "snapshots"].map(|name| self.folder.join(name)));
         let data = self.folder.join("data");
         let packs = fs::read_dir(&data).and_then(|entries| entries.map(|entry| Ok(entry?.path())).collect::<io::Result<Vec<_>>>());
-        paths.extend(packs.map_err(|error| Error::File(data, error))?);
+        // A copy of an unused repository may have left out every empty folder.
+        match packs {
+            Ok(entries) => paths.extend(entries),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(Error::File(data, error)),
+        }
         let mut folders = BTreeSet::new();
         for path in paths {
             match fs::metadata(&path) {
