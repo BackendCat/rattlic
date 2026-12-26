@@ -36,6 +36,10 @@ fn answer(words: &[&str]) -> Option<String> {
         ("pbkdf2", [password, salt, iterations, count]) => {
             pbkdf2_hmac_sha256(&bytes(password), &bytes(salt), number(iterations) as u32, number(count) as usize)
         }
+        ("scrypt_params", [n, r, p]) => {
+            let valid = ScryptParams::new(number(n), number(r), number(p)).is_some();
+            return Some(format!("{valid}"));
+        }
         ("scrypt", [password, salt, n, r, p, count]) => {
             let params = ScryptParams::new(number(n), number(r), number(p))?;
             scrypt(&bytes(password), &bytes(salt), params, number(count) as usize)

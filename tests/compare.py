@@ -91,6 +91,17 @@ def pbkdf2_cases():
         yield f"pbkdf2 {shown(password)} {shown(salt)} {iterations} {count}", key.hex()
 
 
+def scrypt_costs():
+    # Check the limit without allocating the table. At r = 1 the final step is 128 bytes.
+    n = 2**22
+    for p in (n - 1, n, n + 1):
+        yield f"scrypt_params {n} 1 {p}", "true" if p <= n else "false"
+    for r in (7, 8, 9):
+        yield f"scrypt_params {2**19} {r} {2**19}", "true" if r <= 8 else "false"
+    for settings in ("3 1 1", "2 0 1", "2 1 0", f"2 1 {2**64 - 1}"):
+        yield f"scrypt_params {settings}", "false"
+
+
 def scrypt_cases():
     for _ in range(60):
         password, salt = draw.randbytes(draw.randrange(1, 100)), draw.randbytes(draw.randrange(100))
@@ -328,6 +339,7 @@ check("pieces", list(pieces_cases()))
 check("SHA-256", list(sha256_cases()))
 check("HMAC", list(hmac_cases()))
 check("PBKDF2", list(pbkdf2_cases()))
+check("scrypt cost", list(scrypt_costs()))
 check("scrypt", list(scrypt_cases()))
 check("AES", list(aes_cases()))
 check("AES-256-CTR", list(ctr_cases()))
