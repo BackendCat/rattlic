@@ -8,6 +8,7 @@ import errno
 import os
 import pathlib
 import random
+import resource
 import signal
 import subprocess
 import tempfile
@@ -276,10 +277,12 @@ def check_odd_files(parent):
             kept.rename(file)
 
     large = repository / "index" / ("a" * 64)
+    cap, _ = resource.getrlimit(resource.RLIMIT_FSIZE)
+    index_size, memory = (3 << 30, 2 << 30) if cap == resource.RLIM_INFINITY or cap >= 3 << 30 else (300_000_000, 220_000_000)
     with open(large, "wb") as file:
-        file.truncate(3 << 30)
+        file.truncate(index_size)
     limit = lambda size: ["sh", "-c", f'ulimit -v {size >> 10} && exec "$@"', "sh"]
-    run = program("check", repository, before=limit(2 << 30))
+    run = program("check", repository, before=limit(memory))
     expect("a file larger than the memory", (run.returncode, b"there is not enough memory" in run.stdout), (1, True))
     for name in names(parent):
         remove(parent / name)

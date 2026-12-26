@@ -7,6 +7,7 @@ import os
 import pathlib
 import pty
 import re
+import resource
 import signal
 import subprocess
 import tempfile
@@ -69,13 +70,16 @@ def check_progress(parent):
     source.mkdir()
     (source / "a").write_bytes(b"small")
     # Reading it takes some seconds. It takes no room, and all its pieces are the same.
-    with open(source / "holes", "wb") as file:
-        file.truncate(HOLES)
+    limit, _ = resource.getrlimit(resource.RLIMIT_FSIZE)
+    count = 1 if limit == resource.RLIM_INFINITY or limit >= HOLES else 12
+    for i in range(count):
+        with open(source / f"holes{i}", "wb") as file:
+            file.truncate(HOLES // count)
     status, shown = on_terminal([PROGRAM, "backup", repository, source], [], RESTIC_PASSWORD=PASSWORD)
-    told = [int(count) for count in re.findall(rb"\r1 file with (\d+) bytes read so far\x1b\[K", shown)]
+    told = [int(count) for count in re.findall(rb"\r[0-9]+ files? with (\d+) bytes read so far\x1b\[K", shown)]
     *_, before, report = shown.split(b"\r\x1b[K")
     expect("a backup on a terminal", (status, len(told) > 0, told == sorted(told), told[-1:] < [HOLES + 5]), (0, True, True, True))
-    expect("the report", (b"so far" in report, report.startswith(b"2 files with %d bytes" % (HOLES + 5))), (False, True))
+    expect("the report", (b"so far" in report, report.startswith(b"%d files with %d bytes" % (count + 1, HOLES + 5))), (False, True))
     run = program("backup", repository, source)
     expect("a backup without a terminal", (run.returncode, run.stderr), (0, b""))
     # Give the terminal interrupt to Bash, the wrapper and the child together.
