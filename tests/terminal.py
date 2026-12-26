@@ -8,8 +8,10 @@ import pathlib
 import pty
 import re
 import signal
+import subprocess
 import tempfile
 import termios
+import time
 
 from helpers import PASSWORD, PROGRAM, expect, program, restic
 
@@ -43,6 +45,21 @@ def on_terminal(command, typed, prompts=PROMPTS, **variables):
     os.close(terminal)
     expect("what was not asked for", typed, [])
     return os.waitstatus_to_exitcode(os.waitpid(process, 0)[1]), shown
+
+
+def check_shield(parent):
+    """The kernel keeps what belongs to a process from its own user if it writes no core file of it."""
+    repository = parent / "for the shield"
+    expect("init", program("init", repository).returncode, 0)
+    environment = {name: value for name, value in os.environ.items() if not name.startswith("RESTIC_")}
+    with subprocess.Popen([PROGRAM, "snapshots", repository], stdin=subprocess.PIPE, stdout=subprocess.PIPE, env=environment) as process:
+        # It asks for the password, so it is behind its first step.
+        while open(f"/proc/{process.pid}/stat").read().split(") ")[1][0] != "S":
+            time.sleep(0.01)
+        expect("whose the memory is", os.getuid() == 0 or os.stat(f"/proc/{process.pid}/mem").st_uid == 0, True)
+        process.communicate(PASSWORD.encode())
+    expect("the status behind the shield", process.returncode, 0)
+    print("memory: no core file, and no other program of the user reads it")
 
 
 def check_progress(parent):
@@ -98,6 +115,7 @@ def check_long_lines(parent):
 with tempfile.TemporaryDirectory() as parent:
     parent = pathlib.Path(parent)
     check_long_lines(parent)
+    check_shield(parent)
     check_progress(parent)
     repository = parent / "repository"
 
