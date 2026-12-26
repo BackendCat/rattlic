@@ -284,7 +284,9 @@ disk are tested. A scan cannot protect against damage after the read.
   `check` reports the failed read and exits with 1. Policy removal and pruning refuse with 2.
   In the same test, `backup` saves a snapshot and `restore` finishes its target. Both report a fault and return 1.
   See `memory` in `tests/retention.py`. Smaller limits can prevent even `--version` from starting.
-  A signal can end the program then, without a line. The status is not 0, and `backup` may leave its
-  lock and new packs. We limited `backup`, `forget` and `prune` to many sizes under 400 MB of addresses, with an index of 300,000 pieces.
-  After each such end, all snapshots were whole, and the same command with enough memory did its work.
+  Even when the index fits, there may be too little memory to process it. A signal can then end the command
+  without a message. On a repository with 60,000 pieces under the same limit, we saw `check`, `backup` and
+  `forget` stop this way. With a lower limit we saw it with `prune` and `restore` too. A write can leave a
+  lock or new packs. Check the [lock](commands.md#backup) before trying again with more memory.
+  Running on one CPU reduced the memory needed in this test. It gives no guarantee.
 - **Repairs.** Use restic.
