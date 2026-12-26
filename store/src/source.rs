@@ -30,6 +30,7 @@ const READ_BYTES: u64 = 1 << 20;
 const LINK_BYTES: usize = 4096;
 /// The most that Linux allows for the names of a file's attributes together, and for the value of each.
 const ATTRIBUTE_BYTES: usize = 64 << 10;
+const EACCES: i32 = 13;
 const ENOTSUP: i32 = 95;
 /// Each of the folders that lie in each other is open meanwhile, and Linux gives a program 1024 open files.
 const DEEPEST: usize = 900;
@@ -46,6 +47,8 @@ pub struct Saved {
     pub folders: usize,
     pub changed_folders: usize,
     observed: Vec<(PathBuf, Time, Time)>,
+    /// Until the comparison with earlier snapshots, these still count as missing.
+    pub(crate) recovery: BTreeSet<PathBuf>,
     pub(crate) empty: Vec<PathBuf>,
     pub links: usize,
     pub specials: usize,
@@ -58,6 +61,21 @@ pub struct Saved {
 }
 
 impl Saved {
+    /// Change only the report, after the decision about gaps.
+    pub(crate) fn report_recovery_folders(&mut self) {
+        if self.recovery.is_empty() {
+            return;
+        }
+        self.missing.retain(|(path, what)| {
+            if self.recovery.contains(path) && matches!(what, Unsaved::Entry(error) if error.raw_os_error() == Some(EACCES)) {
+                self.left_out.push((path.clone(), Skipped::Recovery));
+                return false;
+            }
+            true
+        });
+        self.left_out.sort_by(|one, other| one.0.cmp(&other.0));
+    }
+
     /// A move into a folder already closed can escape both listings.
     pub(crate) fn check_folders(&mut self) {
         for (path, written, status) in std::mem::take(&mut self.observed) {
@@ -101,6 +119,7 @@ pub enum Skipped {
     Socket,
     /// Linux makes up what is in there.
     System,
+    Recovery,
     Repository,
 }
 
@@ -357,7 +376,19 @@ impl<'a> Source<'a> {
 
     /// `None` if it is left out.
     fn folder(&self, above: &OpenFolder, name: &[u8], path: &Path, depth: usize) -> Result<Option<NewNode>, Failure> {
-        let folder = above.folder(Path::new(OsStr::from_bytes(name)))?;
+        let child = Path::new(OsStr::from_bytes(name));
+        let folder = match above.folder(child) {
+            Ok(folder) => folder,
+            Err(error) => {
+                if name == b"lost+found" && error.raw_os_error() == Some(EACCES) && !self.requests.contains_key(path)
+                    && above.is_mount().unwrap_or(false)
+                    && above.entry(child).and_then(|file| file.metadata()).is_ok_and(|m| m.is_dir() && m.uid() == 0 && m.mode() & 0o044 == 0)
+                {
+                    self.saved.lock().unwrap().recovery.insert(path.to_path_buf());
+                }
+                return Err(Failure::Here(error));
+            }
+        };
         let metadata = folder.as_file().metadata()?;
         if self.repository.contains(&Identity::of(&metadata)) {
             self.skip(path, Skipped::Repository);

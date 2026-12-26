@@ -39,6 +39,7 @@ SNAPSHOT is the start of a snapshot's id, or `latest` for the last of all hosts 
 PATH is a file or a folder of the snapshot, as `list` prints it. Without it, all is meant. What follows `--` is no option.
 For `backup` give a path on this machine. The program reads its contents too.
 `backup` checks missing entries and empty folders against earlier backups of the same host and paths.
+Read `left out:` too. A disk's lost+found may hold files recovered by fsck.
 It tags the snapshot `incomplete` for gaps it finds or cannot rule out. Read every gap before using `--accept-missing ID`.
 `forget` removes the snapshots named by 8 digits of their ids or more. With `--keep-last N`, a snapshot needs N later
 ones of the same host and paths to replace it. Future snapshots stay and do not count. Of the rest, incomplete ones
@@ -256,6 +257,7 @@ fn backup(folder: &Path, paths: &[&Path], accept_missing: Option<&str>) -> Resul
     for (path, what) in &saved.left_out {
         let what = match what {
             Skipped::Socket => "a socket has nothing to save",
+            Skipped::Recovery => "only root can see inside. Files recovered by fsck may be there",
             Skipped::System => "Linux makes up what is in there",
             Skipped::Repository => "this is the repository itself",
         };

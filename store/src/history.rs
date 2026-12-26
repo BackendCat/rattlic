@@ -155,7 +155,7 @@ struct Lookup<'a> {
 }
 
 impl Repository {
-    pub(crate) fn compare(&self, history: History<'_>, requests: &Requests, saved: &Saved, packs: &[Pack], faults: &mut Vec<Error>) -> Option<Mark> {
+    pub(crate) fn compare(&self, history: History<'_>, requests: &Requests, saved: &mut Saved, packs: &[Pack], faults: &mut Vec<Error>) -> Option<Mark> {
         let History { previous, accept, expired, uncertain, .. } = history;
         if previous.is_empty() && !uncertain {
             return None;
@@ -188,10 +188,14 @@ impl Repository {
             let mut earlier = lookup(found);
             for one in asked.iter_mut().filter(|one| one.gap.as_ref().is_none_or(|gap| gap.uncertain)) {
                 let answer = earlier.earlier(one.path, one.empty, false, faults);
+                if !matches!(answer, Earlier::Absent) {
+                    saved.recovery.remove(one.path);
+                }
                 one.answer(answer, Some(found));
             }
         }
         if uncertain {
+            saved.recovery.clear();
             asked.iter_mut().for_each(|one| one.answer(Earlier::Unknown, None));
         }
         let gaps: Vec<_> = asked.into_iter().filter_map(|one| one.gap).collect();

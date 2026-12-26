@@ -97,6 +97,12 @@ file has holes: these are saved as zeros. `rattlic restore` puts back less than 
 | `fault:` | something in the repository is damaged or lost, and what was needed of it was saved again. Or the clock looks wrong, or `--accept-missing` names no snapshot that it can take. The status is 1 |
 | `left out:` | a socket, the content of `/proc` and `/sys`, or the repository itself, if it lies in a `PATH`. That is no fault |
 
+A root-only `lost+found` just below a mount can also be `left out:` with status 0.
+Check it as root for files that fsck recovered. This applies only at the root or a change of device,
+on permission denied, when you did not request that folder itself and every earlier snapshot
+checked for gaps clearly lacks that path. Even a saved empty folder counts as present.
+The rules for marking gaps and removing snapshots stay the same.
+
 A line with `missing:` stands for one of these:
 
 - It could not be read. Nothing of it is in the snapshot.
@@ -452,7 +458,7 @@ The same goes for copying: don't let `rsync` or a cloud client copy the reposito
 | `incomplete:` | a gap found by `backup` or one it could not rule out | 1 |
 | `kept:` | `forget --keep-last` left this snapshot, because the loss estimate reached half its files or bytes, or its date is in the future | 1 |
 | `missing:` | this was in the snapshot, and is not in the target, or not whole. For `backup`: it is not in the snapshot, or not as it was | 1 |
-| `left out:` | a restore never makes this, such as owners or devices. For `backup`: there is nothing to save | |
+| `left out:` | a restore never makes this, such as owners or devices. For `backup`, see the exceptions above, including `lost+found` | |
 | `not finished:` | a file whose copy or backup was cut off. It is not looked at, and may be the last snapshot | |
 
 ## The status

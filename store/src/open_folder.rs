@@ -68,6 +68,13 @@ impl OpenFolder {
         Ok(OpenFolder { file: opened(answer)? })
     }
 
+    /// The root, or where the device changes on the way up.
+    pub(crate) fn is_mount(&self) -> io::Result<bool> {
+        let here = self.identity()?;
+        let above = self.above()?.identity()?;
+        Ok(here == above || here.device != above.device)
+    }
+
     /// Whether `is_one` holds for this folder or for one that it lies in.
     pub(crate) fn lies_in(&self, is_one: impl Fn(Identity) -> bool) -> io::Result<bool> {
         let mut identity = self.identity()?;

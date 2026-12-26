@@ -565,6 +565,51 @@ def relative(parent):
     print("a relative root cannot explain away an empty source")
 
 
+def lost_and_found(parent):
+    unshare = ["unshare", "-Urm"]
+    if not shutil.which("unshare") or subprocess.run([*unshare, "true"], capture_output=True).returncode:
+        print("skipped lost+found: unshare -Urm unavailable")
+        return
+    repository, source = parent / "recovery", parent / "volume"
+    source.mkdir()
+    Forged(repository, PASSWORD)
+    night = """
+        mount -t tmpfs none "$1"
+        echo saved > "$1/file"
+        mkdir "$1/lost+found"
+        case "$4" in
+            closed) chmod 000 "$1/lost+found" ;;
+            full) echo recovered > "$1/lost+found/file" ;;
+            nested) mkdir -p "$1/dir/lost+found"; chmod 000 "$1/dir/lost+found" ;;
+        esac
+        test -x "$2"
+        exec setpriv --bounding-set=-dac_override,-dac_read_search "${2:?}" backup "$3" "$1"
+    """
+
+    def save_volume(mode, status, marked=False):
+        command = [*unshare, "sh", "-ec", night, "sh", source, PROGRAM, repository, mode]
+        run = subprocess.run(command, input=PASSWORD.encode(), env={"PATH": os.environ["PATH"]}, capture_output=True, timeout=60)
+        _, lines = check_save(repository, source, run, status, marked)
+        quiet = mode == "closed" and status == 0
+        expect("recovery notice", b"left out:" in lines and b"fsck" in lines and b"root" in lines, quiet)
+        expect("unreadable", b"missing:" in lines, status == 1)
+        return lines
+
+    for _ in range(3):
+        save_volume("closed", 0)
+    stray = repository / "snapshots" / ".DS_Store"
+    stray.write_bytes(b"unknown")
+    lines = save_volume("closed", 1, True)
+    expect("stray snapshot name and advice", b".DS_Store" in lines and b"move it away" in lines, True)
+    stray.unlink()
+    save_volume("empty", 0)
+    save_volume("closed", 1, True)
+    save_volume("full", 0)
+    save_volume("closed", 1, True)
+    save_volume("nested", 1)
+    print("lost+found: three nights, uncertain history, empty, recovered files and an ordinary folder")
+
+
 def devices(parent):
     repository, source = parent / "devices", parent / "mounted"
     source.mkdir()
@@ -692,6 +737,7 @@ if __name__ == "__main__":
         many_gaps(parent)
         unreadable_listing(parent)
         relative(parent)
+        lost_and_found(parent)
         devices(parent)
         root_devices(parent)
         tags(parent)

@@ -10,6 +10,9 @@
 
 - When a damaged index or pack stops automatic expiry, `forget` gives repair advice as `prune` does.
 
+- `backup` reports a disk's inaccessible root-only `lost+found` as `left out:` with status 0
+  if absent from all snapshots compared and not requested itself. Check it for files recovered by fsck.
+
 ## 0.5.0
 
 [When an old backup goes and what can still be lost](docs/guarantees.md#when-an-old-backup-goes).

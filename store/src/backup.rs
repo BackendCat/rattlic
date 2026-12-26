@@ -88,7 +88,8 @@ impl Repository {
             if !steps.may_write_snapshot() {
                 return Err(Error::Unreadable("a piece that this backup needs"));
             }
-            let mark = self.compare(history, &requests, &saved, &packs, &mut faults);
+            let mark = self.compare(history, &requests, &mut saved, &packs, &mut faults);
+            saved.report_recovery_folders();
             saved.check_folders();
             watch.go_on()?;
             lock.expect_held()?;
