@@ -80,6 +80,7 @@ def check(parent):
     expect("max", invoke(folder, "tree", key, "/", 2**64 - 1)[0].splitlines(), [x for x in expected if x not in (b"page 2", b"page 4")])
     expect("empty tree", invoke(folder, "tree", key, "z", 1), (b"", b""))
     expect("nested", invoke(folder, "tree", key, "/d", 1)[0].splitlines(), [b"page 0", shown("empty")])
+    expect("short first page", invoke(folder, "tree", key, "/d", 2)[0].splitlines(), [b"page 0", shown("empty")])
     invoke(folder, "tree", key, "/", 0, status=2, why=b"zero")
     invoke(folder, "tree", key[:8], "/", 1, status=2)
     invoke(folder, "tree", "../config", "/", 1, status=2)
