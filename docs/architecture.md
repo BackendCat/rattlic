@@ -193,14 +193,12 @@ values a backup writes, so which name, time or right, is tested against restic's
 **What is proved.** `steps` decides what goes. `Cleaning` in `steps/src/prune.rt` gives the lists of files to remove, and
 `forget.rt` those of snapshots. A `Removal` can be made nowhere else.
 
-- `forget` removes only named snapshots (`only-named-ones-go`) or those that pass `expire` (`only-old-ones-go`).
-  `store` reads the parent times and groups, asks `is_old` which backups may go, then measures losses against the
-  fixed survivors. It reads an identical folder tree at one path only once per group. `expire` checks both the count
-  among those survivors and the four numbers from the walk. The walk and the inputs are tested.
-- `steps/specs/History.antt` starts empty. Each automatic removal uses the contract of `expire` with a sublist of
-  what stays, so even an interrupted command has its witnesses. `steps/lemmas/History.antt` proves what was present
-  at removal and what must still be there. The count over all saves includes later backups since removed by name.
-  The clock is the one at each expiry. A later change of clock cannot bring a removed snapshot back.
+- `forget` removes only the snapshots that were named (`only-named-ones-go`), or those that `expire` gives (`only-old-ones-go`), and none
+  whose group is not sure (`unclear-ones-stay`), in `steps/lemmas/Forgotten.antt`. `store` asks `is_old` which may go, and then sums up what
+  each of them has that none of those that stay has. `expire` looks at both, and counts only those that stay.
+- What follows from that over a whole history is in `steps/lemmas/History.antt`. A history (`steps/specs/History.antt`) starts empty and is a
+  list of saves, removals by `expire`, and removals by name, with any times in any order, since clocks go wrong. The sums are what `store`
+  says: that they are right is tested.
 - What each function of `Cleaning` lets go is all that was asked for and may go, each once (`exact`), and it refuses only for a reason
   that its contract names (`reasons`, `refused`). So a program that does nothing would break the contracts too. That a prune as a whole comes to its end is only tested.
 - In any sequence of calls of `Cleaning`, every place that an index file gave for something needed is still given at the end, so
@@ -288,6 +286,7 @@ Poly1305 whose nonce is encrypted with AES-128, is put together in `repository/s
 | What may a backup do, and when? | `MayList`, `MayAppear` and `MayReport` in `steps/specs/Lib.antt`, and `steps/lemmas/Order.antt` |
 | Does a prune leave my snapshots whole? | `snapshots_stay_whole` in `steps/lemmas/Foreign.antt`, `Needs` and `HasRead` in `steps/specs/Cleanup.antt` |
 | Which snapshots does `forget` remove? | `steps/lemmas/Forgotten.antt`, `steps/lemmas/History.antt`, `expire` in `steps/src/forget.rt` |
+| When is a snapshot incomplete? | `needs_mark` in `steps/specs/Backup.antt`. What it is asked comes from `store/src/history.rs`, which is tested |
 | Where does a piece end? | `IsFirstPiece` in `chunking/specs/Lib.antt`, `first_piece` in `chunking/src/cutter.rt` |
 | What is JSON here? | `Writes` in `json/specs/Lib.antt`, and `one_reading` in `json/lemmas/OneReading.antt` |
 | What may each function do besides computing? | `specs/Allows.antt` in each crate |

@@ -7,6 +7,46 @@ These are promises of the program. Who calls its crates gets what their contract
 program turns into lines and a status.
 [How the proofs fit together](architecture.md).
 
+## When an old backup goes
+
+Nothing goes by itself. `backup` removes no snapshot, nor does `prune`, and `forget` with ids removes those that you name.
+`forget --keep-last N` removes a snapshot when **N later ones of the same host and paths count**. These don't count:
+
+- One with the tag `incomplete`. `backup` gives it to a snapshot that lacks what an earlier one has: a file that can't be read any
+  more, or a disk that is not mounted. So bad nights push out nothing, however many they are.
+- One with a date in the future.
+
+So only complete backups count. Proxmox Backup Server and Kopia did that before us, for backups that did not finish.
+
+**What else holds an old snapshot back**, although N later ones count:
+
+- Half of its files or half of its bytes would be lost, since no snapshot that stays has them. A line with `kept:` names it.
+- It is from the future. It gets such a line too.
+- It was made with the clock set back. A clock that was wrong for a night costs no backup: that night's stays as long as any other, and
+  the program says that the clock looks wrong.
+- A snapshot, an index file or a folder listing can't be read. Then `--keep-last` removes nothing at all.
+
+### What can still be lost
+
+- **Less than half, without a word.** 1,000 files of one size are saved each night, and one day 400 of them are deleted by mistake. The next
+  backups are not incomplete, since nobody can tell a mistake from a wish. After N of them the last snapshot with the 400 files goes. If 500 were
+  gone, it would stay. Half is our choice, and nothing proves that it is the right one for you.
+- **What a partial backup by restic lacks.** restic ends with status 3 then, and leaves no mark in the snapshot. So it counts like a whole one.
+- **A backup between two errors of the clock.** One night the clock is far ahead, and a later night it is set back. The snapshot of that later
+  night can go too early. The older ones and the newest stay.
+- **Bytes that changed under the same name.** If a program or a disk spoils a file and it keeps its size, it counts as there. After N nights only
+  the spoiled one is left.
+
+### What to do
+
+- Run `forget --keep-last` after each `rattlic backup` with status 0 or 1, and after a `restic backup` only with status 0.
+  [A script for each night](nightly.md) does it.
+- Read the lines with `incomplete:` and `kept:`. While nobody acts on them, old snapshots stay and the disk fills up.
+- If you miss a file, look with `find` before N more nights have passed. No line warns of a loss under half.
+- Give files that you can't replace a backup of their own with a larger N, and keep a second copy on another disk.
+- Run `check --read-data` once a week. Only that finds a byte that went bad on the disk.
+- `restic forget` knows none of these rules. Use only one of the two.
+
 ## Promises
 
 **Get files back**
@@ -17,7 +57,7 @@ program turns into lines and a status.
 | A damaged pack costs only the files that need it | tests | `try_damaged` in `damage.py` |
 | `TARGET` appears only when all is in it, and nothing that exists is replaced | tests | `check_stops` and `check_targets` in `trouble.py` |
 | No repository, however forged, makes `restore` write outside its target | proof for the names, tests for disk operations | `HavePlainNames`, `check_hostile` in `damage.py`, `check_link_swap` in `trouble.py` |
-| A whole restore, `find`, `list` and a selection work even when the path inside the snapshot is too long for one system call | tests | `check_deep` and `check_deeper` in `deep.py` |
+| `restore`, `find` and `list` also work if a path in the snapshot is longer than the system takes | tests | `check_deep` and `check_deeper` in `deep.py` |
 | What `find` shows is in that snapshot, at that path | proof, and tests for what is printed | `HasAtPath`; `check_history` in `find.py` |
 | `find` misses nothing, or says what it could not search | tests | `check_history` and `check_damage` in `find.py` |
 
@@ -28,12 +68,12 @@ program turns into lines and a status.
 | After "complete", a power cut takes nothing of the snapshot | proof of the order, tests for `store` | `backup_steps_allowed`, `sync_before_report`; `check_power_cuts` in `interrupted.py` |
 | `backup` changes and removes nothing that is there, apart from locks of programs that have ended, also if it is killed | tests | `check_kills_at_each_step` in `interrupted.py` |
 | What could not be read has a line with `missing:`, and the status is 1 | tests | `check_changing_files` in `interrupted.py` |
-| Given the old entry, kind of gap and approval, the mark follows the rules under [backup](commands.md#backup) | proof of the decisions | `needs_mark`, `accepts` in `steps/src/backup.rt` |
-| Comparison uses counting backups of this group and reports unreadable listings | proof of group equality on sorted paths and of which dates and marks count, tests for selection and lookup | `same_group`, `counts`, `later_ones`; `rollback`, `relative`, `unreadable_listing`, `tags` in `history.py` |
-| The tag persists across repeated gaps. An acceptance applies only to gaps shared with the named backup | tests | `empty_source`, `devices`, `unreadable`, `named_gaps` in `history.py` |
-| A lost snapshots folder stops a backup if index files or packs remain | proof of the decision on the two observations, tests for the disk | `may_start_history`; `lost_folder` in `history.py` |
-| The parent comes from the initial listing. A time at least as late as the start gives a warning | proof of the time comparison, tests for the rest | `clock_warning`; `clock`, `overlap` in `history.py` |
-| Folder times are checked again at the end. Access time is ignored | proof of the comparison, tests for the walk | `folder_changed`; `moves`, `crossing` in `history.py` |
+| A snapshot gets the tag `incomplete` if it lacks what an earlier one has, by [these rules](commands.md#incomplete-snapshots). It names that one, each night again | proof of the decision, tests for the look into earlier ones | `needs_mark`; `unreadable`, `empty_source`, `devices` and `relative` in `history.py` |
+| It is compared with each snapshot of the same host and paths that counts and has no later one, so that one night with a wrong clock hides nothing | proof of what counts and what is later, tests for the rest | `counts`, `same_group`, `later_ones`; `rollback` and `tags` in `history.py` |
+| `--accept-missing ID` accepts only what ID lacks too, and nothing any more once a later snapshot counts | proof of the first part, tests | `accepts`; `named_gaps` and `stale_approval` in `history.py` |
+| If the folder `snapshots` is missing although there are index files or packs, nothing is saved | proof of the decision, tests | `may_start_history`; `lost_folder` in `history.py` |
+| If the last snapshot of the same host and paths is not older than the backup's start, a line with `fault:` says that the clock looks wrong | proof of the comparison, tests | `is_later`; `clock` in `history.py` |
+| If folders changed while the backup ran, one line says how many. The status stays | proof of the comparison, tests | `folder_changed`; `moves` and `crossing` in `history.py` |
 | A new snapshot relies on no pack that is missing, cut short or has a damaged header | tests | `check_damaged_packs` and `check_copies` in `backups.py` |
 | restic restores our backups, and we restic's, with the same bytes | tests | `check_beside_restic` in `backups.py`, `check_with` in `restores.py` |
 
@@ -47,12 +87,13 @@ program turns into lines and a status.
 
 | Promise | Held by | Where |
 |---|---|---|
-| With ids, only snapshots named by the caller can go | proof | `only-named-ones-go` |
-| In a history of saves and removals each unnamed snapshot that went had N later counting survivors and lost less than half by each measure with a nonzero total | proof for the supplied snapshots, dates and counts | `expire`, `gone-was-replaced` |
-| An unnamed save stays if every expiry asked for at least N and fewer than N later saves could count at each such clock | proof | `last-good-ones-stay` in `steps/lemmas/History.antt` |
-| A new save with a present parent dated no later than now stays until a replacement is later than both | proof | `parent-protects`, `tonight-stays` |
-| Tags, parent times, groups, file names and pieces give the inputs to those decisions | tests | `check_counting`, `check_parent`, `check_history`, `check_deletions`, `check_truncated`, `check_shrinking` in `removing.py` |
-| An unreadable folder listing stops all automatic removals | tests | `check_unreadable` in `removing.py` |
+| `forget` with ids removes just those that you name | proof, and tests for how they are read | `only-named-ones-go`; `check_forget` in `removing.py` |
+| With `--keep-last N`, each snapshot that goes has N later ones that count and stay, and loses less than half of its files and less than half of its bytes, or none | proof, for the dates, tags and sums that `store` hands over | `expire`, `gone-was-replaced` in `steps/lemmas/History.antt` |
+| Over any sequence of backups and removals, each that you never named is still there while fewer than N later ones count, if N was never smaller | proof, for the same | `last-good-ones-stay` in `steps/lemmas/History.antt` |
+| A backup made with the clock set back stays until one is made that is later than it and than the one before it, if that one is there and not from the future | proof, for the same | `parent-protects`, `tonight-stays` in `steps/lemmas/History.antt` |
+| Those dates, tags and sums are the ones in the repository | tests | `check_counting`, `check_parent`, `check_deletions`, `check_shrinking` and `check_history` in `removing.py` |
+| Two years of nights with one disk, a file that stays unreadable, wrong clocks, lost folders and a full disk cost none of the last 30 good snapshots, except between two errors of the clock | tests | all of `years.py` |
+| If a folder listing can't be read, `--keep-last` removes nothing | tests | `check_unreadable` in `removing.py` |
 | A snapshot whose host or paths are not UTF-8 goes only if it is named, since its group is not sure | proof, tests | `unclear-ones-stay`; `check_unclear_names` in `strange.py` |
 | If an id is unknown or a snapshot can't be read, none goes | tests | `check_forget` in `removing.py` |
 | After `prune`, each snapshot can still be restored whole | proof, and tests for `store` | `gone-had-nothing-needed`, `snapshots_stay_whole`; `check_random` in `pruning.py` |
@@ -99,7 +140,7 @@ program turns into lines and a status.
 - **Other programs heed the locks.** rustic does not, and data may be lost if it runs beside `prune`.
 - **Nobody removes the lock of a program that is alive**, also of one that is paused or on another machine. A lost lock is noticed
   before the next removal, but not between that look and the removal. Then a snapshot may be damaged: run `check`.
-- **The clock.** `latest` and `--keep-last` believe the time in each snapshot. A lock from before a restart is judged by its age.
+- **The clock.** `latest` believes the time in each snapshot, and so does `--keep-last`, but for [what is said above](#when-an-old-backup-goes). A lock from before a restart is judged by its age.
 - **One machine, one machine id.** Of two copies of a machine with one id, each may take a lock of the other that is 30 minutes old for dead.
 
 ## What we do not promise
@@ -110,35 +151,23 @@ program turns into lines and a status.
   again, stay too: `prune` says so, and `restic prune` removes them.
 - **That the status tells more than that.** `forget` and `prune` also end with 0 if there was nothing to remove, or if something
   stays for later, such as a snapshot whose group is not sure or a second copy that a killed backup left. Only the lines say so.
-- **That a live walk sees every file.** A move after a folder's final check, or changes within one tick of
-  the file system clock, may escape the warning. A file deleted before its folder was read can disappear
-  without a mark. Stop writers or back up a stable copy.
-- **That every missing mount is noticed.** An empty requested folder needs no device numbers. For a mount
-  below it, the old listing must give different devices for it and its parent. Bind mounts on one device,
-  a parent at the file system root and listings without device numbers can hide a boundary.
-- **That an empty snapshots folder proves there were no backups.** Compare all the ids with the source of a copy.
-- **That the last N are good.** Rattlic marks gaps it detects. You can follow such a backup with `forget --keep-last`
-  even after status 1. Restic can save a partial backup without a mark. Run `forget` after restic only on status 0.
-  Check any earlier partial backups too. Restic's own `forget` ignores these safeguards.
-- **That half is a safe threshold for your files.** We chose half. Suppose 400 of 1,000 equal-sized files disappear
-  by mistake and the next N backups have no mark. The last copy of those 400 can go. A file overwritten by malware
-  with as many bytes at the same path counts as fully present. Keep a separate copy.
-- **That every intended change passes.** A file that shrinks counts the difference as lost bytes unless its old
-  content remains elsewhere. If most of the backup was one large dump that you made much smaller, the old backup
-  may stay. Check it before using the command on the `kept:` line.
-- **The right order after a wrong clock.** A future snapshot stays out of the count. A backdated save can go too soon
-  if its parent is absent or in the future. A restic backup made with the clock set back can go at once.
-- **That `check` alone finds changed bytes.** Run `check --read-data` before `forget`. The file comparison uses the
-  recorded data pieces. It does not read the contents of each pack.
+- **That every gap is noticed.** A disk that is not mounted is only noticed if its folder is empty now, had something in it, and was a `PATH`
+  itself or on another device than the folder around it. A bind mount on the same disk is not. A file that is deleted before its folder is
+  read looks like any deleted file. A file that nobody could ever read marks nothing.
+- **That `kept:` only comes when it matters.** If most of a backup was one large file that you made much smaller, the old snapshot stays too.
+- **That a copy of the repository is whole.** If all files in `snapshots` are missing but the folder is there, it looks like a repository from which
+  all was removed. Compare the ids with those of the original before you run `prune` on a copy.
+- **That `check` alone finds changed bytes.** Only `--read-data` does.
 - **One moment for all files.** Stop programs that write, or export a database first.
-- **Control of a shared destination.** A link put in place of a folder cannot redirect a write through that link.
-  Another writer can still move an open folder or change its contents, and the restore may not notice it.
-  Restore into a private place.
+- **A target that others can write to.** `restore` follows no link that somebody puts in place of a folder. But another program can still move a
+  folder or write into it. Restore into a place that only you can write to.
 - **Owners, attributes, devices and hard links** after `restore`. Use restic.
 - **That others can read what root wrote.** It is root's. Run all commands as one user.
-- **A good copy of the repository made while a command writes.** Copy when nothing runs. Even an unfinished copy
-  can look whole. Compare the names in `snapshots` before pruning the copy.
-- **That tags keep a snapshot forever.** Even a snapshot tagged `incomplete` can go once enough later backups count.
+- **A good copy of the repository made while a command writes.** Copy when nothing runs.
+- **That tags protect** a snapshot from `--keep-last`. Name ids instead.
 - **`prune` on a full disk.** It needs room for its lock, and up to some megabytes for index files. Free some first.
 - **That packs on a bind mount are only yours.** A symbolic link in the repository is refused, but a mount can't be told from a folder.
+- **A message if there is far too little memory.** A signal can end the program then, without a line. The status is not 0, and `backup` may leave its
+  lock and new packs. We limited `backup`, `forget` and `prune` to many sizes under 400 MB of addresses, with an index of 300,000 pieces.
+  After each such end, all snapshots were whole, and the same command with enough memory did its work.
 - **Repairs.** Use restic.

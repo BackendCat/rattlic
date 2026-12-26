@@ -93,8 +93,8 @@ file has holes: these are saved as zeros. `rattlic restore` puts back less than 
 | Line starts with | Means |
 |---|---|
 | `missing:` | this is not in the snapshot, or not as it was, and the line says why. The status is 1 |
-| `incomplete:` | this backup has a gap and is tagged `incomplete`. The status is 1 |
-| `fault:` | check the repository, the clock or the id given for acceptance. The status is 1 |
+| `incomplete:` | this is not in the snapshot, and [an earlier one has it](#incomplete-snapshots). The status is 1 |
+| `fault:` | something in the repository is damaged or lost, and what was needed of it was saved again. Or the clock looks wrong, or `--accept-missing` names no snapshot that it can take. The status is 1 |
 | `left out:` | a socket, the content of `/proc` and `/sys`, or the repository itself, if it lies in a `PATH`. That is no fault |
 
 A line with `missing:` stands for one of these:
@@ -109,52 +109,11 @@ If a `PATH` is not there or is a link, nothing is saved, and the status is 2. Fo
 name that place. The same goes for a `PATH` that lies in another one behind a link, since of the other one only the link
 would be saved. A `PATH` with `..` in it is refused.
 
-**If a backup is tagged `incomplete`**, check the paths it names. For example, a disk that was mounted yesterday
-may look like an empty folder today. Mount it again or restore access and run the backup again. If a file is
-gone, get it back from the snapshot on its line. Each night with the same gap gets the same warning. The backups
-take space and do not count towards `--keep-last`. Check the free space.
-
-If the change is intended, look at the marked snapshot first. The report shows up to five paths and a count
-of any others. Check those too. Use the command in the report, with the id of the backup you just checked.
-
-    rattlic backup --accept-missing ID REPOSITORY PATH...
-
-This makes a new backup. It accepts only gaps also in ID. A new gap can still mark it. If a file is still
-unreadable, its `missing:` line and status 1 remain even after acceptance. Use the full id or at least eight
-digits that name it alone. If ID is gone, ambiguous, unreadable or from another group, the backup still runs,
-accepts nothing and reports a fault. Once a later rattlic backup counts, ID accepts nothing more.
-This protects files added or recovered since ID. Remove the option after use.
-
-You can also remove the tag from a reviewed backup with `restic -r REPOSITORY tag --remove incomplete ID`.
-This accepts the whole snapshot and changes its id. Look up its new id with `snapshots`. Restic shows tags and
-can use a tagged backup as a parent. **Restic's own `forget --keep-last` counts it as a replacement.**
-
-**What gets a mark.** For each entry it could not save, including one that vanished during the walk, rattlic
-looks for that path in earlier backups. If it was there, this backup gets a mark. A folder now empty also
-counts as a gap if it had contents and was a requested `PATH` or on a different device from its parent. A file
-that was never readable, a file saved while changing, and a missing attribute alone do not cause a mark.
-
-Only backups of this host and these paths count. Marked and future snapshots are skipped. Rattlic prefers its own
-backups, since other programs can save partial backups without marking them. It uses the ones with no later
-replacement by the dates under [forget](#forget). Usually that is one. A clock set back can leave several.
-If no rattlic backup counts, it uses the same test among the others. If a different layout hides a requested
-path, as with a relative path saved by restic, a gap is treated as uncertain and marks the backup. A needed
-listing that can't be read also gives a fault.
-
-**The clock.** The parent is the newest snapshot of the group seen at the start, even if marked.
-If its time is at or after the start, the backup is saved with status 1. Check the clock and the dates
-before relying on `latest` or removing anything.
-
-**A lost snapshots folder.** If index files or packs remain, `backup` refuses with status 2 and `check` reports
-a fault. Recover the folder from a complete copy before backing up or pruning. If you cannot, keep the damaged
-repository and start a new one elsewhere. A copy of an unused repository can omit empty folders.
-
 **Stop the programs that write** to what you save, or export a database first and save the export. A file that is
 written to while it is read may be saved in a state that it never had, and that can't always be noticed: the program
 compares its size and times before and after. The same goes for a folder: the list of its files may be a little older or
-newer than the files. At the end, rattlic checks each folder's modification and change times against those from
-before it read the names. One line warns how many changed or could no longer be checked. A file moved into a
-folder already read can be missing. Run again with a quiet source. The warning alone leaves the status unchanged.
+newer than the files. At the end the times of all folders are compared with those from before their names were read. If some changed, one
+line says how many, since a file that was moved meanwhile may be in neither place. The status stays.
 
 **Times** are saved with the offset that the local zone had at each of them, as restic does it. So `restic forget --keep-daily`
 counts the days of the clock on the wall. The zone comes from `TZ` or `/etc/localtime`. If it can't be read, times are saved in
@@ -195,13 +154,44 @@ another machine, the message names the file. Delete it only if you are sure that
 stops and writes no snapshot, since a `prune` may have removed what it relies on. But between its last look at the lock and what it
 does then, that can't be excluded. After such a loss, run `check`. If index files are wrong, `restic repair index --read-all-packs` writes them anew.
 
+**If the folder `snapshots` is missing** although there are index files or packs, nothing is saved, and the status is 2. A new folder would
+hide the loss, and the next `prune` would remove what the lost snapshots need. Bring the folder back from a copy, or start a new repository.
+
+### Incomplete snapshots
+
+    missing: /home/ada/photos/trip.jpg: Permission denied (os error 13)
+    incomplete: /home/ada/photos/trip.jpg is not saved, and was in snapshot 2907bb5c...
+    an incomplete snapshot takes the place of no older one, so `forget --keep-last` removes less and the disk fills up. Bring back what is missing and run the backup again, or if you don't need it:
+        rattlic backup --accept-missing 8d87ecae... -- /mnt/backup /home/ada/photos
+
+A snapshot gets the tag `incomplete`, which restic shows too, if the snapshot before it has something at a path that now
+
+- can't be read, vanished while the backup ran, or was replaced meanwhile, or
+- is an empty folder that had something in it, and was a `PATH` or on another device than the folder around it. So looks a disk that is not mounted.
+
+A file that changed while it was read is saved, and marks nothing. Nor does one that no earlier snapshot has.
+
+**What to do.** Mount the disk, or allow the reading again, and run the backup once more. If a file is gone, `restore` it from the snapshot
+that the line names. Until then each night gives the same lines, and [no old snapshot goes](#forget).
+
+**If you don't need it any more**, look through the lines, of which there are five at most and a count of the others, and use the command
+that they give. `--accept-missing ID` makes a new backup that may lack what snapshot ID lacks. A new gap marks it all the same. Once a later backup
+counts, ID accepts nothing any more, so an option that stays in a script does no harm. If ID is not there or is of another host or other
+paths, a line with `fault:` says so, nothing is accepted, and the backup is made. What can't be read keeps its line with `missing:`.
+
+**What it is compared with** is the last snapshot of the same host and paths that rattlic made, that is not incomplete itself, and that is not
+from the future. After a night with a wrong clock there can be two. If rattlic made none, it is the last one of restic's. After `restic backup photos`
+the paths inside are other ones, so every gap marks then.
+
+**The clock.** Each snapshot also names the last one before it, as restic does with `parent`. If that one is not older than the start of the
+backup, a line with `fault:` says that the clock looks wrong. The backup is made.
+
 ## `snapshots`
 
 One line for each: id, time, host and the paths that were given to `restic backup`. These are paths of that machine, and
 not those in the snapshot: after `restic backup photos` it says `/home/ada/photos`, and the path inside is `/photos`.
-`--full-ids` prints all 64 digits. A tagged snapshot shows `[incomplete]`. It can still be `latest`. If so,
-`list` shows the mark on standard error and `restore` in its first line. Restoring what is there can succeed
-even when a file you need was never saved.
+`--full-ids` prints all 64 digits. Behind the time of [an incomplete one](#incomplete-snapshots) stands `[incomplete]`. It can be the `latest`:
+`list` and `restore` show that too.
 
 ## `find`
 
@@ -261,10 +251,7 @@ an entry on the way to `PATH` can't be read, nothing is restored, and the status
 **One file or folder.** Give `--path PATH` with the path inside the snapshot, as printed by `find` or `list`.
 It goes straight under `TARGET` with its own name. Without this option the whole tree goes there.
 
-**Deep folders.** A restore opens one folder at a time, even below the 900 levels that `backup` can save.
-Each name must fit on the destination. Choose a short target name and leave room for `.incomplete`.
-If the shell says "Argument list too long", pick a folder higher up. Give its shorter path to `list`
-or `restore --path`. Leave space for everything in that folder. The whole restore needs no path argument.
+**Deep folders** come back whole, however long their paths are. If the shell says "Argument list too long", give `--path` a folder further up.
 
 **A new target.** Choose a place only you can write to. Both `TARGET` and `TARGET.incomplete` must be absent.
 The restore starts under the second name. It gives the folder its final name after all files are whole and synced.
@@ -291,38 +278,40 @@ with `--dry-run` first, which says what would go and changes nothing.
 
 - `forget REPOSITORY SNAPSHOT...` removes those that you name, each by 8 digits of its id or more, as `snapshots` prints
   them. `latest` is refused.
-- `forget --keep-last N REPOSITORY` compares backups of the same host and paths. For one to go it needs N strictly later
-  backups without the tag `incomplete`. A marked snapshot can go once it has replacements. No other tag affects the count.
+- `forget --keep-last N REPOSITORY` removes each snapshot for which N later ones of the same host and paths count. An
+  [incomplete one](#incomplete-snapshots) does not count, nor does one from the future. An incomplete one goes like any other. Those that were made at the
+  same moment all stay or all go. A host or folder that is no longer backed up keeps its last ones.
 
-**Check the dates.** A future snapshot stays and does not count. Check the clock on the machine that made it.
-If a snapshot names a parent that is still there and is not in the future, each replacement also has to be later than
-that parent. This protects a new backup when the clock went back. Backups with equal times never replace each other.
+[When an old backup goes](guarantees.md#when-an-old-backup-goes) says what that means for your files, and what can still be lost.
 
-**When incomplete backups stop expiry**, a line says how many there are in the group, since when, and how to go on.
-Restore access and back up again. If you mean to leave the files out, check the latest marked backup before using
-the printed `rattlic backup --accept-missing ID REPOSITORY PATH...` command. You can run `forget --keep-last` after
-status 1 from a rattlic backup that marks gaps. After restic use it only after status 0.
+**A last look.** Before one goes, its files are looked up in the snapshots of the same host and paths that stay:
 
-**What would be lost?** Before removing anything, rattlic reads the folder listings. If a listing can't be read or a
-snapshot file is unfinished, automatic removal stops. Each candidate is compared with all the snapshots its group
-keeps by the count above. Each hard link counts as a separate name.
+- If one of those has the same content, at any path, nothing of the file is lost.
+- Else, if they have a file at the same path, what the largest of these has less counts as lost bytes.
+- Else the file and all its bytes count as lost.
 
-- If the same sequence of data pieces is still there anywhere, nothing is lost, even if the file moved.
-- Otherwise, look at the largest file still at that path. If it is smaller, the difference counts as lost bytes.
-- If there is no such file, the file and all its bytes count as lost. A directory or link in its place does not count.
+If that is half of the files or half of the bytes, the snapshot stays, and the status is 1:
 
-If at least half the files or at least half their bytes would be lost, the snapshot stays. A snapshot with no files
-has nothing to lose. A `kept:` line gives the counts, a few missing or shortened files and the command to remove that snapshot by
-id. **Run it only if you meant the loss.** The next run checks again. A future date also gets a `kept:` line.
-After five lines there is a count of the rest. Either reason gives status 1, even if other snapshots went.
-`--dry-run` gives the same warnings and status for the same state of the repository and clock.
+    kept: 513da67c  2026-11-23T20:00:01+01:00  laptop  /home/ada/photos  24 of 39 files (24576 of 33476 bytes) would be lost, as from /home/ada/photos/1.jpg. To remove it: rattlic forget -- /mnt/backup 513da67c...
+
+**Use that command only if you meant to delete these files.** A snapshot from the future has such a line too. There are five at most, and
+a count of the others.
+
+**If nothing goes because of incomplete ones**, a line says how many there are and since when, with the command that accepts what the last one lacks.
+
+**A clock that was wrong.** A snapshot is only later than another if it is also later than the one that the other names as the one before it.
+So a backup that was made with the clock set back does not go at once. One that names none, or one that is gone or from the future, has only its own time.
+
+**With status 1 of `rattlic backup`** you can run this too, since the tag says what is missing. After restic run it only with status 0:
+restic leaves no mark in a partial backup.
 
 If a host or a path of a snapshot is not UTF-8, several names may look the same in it. Nobody can tell its group then, so `--keep-last`
 keeps it, and says so.
 
 If `forget` is stopped, it names the snapshots that went.
 
-Restic's `forget` does not make these checks. Its `--keep-daily` option is absent here.
+Rules like restic's `--keep-daily` are missing, and tags other than `incomplete` are not looked at. `restic forget` knows none of these rules: for it an
+incomplete snapshot counts like any other.
 
 ## `prune`
 
@@ -394,9 +383,9 @@ The same goes for copying: don't let `rsync` or a cloud client copy the reposito
 
 | Line starts with | Means | Status |
 |---|---|---|
-| `fault:` | check the repository, the clock or the id given for acceptance | 1 |
-| `incomplete:` | a gap prevents this backup from counting as a replacement | 1 |
-| `kept:` | a snapshot is dated in the future or would lose too many files or bytes | 1 |
+| `fault:` | something in the repository is damaged or can't be read. For `backup` also: the clock looks wrong, or `--accept-missing` accepted nothing | 1 |
+| `incomplete:` | `backup` did not save this, and an earlier snapshot has it | 1 |
+| `kept:` | `forget --keep-last` left this snapshot, since half of it would be lost or it is from the future | 1 |
 | `missing:` | this was in the snapshot, and is not in the target, or not whole. For `backup`: it is not in the snapshot, or not as it was | 1 |
 | `left out:` | a restore never makes this, such as owners or devices. For `backup`: there is nothing to save | |
 | `not finished:` | a file whose copy or backup was cut off. It is not looked at, and may be the last snapshot | |

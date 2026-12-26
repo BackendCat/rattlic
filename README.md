@@ -125,13 +125,15 @@ again what the other has saved.
     18000512 bytes that no snapshot needs stay, in packs that also hold something needed
     2 packs and 2 index files removed, 10489 bytes are free
 
-A snapshot needs two later backups of the same host and paths before it can go. Future backups and those tagged
-`incomplete` do not count. **Neither command can be undone.** Try `--dry-run` first and read any `kept:` lines.
+A snapshot goes when 2 later ones of the same host and paths count. With ids, `forget` removes those. **Neither can be
+undone**: try `--dry-run` first. If something needed for the decision is unreadable, nothing is removed. If `prune` is
+stopped, the next one does the rest.
 
-- **If half the files or bytes would be lost**, the snapshot stays. Check the missing files. If you meant to delete
-  them, the line gives the command to remove that snapshot by id. Smaller losses can pass unnoticed.
-- After a rattlic backup that marks incomplete snapshots, you can run `forget --keep-last` even with backup status 1.
-  After a restic backup wait for status 0. Restic does not mark partial backups.
+- **Bad backups push out nothing.** A snapshot that lacks what an earlier one has gets the tag `incomplete`, and does not count.
+- **An old snapshot stays if half of its files or bytes would be lost.** A line with `kept:` says what to do.
+  [Less than half can still be lost](docs/guarantees.md#what-can-still-be-lost).
+- After a partial backup by restic, which leaves no mark, don't run `forget`.
+- **[A script for each night](docs/nightly.md)** backs up, forgets and prunes in the right order.
 - **A secret is not gone after that.** A pack, often 16 MB, stays if one piece is needed, so `prune` may free little, as here.
   `restic prune --max-unused 0` leaves nothing.
 - **Never run rustic beside `prune`**: it takes no lock. rattlic's and restic's backups do.
@@ -167,7 +169,8 @@ part of a name.
 
 - `check` finds a changed byte inside a file only with `--read-data`.
 - `restore` puts zeros for a lost piece, and calls the target `TARGET.incomplete` while something is missing.
-- The status is 0 if all was done, 1 if lines with `fault:` or `missing:` say what is wrong, and 2 or 10 to 12 if not.
+- The status is 0 if all was done, 1 if lines with `fault:`, `missing:`, `incomplete:` or `kept:` say what is wrong, and 2 or
+  10 to 12 if not.
 
 [Every option, line and status](docs/commands.md).
 
@@ -181,6 +184,8 @@ reads, writes and removes, and is only tested, by killing it and cutting it off 
 - **`open_blob`** gives only bytes that have the hash that was asked for.
 - **`--path` and `find`** give only entries that are reached by the printed names.
 - **`backup`** writes a snapshot or says "complete" only if each piece that it named is in a synced index file.
+- **`forget --keep-last N`** removes only snapshots with N later ones that count and stay, of which less than half is lost,
+  whatever the order of backups, removals and wrong clocks before. What the disk says of tags, times and files is tested.
 - **`prune`** removes no pack that has a copy of anything that a snapshot needs. Wherever it is stopped, also by a power
   cut, each snapshot stays whole, whatever backups and prunes follow, if all heed the locks.
 - **The cryptography, hexadecimal, Base64 and JSON** do what the specifications beside them say.
