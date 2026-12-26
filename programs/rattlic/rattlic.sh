@@ -6,7 +6,8 @@ program=${RATTLIC:-$(dirname "$0")/rattlic}
 if [ -t 0 ]; then
   settings=$(stty -g)
   trap 'stty "$settings"' EXIT
-  trap 'exit 130' HUP INT TERM
+  trap 'exit 130' HUP TERM
+  trap 'stty "$settings"; trap - INT; kill -INT $$' INT
   stty -echo
 fi
 "$program" "$@"

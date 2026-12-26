@@ -9,6 +9,7 @@ import pty
 import re
 import signal
 import tempfile
+import termios
 
 from helpers import PASSWORD, PROGRAM, expect, program, restic
 
@@ -18,7 +19,7 @@ PROMPTS = (b"password: ", b"once more: ")
 HOLES = 3 << 30
 
 
-def on_terminal(command, typed, **variables):
+def on_terminal(command, typed, prompts=PROMPTS, **variables):
     """Types each line when it is asked for. Gives the status and all that the terminal showed."""
     environment = {name: value for name, value in os.environ.items() if not name.startswith("RESTIC_")}
     process, terminal = pty.fork()
@@ -35,9 +36,10 @@ def on_terminal(command, typed, **variables):
             shown += os.read(terminal, 4096)
         except OSError:  # The other end is closed.
             break
-        if typed and shown[seen:].endswith(PROMPTS):
+        if typed and shown[seen:].endswith(prompts):
             seen = len(shown)
             os.write(terminal, typed.pop(0))
+    expect("echo after the program", bool(termios.tcgetattr(terminal)[3] & termios.ECHO), True)
     os.close(terminal)
     expect("what was not asked for", typed, [])
     return os.waitstatus_to_exitcode(os.waitpid(process, 0)[1]), shown
@@ -59,6 +61,14 @@ def check_progress(parent):
     expect("the report", (b"so far" in report, report.startswith(b"2 files with %d bytes" % (HOLES + 5))), (False, True))
     run = program("backup", repository, source)
     expect("a backup without a terminal", (run.returncode, run.stderr), (0, b""))
+    # Give the terminal interrupt to Bash, the wrapper and the child together.
+    # Bash continues after an ordinary exit 130. It stops after a death by SIGINT.
+    script = '"$1" backup "$2" "$3"\necho continued'
+    status, shown = on_terminal(["/bin/bash", "--norc", "-c", script, "job", WRAPPER, repository, source],
+                                [b"\x03"], (b"bytes read so far\x1b[K",), RESTIC_PASSWORD=PASSWORD)
+    expect("interrupted shell", (status, b"continued" in shown, b"no new snapshot" in shown),
+           (-signal.SIGINT, False, True))
+    expect("lock released", list((repository / "locks").iterdir()), [])
     print(f"a backup on a terminal says {len(told)} times how far it is")
 
 
@@ -79,7 +89,7 @@ with tempfile.TemporaryDirectory() as parent:
         ("no password", b"the password is empty", init(b"\n")),
         ("Ctrl+C at the question", b"password: ", init(b"\x03")),
     ]:
-        expect(what, (status in (2, 130), is_made, wanted in shown, b"secr" in shown), (True, False, True, False))
+        expect(what, (status == (-signal.SIGINT if what.startswith("Ctrl+C") else 2), is_made, wanted in shown, b"secr" in shown), (True, False, True, False))
 
     status, is_made, shown = init(b"secret\n", b"secret\n")
     last = b"without this password nobody can open the backup, so keep it somewhere else too"
@@ -87,11 +97,6 @@ with tempfile.TemporaryDirectory() as parent:
     restic(repository, "check", password="secret")
     expect("one question for the others", on_terminal([WRAPPER, "snapshots", repository], [b"secret\n"])[0], 0)
     expect("the status", on_terminal([WRAPPER, "snapshots", repository], [b"secrte\n"])[0], 12)
-
-    # The terminal shows again what is typed, also after Ctrl+C.
-    for typed in (b"secret\n", b"\x03"):
-        script = f"'{WRAPPER}' snapshots '{repository}'; stty -a"
-        expect("the terminal afterwards", b"echo" in on_terminal(["bash", "--norc", "-c", script], [typed])[1].split(), True)
 
     file = parent / "password"
     file.write_text("secret\n")

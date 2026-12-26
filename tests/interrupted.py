@@ -603,6 +603,18 @@ def check_signals(repository, parent):
         expect("a signal", (run.returncode, output, b"no new snapshot: a signal asked" in errors), (2, b"", True))
         expect("the lock after a signal", list((repository / "locks").iterdir()), [])
     large.unlink()
+    # Stop at lock release, after the snapshot and its directory have been synced.
+    before = set((repository / "snapshots").iterdir())
+    small = parent / "late"
+    small.write_text("complete")
+    sent = []
+    def late(process, directory, *_):
+        if os.readlink(f"/proc/{process}/fd/{directory}").endswith("/locks") and not sent:
+            sent.append(set((repository / "snapshots").iterdir()) - before)
+            os.kill(process, signal.SIGINT)
+    run = watched([PROGRAM, "backup", repository, small], UNLINKAT, late, PASSWORD.encode())
+    expect("late interrupt", (run.returncode, b"complete: snapshot" in run.stdout, list(map(len, sent))), (0, True, [1]))
+    expect("lock gone", list((repository / "locks").iterdir()), [])
     expect_sound("after signals", repository)
     print("Ctrl+C and a termination end a backup and remove its lock, and `restic unlock` leaves it alone")
 
