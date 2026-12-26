@@ -285,7 +285,7 @@ all the pieces. If the snapshot or the disk has that name, it tries `.damaged-2`
 The `missing:` line gives the saved name and the path on disk under `TARGET.incomplete`. The status is 1.
 If the name is too long or the disk refuses a rename without replacement, the line explains why the old name stayed.
 Missing permissions or times alone do not change the name. Each hard link is still restored as a separate file.
-A symbolic link keeps its target and may now lead nowhere.
+A symbolic link keeps its target. It may now lead nowhere, or a previously dangling link may now lead to a damaged file.
 
 **Never copy the whole folder over good files.** If the restore stops early, even a file with its original name and
 size can be empty or have gaps. A file that already had a name ending in `.damaged` may be whole. Read the report.
