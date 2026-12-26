@@ -31,5 +31,5 @@ fn run(places: &[PathBuf]) -> Result<String, Error> {
     if places.len() == 1 {
         return Ok(format!("{} packs removed", repository.prune(RENEWAL)?.packs.files));
     }
-    Ok(format!("complete: snapshot {}", repository.backup(&places[1..], RENEWAL, |_, _| {})?.id))
+    Ok(format!("complete: snapshot {}", repository.backup(&places[1..], None, RENEWAL, |_, _| {})?.id))
 }

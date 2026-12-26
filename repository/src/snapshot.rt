@@ -18,6 +18,8 @@ pub struct Snapshot {
     pub paths: Vec<Vec<u8>>,
     pub tags: Vec<Vec<u8>>,
     pub hostname: Vec<u8>,
+    /// A missing requested entry is conclusive only if the writer always used full paths.
+    pub by_rattlic: bool,
 }
 
 pub fn read_snapshot(text: &[u8]) -> Option<Snapshot>
@@ -45,6 +47,10 @@ pub fn read_snapshot(text: &[u8]) -> Option<Snapshot>
         written_time: written_time.to_vec(),
         paths,
         tags,
+        by_rattlic: match optional_field(&file, b"program_version")? {
+            Some(version) => version.as_text()? == b"rattlic",
+            None => false,
+        },
         hostname: match optional_field(&file, b"hostname")? {
             Some(name) => name.as_text()?.to_vec(),
             None => Vec::new(),

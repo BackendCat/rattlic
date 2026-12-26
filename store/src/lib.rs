@@ -10,6 +10,7 @@ mod create;
 mod error;
 mod folder;
 mod forget;
+mod history;
 mod life;
 mod links;
 mod list;
@@ -36,6 +37,7 @@ mod work;
 mod zone;
 
 pub use backup::Backup;
+pub use history::{Gap, Mark};
 pub use check::{Depth, Report};
 pub use error::{Error, ODD_ENTRY};
 pub use folder::{Found, Repository, Snapshots};

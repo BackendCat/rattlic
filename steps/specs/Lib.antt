@@ -16,7 +16,7 @@ pub mod Lemmas
 pub mod Disk
 pub mod Protocol
 pub mod Backup
-pub from Rattle.steps.specs.Backup use same_group
+pub from Rattle.steps.specs.Backup use accepts, same_group, needs_mark
 -- Which snapshots may be forgotten.
 pub mod Forget
 pub mod History

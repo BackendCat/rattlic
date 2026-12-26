@@ -3,6 +3,7 @@
 use crate::check::merged;
 use crate::error::{Error, hex};
 use crate::folder::{Packs, Repository};
+use crate::history::{History, Mark, incomplete};
 use crate::links::is_folder;
 use crate::lock::{Ended, Sharing};
 use crate::maker::now;
@@ -26,6 +27,7 @@ pub struct Backup {
     pub saved: Saved,
     /// A snapshot already there whose time is at least this backup's start.
     pub clock: Option<String>,
+    pub mark: Option<Mark>,
     /// How many bytes the repository grew by, without index files.
     pub added: u64,
     /// Files of the repository that can't be read. Nothing in this snapshot relies on them.
@@ -38,7 +40,7 @@ impl Repository {
     /// Saves these files and folders, and writes the lock again after each `renewal`, which should be `LOCK_RENEWAL_SECONDS`. No other
     /// thread may run yet, since the signals that end a program are taken from here on. Every few seconds, `progress` gets the
     /// number of files that were read so far, and that of the bytes.
-    pub fn backup(&self, paths: &[PathBuf], renewal: Duration, progress: impl Fn(usize, u64) + Sync) -> Result<Backup, Error> {
+    pub fn backup(&self, paths: &[PathBuf], accept_missing: Option<&str>, renewal: Duration, progress: impl Fn(usize, u64) + Sync) -> Result<Backup, Error> {
         let requests = requests(paths)?;
         let from_top = names_from_top(&requests)?;
         let repository = self.folders()?;
@@ -71,10 +73,24 @@ impl Repository {
             for found in &mut history.found {
                 found.snapshot.paths.sort();
             }
-            let group = history.found.iter().rev().filter(|found| same_group(&host, &paths, &found.snapshot));
-            let clock = group.take(1).find(|last| clock_warning(&started, &last.snapshot.time)).map(|last| last.id.clone());
+            let group = history.found.iter().filter(|found| same_group(&host, &paths, &found.snapshot));
+            let last = group.clone().next_back();
+            let parent = last.map(|found| found.id.as_str());
+            let clock = last.filter(|last| clock_warning(&started, &last.snapshot.time)).map(|last| last.id.clone());
+            let accept = accept_missing.and_then(|prefix| {
+                let mut ids = history.ids.iter().filter(|id| id.starts_with(prefix));
+                let id = ids.next()?;
+                if prefix.is_empty() || ids.next().is_some() {
+                    return None;
+                }
+                group.clone().find(|one| one.id == *id)
+            });
+            let comparison = History::new(&history.found, group, started, accept, !history.faults.is_empty());
             let mut faults = history.faults;
 
+            if let Some(prefix) = accept_missing.filter(|_| accept.is_none()) {
+                faults.push(Error::NotAccepted(prefix.to_string()));
+            }
             let packs = self.usable_packs(&mut faults);
             self.sync_found()?;
             let packer = Packer::new(self, watch, &packs);
@@ -82,15 +98,20 @@ impl Repository {
             let top = source.top(&from_top)?;
             let mut saved = source.finish();
             let (mut steps, added) = packer.finish()?;
-            saved.check_folders();
 
-            watch.go_on()?;
-            lock.expect_held()?;
             if !steps.may_write_snapshot() {
                 return Err(Error::Unreadable("a piece that this backup needs"));
             }
-            let text = texts::snapshot(&started, &top, &named, &maker);
-            if !read_snapshot(&text).is_some_and(|snapshot| snapshot.tree == top && snapshot.time == started) {
+            let mark = self.compare(comparison, &requests, &saved, &packs, &mut faults);
+            saved.check_folders();
+            watch.go_on()?;
+            lock.expect_held()?;
+            let text = texts::snapshot(&started, &top, &named, &maker, parent, mark.is_some());
+            let matches = |snapshot: repository::Snapshot| {
+                snapshot.tree == top && snapshot.time == started && snapshot.by_rattlic
+                    && snapshot.parent.map(|id| hex(&id)).as_deref() == parent && incomplete(&snapshot) == mark.is_some()
+            };
+            if !read_snapshot(&text).is_some_and(matches) {
                 return Err(Error::Unreadable("the snapshot"));
             }
             let id = self.save_sealed("snapshots", &text).map_err(|error| Error::UnsureSnapshot(Box::new(error)))?;
@@ -99,13 +120,13 @@ impl Repository {
             if !steps.may_report() {
                 return Err(Error::Unreadable("the snapshot"));
             }
-            Ok((hex(&id), saved, clock, added, faults))
+            Ok((hex(&id), saved, clock, mark, added, faults))
         })?;
         let Ended { done, reason, released } = ended;
         match (done, reason, released) {
             // A signal that came when the snapshot was there already changes nothing.
-            (Ok((id, saved, clock, added, faults)), None | Some(Error::Interrupted), Ok(())) => {
-                Ok(Backup { id, saved, clock, added, faults, zone_fault: maker.zone_fault })
+            (Ok((id, saved, clock, mark, added, faults)), None | Some(Error::Interrupted), Ok(())) => {
+                Ok(Backup { id, saved, clock, mark, added, faults, zone_fault: maker.zone_fault })
             }
             (Ok(_), _, Err(error)) | (Ok(_), Some(error), Ok(())) => Err(Error::UnsureSnapshot(Box::new(error))),
             (Err(error @ Error::UnsureSnapshot(_)), _, _) => Err(error),

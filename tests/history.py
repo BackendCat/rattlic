@@ -1,12 +1,13 @@
 """Five successive backups and what each can replace. Usage: tests/history.py PROGRAM"""
 
+import json
 import os
 import pathlib
 import socket
 import tempfile
 
-from forge import Forged
-from helpers import PASSWORD, PROGRAM, expect, program
+from forge import Forged, node, unseal
+from helpers import PASSWORD, PROGRAM, expect, program, restic
 from watched import watched
 
 GETDENTS64 = 217
@@ -42,6 +43,10 @@ def lost_folder(parent):
     print("a lost snapshots folder stays missing until repaired")
 
 
+def parent_of(repository, name):
+    return json.loads(unseal((repository / "snapshots" / name).read_bytes())).get("parent")
+
+
 def clock(parent):
     repository, source = parent / "clock", parent / "source"
     source.mkdir()
@@ -51,17 +56,44 @@ def clock(parent):
     later = "2100-01-01T00:00:00Z"
     made.snapshot(tree, paths=[str(source)], time=later, hostname="another host")
     made.snapshot(tree, paths=["/other"], time=later, hostname=socket.gethostname())
-    expect("other groups", program("backup", repository, source).returncode, 0)
+    first, _ = save(repository, source)
+    expect("other groups", parent_of(repository, first), None)
 
     future = made.snapshot(tree, paths=[str(source)], time=later, hostname=socket.gethostname())
     for night in range(5):
-        run = program("backup", repository, source)
-        expect(f"clock on night {night}", (run.returncode, future.encode() in run.stdout), (1, True))
+        saved, lines = save(repository, source, status=1)
+        expect(f"clock on night {night}", (future.encode() in lines, parent_of(repository, saved)), (True, future))
     expect("all saved", len(list((repository / "snapshots").iterdir())), 9)
 
     (repository / "snapshots" / future).unlink()
     expect("clock in order", program("backup", repository, source).returncode, 0)
     print("a clock warning lasts only while the group has a later snapshot")
+
+
+def rollback(parent):
+    repository, source = parent / "rollback", parent / "backdated"
+    source.mkdir()
+    made = Forged(repository, PASSWORD)
+    file = source / "new"
+    file.write_text("only on the second night")
+    before = made.tree([])
+    later = made.tree([node(file.name, "file", content=[])])
+    for name in reversed(source.parts[1:]):
+        before = made.tree([node(name, "dir", subtree=before)])
+        later = made.tree([node(name, "dir", subtree=later)])
+    made.index([made.close_pack()])
+    group = dict(hostname=socket.gethostname(), paths=[str(source)], program_version="rattlic")
+    first = made.snapshot(before, time="2001-01-02T00:00:00Z", **group)
+    second = made.snapshot(later, time="2001-01-01T00:00:00Z", parent=first, **group)
+    file.chmod(0)
+    for night in range(5):
+        marked, lines = save(repository, source, status=1, marked=True)
+        expect(f"backdated copy on night {night}", second.encode() in lines, True)
+    save(repository, source, status=1, accept=marked)
+    for night in range(5):
+        save(repository, source, status=1)
+    file.chmod(0o600)
+    print("a backdated parent protects a new file until the loss is accepted")
 
 
 def overlap(parent):
@@ -76,6 +108,7 @@ def overlap(parent):
 
     run = watched([PROGRAM, "backup", repository, source], GETDENTS64, during_walk, PASSWORD.encode())
     expect("both saw a clock in order", [*runs, run.returncode], [0, 0])
+    expect("neither had a parent", [parent_of(repository, p.name) for p in (repository / "snapshots").iterdir()], [None, None])
     print("one backup can finish while the other reads")
 
 
@@ -119,11 +152,223 @@ def crossing(parent):
     print("a move across a finished and a pending folder gives one warning")
 
 
+def save(repository, source, status=0, marked=False, accept=None):
+    options = ["--accept-missing", accept] if accept else []
+    run = program("backup", *options, repository, source)
+    expect(f"backup of {source}: {run.stdout}", (run.returncode, run.stderr), (status, b""))
+    prefix = run.stdout.split()[-1].decode()
+    [file] = (repository / "snapshots").glob(prefix + "*")
+    tags = json.loads(unseal(file.read_bytes())).get("tags", [])
+    expect("stored mark", tags, ["incomplete"] if marked else [])
+    return file.name, run.stdout
+
+
+def empty_source(parent):
+    repository, source = parent / "empty", parent / "my photos"
+    source.mkdir()
+    Forged(repository, PASSWORD)
+    file = source / "image"
+    file.write_text("original")
+    first, _ = save(repository, source)
+    file.unlink()
+    last = first
+    for night in range(5):
+        current, lines = save(repository, source, status=1, marked=True)
+        expect("marked parents count too", parent_of(repository, current), last)
+        last = current
+        for word in (first, str(source), "Get the missing files back", f"rattlic backup --accept-missing {current} -- {repository} '{source}'"):
+            expect(f"advice on night {night}", word.encode() in lines, True)
+
+    listings = program("snapshots", repository)
+    expect("all marks visible", listings.stdout.count(b"[incomplete]"), 5)
+    for command, args, stream in (("list", [], "stderr"), ("restore", [parent / "rescued"], "stdout")):
+        run = program(command, repository, "latest", *args)
+        expect(f"{command} latest", (run.returncode, b"[incomplete]" in getattr(run, stream)), (0, True))
+
+    file.write_text("back")
+    save(repository, source)
+    file.unlink()
+    marked, _ = save(repository, source, status=1, marked=True)
+    save(repository, source, accept=marked)
+    save(repository, source)
+    print("five empty saves name the original until recovery or acceptance")
+
+
+def unreadable(parent):
+    repository, source = parent / "rights", parent / "private"
+    source.mkdir()
+    Forged(repository, PASSWORD)
+    file = source / "keep"
+    file.write_text("kept")
+    first, _ = save(repository, source)
+    file.chmod(0)
+    for night in range(5):
+        marked, lines = save(repository, source, status=1, marked=True)
+        expect(f"previous on night {night}", first.encode() in lines, True)
+    save(repository, source, status=1, accept=marked)
+    save(repository, source, status=1)
+    for night in range(5):
+        save(repository, file, status=1)
+    file.chmod(0o600)
+    save(repository, file)
+    file.chmod(0)
+    marked, _ = save(repository, file, status=1, marked=True)
+    save(repository, file, status=1, accept=marked)
+    save(repository, file, status=1)
+    file.chmod(0o600)
+    print("an unreadable file marks only while it had a readable predecessor")
+
+
+def named_gaps(parent):
+    repository, source, other = parent / "accept", parent / "private files", parent / "elsewhere"
+    source.mkdir()
+    other.mkdir()
+    Forged(repository, PASSWORD)
+    wrong, _ = save(repository, other)
+    x, y = source / "x", source / "y"
+    x.write_text("one")
+    y.write_text("two")
+    full, _ = save(repository, source)
+    x.chmod(0)
+    reviewed, _ = save(repository, source, status=1, marked=True)
+    save(repository, source, status=1, marked=True, accept=full)
+    _, lines = save(repository, source, status=1, marked=True, accept=wrong)
+    expect("different group", b"Nothing was accepted" in lines, True)
+    accepted, _ = save(repository, source, status=1, accept=reviewed[:12])
+    y.chmod(0)
+    for night in range(10):
+        _, lines = save(repository, source, status=1, marked=True, accept=reviewed)
+        gaps = [line for line in lines.splitlines() if line.startswith(b"incomplete: ")]
+        expect(f"new gap on night {night}", (len(gaps), b"/y" in gaps[0], accepted.encode() in gaps[0]), (1, True, True))
+    expect("remove by id", program("forget", repository, reviewed).returncode, 0)
+    _, lines = save(repository, source, status=1, marked=True, accept=reviewed)
+    expect("no such id", b"Nothing was accepted" in lines, True)
+    x.chmod(0o600)
+    y.chmod(0o600)
+    save(repository, source)
+    expect("bare switch", program("backup", "--accept-missing", repository, source).returncode, 2)
+    print("acceptance covers only gaps in a named backup of this group")
+
+
+def stale_approval(parent):
+    repository, source = parent / "stale", parent / "changing"
+    source.mkdir()
+    Forged(repository, PASSWORD)
+    original, added = source / "original", source / "added"
+    original.write_text("saved")
+    save(repository, source)
+    original.chmod(0)
+    reviewed, _ = save(repository, source, status=1, marked=True)
+    save(repository, source, status=1, accept=reviewed)
+    original.chmod(0o600)
+    added.write_text("not born when reviewed")
+    full, lines = save(repository, source, accept=reviewed)
+    expect("quiet when complete", b"no longer accepts" in lines, False)
+    for file in (original, added):
+        file.chmod(0)
+        _, lines = save(repository, source, status=1, marked=True, accept=reviewed)
+        expect("a new loss", (full.encode() in lines, b"no longer accepts" in lines), (True, True))
+        file.chmod(0o600)
+    print("a standing option cannot excuse the loss of a new or recovered file")
+
+
+def unreadable_listing(parent):
+    repository, source = parent / "damaged", parent / "trees"
+    source.mkdir()
+    made = Forged(repository, PASSWORD)
+    broken = "a" * 64
+    old = made.snapshot(broken, hostname=socket.gethostname(), paths=[str(source)])
+    for night in range(5):
+        marked, lines = save(repository, source, status=1, marked=True)
+        expect(f"old listing on night {night}", all(word in lines for word in [b"fault:", old.encode(), broken.encode()]), True)
+    (source / "keep").write_text("present")
+    save(repository, source)
+    print("a needed listing that cannot be read marks and gives a fault")
+
+
+def relative(parent):
+    repository, source = parent / "relative", parent / "photos"
+    source.mkdir()
+    Forged(repository, PASSWORD)
+    (source / "one").write_text("one")
+    restic(repository, "backup", source.name, cwd=parent)
+    (source / "one").unlink()
+    for night in range(5):
+        marked, lines = save(repository, source, status=1, marked=True)
+        expect("different root", b"could not be compared" in lines, True)
+    save(repository, source, accept=marked)
+    save(repository, source)
+    print("a relative root cannot explain away an empty source")
+
+
+def devices(parent):
+    repository, source = parent / "devices", parent / "mounted"
+    source.mkdir()
+    made = Forged(repository, PASSWORD)
+    content = made.tree([node("one", "file", content=[])])
+    entries = []
+    for name, device in (("volume", 8), ("ordinary", 7), ("empty", 9)):
+        (source / name).mkdir()
+        tree = made.tree([]) if name == "empty" else content
+        entries.append(node(name, "dir", subtree=tree, device_id=device))
+    tree = made.tree(entries)
+    for name in reversed(source.parts[1:]):
+        tree = made.tree([node(name, "dir", subtree=tree, device_id=7)])
+    made.index([made.close_pack()])
+    made.snapshot(tree, hostname=socket.gethostname(), paths=[str(source)])
+    for night in range(5):
+        marked, lines = save(repository, source, status=1, marked=True)
+        expect("only the volume lost contents", [name in lines for name in (b"/volume", b"/ordinary", b"/empty ")], [True, False, False])
+    save(repository, source, accept=marked)
+    save(repository, source)
+    print("a device boundary matters even below a requested folder")
+
+
+def tags(parent):
+    repository, source = parent / "tags", parent / "tagged"
+    source.mkdir()
+    Forged(repository, PASSWORD)
+    file = source / "keep"
+    file.write_text("one")
+    original, _ = save(repository, source)
+    file.unlink()
+    marked, _ = save(repository, source, status=1, marked=True)
+    expect("visible tag", "incomplete" in restic(repository, "snapshots"), True)
+
+    [group] = json.loads(restic(repository, "forget", "--keep-last", "1", "--dry-run", "--json"))
+    expect("restic counts both together", (group["keep"][0]["id"], group["remove"][0]["id"]), (marked, original))
+    restic(repository, "backup", source)
+    latest = json.loads(restic(repository, "snapshots", "--json"))[-1]
+    expect("parent but no inherited tag", (latest["parent"], latest.get("tags")), (marked, None))
+
+    # An unmarked partial tree from another writer cannot hide what we once saved.
+    again, lines = save(repository, source, status=1, marked=True)
+    expect("parent and comparison differ", (parent_of(repository, again), original.encode() in lines), (latest["id"], True))
+    file.write_text("two")
+    save(repository, source)
+    file.unlink()
+    marked, _ = save(repository, source, status=1, marked=True)
+    restic(repository, "tag", "--remove", "incomplete", marked)
+    latest = json.loads(restic(repository, "snapshots", "--json"))[-1]
+    expect("tag removal rewrites the id", (latest["id"] != marked, bool(latest.get("tags"))), (True, False))
+    save(repository, source)
+    print("restic shows the tag, uses the parent, groups as before and can accept the snapshot")
+
+
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as directory:
         parent = pathlib.Path(directory)
         lost_folder(parent)
         clock(parent)
+        rollback(parent)
         overlap(parent)
         moves(parent)
         crossing(parent)
+        empty_source(parent)
+        unreadable(parent)
+        named_gaps(parent)
+        stale_approval(parent)
+        unreadable_listing(parent)
+        relative(parent)
+        devices(parent)
+        tags(parent)

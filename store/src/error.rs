@@ -117,6 +117,7 @@ pub enum Error {
     Unsaid,
     /// No snapshot has this id.
     NoSuchSnapshot(String),
+    NotAccepted(String),
     /// What removes files ended because of the error, when so much was gone.
     PruneStopped(Removed, Box<Error>),
     /// The snapshots that are gone.
@@ -322,6 +323,7 @@ impl fmt::Display for Error {
                 write!(f, "there is no snapshot, so all would be removed. If that is what you want, remove the repository's folder")
             }
             Error::Unsaid => write!(f, "the new index files would not say what the old ones do: this is a mistake in rattlic"),
+            Error::NotAccepted(id) => write!(f, "--accept-missing {id} does not name one readable snapshot of this host and paths. Nothing was accepted"),
             Error::NoSuchSnapshot(id) => write!(f, "there is no snapshot {id}"),
             Error::ForgetStopped(gone, error) if gone.is_empty() => write!(f, "nothing was removed: {error}"),
             Error::ForgetStopped(gone, error) => {

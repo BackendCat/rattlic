@@ -102,6 +102,8 @@ def check_mount(parent):
     ours, theirs = snapshots(repository)[-2:]
     expect("what is in the mount", nodes(repository, ours["id"], source / "mount"), nodes(repository, theirs["id"], source / "mount"))
     expect("its content", restic(repository, "dump", ours["id"], source / "mount" / "a"), "a\n")
+    run = program("backup", repository, source)
+    expect("unmounted since the backup", (run.returncode, b"tagged incomplete" in run.stdout, b"/mount" in run.stdout), (1, True, True))
     print("what is mounted in a folder is saved too, but not `/proc`")
 
 
@@ -118,9 +120,24 @@ def check_commands(parent, version):
     for i in range(20):
         (source / str(i)).write_bytes(random.randbytes(random.randrange(3_000_000 if i == 0 else 30_000)))
 
+    back_up(repository, source)
+
     def step(what, *arguments, at=repository):
+        # Keep a marked snapshot in reach of every command, including a rewrite of its tree.
+        (source / "1").chmod(0)
+        run = program("backup", repository, source)
+        (source / "1").chmod(0o600)
+        expect(f"mark before {what}", (run.returncode, b"tagged incomplete" in run.stdout), (1, True))
+        marked = snapshots(repository)[-1]
+        expect("restic reads the tag", marked["tags"], ["incomplete"])
+        expect("parent written", bool(marked.get("parent")), True)
+
         # `repair packs` leaves a copy of each pack in the folder where it is started.
         restic(at, *arguments, cwd=parent)
+        latest = snapshots(at)[-1]
+        expect(f"same marked backup after {what}", (latest["time"], "incomplete" in latest.get("tags", [])), (marked["time"], True))
+        expected = None if what == "copy" else marked["parent"]
+        expect(f"parent after {what}", latest.get("parent"), expected)
         (source / "new").write_text(what)
         back_up(at, source)
         restic(at, "backup", "--force", source)

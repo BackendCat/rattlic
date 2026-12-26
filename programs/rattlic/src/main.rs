@@ -23,7 +23,7 @@ const VERSION: &str = "0.4.0";
 
 const USAGE: &str = "\
 usage: rattlic init REPOSITORY
-       rattlic backup REPOSITORY PATH...
+       rattlic backup [--accept-missing ID] REPOSITORY PATH...
        rattlic snapshots [--full-ids] REPOSITORY
        rattlic find REPOSITORY NAME
        rattlic list [--host HOST] REPOSITORY SNAPSHOT [PATH]
@@ -38,6 +38,7 @@ NAME is the name of a file or a folder, or a part of it, in capitals or small le
 SNAPSHOT is the start of a snapshot's id, or `latest` for the last of all hosts and paths, or of HOST.
 PATH is a file or a folder of the snapshot, as `list` prints it. Without it, all is meant. What follows `--` is no option.
 For `backup` it is one of this machine, and all that lies in it is saved.
+With --accept-missing ID only gaps also present in that snapshot of this host and paths are accepted.
 `forget` removes snapshots named by 8 digits of their id or more. With `--keep-last N` it needs N later snapshots of the same host
 and paths without the tag `incomplete`. It keeps future snapshots and those that would lose half their files or bytes or more.
 What they needed is still there. `prune` removes the packs that hold nothing needed, and leaves
@@ -51,7 +52,7 @@ Names and paths are printed as a shell takes them.
 Only `init`, `backup`, `forget` and `prune` change the repository. `backup` changes and removes nothing that is in it.
 
 ends with 0  all is well, and all was done, also if `find` finds nothing
-          1  it was done as far as possible, and lines that start with `fault:`, `missing:` or `kept:` say what is wrong
+          1  it was done as far as possible, and lines that start with `fault:`, `missing:`, `incomplete:` or `kept:` say what is wrong
           2  it was not done, or not all of it, and the standard error says why and what is there
          10  the same: there is no repository
          11  the same: another program has locked the repository
@@ -120,6 +121,7 @@ struct Given<'a> {
     flags: Vec<&'a [u8]>,
     path: Option<&'a Path>,
     host: Option<&'a [u8]>,
+    accept_missing: Option<&'a str>,
     keep_last: Option<&'a [u8]>,
     places: Vec<&'a Path>,
 }
@@ -133,6 +135,7 @@ impl<'a> Given<'a> {
                 b"--" => given.places.extend(arguments.by_ref().map(Path::new)),
                 b"--path" if given.path.is_none() => given.path = Some(Path::new(arguments.next()?)),
                 b"--host" if given.host.is_none() => given.host = Some(arguments.next()?.as_bytes()),
+                b"--accept-missing" if given.accept_missing.is_none() => given.accept_missing = Some(arguments.next()?.to_str()?),
                 b"--keep-last" if given.keep_last.is_none() => given.keep_last = Some(arguments.next()?.as_bytes()),
                 flag if flag.starts_with(b"--") => given.flags.push(flag),
                 _ => given.places.push(Path::new(argument)),
@@ -165,9 +168,14 @@ fn run(arguments: &[OsString]) -> Result<bool, Failure> {
     if given.keep_last.is_some() && command != "forget" {
         return Err(usage());
     }
+    if let Some(id) = given.accept_missing
+        && (command != "backup" || !(LEAST_DIGITS..=ID_DIGITS).contains(&id.len()) || !id.bytes().all(|byte| byte.is_ascii_hexdigit()))
+    {
+        return Err(usage());
+    }
     match (command.as_bytes(), &given.flags[..], given.path, &given.places[..]) {
         (b"init", [], None, [folder]) => init(folder),
-        (b"backup", [], None, [folder, paths @ ..]) if !paths.is_empty() => backup(folder, paths),
+        (b"backup", [], None, [folder, paths @ ..]) if !paths.is_empty() => backup(folder, paths, given.accept_missing),
         (b"snapshots", [], None, [folder]) => print_snapshots(&open(folder)?.snapshots(), LEAST_DIGITS),
         (b"snapshots", [b"--full-ids"], None, [folder]) => print_snapshots(&open(folder)?.snapshots(), ID_DIGITS),
         (b"find", [], None, [folder, name]) => find(folder, name.as_os_str().as_bytes()),
@@ -203,7 +211,7 @@ fn init(folder: &Path) -> Result<bool, Failure> {
 }
 
 /// Says of each thing that is not in the snapshot what it is, and at the end which snapshot it is.
-fn backup(folder: &Path, paths: &[&Path]) -> Result<bool, Failure> {
+fn backup(folder: &Path, paths: &[&Path], accept_missing: Option<&str>) -> Result<bool, Failure> {
     let paths: Vec<PathBuf> = paths.iter().map(|path| path.to_path_buf()).collect();
     let repository = open(folder)?;
     // On one line, which is written over each time, and is empty again when the report comes.
@@ -214,9 +222,9 @@ fn backup(folder: &Path, paths: &[&Path]) -> Result<bool, Failure> {
         }
     };
     let progress = |files, bytes| on_line(&format!("{} with {bytes} bytes read so far", counted(files, "file")));
-    let backup = repository.backup(&paths, Duration::from_secs(LOCK_RENEWAL_SECONDS), progress);
+    let backup = repository.backup(&paths, accept_missing, Duration::from_secs(LOCK_RENEWAL_SECONDS), progress);
     on_line("");
-    let Backup { id, saved, clock, added, faults, zone_fault } = backup?;
+    let Backup { id, saved, clock, mark, added, faults, zone_fault } = backup?;
     let mut lines: Vec<String> = zone_fault.iter().map(Error::to_string).collect();
     if let Some(last) = &clock {
         lines.push(format!("fault: snapshot {last} of this host and paths is as new as this backup or newer. Check the clock before using latest or forgetting snapshots"));
@@ -244,10 +252,33 @@ fn backup(folder: &Path, paths: &[&Path]) -> Result<bool, Failure> {
             Unsaved::Attributes(error) => format!("missing: extended attributes of {path}: {error}"),
         });
     }
+    if let Some(mark) = &mark {
+        if let Some(old) = &mark.expired {
+            lines.push(format!("A later rattlic backup counts, so --accept-missing {old} no longer accepts any gaps"));
+        }
+        for gap in mark.gaps.iter().take(5) {
+            let snapshot = match &gap.previous {
+                Some(id) => format!("snapshot {id}"),
+                None => "the unreadable snapshot history".to_string(),
+            };
+            let path = shown(&gap.path);
+            let what = if gap.empty { "is empty" } else { "could not be saved as requested" };
+            let before = if gap.uncertain { "could not be compared with" } else if gap.empty { "had contents in" } else { "was in" };
+            lines.push(format!("incomplete: {path} {what} now and {before} {snapshot}"));
+        }
+        if mark.gaps.len() > 5 {
+            lines.push(format!("and {} more", counted(mark.gaps.len() - 5, "path")));
+        }
+        let arguments = std::iter::once(folder).chain(paths.iter().map(|path| path.as_path())).map(shown).collect::<Vec<_>>();
+        lines.push("incomplete backups do not count for --keep-last. Check free space. Get the missing files back and run again".to_string());
+        lines.push(format!("If this is intended, run rattlic backup --accept-missing {id} -- {}", arguments.join(" ")));
+    }
     let (files, folders, links) = (counted(saved.files, "file"), counted(saved.folders, "folder"), counted(saved.links, "link"));
     let specials = if saved.specials == 0 { String::new() } else { format!(" and {}", counted(saved.specials, "device or pipe")) };
     lines.push(format!("{files} with {} bytes, {folders}, {links}{specials} saved, and the repository grew by {added} bytes", saved.bytes));
-    let end = if saved.missing.is_empty() {
+    let end = if mark.is_some() {
+        format!("NOT COMPLETE, tagged incomplete: snapshot {}", &id[..LEAST_DIGITS])
+    } else if saved.missing.is_empty() {
         format!("complete: snapshot {}", &id[..LEAST_DIGITS])
     } else {
         format!("NOT COMPLETE, as the lines say that start with `missing:`: snapshot {}", &id[..LEAST_DIGITS])
@@ -255,7 +286,7 @@ fn backup(folder: &Path, paths: &[&Path]) -> Result<bool, Failure> {
     lines.push(end.clone());
     // The snapshot is there by now, so whoever reads only the error must learn how it ended.
     print(&lines).map_err(|error| format!("{error}\nthis is about the report. The backup ended: {end}"))?;
-    Ok(clock.is_some() || !saved.missing.is_empty() || !faults.is_empty())
+    Ok(mark.is_some() || clock.is_some() || !saved.missing.is_empty() || !faults.is_empty())
 }
 
 fn restore(folder: &Path, snapshot: &Path, host: Option<&[u8]>, from: &Path, target: &Path, room: Room) -> Result<bool, Failure> {
@@ -437,7 +468,8 @@ fn described(found: &Found, digits: usize) -> String {
     let snapshot = &found.snapshot;
     let paths: Vec<_> = snapshot.paths.iter().map(|path| quoted(path)).collect();
     let time = String::from_utf8_lossy(&snapshot.written_time);
-    format!("{}  {time}  {}  {}", &found.id[..digits], quoted(&snapshot.hostname), paths.join(" "))
+    let mark = if found.incomplete() { "  [incomplete]" } else { "" };
+    format!("{}  {time}{mark}  {}  {}", &found.id[..digits], quoted(&snapshot.hostname), paths.join(" "))
 }
 
 /// How many digits tell each of these ids from the others, and at least so many as are asked. The ids are in order.

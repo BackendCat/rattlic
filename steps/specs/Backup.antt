@@ -1,8 +1,24 @@
 from Prim.Native.Nat use ℕ
 from Rattle.core.specs.Traits.Cmp use list_eq, text_eq
 from Rattle.repository.types use snapshot-Snapshot
-from std.Bool use Bool, ◌&&◌
+from std.Bool use Bool, false, true, not, ◌&&◌, ◌||◌
+from Rattle.steps.types use backup-Earlier, Unknown, Absent, Empty, Present, Nonempty
 from std.List use List
 
 abbrev pub same_group : List ℕ → List (List ℕ) → snapshot-Snapshot → Bool
 same_group host paths other = text_eq host other.hostname && list_eq text_eq paths other.paths
+
+abbrev pub accepts : backup-Earlier → Bool → Bool
+accepts Absent _ = true
+accepts Empty empty = empty
+accepts _ _ = false
+
+-- Any doubt about the path counts against replacement. An ordinary empty
+-- subfolder alone is no evidence that a requested source is gone.
+abbrev pub needs_mark : backup-Earlier → Bool → Bool → Bool → Bool
+needs_mark Unknown _ _ accepted = not accepted
+needs_mark Absent _ _ _ = false
+needs_mark Empty empty _ accepted = not accepted && not empty
+needs_mark Present empty _ accepted = not accepted && not empty
+needs_mark (Nonempty mount) empty requested accepted =
+    not accepted && (not empty || (requested || mount))

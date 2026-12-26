@@ -174,7 +174,7 @@ fn escaped(name: &[u8]) -> Vec<u8> {
     escaped
 }
 
-pub(crate) fn snapshot(moment: &Time, top: &Id, paths: &[Vec<u8>], maker: &Maker) -> Vec<u8> {
+pub(crate) fn snapshot(moment: &Time, top: &Id, paths: &[Vec<u8>], maker: &Maker, parent: Option<&str>, incomplete: bool) -> Vec<u8> {
     let mut members = vec![
         ("time", time(moment, &maker.zone)),
         ("tree", id(top)),
@@ -184,6 +184,12 @@ pub(crate) fn snapshot(moment: &Time, top: &Id, paths: &[Vec<u8>], maker: &Maker
     members.extend(unless_empty("username", &maker.username));
     members.extend(unless_zero("uid", maker.user as u64));
     members.extend(unless_zero("gid", maker.group as u64));
+    if let Some(parent) = parent {
+        members.push(("parent", text(parent.as_bytes())));
+    }
+    if incomplete {
+        members.push(("tags", Value::Array(vec![text(repository::INCOMPLETE.as_bytes())])));
+    }
     members.push(("program_version", text(b"rattlic")));
     written(object(members))
 }

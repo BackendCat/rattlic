@@ -46,6 +46,7 @@ pub struct Saved {
     pub folders: usize,
     pub changed_folders: usize,
     observed: Vec<(PathBuf, Time, Time)>,
+    pub(crate) empty: Vec<PathBuf>,
     pub links: usize,
     pub specials: usize,
     /// Of all files.
@@ -237,6 +238,9 @@ impl<'a> Source<'a> {
             return Err(io::Error::other(format!("it lies in more than {DEEPEST} folders")).into());
         }
         let names = folder.names()?;
+        if names.is_empty() {
+            self.saved.lock().unwrap().empty.push(path.to_path_buf());
+        }
         let nodes = self.entries(folder, path, names, depth)?;
         self.saved.lock().unwrap().observed.push((path.to_path_buf(), modified(before), changed(before)));
         Ok(self.save_tree(&nodes)?)

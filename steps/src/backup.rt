@@ -27,3 +27,46 @@ pub fn folder_changed(before: &repository::Time, after: &repository::Time, metad
 {
     before != after || metadata_before != metadata_after
 }
+
+/// Ignore unsuccessful attempts even if there have been many in a row.
+pub fn counts(start: &repository::Time, time: &repository::Time, marked: bool) -> bool
+    ensures { result ≡ true ↔ (marked ≡ false) × (specs.is_later time.now start.now ≡ false) }
+{
+    !marked && (time.seconds < start.seconds || time.seconds == start.seconds && time.nanoseconds <= start.nanoseconds)
+}
+
+/// What the last counting snapshot says about a gap in this one.
+#[derive(Clone, Copy)]
+pub enum Earlier {
+    Unknown,
+    Absent,
+    Empty,
+    Present,
+    /// There was content here. The flag says whether the device differed from the parent's.
+    Nonempty(bool),
+}
+
+/// A named backup excuses only a gap that it too has.
+pub fn accepts(named: Earlier, empty: bool) -> bool
+    ensures { result ≡ specs.accepts named empty }
+{
+    match named {
+        Earlier::Absent => true,
+        Earlier::Empty => empty,
+        Earlier::Unknown | Earlier::Present | Earlier::Nonempty(_) => false,
+    }
+}
+
+pub fn needs_mark(earlier: Earlier, empty: bool, requested: bool, accepted: bool) -> bool
+    ensures { result ≡ specs.needs_mark earlier empty requested accepted }
+{
+    if accepted {
+        return false;
+    }
+    match earlier {
+        Earlier::Unknown => true,
+        Earlier::Absent => false,
+        Earlier::Empty | Earlier::Present => !empty,
+        Earlier::Nonempty(mount) => !empty || requested || mount,
+    }
+}
