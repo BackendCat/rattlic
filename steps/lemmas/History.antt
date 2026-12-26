@@ -59,10 +59,10 @@ mod _ (dates : forget-Dates) (one : forget-Taken) where
 mod _ (one : forget-Taken) where
   carried : (event : Change) (past : List Change)
       → Replaced one past → Replaced one (event ∷ past)
-  carried event past (n, dates, staying, loss, after, there, part, enough, bound, files, bytes) =
+  carried event past (n, dates, staying, loss, after, there, part, knows, enough, bound, files, bytes) =
       (n, dates, staying, loss, after,
         among-behind (Expired n dates one staying loss after) event past there,
-        part, enough, grind only (bound, one-more dates one event past), files, bytes)
+        part, knows, enough, grind only (bound, one-more dates one event past), files, bytes)
 
   apart : (other : forget-Taken) (small big : Inventory)
       → Added other small big → IsAmong one big → (one ≡ other) ⊎ IsAmong one small
@@ -87,6 +87,7 @@ mod _ (one : forget-Taken) where
         ]
       ])
 
+mod _ (one : forget-Taken) where
   earlier : (event : Change) (past : List Change)
       → NeverNamed one (event ∷ past) → NeverNamed one past
   earlier event past never ids there = never ids (among-behind (Named ids) event past there)
@@ -97,11 +98,14 @@ mod _ (one : forget-Taken) where
       → Replaced one (Expired n dates one staying loss after ∷ past)
   replaced-here n dates staying loss after past live history =
       let event = Expired n dates one staying loss after in
-      let (_, _, (_, same, part, _, goes)) = history in
+      let (before, _, (removed, same, part, knows, goes)) = history in
       let (_, _, _, enough, files, bytes) =
         only-old-ones-go n dates one staying loss (snapshot one.id) goes in
       (n, dates, staying, loss, after, first-among event past,
-        subst (Part staying) (sym same) part, grind only enough,
+        subst (Part staying) (sym same) part,
+        (λ parent here id. knows parent
+          (together parent one live before removed (inr (subst (IsAmong parent) same here))) id),
+        grind only enough,
         grind only (part-count dates one part, saved-count dates one (event ∷ past) live history),
         files, bytes)
 
@@ -112,17 +116,17 @@ mod _ (one : forget-Taken) where
   follows (Saved other ∷ past) live (before, history, (added, _)) there never =
       let event = Saved other in
       elim (among-cons one other (saved past) there) [
-        | inl same ↦ inl (together other before live added (inl same))
+        | inl same ↦ inl (together one other before live added (inl same))
         | inr was ↦ elim (follows past before history was (earlier event past never)) [
-          | inl present ↦ inl (together other before live added (inr present))
-          | inr gone ↦ inr (carried event past gone)
+          | inl present ↦ inl (together one other before live added (inr present))
+          | inr gone ↦ inr (carried one event past gone)
         ]
       ]
   follows (Named ids ∷ past) live (before, history, (other, removed, named)) there never =
       let event = Named ids in
       elim (follows past before history there (earlier event past never)) [
-        | inr gone ↦ inr (carried event past gone)
-        | inl present ↦ elim (apart other live before removed present) [
+        | inr gone ↦ inr (carried one event past gone)
+        | inl present ↦ elim (apart one other live before removed present) [
           | inr stays ↦ inl stays
           | inl same ↦ absurd (never ids (first-among event past)
               (subst (λ (it : forget-Taken). IsAmong it.id ids) (sym same)
@@ -133,8 +137,8 @@ mod _ (one : forget-Taken) where
       let event = Expired n dates other staying loss after in
       let (before, history, (removed, _, _, _, _)) = run in
       elim (follows past before history there (earlier event past never)) [
-        | inr gone ↦ inr (carried event past gone)
-        | inl present ↦ elim (apart other live before removed present) [
+        | inr gone ↦ inr (carried one event past gone)
+        | inl present ↦ elim (apart one other live before removed present) [
           | inr stays ↦ inl stays
           | inl same ↦ inr (subst (λ it. Replaced one (Expired n dates it staying loss after ∷ past)) same
               (replaced-here n dates staying loss after past live
@@ -164,7 +168,7 @@ mod _ (one : forget-Taken) where
       elim (follows events live history there never) [
         | inl present ↦ present
         | inr replaced ↦
-            let (count, dates, staying, loss, after, when, _, enough, bound, _, _) = replaced in
+            let (count, dates, staying, loss, after, when, _, _, enough, bound, _, _) = replaced in
             let (at_least, fewer) = few count dates one staying loss after when in
             absurd (grind only (at_least, fewer refl, enough, bound))
       ]
@@ -183,16 +187,40 @@ mod _ (dates : forget-Dates) (one parent : forget-Taken) where
       let check = ap (λ p. after_parent (record dates { parent = p }) head.time) known in
       grind only (check, past, last head (first-among head more), tail)
 
-  pub tonight-stays : (n : ℕ) (staying : Inventory) (loss : forget-Loss) (before after : Inventory)
+  pub parent-protects : (n : ℕ) (staying : Inventory) (loss : forget-Loss) (before after : Inventory)
       → 0 < n → one.parent ≡ some parent.id → IsAmong parent before
       → is_later parent.time dates.now ≡ false
       → ((other : forget-Taken) → IsAmong other before
           → (is_later_of_group other one && is_later other.time parent.time) ≡ false)
       → ¬ Changes (Expired n dates one staying loss after) before after
-  tonight-stays n staying loss before after positive id here past last (removed, _, part, knows, goes) =
+  parent-protects n staying loss before after positive id here past last (removed, _, part, knows, goes) =
       let none = no-later before (knows parent here id) past last in
       let (_, _, _, enough, _, _) = only-old-ones-go n dates one staying loss (snapshot one.id) goes in
       absurd (grind only (none, positive, enough, added-count dates one one after before removed, part-count dates one part))
+
+-- While the parent is still there and no later replacement has been saved,
+-- even repeated commands with different clocks cannot displace this save.
+pub tonight-stays : (one parent : forget-Taken) (events : List Change) (live : Inventory)
+    → History events live → IsAmong one (saved events) → NeverNamed one events
+    → one.parent ≡ some parent.id
+    → ((other : forget-Taken) → IsAmong other (saved events)
+        → (is_later_of_group other one && is_later other.time parent.time) ≡ false)
+    → ((n : ℕ) (dates : forget-Dates) (other : forget-Taken) (staying : Inventory)
+        (loss : forget-Loss) (after : Inventory)
+        → IsAmong (Expired n dates other staying loss after) events
+        → (0 < n) × (other.parent ≡ one.parent
+          → IsAmong parent after × (is_later parent.time dates.now ≡ false)))
+    → IsAmong one live
+tonight-stays one parent events live history there never id last clocks =
+    elim (follows one events live history there never) [
+      | inl present ↦ present
+      | inr replaced ↦
+          let (n, dates, staying, loss, after, when, _, knows, enough, bound, _, _) = replaced in
+          let (positive, clock) = clocks n dates one staying loss after when in
+          let (here, past) = clock refl in
+          let zero = no-later dates one parent (saved events) (knows parent here id) past last in
+          absurd (grind only (positive, enough, bound, zero))
+    ]
 
 -- The premises admit a removal. A second save covers two of three files and bytes.
 mod _ (first second : List ℕ) (distinct : ¬ (second ≡ first)) where

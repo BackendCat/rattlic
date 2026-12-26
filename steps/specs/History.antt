@@ -67,6 +67,7 @@ Replaced one events =
     (count : ℕ) × (dates : forget-Dates) × (staying : Inventory) × (loss : forget-Loss) × (after : Inventory)
     × IsAmong (Expired count dates one staying loss after) events
     × Part staying after
+    × KnowsParent dates one after
     × (count ≤ later_ones dates one staying)
     × (later_ones dates one staying ≤ later_ones dates one (saved events))
     × (little_lost loss.files loss.lost_files ≡ true)

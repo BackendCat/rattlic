@@ -43,7 +43,7 @@ program turns into lines and a status.
 | With ids, only snapshots named by the caller can go | proof | `only-named-ones-go` |
 | In a history of saves and removals each unnamed snapshot that went had N later counting survivors and lost less than half by each measure with a nonzero total | proof for the supplied snapshots, dates and counts | `expire`, `gone-was-replaced` |
 | An unnamed save stays if every expiry asked for at least N and fewer than N later saves could count at each such clock | proof | `last-good-ones-stay` in `steps/lemmas/History.antt` |
-| A new save with a present parent dated no later than now stays until a replacement is later than both | proof for the expiry step | `tonight-stays` |
+| A new save with a present parent dated no later than now stays until a replacement is later than both | proof | `parent-protects`, `tonight-stays` |
 | Tags, parent times, groups, file names and pieces give the inputs to those decisions | tests | `check_counting`, `check_parent`, `check_history`, `check_deletions`, `check_truncated` in `removing.py` |
 | An unreadable folder listing stops all automatic removals | tests | `check_unreadable` in `removing.py` |
 | A snapshot whose host or paths are not UTF-8 goes only if it is named, since its group is not sure | proof, tests | `unclear-ones-stay`; `check_unclear_names` in `strange.py` |
