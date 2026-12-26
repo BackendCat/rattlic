@@ -29,9 +29,9 @@ language like Rust whose compiler checks proofs about the code.
    /proc/cpuinfo` must not print 0. It needs no libraries, so a rescue system is enough.
 
    ```sh
-   curl -LO "https://github.com/BackendCat/rattlic/releases/download/v0.5.0/rattlic-0.5.0-linux-x86_64.tar.gz{,.sha256}"
-   sha256sum -c rattlic-0.5.0-linux-x86_64.tar.gz.sha256 && tar -xf rattlic-0.5.0-linux-x86_64.tar.gz
-   cd rattlic-0.5.0-linux-x86_64
+   curl -fLO --fail-early "https://github.com/BackendCat/rattlic/releases/download/v0.5.0/rattlic-0.5.0-linux-x86_64.tar.gz{,.sha256}" &&
+     sha256sum -c rattlic-0.5.0-linux-x86_64.tar.gz.sha256 && tar -xf rattlic-0.5.0-linux-x86_64.tar.gz &&
+     cd rattlic-0.5.0-linux-x86_64
    ```
 
    That shows only that it arrived whole. With [gh](https://cli.github.com) 2.68 or later and `gh auth login`, this shows
@@ -45,7 +45,7 @@ language like Rust whose compiler checks proofs about the code.
 3. **Give the password** without leaving it in the shell's history. This line waits for it and shows nothing:
 
    ```sh
-   IFS= read -rs RESTIC_PASSWORD; export RESTIC_PASSWORD
+   IFS= read -rs RESTIC_PASSWORD && export RESTIC_PASSWORD
    ```
 
    If `RESTIC_PASSWORD_FILE` is set, that file is taken instead.
@@ -77,10 +77,10 @@ language like Rust whose compiler checks proofs about the code.
 ## Example
 
     $ ./rattlic find /mnt/backup trip
-    '/photos/last trip.jpg'
+    '/home/ada/photos/last trip.jpg'
       file         3000000 2026-12-20T08:15:00Z in d51fa616 of 2026-12-23T14:20:22Z on laptop, and in 2 other snapshots
       file         2800000 2026-12-01T08:15:00Z in ed0fbba0 of 2026-12-09T14:20:22Z on laptop, and in 1 other snapshot
-    $ ./rattlic restore --path '/photos/last trip.jpg' /mnt/backup d51fa616 /mnt/new/restored
+    $ ./rattlic restore --path '/home/ada/photos/last trip.jpg' /mnt/backup d51fa616 /mnt/new/restored
     restoring d51fa616  2026-12-23T15:20:22+01:00  laptop  /home/ada/photos
     1 file with 3000000 bytes, 0 folders and 0 links restored
     complete: /mnt/new/restored
