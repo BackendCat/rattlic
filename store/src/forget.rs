@@ -120,23 +120,20 @@ impl Repository {
 
         let mut reader = Packs::new(self);
         let mut removals = Vec::new();
-        for group in groups.into_values() {
-            let old: BTreeSet<Id> = group.iter().filter(|one| is_old(count, dates(one), one, &group)).map(|one| one.id).collect();
-            let (candidates, mut staying): (Vec<_>, Vec<_>) = group.into_iter().partition(|one| old.contains(&one.id));
-
-            // Only give advice if the marks alone stopped expiry. No decision for this group remains.
-            if candidates.is_empty() {
-                let marked: Vec<_> = staying.iter().filter(|one| one.marked && !is_later(&one.time, &now)).map(|one| one.id).collect();
-                if let (Some(first), Some(last)) = (marked.first(), marked.last()) {
-                    for one in &mut staying {
-                        one.marked = false;
-                    }
-                    if staying.iter().any(|one| is_old(count, dates(one), one, &staying)) {
-                        let since = String::from_utf8_lossy(&snapshots[first].written_time).into_owned();
-                        held.insert(*last, Held::Incomplete { count: marked.len(), since });
-                    }
-                }
+        for mut group in groups.into_values() {
+            // While the newest one is marked, nothing goes. Those before it may lack the same without a mark, if others made them.
+            let not_future = group.iter().rev().filter(|one| !is_later(&one.time, &now));
+            let marked: Vec<Id> = not_future.take_while(|one| one.marked).map(|one| one.id).collect();
+            if !marked.is_empty() {
+                group.iter_mut().for_each(|one| one.marked = false);
             }
+            let mut old: BTreeSet<Id> = group.iter().filter(|one| is_old(count, dates(one), one, &group)).map(|one| one.id).collect();
+            if let (Some(newest), Some(first), false) = (marked.first(), marked.last(), old.is_empty()) {
+                let since = String::from_utf8_lossy(&snapshots[first].written_time).into_owned();
+                held.insert(*newest, Held::Incomplete { count: marked.len(), since });
+                old.clear();
+            }
+            let (candidates, staying): (Vec<_>, Vec<_>) = group.into_iter().partition(|one| old.contains(&one.id));
 
             // A candidate saved by the last look must not help another candidate go.
             let mut coverage = Coverage::default();

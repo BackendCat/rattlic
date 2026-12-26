@@ -278,6 +278,51 @@ def stale_approval(parent):
     print("a standing option cannot excuse the loss of a new or recovered file")
 
 
+def expire(repository, count, gone, held=False):
+    before = {path.name for path in (repository / "snapshots").iterdir()}
+    run = program("forget", "--keep-last", count, repository)
+    after = {path.name for path in (repository / "snapshots").iterdir()}
+    expect(f"what goes: {run.stdout} {run.stderr}", (run.returncode, before - after), (0, set(gone)))
+    expect("whether it says that marks hold it", b"none goes for " in run.stdout, held)
+
+
+def one_bad_night(parent):
+    repository, source = parent / "one bad night", parent / "nightly"
+    source.mkdir()
+    Forged(repository, PASSWORD)
+    file = source / "keep"
+    file.write_text("kept")
+    good = [save(repository, source)[0] for _ in range(5)]
+    file.chmod(0)
+    save(repository, source, status=1, marked=True)
+    expire(repository, 3, [], held=True)
+    file.chmod(0o600)
+    save(repository, source)
+    expire(repository, 3, good[:3])
+    print("a marked night holds the expiry for that night only")
+
+
+def restic_in_between(parent):
+    repository, source = parent / "in between", parent / "taking turns"
+    source.mkdir()
+    Forged(repository, PASSWORD)
+    for number in range(5):
+        (source / f"file {number}").write_text(str(number))
+    good, _ = save(repository, source)
+    (source / "file 3").chmod(0)
+    for night in range(3):
+        try:
+            restic(repository, "backup", source)
+        except subprocess.CalledProcessError as error:
+            expect("restic leaves it out and no mark", error.returncode, 3)
+    for night in range(3):
+        _, lines = save(repository, source, status=1, marked=True)
+        expect("the one that has it", b"was in snapshot " + good.encode() in lines, True)
+        expire(repository, 3, [], held=True)
+    (source / "file 3").chmod(0o600)
+    print("a marked backup holds the snapshot that it names, although partial ones by restic count")
+
+
 def many_gaps(parent):
     repository, source = parent / "many", parent / "deep" / "one folder"
     source.mkdir(parents=True)
@@ -423,6 +468,8 @@ if __name__ == "__main__":
         unreadable(parent)
         named_gaps(parent)
         stale_approval(parent)
+        one_bad_night(parent)
+        restic_in_between(parent)
         many_gaps(parent)
         unreadable_listing(parent)
         relative(parent)

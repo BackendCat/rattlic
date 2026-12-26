@@ -405,6 +405,9 @@ def check_history(parent):
             later = sum(h == host and start < y < 2099 and not marked for h, y, marked, _ in live.values())
             if later >= count:
                 old.add(name)
+        # While the last one of a host is marked, none of them goes.
+        last = {host: name for _, name, host in sorted((year, name, host) for name, (host, year, _, _) in live.items() if year < 2099)}
+        old = {name for name in old if not live[last[live[name][0]]][2]}
         held = {name for name, (_, year, _, _) in live.items() if year == 2099}
         for name in old:
             host, _, _, files = live[name]

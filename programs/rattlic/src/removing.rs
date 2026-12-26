@@ -36,7 +36,7 @@ pub fn forget(folder: &Path, ids: &[&Path], keep_last: Option<&[u8]>, is_trial: 
             Held::Incomplete { count, since } => {
                 let (host, paths) = (quoted(&one.snapshot.hostname), one.snapshot.paths.iter().map(|path| quoted(path)).collect::<Vec<_>>());
                 let why = format!("{} since {since}", counted(*count, "incomplete snapshot"));
-                lines.push(format!("none goes for {} on {host}: {why}. {}", paths.join(" "), way_on(folder, &one.id, &paths)));
+                lines.push(format!("none goes for {} on {host}: {why}, and the disk fills up. {}", paths.join(" "), way_on(folder, &one.id, &paths)));
                 continue;
             }
             Held::Future => "it is from the future, so check the clock".to_string(),

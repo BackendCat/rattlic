@@ -40,7 +40,8 @@ PATH is a file or a folder of the snapshot, as `list` prints it. Without it, all
 For `backup` it is one of this machine, and all that lies in it is saved.
 A snapshot that lacks what an earlier one has gets the tag `incomplete`. With `--accept-missing ID` it may lack what snapshot ID lacks.
 `forget` removes these snapshots, each named by 8 digits of its id or more. With `--keep-last N`, one goes if N later ones of the same
-host and paths count: incomplete ones don't, nor do those from the future. One stays if half of its files or bytes would be lost.
+host and paths count: incomplete ones don't, nor do those from the future. While the last one is incomplete, none of them goes. One stays
+if half of its files or bytes would be lost.
 What they needed is still there. `prune` removes the packs that hold nothing needed, and leaves unneeded data in the others, so to get
 rid of a secret use `restic prune --max-unused 0`. Neither can be undone. `--dry-run` only says what would be removed. Never run them
 beside rustic, which has no lock. `backup` has one, and the other commands have none: if one of those says that a file is not there,
@@ -274,7 +275,8 @@ fn backup(folder: &Path, paths: &[&Path], accept_missing: Option<&str>) -> Resul
             lines.push(format!("`--accept-missing {old}` no longer accepts anything, since a later snapshot counts"));
         }
         let paths: Vec<_> = paths.iter().map(|path| shown(path)).collect();
-        lines.push(way_on(folder, &id, &paths));
+        let why = "while this snapshot is the last one, `forget --keep-last` removes none of this host and paths, and the disk fills up";
+        lines.push(format!("{why}. {}", way_on(folder, &id, &paths)));
     }
     let (files, folders, links) = (counted(saved.files, "file"), counted(saved.folders, "folder"), counted(saved.links, "link"));
     let specials = if saved.specials == 0 { String::new() } else { format!(" and {}", counted(saved.specials, "device or pipe")) };
@@ -294,8 +296,7 @@ fn backup(folder: &Path, paths: &[&Path], accept_missing: Option<&str>) -> Resul
 /// What to do about an incomplete snapshot. The command accepts the gaps of the one with this id.
 fn way_on(folder: &Path, id: &str, paths: &[String]) -> String {
     let command = format!("rattlic backup --accept-missing {id} -- {} {}", shown(folder), paths.join(" "));
-    format!("an incomplete snapshot takes the place of no older one, so `forget --keep-last` removes less and the disk fills up. \
-             Bring back what is missing and run the backup again, or if you don't need it:\n    {command}")
+    format!("Bring back what is missing and run the backup again, or if you don't need it:\n    {command}")
 }
 
 fn restore(folder: &Path, snapshot: &Path, host: Option<&[u8]>, from: &Path, target: &Path, room: Room) -> Result<bool, Failure> {
