@@ -16,7 +16,8 @@ program turns into lines and a status.
 | A restored file has the bytes that were saved, or a line with `missing:` names it | proof for each piece, tests for the rest | `open_blob`; `check_damage` in `damage.py`, `check_with` in `restores.py` |
 | A damaged pack costs only the files that need it | tests | `try_damaged` in `damage.py` |
 | `TARGET` appears only when all is in it, and nothing that exists is replaced | tests | `check_stops` and `check_targets` in `trouble.py` |
-| No repository, however forged, makes `restore` write outside its target | proof for the names, tests for links | `HavePlainNames`; `check_hostile` in `damage.py` |
+| No repository, however forged, makes `restore` write outside its target | proof for the names, tests for disk operations | `HavePlainNames`, `check_hostile` in `damage.py`, `check_link_swap` in `trouble.py` |
+| A whole restore, `find`, `list` and a selection work even when the path inside the snapshot is too long for one system call | tests | `check_deep` and `check_deeper` in `deep.py` |
 | What `find` shows is in that snapshot, at that path | proof, and tests for what is printed | `HasAtPath`; `check_history` in `find.py` |
 | `find` misses nothing, or says what it could not search | tests | `check_history` and `check_damage` in `find.py` |
 
@@ -130,6 +131,9 @@ program turns into lines and a status.
 - **That `check` alone finds changed bytes.** Run `check --read-data` before `forget`. The file comparison uses the
   recorded data pieces. It does not read the contents of each pack.
 - **One moment for all files.** Stop programs that write, or export a database first.
+- **Control of a shared destination.** A link put in place of a folder cannot redirect a write through that link.
+  Another writer can still move an open folder or change its contents, and the restore may not notice it.
+  Restore into a private place.
 - **Owners, attributes, devices and hard links** after `restore`. Use restic.
 - **That others can read what root wrote.** It is root's. Run all commands as one user.
 - **A good copy of the repository made while a command writes.** Copy when nothing runs. Even an unfinished copy

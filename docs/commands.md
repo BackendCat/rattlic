@@ -31,6 +31,42 @@ are left out, as restic does. In a variable or a line they count. The program ca
 
 **Names and paths** are printed as bash and zsh read them, so you can paste them.
 
+## Recover on another computer
+
+Use x86-64 Linux with AVX2. Check that `grep -c avx2 /proc/cpuinfo` gives more than zero. Unpack your trusted release
+archive with `tar -xf` followed by its name. Change into the folder it made. Keep `rattlic.sh` and `rattlic` together.
+The script hides the password as you type. Status 12 means a wrong password. Check the disk and try again.
+There is no need to run `init`. Leave the repository read-only and stop any `prune`.
+
+In these examples, change `/mnt/backup` to the folder that contains `config`. Use your own snapshot ids and paths.
+The first line lets you type the password even if the shell has an old one set.
+
+    unset RESTIC_PASSWORD RESTIC_PASSWORD_FILE RATTLIC
+    ./rattlic.sh snapshots /mnt/backup
+    ./rattlic.sh find /mnt/backup 'last trip'
+    ./rattlic.sh list /mnt/backup d51fa616 /photos
+
+For everything, pick an id by date and host from `snapshots`. For one file, take the path from `find`.
+The date after `of` is the date of the snapshot. The earlier column is when the file changed.
+To get last month's copy, take last month's id from `snapshots` and check the path with `list`.
+Several snapshots may share one line in `find`.
+
+Choose a private place on another disk. Make the parent once. Run whichever restore you need.
+
+    mkdir -m 700 "$HOME/recovery"
+    ./rattlic.sh restore /mnt/backup d51fa616 "$HOME/recovery/all"
+    ./rattlic.sh restore --path '/photos/last trip.jpg' /mnt/backup d51fa616 "$HOME/recovery/one"
+    ./rattlic.sh restore --path '/photos/last trip.jpg' /mnt/backup 513da67c "$HOME/recovery/older"
+
+Look for `all/photos/last trip.jpg`, `one/last trip.jpg` or `older/last trip.jpg` under `recovery`.
+Read the [lines at the end](#the-lines-at-the-end) and check the files before you rely on them. Keep the backup.
+On a healthy disk, `./rattlic.sh check --read-data /mnt/backup` tests every piece, even in other snapshots.
+
+**Another user** needs a readable repository and access through the folders above it and the destination.
+For `Permission denied`, use a private copy readable by that account and a destination under its own home.
+New files belong to the user doing the restore. Owners, access lists, extended attributes, hard links,
+special permission bits and special files are left out. Use restic if you need them.
+
 ## `init`
 
 Makes a repository of format version 2, in a folder that is new or empty. The `lost+found` of a new disk may be in it. If it
@@ -222,13 +258,26 @@ Goes on if something is damaged. A lost piece of a file becomes zeros. If its le
 An entry that can't be read is skipped, and all others are restored. Each of these is listed. If the snapshot itself or
 an entry on the way to `PATH` can't be read, nothing is restored, and the status is 2: try another snapshot.
 
-`--path PATH` restores one file or folder, with a path that `find` or `list` prints.
+**One file or folder.** Give `--path PATH` with the path inside the snapshot, as printed by `find` or `list`.
+It goes straight under `TARGET` with its own name. Without this option the whole tree goes there.
 
-`TARGET` must not exist. Until the restore is complete, its name is `TARGET.incomplete`, and it keeps that name if
-something is missing. A second try needs another `TARGET`, or the first one's folder removed. Choose a place that only you can write to. If there is less room than the restore needs, it stops
-before it writes. For a file system that compresses there is `--skip-space-check`. Links are restored as they were, also
-those that lead out of the target. Some file systems, such as NTFS, don't keep permissions or times. Then each file has a
-line with `missing:`, and the count at the end says that the files are whole apart from that. [More on this](architecture.md#where-a-restore-goes).
+**Deep folders.** A restore opens one folder at a time, even below the 900 levels that `backup` can save.
+Each name must fit on the destination. Choose a short target name and leave room for `.incomplete`.
+If the shell says "Argument list too long", pick a folder higher up. Give its shorter path to `list`
+or `restore --path`. Leave space for everything in that folder. The whole restore needs no path argument.
+
+**A new target.** Choose a place only you can write to. Both `TARGET` and `TARGET.incomplete` must be absent.
+The restore starts under the second name. It gives the folder its final name after all files are whole and synced.
+If something is missing or the restore stops early, keep what you have and try again under a new name.
+A link can still point outside the restored folder. Check where it leads before you use it.
+
+**Space.** If the estimate is too large, try one file or folder with `--path`, or a larger disk.
+Use `--skip-space-check` only if the disk can take more because it compresses. The disk can still fill up.
+The error says where the restore stopped.
+
+**Privacy.** Prefer a private Linux file system. On some mounts, including NTFS, a file only you could read
+may become readable and writable by everyone, even under `TARGET.incomplete`. Check the rights before you share the disk.
+If only times or permissions are missing, the count at the end says that the files are whole apart from that.
 
 ## `forget`
 

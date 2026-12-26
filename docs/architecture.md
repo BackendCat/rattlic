@@ -114,13 +114,16 @@ refused by `repository/src/fields.rt`, since other readers choose differently th
    once and counted a thousand times, so a forged repository is seen through at once. The sum is compared with what
    the target's file system has free. It is an estimate, since each file system has its own needs. A tree that can't
    be read then, and can be read later, is measured before it is unpacked.
-2. It opens the folder around the target, and makes `TARGET.incomplete` in it. From here on it names everything from
-   the folders that it holds open, so nothing is made elsewhere if a folder above is renamed.
-3. It makes all folders and empty files, and threads fill the files. A lost piece leaves zeros and is noted. An error
-   that would hit every file, such as a full disk, ends the restore.
-4. Only now it makes the links. Before, no link existed that a write could follow out of the target.
+2. It opens the parent and makes `TARGET.incomplete` in it. Below that, every lookup gives one name to an open
+   folder. As in backup, `OpenFolder::folder` refuses to follow a link. Whole paths are built for messages only.
+3. It makes folders and empty files. Each entry remembers its name and the number of its parent. Only a few folders
+   stay open, whatever the depth. The others are opened again by name, from an open ancestor or the root of the restore.
+   Their inode numbers are not compared, since some network mounts change them. Threads fill the files, refusing a file
+   with another hard link. A lost piece leaves zeros and is noted. An error such as a full disk ends the restore.
+4. Only now it makes the links. The time of a link is set on the link itself.
 5. Times and permissions of folders come last, from the inside out, since making something in a folder changes its
-   time. They are read back, because some file systems keep another time and report no error.
+   time. They are read back, because some file systems keep another time and report no error. If a folder is gone by
+   then, or a link is in its place, the restore ends and `TARGET` does not appear.
 6. `syncfs` waits until all is on the disk, and tells of any write that failed. Then the folder gets its name, in a
    call that fails if something has that name by now.
 
@@ -254,11 +257,12 @@ and the status is 1. If nothing is found and all could be read, the status is 0,
 
 **Room** is estimated before anything is written, and the restore stops if there is less. That also stops a forged
 repository of a few kilobytes that unfolds into more files than any disk can hold. With `--skip-space-check`, files,
-folders and links are still counted. If a path of the snapshot is too long for the system, restore a deeper folder with
-`--path`.
+folders and links are still counted. Each name has to fit on the disk. A snapshot path can be longer than
+a single system call accepts.
 
 **Rights.** If the folder around the target has a default access list, new files get it: look at the rights before you
-share them. Someone who may write to the folder around the target can move or replace it while the restore runs.
+share them. Keep the destination private. An open folder stays the same object if somebody moves it.
+No check of its name can stop a writer from moving it again.
 
 **The repository** is not written to by a restore. The target must not lie in it. That is checked by device and inode, which some
 network and overlay mounts hide. If a `prune` runs at the same time, the restore says what is missing, and often,
