@@ -14,6 +14,16 @@ functions, and converts both `Error` and `Vec<Error>` into its own errors.
 [The working example](../examples/reading/src/main.rs) shows the imports,
 control flow and error handling.
 
+Import `reader::{Answer, Reader}`, `std::path::Path`, `std::ops::ControlFlow`
+and `std::io::Write`. The folder and stored path are `&Path`, the password
+is `&[u8]`, the snapshot id is `&str` and the page limit is `usize`.
+Each `Found` has an `id: String`. Errors implement `Display` and `Debug`.
+
+An inventory entry has a borrowed `path: &Path`, a `kind: EntryKind` and
+a `size: Option<u64>`. Use `entry.path.to_path_buf()` to keep the name
+after the callback. Wait for `require()` before showing a list as complete.
+An outer `?` alone still leaves an `Answer` that can be partial.
+
 [Restic Browser](https://github.com/emuell/restic-browser) shows one folder.
 Keep the warning visible across page turns.
 
@@ -27,12 +37,17 @@ let pages = match pages {
         pages
     }
 };
-show(pages.page(0));
+let mut start = 0;
+while let Some(nodes) = pages.page(start) {
+    show(nodes);
+    start += nodes.len();
+}
 ```
 
 [restic-exporter](https://github.com/ngosang/restic-exporter) collects
-metrics. Count logical bytes across snapshots. Skip publication on any gap
-or overflow.
+metrics. Count logical bytes stored across snapshots. Skip publication on
+a read error or overflow. This counts even snapshots tagged incomplete.
+To exclude tagged backups, check `backup.incomplete()` before counting.
 
 ```rust
 let reader = Reader::open(folder, password)?;
@@ -49,7 +64,9 @@ publish(bytes);
 
 [Backrest](https://github.com/garethgeorge/backrest) offers file recovery.
 Stage the output in private storage outside the repository. Publish only
-after checking the final result and finishing the output file.
+after checking the final result and finishing the output file. In
+`publish`, check the flush of any buffered writer before making the
+file visible. A write error can first appear on that flush.
 
 ```rust
 let reader = Reader::with_key(folder, key)?;
@@ -90,8 +107,10 @@ the known part and its reasons. Keep both together. `answer.require()`
 returns only complete values and otherwise gives back the faults. A
 catalog covers the snapshot files observed, even if a writer tagged a
 backup incomplete. A deleted snapshot can leave no trace. A complete
-inventory counts every path, including hard links and shared pieces,
-and makes no promise that the payloads can be read. Use `stream` to
+inventory counts every path, including hard links and shared pieces.
+Lengths come from the index or pack headers. If the snapshot gives
+no size, an incorrect index length can go undetected. An inventory
+makes no promise that the payloads can be read. Use `stream` to
 check one file or `rattlic check --read-data` for the repository.
 
 ## Costs and concurrency
