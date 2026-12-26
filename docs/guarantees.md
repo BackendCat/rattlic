@@ -31,7 +31,9 @@ So only complete backups count. Proxmox Backup Server and Kopia did that before 
 - **Less than half, without a word.** 1,000 files of one size are saved each night, and one day 400 of them are deleted by mistake. The next
   backups are not incomplete, since nobody can tell a mistake from a wish. After N of them the last snapshot with the 400 files goes. If 500 were
   gone, it would stay. Half is our choice, and nothing proves that it is the right one for you.
-- **What a partial backup by restic lacks.** restic ends with status 3 then, and leaves no mark in the snapshot. So it counts like a whole one.
+- **What a partial backup by restic or by rattlic 0.4 lacks.** Neither leaves a mark in the snapshot, so it counts like a whole one. If the last of
+  them lacks a file, the next backups with 0.5 have no `incomplete:` line for it either. Before the first `forget --keep-last` with 0.5, run a
+  backup, and look with `find` for each file that has a line with `missing:`, and for a few on each disk that you mount.
 - **A backup between two errors of the clock.** One night the clock is far ahead, and a later night it is set back. The snapshot of that later
   night can go too early. The older ones and the newest stay.
 - **Bytes that changed under the same name.** If a program or a disk spoils a file and it keeps its size, it counts as there. After N nights only

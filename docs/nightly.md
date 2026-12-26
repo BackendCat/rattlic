@@ -1,7 +1,8 @@
 # Back up your files each night
 
 This is for one Linux computer, one backup disk, and rattlic 0.5 or later. **Never use [nightly.sh](nightly.sh) with 0.4**: there
-it can remove the last good copy of a file. One disk can fail or be stolen, so keep a second copy of what you can't replace.
+it can remove the last good copy of a file. If the repository has backups of 0.4, read [what they can lack](guarantees.md#what-can-still-be-lost)
+first. One disk can fail or be stolen, so keep a second copy of what you can't replace.
 
 ## Set up once
 

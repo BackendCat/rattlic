@@ -7,13 +7,15 @@ An old backup goes only when good ones have taken its place. [What that means, a
 - `backup` gives a snapshot the tag `incomplete` if it lacks what an earlier one has, because that can't be read any more or a disk is not
   mounted. It names the files, the snapshot that has them, and the command that accepts the loss: `backup --accept-missing ID`.
 - `forget --keep-last N` counts neither incomplete snapshots nor those from the future. **Before, a few bad nights could remove the last good
-  copy of a file.** A script that ran it only after status 0 can now run it after 1 too.
+  copy of a file.** A script that ran it only after status 0 can now run it after 1 too. Backups of 0.4 have no tag, whatever they lack:
+  [what to do before the first `forget`](docs/guarantees.md#what-can-still-be-lost).
 - It keeps a snapshot if half of its files or bytes would be lost. A line with `kept:` says so, and the status is 1.
 - A backup made with the clock set back is no longer removed at once. `backup` says if the clock looks wrong, with status 1.
 - `backup` refuses if the folder `snapshots` is missing although there are index files or packs.
 - `backup` says how many folders changed while it ran, since a file that was moved meanwhile may not be in the snapshot.
 - `restore` brings back files whose path is longer than the system takes.
-- **`restore` could be led out of the target** by another program that put a link in place of a folder while it ran. It follows none now.
+- **`restore` could be led out of the target** by another program that put a link in place of a folder, or a hard link in place of a file, while it ran.
+  It writes through neither now.
 - `restore` goes on if the disk refuses a link, and names it. If there is too little room, it names `--path`.
 - [A script for each night](docs/nightly.md), tested over two years of nights, and [how to recover on another computer](docs/commands.md#recover-on-another-computer).
 
