@@ -228,6 +228,9 @@ def paths(root):
     for path in ("", "/", "abs/"):
         run(r, path, status=2)
     assert b"no readable" in run(r, "abs*")
+    empty = program("versions", "--save", "all", "--to", root / "empty", r, "abs*")
+    expect_ends_well("save with no matches", empty, [2])
+    assert b"no versions to save" in empty.stderr and not (root / "empty").exists()
     here = root / "here"
     here.mkdir()
     relative = subprocess.run([P, "versions", "--save", "all", "--to", ".", "../repo", "abs"], cwd=here,

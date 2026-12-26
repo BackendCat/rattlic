@@ -290,6 +290,9 @@ impl Repository {
 
     /// The id is for selection only. Grouping never uses a prefix or even the digest.
     pub fn save_versions(&self, versions: &Versions, choice: &str, target: &Path) -> Result<Vec<(String, Result<PathBuf, String>)>, String> {
+        if versions.copies.is_empty() {
+            return Err("no versions to save at these paths".to_string());
+        }
         let selected: Vec<_> = versions.copies.iter().filter(|copy| choice == "all" || copy.id == choice).collect();
         if selected.is_empty() || (choice != "all" && selected.len() != 1) {
             return Err("give one full version id from this list, or all".to_string());
