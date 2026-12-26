@@ -11,6 +11,7 @@ pub const INCOMPLETE: &str = "incomplete";
 #[derive(Drop)]
 pub struct Snapshot {
     pub tree: Id,
+    pub parent: Option<Id>,
     pub time: Time,
     /// As it is written, in the local time of the machine that made the backup.
     pub written_time: Vec<u8>,
@@ -36,6 +37,10 @@ pub fn read_snapshot(text: &[u8]) -> Option<Snapshot>
     }
     Some(Snapshot {
         tree: id(field(&file, b"tree")?)?,
+        parent: match optional_field(&file, b"parent")? {
+            None | Some(Value::Null) => None,
+            Some(parent) => Some(id(parent)?),
+        },
         time: read_time(written_time)?,
         written_time: written_time.to_vec(),
         paths,
