@@ -61,6 +61,11 @@ impl Repository {
         let (mut removed, mut names) = (Removed::default(), Vec::new());
         let ended = self.under_lock(Sharing::Alone, &maker, renewal, |_, _| {}, |lock, watch| {
             let (chosen, removals) = self.chosen(unwanted)?;
+            // A copy can still be in the page cache. Do not commit the loss of an
+            // older snapshot before the replacements and their dependencies are durable.
+            if matches!(unwanted, Unwanted::AllButLast(..)) && !removals.is_empty() {
+                self.sync_found()?;
+            }
             names.extend(removals.iter().map(|removal| *removal.id()));
             self.remove(&removals, lock, watch, &mut removed)?;
             Ok(chosen)
