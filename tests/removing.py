@@ -563,6 +563,25 @@ def check_group_label(parent):
     expect("only in this group", f"last in this group: {old[:8]}  /a\n".encode() in run.stdout, True)
 
 
+def check_recover(parent):
+    for count in (0, 1, 5, 7):
+        it = Forged(parent / f"gone {count}", PASSWORD)
+        old = it.snapshot(it.tree([node(str(i), "file", size=0, content=[]) for i in range(count)]), paths=["/"])
+        it.index([it.close_pack()])
+        for flags in (["--dry-run"], []):
+            run = program("forget", *flags, it.folder, old)
+            expect("removed", run.returncode, 0)
+            real_loss = not flags and count > 0
+            expect("recovery only after loss", run.stdout.count(b"restic recover -r "), int(real_loss))
+            expect("how many hidden", b"and 2 more" in run.stdout, real_loss and count > 5)
+        if count == 7:
+            restic(it.folder, "recover")
+            found = json.loads(restic(it.folder, "snapshots", "--json"))
+            expect("recovery snapshot", len(found), 1)
+            listing = program("list", it.folder, found[0]["id"])
+            expect("all names recovered", sum(line.startswith(b"file ") for line in listing.stdout.splitlines()), count)
+
+
 def check_advice(parent):
     it = Forged(parent / "repair", PASSWORD)
     it.finish(it.tree([]))
@@ -685,6 +704,7 @@ def main():
         check_relative_names(parent)
         check_missing_pack(parent)
         check_group_label(parent)
+        check_recover(parent)
         check_advice(parent)
         check_unreadable(parent)
         check_keep_last(parent)

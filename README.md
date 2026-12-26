@@ -136,6 +136,7 @@ before your first `forget`. [Check for missing files](docs/guarantees.md#what-ca
     removed: 86c9a53c  2026-12-22T20:00:01+01:00  laptop  /home/ada/photos
     disappearing: 1 file for /home/ada/photos on laptop
     last in this group: 86c9a53c  /home/ada/photos/trip.jpg
+    These snapshot ids are gone. Before prune, restic recover -r /mnt/backup can bring files back in a new snapshot
     2 snapshots removed
     what only they needed is still there: `rattlic prune` removes the packs that hold nothing else
     $ ./rattlic prune /mnt/backup

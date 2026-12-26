@@ -32,6 +32,7 @@ pub fn forget(folder: &Path, ids: &[&Path], keep_last: Option<&[u8]>, tags: BTre
     for id in tagged {
         lines.push(format!("held by tag: {}", &id[..digits]));
     }
+    let mut lost = false;
     for group in disappearing {
         let paths: Vec<_> = group.paths.iter().map(|path| quoted(path)).collect();
         let which = format!("for {} on {}", paths.join(" "), quoted(&group.host));
@@ -47,10 +48,17 @@ pub fn forget(folder: &Path, ids: &[&Path], keep_last: Option<&[u8]>, tags: BTre
                 lines.push(format!("disappearing: unreadable listing in {}. {why}", &id[..digits]));
             }
         }
+        lost |= !group.files.is_empty();
         let limit = if is_trial { group.files.len() } else { MOST_LINES };
         for (path, id) in group.files.iter().take(limit) {
             lines.push(format!("last in this group: {}  {}", &id[..digits], shown(path)));
         }
+        if group.files.len() > limit {
+            lines.push(format!("and {} more in this group", group.files.len() - limit));
+        }
+    }
+    if !is_trial && lost {
+        lines.push(format!("These snapshot ids are gone. Before prune, restic recover -r {} can bring files back in a new snapshot", shown(folder)));
     }
     if !unclear.is_empty() {
         let why = "since their host or paths are no UTF-8, so nobody can tell which ones belong together";
