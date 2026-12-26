@@ -45,6 +45,7 @@ class Model:
         self.warned = set()
         self.allowed = set()
         self.marked = []
+        self.checked = set()
 
     def backup(self, night, repo, writer, lines, missing, empty, deleted, accept):
         name, = {p.name for p in (repo / "snapshots").iterdir()} - {key for key, _ in self.live.values()}
@@ -53,6 +54,10 @@ class Model:
         for item in deleted:
             self.last.pop(item, None)
         if writer == "new":
+            if accept and accept not in self.checked:
+                expect("no review of these gaps", b"nothing was accepted" in lines, True)
+                accept = None
+            self.checked.add(night)
             # Each disk holds one file. The other gaps are unreadable files or folders.
             gaps, approved = {}, set()
             for path in missing | empty:
@@ -96,6 +101,10 @@ class Model:
         expect(f"forget: {run.stderr}", run.returncode in (0, 1), True)
         left = {p.name for p in (repo / "snapshots").iterdir()}
         before = set().union(*(paths for _, paths in self.live.values()))
+        for night, (name, _) in self.live.items():
+            if name not in left:
+                later = [n for n, (key, _) in self.live.items() if n > night and key in left and n not in self.marked]
+                expect(f"night {night} needs {keep} later copies, got {later}", len(later) >= keep, True)
         self.live = {n: pair for n, pair in self.live.items() if pair[0] in left}
         after = set().union(*(paths for _, paths in self.live.values()))
         expect("lost without deletion or warning and approval", before - after - self.allowed, set())
@@ -112,6 +121,7 @@ def history(root, rng, count, mounts, nights):
     (album / "photo").write_text("photo")
     files = [home / "7"]
     model = Model()
+    pending = None
     for day in range(1, count + 1):
         actions, deleted, empty = [], set(), set()
         for disk in ([a, b, mount] if mounts else [a, b]):
@@ -148,6 +158,11 @@ def history(root, rng, count, mounts, nights):
                 accept = rng.choice(choices)
                 actions.append(f"accept={accept}")
         keep = rng.randint(1, 4) if rng.randrange(2) else None
+        # Defer cleanup until this version has checked the group, even after restic status 0.
+        if writer != "new":
+            pending, keep = keep or pending, None
+        elif pending:
+            keep, pending = pending, None
         nights.append(f"{day} {writer} {' '.join(actions)}" + (f" keep={keep}" if keep else ""))
         try:
             if writer == "restic":
@@ -159,8 +174,7 @@ def history(root, rng, count, mounts, nights):
                 run = write("backup", *options, repo, home, a, b, binary=OLD if writer == "old" else PROGRAM)
                 expect(f"backup: {run.stderr}", run.returncode in (0, 1), True)
             model.backup(day, repo, writer, run.stdout, missing, empty, deleted, accept)
-            # After another writer, first have rattlic check the group.
-            if keep and (writer != "restic" or os.environ.get("RATTLIC_FORGET_AFTER_RESTIC")):
+            if keep:
                 model.forget(repo, keep)
         finally:
             for path in missing:

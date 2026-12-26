@@ -321,17 +321,21 @@ class TwoYears:
         return codes, heard
 
     def check_history(self, after):
-        """Keep my last 30 usable nights in each set of folders. Decide from
+        """Keep each night until 30 more usable ones in its group. Decide from
         the events in the house, independently of what the program called good.
         """
         day = self.day
         gap = day == 1 or 28 <= day < 35 or 91 <= day <= 122 or 130 <= day < 140 or day >= 480
-        if not gap and day not in (158, 160):
-            self.recent[tuple(self.paths)].append(self.ids[day])
+        if day not in (158, 160):
+            group = self.recent[tuple(self.paths)]
+            # Marked nights have the same deadline as the usable one before them.
+            if not gap or not group:
+                group.append(set())
+            group[-1].add(self.ids[day])
         if day == 90:  # The other snapshots temporarily have different ids.
             return
         for group in self.recent.values():
-            self.require(set(group) <= after, "one of my last 30 usable copies disappeared")
+            self.require(set().union(*group) <= after, "a copy disappeared before 30 usable nights")
         if day >= 158:
             self.require(self.ids.get(158) in after, "the future copy disappeared")
 
@@ -350,7 +354,7 @@ class TwoYears:
                     raise RuntimeError(run)
                 self.manual, = self.names() - before
                 before.add(self.manual)
-                self.recent[tuple(self.paths)].append(self.manual)
+                self.recent[tuple(self.paths)].append({self.manual})
             codes, heard = self.nightly()
             status = codes["backup"]
             after = self.names()
@@ -416,7 +420,7 @@ class TwoYears:
                 accepted = self.program("backup", "--accept-missing", self.ids[122], self.repo, *self.paths)
                 added = self.names() - after
                 if len(added) == 1:
-                    self.recent[tuple(self.paths)].append(next(iter(added)))
+                    self.recent[tuple(self.paths)].append(added)
                 self.require(accepted.returncode in (0, 1) and len(added) == 1,
                              "could not accept a known gap")
             if day == 127:
@@ -427,7 +431,7 @@ class TwoYears:
             if day == 164:
                 # Two clock faults. Only the intermediate 160 may go early.
                 print("Backdated 160 after future 158 still present:", self.ids.get(160) in after)
-                self.require(set(self.recent[tuple(self.paths)]) <= after,
+                self.require(set().union(*self.recent[tuple(self.paths)]) <= after,
                              "the two clock errors cost another recent copy")
             if day == 174:
                 self.require(self.ids.get(127) not in after and len(after) <= 33,

@@ -26,7 +26,10 @@ trap 'exit 130' INT TERM HUP
 
 for name; do
   case $name in
-    histories) python3 tests/histories.py 2612 9 "$program" ;;
+    histories)
+      RATTLIC_0_4= python3 tests/histories.py 675 1 "$program"
+      RATTLIC_0_4= python3 tests/histories.py 2242 1 "$program"
+      python3 tests/histories.py 2612 9 "$program" ;;
     compare) python3 tests/compare.py "$driver" ;;
     renewal) python3 tests/renewal.py "$renewing" ;;
     repositories) python3 tests/repositories.py "$driver" "$program" ;;
