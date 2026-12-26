@@ -15,6 +15,8 @@ ALLOW, NOTIFY = 0x7FFF0000, 0x7FC00000
 RECEIVE, ANSWER, GO_ON = 0xC0502100, 0xC0182101, 1
 # How often it is asked whether a call that waits may go on, in milliseconds.
 GLANCE = 50
+# The program shields its memory with it, also from us. So that isn't done, and the program hears that it was.
+PRCTL = 157
 
 libc = ctypes.CDLL(None, use_errno=True)
 
@@ -51,7 +53,7 @@ def watched_calls(command, numbers, action, given=b""):
     ours, its = socket.socketpair()
 
     def start():
-        listener = listen(numbers)
+        listener = listen([PRCTL, *numbers])
         socket.send_fds(its, [b"x"], [listener])
         os.close(listener)
 
@@ -77,7 +79,8 @@ def watched_calls(command, numbers, action, given=b""):
                     call = bytearray(80)
                     fcntl.ioctl(listener, RECEIVE, call)
                     notice, process = struct.unpack_from("QI", call)
-                    error = action(*struct.unpack_from("i", call, 16), process, *struct.unpack_from("6Q", call, 32))
+                    [number] = struct.unpack_from("i", call, 16)
+                    error = 0 if number == PRCTL else action(number, process, *struct.unpack_from("6Q", call, 32))
                     if callable(error):
                         waiting[notice] = error
                     else:
