@@ -22,7 +22,7 @@ def check_names(root):
     files = [node(name, "file", size=6, mode=0o777, content=[first, last], links=2, inode=3, device_id=1)
              for name in ("six", "twin")]
     files += [node("six.damaged", "file", size=2, content=[first]),
-              node("six.damaged-2", "file", size=2, content=[last]),
+              node("SIX.DAMAGED-2", "file", size=2, content=[last]),
               node("middle", "file", size=6, content=[first, middle, last]),
               node("alias", "symlink", linktarget="middle.damaged")]
     repo.finish(repo.tree(files))
@@ -48,7 +48,7 @@ def check_names(root):
                b"on disk: six.damaged-3" in run.stdout, True)
         expect("no hard link success", b"is restored as a file" in run.stdout, False)
         if not options:
-            expect("siblings", [(out / name).read_bytes() for name in ("six.damaged", "six.damaged-2")], [b"AB", b"EF"])
+            expect("siblings", [(out / name).read_bytes() for name in ("six.damaged", "SIX.DAMAGED-2")], [b"AB", b"EF"])
             expect("no whole alias", (out / "twin").exists(), False)
             for name in ("six.damaged-3", "twin.damaged"):
                 expect("private pieces", (out / name).stat().st_mode & 0o077, 0)

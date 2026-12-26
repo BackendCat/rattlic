@@ -267,55 +267,67 @@ impl Repository {
         self.link_files(index, work, root, restored, &marks)?;
         let mut destinations = RecentFolders::new(1);
         for Symlink { place, leads_to, finish, aliases } in &work.links {
-            let folder = open.at(root, &work.folders, place.parent)?;
-            let made = folder.make_link(leads_to, &place.name).and_then(|()| folder.entry(&place.name));
-            let link = match made {
-                Ok(link) => {
-                    let failure = |error| in_file(&root.path.join(place.path(&work.folders)), error);
-                    if crate::source::leads_to(&link).map_err(failure)? != *leads_to {
-                        return Err(failure(io::Error::other("the link was exchanged")));
+            // If sharing fails, recover the link target independently under each remaining name.
+            let mut pending = vec![(place, aliases.as_slice())];
+            while let Some((place, aliases)) = pending.pop() {
+                let folder = open.at(root, &work.folders, place.parent)?;
+                let made = folder.make_link(leads_to, &place.name).and_then(|()| folder.entry(&place.name));
+                let link = match made {
+                    Ok(link) => {
+                        let failure = |error| in_file(&root.path.join(place.path(&work.folders)), error);
+                        if crate::source::leads_to(&link).map_err(failure)? != *leads_to {
+                            return Err(failure(io::Error::other("the link was exchanged")));
+                        }
+                        link
                     }
-                    link
-                }
-                Err(error) => {
-                    let path = place.path(&work.folders);
-                    // A mount without links may answer with any error, `rclone mount` with EIO. The files are written by now.
-                    if matches!(error.raw_os_error(), Some(ENOSPC | EROFS | EDQUOT)) {
-                        return Err(in_file(&root.path.join(path), error));
+                    Err(error) => {
+                        let path = place.path(&work.folders);
+                        // A mount without links may answer with any error, `rclone mount` with EIO. The files are written by now.
+                        if matches!(error.raw_os_error(), Some(ENOSPC | EROFS | EDQUOT)) {
+                            return Err(in_file(&root.path.join(path), error));
+                        }
+                        restored.add_missing(&path, Missing::Entry(error));
+                        for alias in aliases {
+                            restored.hard_link(&alias.path(&work.folders), "the first symlink is missing");
+                            pending.push((alias, &[]));
+                        }
+                        continue;
                     }
-                    restored.add_missing(&path, Missing::Entry(error));
-                    for alias in aliases {
-                        restored.hard_link(&alias.path(&work.folders), "the first symlink is missing");
-                    }
-                    continue;
-                }
-            };
-            restored.links += 1;
-            let identity = Identity::of(&link.metadata().map_err(|error| in_file(&root.path.join(place.path(&work.folders)), error))?);
-            if let Some(ids) = finish.extras.owner
-                && let Err(error) = set_owner(&link, ids)
-            {
-                for name in std::iter::once(place).chain(aliases) {
-                    restored.add_missing(&name.path(&work.folders), Missing::Owner(ids, io::Error::other(error.to_string())));
-                }
-            }
-            if finish.extras.attributes.as_deref() != Some(&[]) {
-                for name in std::iter::once(place).chain(aliases) {
-                    let error = io::Error::other("attributes on a symbolic link are not supported");
-                    restored.add_missing(&name.path(&work.folders), Missing::Attributes(error));
-                }
-            }
-            if let Err(error) = set_modified(&link, finish.modified) {
+                };
+                restored.links += 1;
+                let identity = Identity::of(&link.metadata().map_err(|error| in_file(&root.path.join(place.path(&work.folders)), error))?);
+                let mut shared = Vec::new();
                 for alias in aliases {
-                    restored.add_missing(&alias.path(&work.folders), Missing::Marks(io::Error::other(error.to_string())));
+                    let to = destinations.at(root, &work.folders, alias.parent)?;
+                    match folder.hard_link(&place.name, identity, to, &alias.name) {
+                        Ok(()) => {
+                            restored.links += 1;
+                            shared.push(alias);
+                        }
+                        Err(error) => {
+                            restored.hard_link(&alias.path(&work.folders), error);
+                            pending.push((alias, &[]));
+                        }
+                    }
                 }
-                restored.miss(root, &place.path(&work.folders), error, Missing::Marks)?;
-            }
-            for alias in aliases {
-                let to = destinations.at(root, &work.folders, alias.parent)?;
-                match folder.hard_link(&place.name, identity, to, &alias.name) {
-                    Ok(()) => restored.links += 1,
-                    Err(error) => restored.hard_link(&alias.path(&work.folders), error),
+                if let Some(ids) = finish.extras.owner
+                    && let Err(error) = set_owner(&link, ids)
+                {
+                    for name in std::iter::once(place).chain(shared.iter().copied()) {
+                        restored.add_missing(&name.path(&work.folders), Missing::Owner(ids, io::Error::other(error.to_string())));
+                    }
+                }
+                if finish.extras.attributes.as_deref() != Some(&[]) {
+                    for name in std::iter::once(place).chain(shared.iter().copied()) {
+                        let error = io::Error::other("attributes on a symbolic link are not supported");
+                        restored.add_missing(&name.path(&work.folders), Missing::Attributes(error));
+                    }
+                }
+                if let Err(error) = set_modified(&link, finish.modified) {
+                    for alias in shared {
+                        restored.add_missing(&alias.path(&work.folders), Missing::Marks(io::Error::other(error.to_string())));
+                    }
+                    restored.miss(root, &place.path(&work.folders), error, Missing::Marks)?;
                 }
             }
         }
@@ -412,7 +424,11 @@ impl Repository {
             for node in jobs {
                 let name = Path::new(OsStr::from_bytes(&node.name));
                 let place = || Place { parent: node.parent, name: name.to_path_buf() };
-                let extras = node.extras;
+                let mut extras = node.extras;
+                // The order returned by listxattr can differ between two names of the same inode.
+                if extras.links > 1 && let Some(attributes) = &mut extras.attributes {
+                    attributes.sort_by(|a, b| a.name.cmp(&b.name));
+                }
                 // Never install an executable with new privileges. Directory setgid and sticky govern sharing.
                 let allowed = match &node.action {
                     Action::Descend(_) => 0o3000,
@@ -696,7 +712,8 @@ fn folder_path(folders: &[Folder], mut at: Option<usize>) -> PathBuf {
 /// Keep only names that could collide with a suffix.
 fn reserved(tree: &Tree) -> BTreeSet<Vec<u8>> {
     tree.nodes.iter().map(|node| &node.name).chain(tree.odd.iter().filter_map(|odd| odd.name.as_ref()))
-        .filter(|name| name.windows(8).any(|part| part == b".damaged")).cloned().collect()
+        .filter(|name| name.windows(8).any(|part| part.eq_ignore_ascii_case(b".damaged")))
+        .map(|name| name.to_ascii_lowercase()).collect()
 }
 
 impl Place {
@@ -711,7 +728,7 @@ impl Place {
                 name.push(format!("-{number}"));
             }
             number += 1;
-            if reserved.contains(name.as_bytes()) {
+            if !reserved.is_empty() && reserved.contains(&name.as_bytes().to_ascii_lowercase()) {
                 continue;
             }
             match folder.new_file(Path::new(&name), 0o600) {
@@ -861,7 +878,8 @@ impl Finish {
             && let Err(error) = set_owner(file, ids)
         {
             file.set_permissions(Permissions::from_mode(0))?;
-            return Ok(Some(Missing::Owner(ids, error)));
+            let why = format!("{error}. Permissions, extended attributes and modification time were withheld");
+            return Ok(Some(Missing::Owner(ids, io::Error::other(why))));
         }
         let acl = attributes::apply(file, self.extras.attributes.as_deref());
         let restricted = || file.set_permissions(Permissions::from_mode(self.permissions & 0o700));

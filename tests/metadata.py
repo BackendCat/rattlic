@@ -203,15 +203,34 @@ def attribute(name, value):
     return {"name": name, "value": base64.b64encode(value).decode()}
 
 
+def check_alias_retry(parent):
+    it = Forged(parent / "symlinks", PASSWORD)
+    it.finish(it.tree([node(name, "symlink", linktarget="destination", links=2, inode=4, device_id=1) for name in ("a", "b")]))
+    target, out = parent / "retry-out", parent / "retry-out.incomplete"
+    for call in (LINKAT, 266):  # linkat or the first symlinkat
+        calls = []
+        def refuse_first(*_):
+            calls.append(1)
+            if len(calls) == 1:
+                return errno.EPERM
+        run = watched([PROGRAM, "restore", it.folder, "latest", target], call, refuse_first, PASSWORD.encode())
+        expect("lost hard link", (run.returncode, b"hard link" in run.stdout, target.exists()), (1, True, False))
+        expect("other link recovered", os.readlink(out / "b"), "destination")
+        if call == LINKAT:
+            expect("first link", os.readlink(out / "a"), "destination")
+        remove(out)
+
+
 def check_readonly_acl(parent):
     it = Forged(parent / "readonly", PASSWORD)
     access = attribute(ACCESS, acl(4))
     note = attribute("user.note", b"saved")
-    it.finish(it.tree([node(name, "file", content=[], mode=0o440, extended_attributes=values)
+    it.finish(it.tree([node(name, "file", content=[], mode=0o440, extended_attributes=values, links=2, device_id=1, inode=2)
                        for name, values in [("first", [access, note]), ("last", [note, access])]]))
     target = parent / "readonly-out"
     run = program("restore", it.folder, "latest", target)
     expect("read-only ACL in either order", (run.returncode, run.stdout if run.returncode else b""), (0, b""))
+    expect("same attributes, same file", (target / "first").samefile(target / "last"), True)
     for name in ("first", "last"):
         expect("read-only file", (target / name).stat().st_mode & 0o777, 0o440)
         expect("read-only ACL", os.getxattr(target / name, ACCESS), acl(4))
@@ -349,7 +368,7 @@ def check_denied_owner(parent):
     outside.write_bytes(b"keep")
     original = outside.stat()
     ids = dict(uid=123400, gid=456700)
-    it.finish(it.tree([node("private", "file", content=[], mode=0o777, **ids),
+    it.finish(it.tree([node("private", "file", content=[], mode=0o777, extended_attributes=[attribute("user.note", b"saved")], **ids),
                        node("shortcut", "symlink", linktarget=str(outside), **ids),
                        node("directory", "dir", subtree=it.tree([]), **ids)]))
     for fault in (None, errno.EPERM, 0):
@@ -370,6 +389,7 @@ def check_denied_owner(parent):
             for name in ("private", "shortcut", "directory"):
                 expect("name and numbers " + name, any(line.startswith(b"missing: ") and name.encode() in line
                        and b"123400" in line and b"456700" in line for line in run.stdout.splitlines()), True)
+            expect("other metadata withheld", b"extended attributes and modification time were withheld" in run.stdout, True)
             expect("owner count", b"left out: the owner of 3 of the entries" in run.stdout, True)
             for name in ("private", "directory"):
                 expect("no grant on wrong owner", (target / name).stat().st_mode & 0o777, 0)
@@ -438,7 +458,7 @@ def check_folder_mode(parent):
 
 with tempfile.TemporaryDirectory() as temp:
     for check in (check_links, check_identity, check_link_failure, check_attributes, check_bad_attributes, check_acl_failure, check_lost_acl,
-                  check_owners, check_inherited, check_shared_failure, check_readonly_acl, check_list_failure,
+                  check_owners, check_inherited, check_shared_failure, check_alias_retry, check_readonly_acl, check_list_failure,
                   check_denied_owner, check_invalid_owner, check_omissions, check_live_socket, check_folder_mode,
                   check_changed_acl, check_swapped_link, check_hidden_default, check_mixed_attributes):
         check(pathlib.Path(temp))
