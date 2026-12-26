@@ -4,6 +4,18 @@
 
 - **Update every backup and cleanup job together.** There is no repository conversion. Older programs
   can still read the files, but they can miss a hold and expire the only good copy.
+- **Check the first backup.** A denied file or folder now marks it `[incomplete]`, even on repeated
+  attempts. Restore access or review the gaps before using `--accept-missing`. A clean `check --read-data`
+  only covers what was saved. The [recovery steps](README.md#if-you-have-just-lost-your-files) explain
+  where to keep the password and how to find the repository and the restored files.
+- **Restore checks each file before giving it its name.** A short file keeps a private `.damaged` name.
+  See `missing:` or `unfinished:` for the name on disk. A change of target or parent detected at the
+  last check gives status 2. Look in the original folder for the files.
+- [Restore](docs/commands.md#restore) brings back hard links, numeric owners, Linux user attributes and
+  access lists. Check the account numbers before sharing. Select your own folder with `--path` to avoid
+  changing ownership of its parents. A saved special file or privileged mode that restore skips now
+  gives status 1 and leaves `TARGET.incomplete`. The old `complete, but for what is said to be left out:`
+  line is gone. A live socket left out at backup needs no action on restore.
 - If a snapshot id disappears between the two listings before a backup compares gaps, the backup stops
   with status 2. Previously an empty source could pass for a first backup. Later expiry could remove
   the only copy. Additions from another backup are allowed.
@@ -17,7 +29,6 @@
   each name. The build labels stay the same. This avoids name clashes with other libraries.
 - `list` and `find` now warn and return 1 for missing pieces and conflicting file sizes. They can still
   show other entries. A size they cannot determine is shown as unknown.
-
 - **A snapshot that does not count could cost a good one.** When `forget --keep-last` looked at what would be lost, files in a snapshot
   from the future or an incomplete one counted as still there. The good snapshot could go, and the other one
   later. Now only snapshots that count can replace a file, so more old snapshots can stay, with a `kept:` line and status 1.

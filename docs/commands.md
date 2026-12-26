@@ -98,7 +98,7 @@ Holes are saved as zeros. See [the limits](../README.md#limits) for what comes b
 | Line starts with | Means |
 |---|---|
 | `missing:` | this is not in the snapshot, or not as it was, and the line says why. The status is 1 |
-| `incomplete:` | an [earlier snapshot](#incomplete-snapshots) had something here or the comparison was uncertain. The status is 1 |
+| `incomplete:` | a [gap](#incomplete-snapshots) needs attention, even on a first backup. The status is 1 |
 | `fault:` | something in the repository is damaged or lost, and what was needed of it was saved again. Or the clock looks wrong, or `--accept-missing` names no snapshot that it can take. The status is 1 |
 | `left out:` | a socket, the content of `/proc` and `/sys`, or the repository itself, if it lies in a `PATH`. That is no fault |
 
@@ -183,6 +183,12 @@ hide the loss, and the next `prune` would remove what the lost snapshots need. B
     while this snapshot is the last one, `forget --keep-last` removes none of this host and paths, and the disk fills up. Bring back what is missing and run the backup again, or if you don't need it:
         rattlic backup --accept-missing 8d87ecae... -- /mnt/backup /home/ada/photos
 
+**On the first backup**, a file or folder that could not be saved after it was listed or requested
+marks the snapshot `incomplete`. This continues until there is an unmarked snapshot for the same host
+and paths, ignoring future dates. You can accept the gap after review.
+An empty folder alone needs evidence of earlier contents. A deliberate omission with only a
+`left out:` line does not mark the backup.
+
 Unless you accept the gap, a snapshot gets the tag `incomplete`, visible in restic too, if a snapshot in the comparison has an entry that now
 
 - could not be saved after it was listed, or was requested but skipped, replaced or removed during the run, or
@@ -195,7 +201,7 @@ Since the snapshot has no device for `/`, emptying `/srv` or `/tmp` on purpose c
 An uncertain comparison also marks the snapshot unless the gap is accepted. That can happen with an unreadable
 listing or a path saved under another name by restic. A file that changed while it was read is saved and does not
 itself cause a mark. Neither does a failure to read extended attributes alone, nor a missing entry
-known to be absent from all the snapshots compared.
+known to be absent from all the snapshots compared when one of them is unmarked.
 
 **What to do.** Mount the disk, or allow the reading again, and run the backup once more. If a file is gone, `restore` it from the snapshot
 that the line names, if known. See [when the whole group stays](#forget).
@@ -302,7 +308,8 @@ Reads all snapshots, index files and folder listings, and looks for every piece 
 packs' own headers. `--read-data` also reads and hashes all the data. Only that finds a byte that has changed inside a
 file, and without it a line says that the data was not read. restic calls a piece a data blob, and a folder listing a tree.
 
-It can't know of a snapshot that somebody deleted. A pack whose header is longer than 16 MiB is a fault, since restic can't
+Even `no faults` cannot tell you which files a backup missed. The check can't know of a snapshot that somebody deleted.
+A pack whose header is longer than 16 MiB is a fault, since restic can't
 read it, though this program can.
 
 ## `restore`

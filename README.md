@@ -158,10 +158,10 @@ again what the other has saved.
   a state that it never had.
 - **A new copy relies on what the repository already has**, and looks only at headers and sizes there. So run
   `rattlic check --read-data` now and then, and before you delete originals.
-- Read `missing:` for what could not be saved as it was and `incomplete:` for gaps found by comparing snapshots.
-  **The first backup can miss a file without an `[incomplete]` mark.** Even `check --read-data` can then say
-  `no faults`. Fix the cause, back up again and [restore](#if-you-have-just-lost-your-files) the file from the new snapshot.
-  Open it before giving up another copy.
+- Read `missing:` for what could not be saved as it was. If the first backup cannot read a folder,
+  `snapshots` shows `[incomplete]`. Even then `check --read-data` can say `no faults`. It checks only
+  what was saved. Fix the cause, back up again and [restore](#if-you-have-just-lost-your-files)
+  the file from the new snapshot. Open it before giving up another copy.
 - After a killed backup, the next one goes on, but restic's `forget` and others ask for `restic unlock`.
 
 **To switch to restic**, keep the repository as it is. Stop all jobs that use it. With the password set as in
