@@ -55,6 +55,12 @@ fn run() -> Result<bool, Error> {
             return Ok(catalog.require().is_ok());
         }
         let (catalog, whole) = accept(catalog);
+        if mode == "ids" {
+            for id in catalog.ids {
+                println!("{id}");
+            }
+            return Ok(whole);
+        }
         for item in catalog.found {
             println!("{} {}", item.id, item.incomplete());
         }

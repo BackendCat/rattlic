@@ -62,7 +62,7 @@ def check(parent):
     b = repo.blob("data", b"SECOND", compressed=True)
     pack = repo.pack_path(repo.close_pack())
     sub = repo.tree([node("empty", "file", content=[], size=0)])
-    root = repo.tree([node("d", "dir", subtree=sub), node("file", "file", content=[a, b, a], size=16),
+    root = repo.tree([node("d", "dir", subtree=sub), node("file", "file", content=[a, b, a, a], size=21),
                       node("link", "symlink", linktarget="file"), node("no-size", "file", content=[b]),
                       node("z", "dir", subtree=repo.tree([]))])
     repo.close_pack()
@@ -83,10 +83,10 @@ def check(parent):
     invoke(folder, "tree", key, "/file", 1, status=2, why=b"folder")
     lines = invoke(folder, "inventory", key, "/", watch=True)[0].splitlines()
     expect("inventory", lines, [shown(p) + b" " + size for p, size in (
-        ("/d", b"None"), ("/d/empty", b"Some(0)"), ("/file", b"Some(16)"),
+        ("/d", b"None"), ("/d/empty", b"Some(0)"), ("/file", b"Some(21)"),
         ("/link", b"None"), ("/no-size", b"Some(6)"), ("/z", b"None"))])
     expect("stopped", invoke(folder, "stop", key, "/", status=1, why=b"consumer stopped")[0].splitlines(), lines[:1])
-    expect("stream", invoke(folder, "stream", key, "/file", watch=True), (b"firstSECONDfirst", b"complete 16\n"))
+    expect("stream", invoke(folder, "stream", key, "/file", watch=True), (b"firstSECONDfirstfirst", b"complete 21\n"))
     expect("zero", invoke(folder, "stream", key, "/d/empty"), (b"", b"complete 0\n"))
     invoke(folder, "fail", key, "/file", status=2, why=b"sink closed")
     invoke(folder, "stream", key, "link", status=2, why=b"regular file")
@@ -124,6 +124,7 @@ def check(parent):
     incomplete.unlink()
     bad = write_named(folder / "snapshots", seal(b"not a snapshot"))
     expect("damaged", invoke(folder, "catalog", status=1, why=bad.encode())[0], key.encode() + b" false\n")
+    expect("recognized ids", invoke(folder, "ids", status=1)[0].splitlines(), sorted([bad.encode(), key.encode()]))
     (folder / "snapshots" / bad).unlink()
     tagged = repo.snapshot(root, tags=["incomplete"], time="2025-01-01T01:02:03Z")
     expect("oldest first", invoke(folder, "catalog")[0].splitlines(), [tagged.encode() + b" true", key.encode() + b" false"])
