@@ -4,7 +4,7 @@ use crate::error::Error;
 use crate::folder::{Found, Packs, Repository, Snapshots};
 use crate::history::{Times, id_of, taken};
 use crate::lock::Sharing;
-use crate::loss::{Coverage, Measured};
+use crate::loss::{Coverage, Disappearing, Measured};
 use crate::maker::now;
 use crate::remove::Removed;
 use crate::texts::Maker;
@@ -27,6 +27,7 @@ pub struct Chosen {
     pub going: Vec<Found>,
     /// Those of which nobody can say what group they are in. They stay, unless they were named.
     pub unclear: Vec<Found>,
+    pub disappearing: Vec<Disappearing>,
     pub held: Vec<(Found, Held)>,
 }
 
@@ -68,23 +69,25 @@ impl Repository {
         if let Some(fault) = faults.into_iter().next() {
             return Err(fault);
         }
+        let mut disappearing = Vec::new();
         let mut reasons = BTreeMap::new();
         let removals = match unwanted {
             Unwanted::These(ids) => {
                 if let Some(id) = ids.iter().find(|id| !found.iter().any(|found| found.id == **id)) {
                     return Err(Error::NoSuchSnapshot(id.clone()));
                 }
+                disappearing = self.named_paths(&found, ids)?;
                 these(&ids.iter().map(|id| id_of(id)).collect::<Vec<Id>>())
             }
             Unwanted::AllButLast(count) => {
                 if let Some(path) = unfinished.into_iter().next() {
                     return Err(Error::UnfinishedSnapshot(path));
                 }
-                self.expiring(*count, &found, &mut reasons)?
+                self.expiring(*count, &found, &mut reasons, &mut disappearing)?
             }
         };
         let gone: BTreeSet<Id> = removals.iter().map(|removal| *removal.id()).collect();
-        let mut chosen = Chosen { going: Vec::new(), unclear: Vec::new(), held: Vec::new() };
+        let mut chosen = Chosen { going: Vec::new(), unclear: Vec::new(), held: Vec::new(), disappearing };
         for one in found {
             let id = id_of(&one.id);
             if gone.contains(&id) {
@@ -98,7 +101,39 @@ impl Repository {
         Ok((chosen, removals))
     }
 
-    fn expiring(&self, count: usize, found: &[Found], held: &mut BTreeMap<Id, Held>) -> Result<Vec<Removal>, Error> {
+    fn named_paths(&self, found: &[Found], ids: &BTreeSet<String>) -> Result<Vec<Disappearing>, Error> {
+        let mut groups: BTreeMap<_, Vec<_>> = BTreeMap::new();
+        for snapshot in found.iter().rev() {
+            let one = taken(snapshot);
+            groups.entry((one.host, one.paths)).or_default().push(snapshot);
+        }
+        let index = self.whole_index(&mut Vec::new()).index;
+        let mut reader = Packs::new(self);
+        let mut reports = Vec::new();
+        for ((host, paths), group) in groups {
+            if !group.iter().any(|one| ids.contains(&one.id)) {
+                continue;
+            }
+            let mut coverage = Coverage::default();
+            let mut unreadable = Vec::new();
+            // First collect the newest removed copy. Then cross off every surviving name.
+            for stays in [false, true] {
+                let mut seen = BTreeSet::new();
+                for one in group.iter().filter(|one| ids.contains(&one.id) != stays) {
+                    if coverage.paths(&mut reader, &index, one.snapshot.tree, id_of(&one.id), stays, &mut seen).is_err() {
+                        self.go_on()?;
+                        unreadable.push((one.id.clone(), stays));
+                    }
+                }
+            }
+            reports.push(coverage.report(host, paths, unreadable));
+        }
+        Ok(reports)
+    }
+
+    fn expiring(
+        &self, count: usize, found: &[Found], held: &mut BTreeMap<Id, Held>, reports: &mut Vec<Disappearing>,
+    ) -> Result<Vec<Removal>, Error> {
         let now = now();
         let mut groups: BTreeMap<_, Vec<Taken>> = BTreeMap::new();
         let mut snapshots = BTreeMap::new();
@@ -122,7 +157,7 @@ impl Repository {
 
         let mut reader = Packs::new(self);
         let mut removals = Vec::new();
-        for mut group in groups.into_values() {
+        for ((host, paths), mut group) in groups {
             // While the newest one is marked, nothing goes. Those before it may lack the same without a mark, if others made them. Nor does
             // anything go while rattlic 0.4 or older made the newest, since no backup has compared itself with those yet.
             let not_future = group.iter().rev().filter(|one| !is_later(&one.time, &now));
@@ -144,17 +179,33 @@ impl Repository {
             // A candidate saved by the last look must not help another candidate go.
             let mut coverage = Coverage::default();
             for one in &staying {
-                coverage.measure(&mut reader, &index, snapshots[&one.id].tree, true)?;
+                coverage.measure(&mut reader, &index, snapshots[&one.id].tree, None)?;
             }
-            for one in &candidates {
-                let measured = coverage.measure(&mut reader, &index, snapshots[&one.id].tree, false)?;
+            let start = removals.len();
+            let mut spared = Vec::new();
+            for one in candidates.iter().rev() {
+                let measured = coverage.measure(&mut reader, &index, snapshots[&one.id].tree, Some(one.id))?;
                 match expire(count, dates(one), one, &staying, measured.loss) {
                     Some(removal) => removals.push(removal),
                     None => {
+                        spared.push(one.id);
                         held.insert(one.id, Held::Missing(measured));
                     }
                 }
             }
+            // Keep the original removal order, including on interruption.
+            removals[start..].reverse();
+            if removals.len() == start {
+                coverage = Coverage::default();
+            }
+            let mut seen = BTreeSet::new();
+            for id in spared {
+                if !coverage.has_paths() {
+                    break;
+                }
+                coverage.paths(&mut reader, &index, snapshots[&id].tree, id, true, &mut seen)?;
+            }
+            reports.push(coverage.report(host, paths, Vec::new()));
         }
         Ok(removals)
     }

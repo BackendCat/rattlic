@@ -19,7 +19,7 @@ use store::{
     Repository, Restored, Room, Skipped, Snapshots, Unsaved, in_words, in_words_exactly, quoted,
 };
 
-const VERSION: &str = "0.5.0";
+const VERSION: &str = "0.6.0";
 
 const USAGE: &str = "\
 usage: rattlic init REPOSITORY
@@ -44,6 +44,8 @@ It tags the snapshot `incomplete` for gaps it finds or cannot rule out. Read eve
 ones of the same host and paths to replace it. Future snapshots stay and do not count. Of the rest, incomplete ones
 do not count. If the newest is incomplete or by rattlic 0.4 or older, the whole group stays. A snapshot also stays
 if at least half its files or bytes would be lost.
+Both forms show regular file paths disappearing from each group and their newest snapshot. Use `--dry-run`
+for all paths instead of the first five. A change of contents at the same path is not shown.
 What they needed is still there. `prune` removes the packs that hold nothing needed, and leaves unneeded data in the others, so to get
 rid of a secret use `restic prune --max-unused 0`. Neither can be undone. `--dry-run` only says what would be removed. Never run them
 beside rustic, which has no lock. `backup` has one, and the other commands have none: if one of those says that a file is not there,

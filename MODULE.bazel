@@ -2,7 +2,7 @@
 
 module(
     name = "rattlic",
-    version = "0.5.0",
+    version = "0.6.0",
 )
 
 bazel_dep(name = "rattle")

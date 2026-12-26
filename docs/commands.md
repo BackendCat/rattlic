@@ -297,6 +297,8 @@ with `--dry-run` first, which says what would go and changes nothing.
 
     removed: e5874bb4  2026-12-21T20:00:01+01:00  laptop  /home/ada/photos
     removed: 86c9a53c  2026-12-22T20:00:01+01:00  laptop  /home/ada/photos
+    disappearing: 1 file for /home/ada/photos on laptop
+    last copy: 86c9a53c  /home/ada/photos/trip.jpg
     2 snapshots removed
     what only they needed is still there: `rattlic prune` removes the packs that hold nothing else
 
@@ -307,6 +309,17 @@ with `--dry-run` first, which says what would go and changes nothing.
   not count. Snapshots made at the same moment cannot replace each other.
 
 [When an old backup goes](guarantees.md#when-an-old-backup-goes) says what that means for your files, and what can still be lost.
+
+**Which files disappear?** Both forms count regular file paths absent from every snapshot that stays
+in the group (host and sorted backup paths). Even an empty file counts. A rename loses the old name,
+even if every byte stays. A regular file at the same path with different contents hides that change.
+Links and folders do not cover regular files. This list says nothing about which bytes `prune` can free.
+
+Each `last copy:` line gives the newest snapshot with the file and its path as in `list`.
+Use `--dry-run` to see them all and restore before removal. The real run shows the first five per group
+in path order, after removal. Keep the log private. These lines do not change the exit status.
+A named removal still works with damaged trees. An unreadable listing makes the count unknown.
+The report names the affected snapshot and says whether paths might be missing or might still survive.
 
 **A last look.** For each candidate, count regular files and their bytes. Only snapshots in the same
 group outside the candidate set provide cover, including marked and future snapshots. A candidate

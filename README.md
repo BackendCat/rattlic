@@ -29,17 +29,17 @@ language like Rust whose compiler checks proofs about the code.
    /proc/cpuinfo` must not print 0. It needs no libraries, so a rescue system is enough.
 
    ```sh
-   curl -fLO --fail-early "https://github.com/BackendCat/rattlic/releases/download/v0.5.0/rattlic-0.5.0-linux-x86_64.tar.gz{,.sha256}" &&
-     sha256sum -c rattlic-0.5.0-linux-x86_64.tar.gz.sha256 && tar -xf rattlic-0.5.0-linux-x86_64.tar.gz &&
-     cd rattlic-0.5.0-linux-x86_64
+   curl -fLO --fail-early "https://github.com/BackendCat/rattlic/releases/download/v0.6.0/rattlic-0.6.0-linux-x86_64.tar.gz{,.sha256}" &&
+     sha256sum -c rattlic-0.6.0-linux-x86_64.tar.gz.sha256 && tar -xf rattlic-0.6.0-linux-x86_64.tar.gz &&
+     cd rattlic-0.6.0-linux-x86_64
    ```
 
    That shows only that it arrived whole. With [gh](https://cli.github.com) 2.68 or later and `gh auth login`, this shows
    that [our workflow](.github/workflows/release.yml) on GitHub built it from this tag, not that it is right:
 
    ```sh
-   gh attestation verify ../rattlic-0.5.0-linux-x86_64.tar.gz --repo BackendCat/rattlic \
-     --signer-workflow BackendCat/rattlic/.github/workflows/release.yml --source-ref refs/tags/v0.5.0
+   gh attestation verify ../rattlic-0.6.0-linux-x86_64.tar.gz --repo BackendCat/rattlic \
+     --signer-workflow BackendCat/rattlic/.github/workflows/release.yml --source-ref refs/tags/v0.6.0
    ```
 
 3. **Give the password** without leaving it in the shell's history. This line waits for it and shows nothing:
@@ -119,11 +119,17 @@ before your first `forget`. [Check for missing files](docs/guarantees.md#what-ca
     $ ./rattlic forget --keep-last 2 /mnt/backup
     removed: e5874bb4  2026-12-21T20:00:01+01:00  laptop  /home/ada/photos
     removed: 86c9a53c  2026-12-22T20:00:01+01:00  laptop  /home/ada/photos
+    disappearing: 1 file for /home/ada/photos on laptop
+    last copy: 86c9a53c  /home/ada/photos/trip.jpg
     2 snapshots removed
     what only they needed is still there: `rattlic prune` removes the packs that hold nothing else
     $ ./rattlic prune /mnt/backup
     18000512 bytes that no snapshot needs stay, in packs that also hold something needed
     2 packs and 2 index files removed, 10489 bytes are free
+
+Read `disappearing:` **before** removal with `--dry-run`. It lists every regular file path that will disappear from a group,
+with the newest snapshot that has it. A real run shows the count and up to five paths after removal.
+A file with changed contents at the same path does not appear here.
 
 Here `--keep-last 2` checks every group in the repository. Each removal needs two later snapshots of the same host and paths that count and stay.
 With ids, `forget` removes just the named snapshots. **Neither can be

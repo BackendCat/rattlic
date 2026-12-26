@@ -43,7 +43,7 @@ pub use error::{Error, ODD_ENTRY};
 pub use folder::{Found, Repository, Snapshots};
 pub use forget::{Chosen, Held, Unwanted};
 pub use list::{Entry, EntryKind, in_words, in_words_exactly};
-pub use loss::Measured;
+pub use loss::{Disappearing, Measured};
 pub use lock::LOCK_RENEWAL_SECONDS;
 pub use prune::{Kept, Pruned};
 pub use quoted::quoted;

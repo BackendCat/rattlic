@@ -31,7 +31,8 @@ def read(repo, name):
     expect("list", listing.returncode, 0)
     expect("latest", name.startswith(listing.stderr.split()[1].decode()), True)
     paths = {Path(shlex.split(line)[-1]) for line in listing.stdout.decode().splitlines()}
-    return paths, b"[incomplete]" in listing.stderr
+    files = {Path(shlex.split(line)[-1]) for line in listing.stdout.decode().splitlines() if line.startswith("file ")}
+    return paths, files, b"[incomplete]" in listing.stderr
 
 
 class Model:
@@ -41,6 +42,7 @@ class Model:
 
     def __init__(self):
         self.live = {}
+        self.files = {}
         self.last = {}
         self.warned = set()
         self.allowed = set()
@@ -49,7 +51,7 @@ class Model:
 
     def backup(self, night, repo, writer, lines, missing, empty, deleted, accept):
         name, = {p.name for p in (repo / "snapshots").iterdir()} - {key for key, _ in self.live.values()}
-        paths, marked = read(repo, name)
+        paths, self.files[night], marked = read(repo, name)
         self.allowed.update(deleted)
         for item in deleted:
             self.last.pop(item, None)
@@ -97,6 +99,7 @@ class Model:
         self.allowed.difference_update(paths)
 
     def forget(self, repo, keep):
+        trial = program("forget", "--dry-run", "--keep-last", keep, repo)
         run = write("forget", "--keep-last", keep, repo)
         expect(f"forget: {run.stderr}", run.returncode in (0, 1), True)
         left = {p.name for p in (repo / "snapshots").iterdir()}
@@ -105,7 +108,19 @@ class Model:
             if name not in left:
                 later = [n for n, (key, _) in self.live.items() if n > night and key in left and n not in self.marked]
                 expect(f"night {night} needs {keep} later copies, got {later}", len(later) >= keep, True)
+        latest = {path: name for night, (name, _) in self.live.items() for path in self.files[night]}
         self.live = {n: pair for n, pair in self.live.items() if pair[0] in left}
+        remains = set().union(*(self.files[n] for n in self.live))
+        lost = sorted(latest.keys() - remains)
+        expect("preview status", trial.returncode, run.returncode)
+        for result, wanted in [(trial, lost), (run, lost[:5])]:
+            lines = result.stdout.decode().splitlines()
+            counts = [int(line.split()[1]) for line in lines if line.startswith("disappearing: ")]
+            expect("disappearing paths", counts, [len(lost)])
+            copies = [shlex.split(line)[2:] for line in lines if line.startswith("last copy: ")]
+            expect("exact names", [Path(path) for _, path in copies], wanted)
+            for key, path in copies:
+                expect("newest removed copy", latest[Path(path)].startswith(key) and len(key) >= 8, True)
         after = set().union(*(paths for _, paths in self.live.values()))
         expect("lost without deletion or warning and approval", before - after - self.allowed, set())
 

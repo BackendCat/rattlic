@@ -23,9 +23,26 @@ pub fn forget(folder: &Path, ids: &[&Path], keep_last: Option<&[u8]>, is_trial: 
 
     let renewal = Duration::from_secs(LOCK_RENEWAL_SECONDS);
     let chosen = if is_trial { repository.unwanted(&unwanted)? } else { repository.forget(&unwanted, renewal)? };
-    let Chosen { going: found, unclear, held } = chosen;
+    let Chosen { going: found, unclear, held, disappearing } = chosen;
     let what = if is_trial { "would be removed" } else { "removed" };
     let mut lines: Vec<String> = found.iter().map(|found| format!("{what}: {}", described(found, digits))).collect();
+    for group in disappearing {
+        let paths: Vec<_> = group.paths.iter().map(|path| quoted(path)).collect();
+        let which = format!("for {} on {}", paths.join(" "), quoted(&group.host));
+        if group.unreadable.is_empty() {
+            lines.push(format!("disappearing: {} {which}", counted(group.files.len(), "file")));
+        } else {
+            lines.push(format!("disappearing: count unknown {which}"));
+            for (id, stays) in group.unreadable {
+                let why = if stays { "some files listed may stay" } else { "some files or newer copies may be missing from this list" };
+                lines.push(format!("disappearing: unreadable listing in {}. {why}", &id[..digits]));
+            }
+        }
+        let limit = if is_trial { group.files.len() } else { MOST_LINES };
+        for (path, id) in group.files.iter().take(limit) {
+            lines.push(format!("last copy: {}  {}", &id[..digits], shown(path)));
+        }
+    }
     if !unclear.is_empty() {
         let why = "since their host or paths are no UTF-8, so nobody can tell which ones belong together";
         lines.push(format!("{}, {why}. Name the ones that shall go", stay(unclear.len(), "snapshot")));

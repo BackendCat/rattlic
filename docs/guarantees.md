@@ -39,8 +39,8 @@ snapshots can expire under the usual rules.
 
 ### What can still be lost
 
-- **Less than half, without a word.** 1,000 files with distinct contents of one size are saved each night, and one day 400 of them are deleted by mistake. The next
-  backups are not incomplete, since nobody can tell a mistake from a wish. After N of them the last snapshot with the 400 files goes. If 500 were
+- **Less than half, even with status 0.** 1,000 files with distinct contents of one size are saved each night, and one day 400 of them are deleted by mistake. The next
+  backups are not incomplete, since nobody can tell a mistake from a wish. After N of them the last snapshot with the 400 files goes. Check `disappearing:` in the trial run. If 500 were
   gone, it would stay. Half is our choice, and nothing proves that it is the right one for you.
 - **A disk missing from a restic backup.** Even status 0 can end a hold with an empty folder in place of a disk.
   A group saved only by restic gets no check for gaps. Before cleanup, back up each such group with rattlic

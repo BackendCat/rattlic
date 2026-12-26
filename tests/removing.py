@@ -361,6 +361,45 @@ def check_losses(parent):
     print("the byte threshold, changed types, empty snapshots and many held at once")
 
 
+def check_disappearing(parent):
+    for named in (True, False):
+        it = Forged(parent / f"disappearing {named}", PASSWORD)
+        full = it.blob("data", b"x")
+        it.close_pack()
+        def empty(name):
+            return node(name, "file", content=[], size=0)
+        files = [empty(name) for name in ["a b", "b", "c", "d", "e", "f", r"g\xfe", r"g\xff"]]
+        tree = it.tree([*files, empty("same")])
+        first, newer = [it.snapshot(tree, time=f"2020-01-0{i}T00:00:00Z") for i in (1, 2)]
+        it.snapshot(tree, hostname="elsewhere")
+        it.snapshot(it.tree([empty("renamed"), node("same", "file", size=1, content=[full])]))
+        it.index([*it.packs, it.close_pack()])
+        args = [it.folder, newer, first] if named else ["--keep-last", 1, it.folder]
+        listing = program("list", it.folder, newer)
+        expected = [line.split(None, 3)[3] for line in listing.stdout.splitlines() if line.startswith(b"file ")][:-1]
+        expect("distinct file names", len(set(expected)), 8)
+        for flags, limit in [(["--dry-run"], 8), ([], 5)]:
+            result = program("forget", *flags, *args)
+            expect("normal deletion", result.returncode, 0)
+            expect("one group loses eight names", result.stdout.count(b"disappearing: 8 files for /x on h"), 1)
+            copies = [line.split(None, 3)[2:] for line in result.stdout.splitlines() if line.startswith(b"last copy: ")]
+            expect("last copy at each path", copies, [[newer[:8].encode(), path] for path in expected[:limit]])
+    # The candidate kept for its bytes shields a name but cannot help the other one expire.
+    it = Forged(parent / "spared", PASSWORD)
+    data = it.blob("data", b"x")
+    it.close_pack()
+    shared = empty("shared")
+    spared = it.snapshot(it.tree([shared, node("big", "file", size=1, content=[data])]), time="2020-01-01T00:00:00Z")
+    removed = it.snapshot(it.tree([empty("gone"), shared]), time="2020-01-02T00:00:00Z")
+    it.snapshot(it.tree([empty("other")]))
+    it.index([*it.packs, it.close_pack()])
+    run = program("forget", "--dry-run", "--keep-last", 1, it.folder)
+    expect("one held", (run.returncode, spared.encode() in run.stdout), (1, True))
+    expect("one path", [line.split()[2:] for line in run.stdout.splitlines() if line.startswith(b"last copy: ")],
+           [[removed[:8].encode(), b"/gone"]])
+    print("both forms report disappearing paths even when every byte survives")
+
+
 def check_unreadable(parent):
     it = Forged(parent / "unreadable", PASSWORD)
     empty = it.tree([])
@@ -372,8 +411,12 @@ def check_unreadable(parent):
         expect_refused("a missing listing in another group", it.folder, "folder listing", "forget", *trial, "--keep-last", 1, it.folder)
     unfinished = it.folder / "snapshots" / (old + "-tmp-12345")
     unfinished.touch()
+    trial = program("forget", "--dry-run", it.folder, old)
+    expect("unrelated broken tree", (trial.returncode, b"count unknown" in trial.stdout), (0, False))
     expect_refused("an unfinished copy", it.folder, "-tmp-12345", "forget", "--keep-last", 1, it.folder)
-    expect("naming still works", program("forget", it.folder, broken, old).returncode, 0)
+    run = program("forget", it.folder, broken, old)
+    expect("naming still works", run.returncode, 0)
+    expect("partial list", b"count unknown" in run.stdout and b"unreadable listing in " + broken[:8].encode() in run.stdout, True)
     print("a missing listing stops every automatic removal")
 
 
@@ -460,6 +503,7 @@ def main():
         check_truncated(parent)
         check_shrinking(parent)
         check_losses(parent)
+        check_disappearing(parent)
         check_unreadable(parent)
         check_keep_last(parent)
         check_moments(parent)
