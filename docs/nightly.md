@@ -5,6 +5,10 @@ On 0.5.0 a missing pack can cost the last whole copy during cleanup. Before sche
 [each old set of paths](guarantees.md#when-an-old-backup-goes) once with the disks mounted. One disk can fail or be stolen, so keep a second
 copy of what you can't replace.
 
+**Already scheduled a copy?** Replace the file your scheduler runs with the new [nightly.sh](nightly.sh).
+Updating the rattlic program alone leaves an old script in place. Put back any local changes,
+especially tag holds, before the next run. Check the notes folder and its contents first.
+
 ## Set up once
 
 1. Put `rattlic` and `nightly.sh` on your command path. Mount the backup disk, here at `/mnt/backup`.
@@ -23,7 +27,12 @@ Each night:
 
     nightly.sh "$HOME/.local/state/nightly-home" /mnt/backup/copies "$HOME"
 
-It runs `backup`, `forget --keep-last 30` and `prune`. The first folder is for its notes, and each job needs its own. More folders
+Use a separate private notes folder for each job, under a path only you control. Run one copy at a time.
+The script creates the folder if absent. If you already have one, check that you own it and set its mode to 700
+with `chmod 700 "$HOME/.local/state/nightly-home"`. Use ordinary files without links for `report` and `problems`.
+Keep enough room for the old report and the new one. The script uses GNU coreutils.
+
+The job runs `backup`, `forget --keep-last 30` and `prune`. More folders
 to save go to the end of the line. Adding a path starts a new group. Each run can remove snapshots from **every group** in the repository, including old groups.
 **The script has no tag holds.** If you rely on a tag, add `--keep-tag NAME` to the `forget` step in every
 cleanup script before scheduling it. A trial with that option leaves no hold for the next run.
@@ -73,8 +82,9 @@ log can't stand in their way.
 
 ## What it tells you
 
-The whole report comes first, and stays in the notes until the next night. At the end are up to three problems, and those that
-were not there the night before come first.
+Read the last complete report with `cat "$HOME/.local/state/nightly-home/report"`, using the notes folder
+from the scheduled command. It includes up to three problems at the end. New problems come first.
+A run that stops before finishing its report leaves the earlier one in place. Check the job output for the reason.
 
 - `missing:` something could not be saved, or changed while it was read. A log that is written at night gives this each time.
 - `incomplete:` the backup found a gap or could not rule one out. Mount the disk or allow the reading again.
@@ -97,7 +107,17 @@ were not there the night before come first.
   `rattlic restore REPOSITORY ID TARGET` with an affected snapshot's id and a new folder as `TARGET`.
   It names the damaged files. If you have a second copy, back up those files from it.
 
-With status 1 all three steps ran. With a higher status the script stopped. Its last lines say why.
+With status 1 all three steps ran. A step with a higher status stops the job and keeps its status,
+even if printing the reason fails. An interruption can leave a private `.nightly.*` folder with partial output.
+
+**Status 2.** A step may have stopped, or the script could not record or deliver the report.
+Check standard error. A recording error stops the job before the next step. The script replaces
+`report` first and then `problems`. If the second replacement fails or the job is cut between them,
+the next comparison can use an older problem list.
+
+**Report saved, delivery failed.** Read the saved file above. All three steps ran. A snapshot may have
+been added, old snapshots removed and their data pruned. Send the saved file again if needed.
+Do not rerun the job to get another copy of the report.
 
 **Status 4.** A step changed the repository but could not write its report. The script stops there and returns 4.
 Fix the log destination first. Check `rattlic snapshots /mnt/backup/copies` and the standard error if available.
