@@ -1,6 +1,9 @@
 """Checks restic repositories and restores from them, in Rattle."""
 
-module(name = "rattlic")
+module(
+    name = "rattlic",
+    version = "0.5.0",
+)
 
 bazel_dep(name = "rattle")
 local_path_override(
