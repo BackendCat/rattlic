@@ -2,11 +2,13 @@
 from Prim.Native.Nat use ℕ
 from Rattle.repository.specs use IsAmong, IsAtPath, IsNamedIn, sha256
 from Rattle.repository.specs.Lemmas.Among use among-behind, among-cons, among-none, first-among
-from Rattle.repository.types use Folder, tree-Node
-from Rattle.steps.specs.Saved use ReadsBack, SameNode, SameNodes, nodes_of, restored
-from Rattle.steps.types use Keep, Miss, Skip, Folder as NewFolder, saved-Answer, saved-NewNode
+from Rattle.repository.types use tree-Node
+from Rattle.steps.specs.Saved use ReadsBack, SameNode, SameNodes, missed, name_of, names_of, nodes_of, restored, skipped
+from Rattle.std.specs.System.Path.Parts use joined
+from Rattle.std.types use path-buffer-PathBuf
+from Rattle.steps.types use Entry, Keep, Miss, Skip, Folder as NewFolder, saved-Answer, saved-NewNode, saved-Skipped
 from std.List use List, [], ◌∷◌
-from std.Logic use inl, inr
+from std.Logic use inl, inr, ◌⊎◌
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
 mod _ (node : saved-NewNode) where
@@ -58,3 +60,54 @@ mod _ (node : saved-NewNode) where
   through-folder text below next more leaf answers reads there child found =
       let (folder, named, agrees) = at-leaf text answers reads there in
       (folder, below, named, agrees.0 ∙ ap restored child, found)
+
+-- A witness in one of the three projections, even before adding earlier folders' reports.
+abbrev child : List ℕ → List ℕ → path-buffer-PathBuf
+child parent name = record { bytes = joined parent name }
+
+abbrev Accounted : (parent name : List ℕ) (answers : List saved-Answer) → Type 0
+Accounted parent name answers =
+    ((node : saved-NewNode) × (node.name ≡ name) × IsAmong (Keep node) answers)
+    ⊎ (((error : ℕ) × IsAmong (child parent name, Entry error) (missed parent answers))
+        ⊎ ((why : saved-Skipped) × IsAmong (child parent name, why) (skipped parent answers)))
+
+first : (parent : List ℕ) (a : saved-Answer) (rest : List saved-Answer)
+    → Accounted parent (name_of a) (a ∷ rest)
+first parent (Keep node) rest = inl (node, refl, first-among (Keep node) rest)
+first parent (Miss n e) rest = inr (inl (e, first-among (child parent n, Entry e) (missed parent rest)))
+first parent (Skip n why) rest = inr (inr (why, first-among (child parent n, why) (skipped parent rest)))
+
+mod _ (parent name : List ℕ) where
+  behind : (a : saved-Answer) (rest : List saved-Answer)
+      → Accounted parent name rest → Accounted parent name (a ∷ rest)
+  behind a rest (inl (node, is, there)) =
+      inl (node, is, among-behind (Keep node) a rest there)
+  behind (Miss n e) rest (inr (inl (error, there))) =
+      inr (inl (error, among-behind _ (child parent n, Entry e) (missed parent rest) there))
+  behind (Miss n e) rest (inr (inr left)) = inr (inr left)
+  behind (Skip n why) rest (inr (inr (reason, there))) =
+      inr (inr (reason, among-behind _ (child parent n, why) (skipped parent rest) there))
+  behind (Skip n why) rest (inr (inl missing)) = inr (inl missing)
+  behind (Keep node) rest (inr report) = inr report
+
+  accounted : (answers : List saved-Answer)
+      → IsAmong name (names_of answers) → Accounted parent name answers
+  accounted [] there = absurd (among-none name there)
+  accounted (a ∷ rest) there =
+      elim (among-cons name (name_of a) (names_of rest) there) [
+        | inl is ↦ subst (λ n. Accounted parent n (a ∷ rest)) (sym is) (first parent a rest)
+        | inr later ↦ behind a rest (accounted rest later)
+      ]
+
+  pub not-silent : (text : List ℕ) (answers : List saved-Answer)
+      → ReadsBack text (nodes_of answers)
+      → IsAmong name (names_of answers)
+      → ((entry : tree-Node) × IsNamedIn (sha256 text) name entry)
+        ⊎ (((error : ℕ) × IsAmong (child parent name, Entry error) (missed parent answers))
+          ⊎ ((why : saved-Skipped) × IsAmong (child parent name, why) (skipped parent answers)))
+  not-silent text answers reads there =
+      elim (accounted answers there) [
+        | inl (node, is, kept) ↦ let (entry, named, _) = at-leaf node text answers reads kept in
+            inl (entry, subst (λ n. IsNamedIn (sha256 text) n entry) is named)
+        | inr report ↦ inr report
+      ]
