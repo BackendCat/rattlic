@@ -68,8 +68,8 @@ while let Some(page) = pages.page(start) {
 
 [restic-exporter](https://github.com/ngosang/restic-exporter) collects
 metrics. Sum the lengths reported for every path in every snapshot.
-This counts hard links, shared pieces and backups tagged incomplete.
-Check `backup.incomplete()` before counting to exclude tagged backups.
+This counts hard links, shared pieces and backups marked incomplete.
+Check `backup.incomplete()` before counting to exclude marked backups.
 An overflow stops the walk and makes `require()` fail.
 
 ```rust
@@ -119,7 +119,7 @@ The reader never follows a link inside the snapshot.
 
 | Call | What a complete answer covers |
 | --- | --- |
-| `snapshots() -> Answer<Catalog>` | `found` holds decoded snapshots oldest first. Each has an `id: String`, a `snapshot` and an `incomplete()` flag for the writer's tag. `ids` lists recognized final names in id order, including damaged ones. A temporary name, failed lookup or observed change makes the catalog partial. |
+| `snapshots() -> Answer<Catalog>` | `found` holds decoded snapshots oldest first. Each has an `id: String`, a `snapshot` and an `incomplete()` flag set by the `incomplete` tag or the mark in `program_version`. `ids` lists recognized final names in id order, including damaged ones. A temporary name, failed lookup or observed change makes the catalog partial. |
 | `folder(id, path) -> Result<Answer<Vec<Node>>, Error>` | All immediate children in stored order. A node's optional size is the writer's claim. |
 | `tree(id, path, limit) -> Result<Answer<Pages>, Error>` | The same children with a positive page size. `page(start)` returns `None` past the last entry. Each `Page` borrows `nodes` and gives the next offset or `None` at the end. Even a partial folder can have zero pages. |
 | `inventory(id, from, tell) -> Result<Answer<()>, Error>` | Calls `tell(Entry)` for the selected entry and its descendants, parent first. At the root it starts with the children. `ControlFlow::Break(())` always makes the answer partial. |
