@@ -55,7 +55,9 @@ def watched_calls(command, numbers, action, given=b""):
         socket.send_fds(its, [b"x"], [listener])
         os.close(listener)
 
-    with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, preexec_fn=start) as run:
+    # Without close_range, Python may list /proc/self/fd after start. Waiting there on
+    # getdents64 would block Popen before the parent can answer. Python fds default to CLOEXEC.
+    with subprocess.Popen(command, close_fds=217 not in numbers, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, preexec_fn=start) as run:
         its.close()
         [listener] = socket.recv_fds(ours, 1, 1)[1]
         ours.close()
