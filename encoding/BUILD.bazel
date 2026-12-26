@@ -3,6 +3,12 @@ load("@rattle//bazel:rules.bzl", "rattle_library")
 package(default_visibility = ["//visibility:public"])
 
 rattle_library(
-    name = "encoding",
+    name = "rattlic_encoding",
     deps = ["@rattle//library/std"],
+)
+
+alias(
+    name = "encoding",
+    actual = ":rattlic_encoding",
+    visibility = ["//visibility:public"],
 )

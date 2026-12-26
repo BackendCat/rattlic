@@ -7,7 +7,7 @@ use crate::list::in_words_exactly;
 use crate::lock::Sharing;
 use crate::printable::is_printed;
 use crate::zone::Zone;
-use encoding::{to_base64, to_hex};
+use rattlic_encoding::{to_base64, to_hex};
 use json::{Member, Value};
 use repository::{Blob, Id, Keys, Kind, Pack, Time};
 use steps::saved::{NewContent, NewNode};

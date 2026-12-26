@@ -1,8 +1,8 @@
 -- The text of a tree can be read in one way only, as far as the contents of its entries go.
 
 from Prim.Native.Nat use ℕ
-from Rattle.encoding.specs use to_hex
-from Rattle.encoding.specs.Lemmas.Steps use same_hex
+from Rattle.rattlic_encoding.specs use to_hex
+from Rattle.rattlic_encoding.specs.Lemmas.Steps use same_hex
 from Rattle.json.specs use members_of
 from Rattle.json.specs.Lemmas.OneReading use one_member, one_reading
 from Rattle.json.types use

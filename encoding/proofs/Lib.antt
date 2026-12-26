@@ -2,7 +2,7 @@ from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌
 from Rattle.core.specs.Lemmas.Auto use with_elements
-from Rattle.encoding.crate.needs use
+from Rattle.rattlic_encoding.crate.needs use
     from_base64-loop-rest-init-goal, from_base64-loop-rest-preserved-goal,
     from_base64-returns-clause-refused-goal,
     from_base64-returns-in_err-base64_value-2-clause-refused-goal,
@@ -20,12 +20,12 @@ from Rattle.encoding.crate.needs use
     with_last_group-returns-in_err-y-clause-refused-goal,
     with_last_group-returns-then-y-eq61-clause-read-goal,
     with_last_group-returns-then-y-eq61-clause-refused-goal
-from Rattle.encoding.specs use base64_symbol, to_base64
-from Rattle.encoding.specs.Lemmas.Groups use
+from Rattle.rattlic_encoding.specs use base64_symbol, to_base64
+from Rattle.rattlic_encoding.specs.Lemmas.Groups use
     base64_rest, empty, first_four, first_three, group, joined_group, joined_one, joined_two,
     last_group, last_symbols, no_pad, no_part, one_left, refuses_group, symbol_injective,
     to_base64-append, to_base64-nil, two_left
-from Rattle.encoding.specs.Lemmas.Steps use
+from Rattle.rattlic_encoding.specs.Lemmas.Steps use
     no_hex, no_odd_hex, to_hex-append, to_hex-cons, to_hex-nil, to_hex-one
 from native.List use drop, elements, length, lengths
 from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌

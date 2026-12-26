@@ -1,7 +1,7 @@
 use crate::quoted::quoted;
 use crate::remove::Removed;
 use crate::search::Others;
-use encoding::to_hex;
+use rattlic_encoding::to_hex;
 use repository::{Damage, Fault, Id, Kind, Odd};
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};

@@ -8,7 +8,7 @@ from Rattle.core.specs.Lemmas.Traits.Calls use each_call
 from Rattle.core.specs.Lemmas.Unsafe.Elements use has_some
 from Rattle.core.specs.Sequences.Search use IsPartitioned, SplitsAt
 from Rattle.core.specs.Traits.Cmp use Less, and_then, bool_cmp, is_eq, is_lt, list_cmp, nat_cmp
-from Rattle.encoding.specs use AreBytes, to_base64, to_hex
+from Rattle.rattlic_encoding.specs use AreBytes, to_base64, to_hex
 from Rattle.json.specs use IsLastNamed, WritesAll, members_of
 from Rattle.json.types use Text, value-Value, value-Value-list-back, value-Value-list-view
 from Rattle.kdf.specs.Scrypt use scrypt

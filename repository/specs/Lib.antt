@@ -5,7 +5,7 @@ from Rattle.aes.specs.Aes128 use cipher
 from Rattle.aes.specs.Counter use ctr
 from Rattle.core.specs.Numbers.Bits use of_little_endian
 from Rattle.core.specs.Traits.Cmp use IsSorted, Ordering, and_then, bool_cmp, list_cmp, nat_cmp
-from Rattle.encoding.specs use AreBytes, to_base64, to_hex
+from Rattle.rattlic_encoding.specs use AreBytes, to_base64, to_hex
 from Rattle.json.specs use IsLastNamed, IsWhole, members_of
 pub from Rattle.json.specs use WritesAll
 from Rattle.json.types use Array, Null, Text, value-Value, value-Value-list-view

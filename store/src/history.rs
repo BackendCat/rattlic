@@ -4,7 +4,7 @@ use crate::error::Error;
 use crate::folder::{Found, Packs, Repository, Snapshots};
 use crate::requests::Requests;
 use crate::source::{Saved, Unsaved};
-use encoding::from_hex;
+use rattlic_encoding::from_hex;
 use repository::{Content, INCOMPLETE, Id, Index, Node, Pack, Snapshot, Time, Tree, open_tree};
 use std::collections::{BTreeMap, BTreeSet};
 use std::os::unix::ffi::OsStrExt;

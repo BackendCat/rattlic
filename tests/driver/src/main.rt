@@ -3,7 +3,7 @@
 
 use aes::{aes128_block, aes256_ctr};
 use chunking::{Cutter, Polynomial, Uncut};
-use encoding::{from_base64, from_hex, to_hex};
+use rattlic_encoding::{from_base64, from_hex, to_hex};
 use json::Value;
 use cost::{ScryptParams, scrypt};
 use kdf::{hmac_sha256, pbkdf2_hmac_sha256};

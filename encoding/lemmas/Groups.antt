@@ -1,7 +1,7 @@
 -- Base64 by groups of three bytes and four symbols.
 
 from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌
-from Rattle.encoding.specs use AreBytes, EndsWith, base64_symbol, to_base64
+from Rattle.rattlic_encoding.specs use AreBytes, EndsWith, base64_symbol, to_base64
 from native.List use drop, elements, get_elem?, length
 from std.List use List, [], append_assoc, ◌++◌, ◌∷◌
 from std.Logic use inl, inr, ◌≢◌, ◌⊎◌

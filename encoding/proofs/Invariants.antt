@@ -1,9 +1,9 @@
 from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use ◌%◌
-from Rattle.encoding.crate.given use
+from Rattle.rattlic_encoding.crate.given use
     from_base64-given, from_hex-given, to_base64-given, to_hex-given
-use Rattle.encoding.specs as specs
+use Rattle.rattlic_encoding.specs as specs
 from native.List use length
 from std.List use ◌++◌
 from std.Path use ◌≡◌

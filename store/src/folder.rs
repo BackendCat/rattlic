@@ -3,7 +3,7 @@
 use crate::error::{Error, hex};
 use crate::open_folder::Identity;
 use chunking::Polynomial;
-use encoding::from_hex;
+use rattlic_encoding::from_hex;
 use json::Value;
 use repository::{
     Blob, Damage, Id, Index, KeyError, Keys, Kind, Named, Node, Pack, Piece, Place, Snapshot, Store, find, is_known_version,

@@ -1,7 +1,7 @@
 //! Reading the members that restic's JSON has.
 
 use super::blob::Id;
-use encoding::from_hex;
+use rattlic_encoding::from_hex;
 use json::Value;
 
 pub fn read(text: &[u8]) -> Option<Value>

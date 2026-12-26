@@ -2,7 +2,7 @@
 
 use super::fields::{field, read};
 use super::sealed::{Keys, unseal};
-use encoding::from_base64;
+use rattlic_encoding::from_base64;
 use json::Value;
 use cost::{ScryptParams, scrypt};
 

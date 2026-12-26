@@ -1,7 +1,7 @@
 -- The writers over a list in two parts, and what a text says about the bytes behind it.
 
 from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌
-from Rattle.encoding.specs use AreBytes, base64_symbol, hex_digit, to_base64, to_hex
+from Rattle.rattlic_encoding.specs use AreBytes, base64_symbol, hex_digit, to_base64, to_hex
 from native.List use elements, get_elem?, length
 from std.List use List, [], append_assoc, ◌++◌, ◌∷◌
 from std.Logic use inl, inr, ◌≢◌, ◌⊎◌

@@ -4,7 +4,7 @@ use super::blob::Id;
 use super::fields::{field, id, items, optional_field, read};
 use super::name::unquoted;
 use super::time::{Time, read_time};
-use encoding::from_base64;
+use rattlic_encoding::from_base64;
 use json::Value;
 
 ghost { from Rattle.json.types use value-Value as Json };
