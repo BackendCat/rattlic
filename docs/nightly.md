@@ -25,6 +25,8 @@ Each night:
 
 It runs `backup`, `forget --keep-last 30` and `prune`. The first folder is for its notes, and each job needs its own. More folders
 to save go to the end of the line. Adding a path starts a new group. Each run can remove snapshots from **every group** in the repository, including old groups.
+**The script has no tag holds.** If you rely on a tag, add `--keep-tag NAME` to the `forget` step in every
+cleanup script before scheduling it. A trial with that option leaves no hold for the next run.
 If restic writes to it, pause the jobs until you have backed up each affected group again with rattlic
 and checked the report. Even a successful restic run can save an empty mount point.
 

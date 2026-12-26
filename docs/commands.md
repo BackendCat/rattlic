@@ -285,7 +285,7 @@ all the pieces. If the snapshot or the disk has that name, it tries `.damaged-2`
 The `missing:` line gives the saved name and the path on disk under `TARGET.incomplete`. The status is 1.
 If the name is too long or the disk refuses a rename without replacement, the line explains why the old name stayed.
 Missing permissions or times alone do not change the name. Each hard link is still restored as a separate file.
-A symbolic link keeps its target and may now lead nowhere.
+A symbolic link keeps its target. It may now lead nowhere, or a previously dangling link may now lead to a damaged file.
 
 **Never copy the whole folder over good files.** If the restore stops early, even a file with its original name and
 size can be empty or have gaps. A file that already had a name ending in `.damaged` may be whole. Read the report.
@@ -358,7 +358,8 @@ For a backup by another program, a missing full path may have a shorter spelling
 for `/home/ada/photos` the list tries `/ada/photos` before `/photos`. Only the list uses this match.
 If two paths lead to the same name or the matches leave part of the tree unexplained,
 `names differ` names the snapshot. The count is unknown and the list can miss files or include ones that stay.
-Check backups made with `restic backup .` yourself. A single child named like its parent can look
+A warning says when the count assumes shorter paths refer to the same files.
+Check backups made with `restic backup .` yourself even at zero. A single child named like its parent can look
 exactly like a backup of the parent from one level up.
 
 Each `last in this group:` line gives the newest snapshot with the file and its path as in `list`.
@@ -395,7 +396,7 @@ a count of the others.
 **Remove only what you reviewed.** If a trial with `--keep-last` selects any snapshots, its last line gives
 `rattlic forget -- REPOSITORY ID ...` with each full id. Another backup can change the list.
 Stop other writers and repeat the trial after any change. Check the ids and disappearing paths.
-The printed command removes just those ids. It does not check holds, tags or pack names again.
+The printed command removes just those ids. Holds, tags and pack warnings cannot stop it.
 If the list is too long for the shell, run the trial again with a larger number to keep.
 
 **When none goes.** Set aside snapshots from the future. If the newest of a host and its paths is incomplete or was made by
@@ -418,7 +419,8 @@ once you have checked every group.
 If a host or a path of a snapshot is not UTF-8, several names may look the same in it. Nobody can tell its group then, so `--keep-last`
 keeps it, and says so.
 
-A missing pack named by the index stops `--keep-last` with status 2, even for a pack outside the group.
+Before expiry the program opens each indexed pack and checks that its length covers the indexed pieces.
+A missing, unreadable or too short pack stops `--keep-last` with status 2, even outside the group.
 Read the repair advice and run `rattlic check --read-data REPOSITORY` before repair.
 
 1. If another copy of the repository has that pack, put it back.
@@ -429,7 +431,7 @@ Read the repair advice and run `rattlic check --read-data REPOSITORY` before rep
    after each change. There may be more than one such snapshot.
 
 Naming ids still works despite an index or pack warning. The real run prints it **after removal**.
-Check the trial first. Comparing pack names does not detect damaged bytes inside a pack.
+Check the trial first. Checking names and lengths does not detect changed bytes inside a pack.
 An unfinished snapshot file stops `--keep-last`. If `forget` is interrupted during removal, it reports which snapshots went.
 
 Rules like restic's `--keep-daily` are missing. `restic forget` knows none of these rules: for it an

@@ -101,6 +101,7 @@ pub struct Disappearing {
     pub paths: Vec<Vec<u8>>,
     pub files: Vec<(PathBuf, String)>,
     pub(crate) missing_data: bool,
+    pub matched_short_paths: bool,
     pub differing: Vec<String>,
     pub unreadable: Vec<(String, bool)>,
 }
@@ -173,7 +174,7 @@ impl Coverage {
         if relative {
             files.sort();
         }
-        Disappearing { host, paths, files, missing_data: self.missing_data, unreadable: Vec::new(), differing: Vec::new() }
+        Disappearing { host, paths, files, missing_data: self.missing_data, matched_short_paths: false, unreadable: Vec::new(), differing: Vec::new() }
     }
 
     pub(crate) fn has_paths(&self) -> bool {

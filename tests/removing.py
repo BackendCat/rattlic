@@ -561,6 +561,16 @@ def check_relative_names(parent):
     run = program("forget", "--keep-last", 1, it.folder)
     expect("a match only for the list", (run.returncode, names_in(it.folder / "snapshots")), (1, {old, new}))
 
+    # A lone child can be indistinguishable from a relative source.
+    it = Forged(parent / "dot with just a matching child", PASSWORD)
+    old = it.snapshot(under("photos", file("a")), paths=paths, time="2020-01-01T00:00:00Z")
+    it.snapshot(under("home/ada/photos", file("a")), paths=paths, program_version="rattlic 0.5.0")
+    it.index([it.close_pack()])
+    for args in ([it.folder, old], ["--keep-last", 1, it.folder]):
+        run = program("forget", "--dry-run", *args)
+        expect("conditional zero", (run.returncode, b"restic backup ." in run.stdout,
+               b"disappearing: 0 files" in run.stdout), (0, True, True))
+
     # A backup of dot inside photos can itself contain a photos folder.
     it = Forged(parent / "dot with a matching child", PASSWORD)
     tree = it.tree([file("a"), node("photos", "dir", subtree=it.tree([file("a")]))])
@@ -588,7 +598,13 @@ def check_missing_pack(parent):
     expect("healthy names", warning in program("forget", "--dry-run", repo, ids[0]).stdout, False)
     path = it.pack_path(pack)
     saved = path.read_bytes()
+    path.write_bytes(b"")
+    for flags in (["--dry-run"], []):
+        expect_refused("empty data pack", repo, "shorter", "forget", *flags, "--keep-last", 1, repo)
     path.unlink()
+    path.mkdir()
+    expect_refused("folder instead of data pack", repo, "regular file", "forget", "--keep-last", 1, repo)
+    path.rmdir()
     for flags in (["--dry-run"], []):
         expect_refused("a missing data pack", repo, "restic repair index", "forget", *flags, "--keep-last", 1, repo)
 
