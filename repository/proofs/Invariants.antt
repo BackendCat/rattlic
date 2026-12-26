@@ -1,5 +1,8 @@
 from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
+from Rattle.repository.crate.given use restore-add_parts-given
+from Rattle.repository.types use restore-Part
+from Rattle.repository.specs use Partition
 from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
 from Rattle.json.types use value-Value
 from Rattle.repository.crate.given use
@@ -310,4 +313,16 @@ search-impl-Search-a-next = record {
 abbrev pub snapshot-path_names {𝓁} : snapshot-path_names-given {𝓁, _}
 snapshot-path_names = record {
   loop-path = λ now. path_values now.paths ++ now.path-iterator ≡ now.values.now;
+}
+
+abbrev pub restore-add_parts {𝓁} : restore-add_parts-given {𝓁, _}
+restore-add_parts = record {
+  loop-i = λ now.
+      (now.count ≤ now.start) × (now.start ≤ now.i)
+      × ((now.start < length now.pieces.now) ⊎ (now.start ≡ 0))
+      × ((done : List restore-Part) × (now.parts.old ≡ now.args.parts.old ++ done)
+          × (length done ≡ now.count)
+          × ((more : List restore-Part)
+              → Partition now.file now.start (length now.pieces.now) more
+              → Partition now.file 0 (length now.pieces.now) (done ++ more)));
 }

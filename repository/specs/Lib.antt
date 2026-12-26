@@ -1,5 +1,7 @@
 -- What restic's format document says of its files. A reader has to trust this file.
 
+from Rattle.repository.types use restore-Part
+from Prim.Native.Nat use ◌<◌
 from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌≤◌
 from Rattle.aes.specs.Aes128 use cipher
 from Rattle.aes.specs.Counter use ctr
@@ -436,3 +438,12 @@ IsPlan offset (blob ∷ more) (piece ∷ rest) =
 -- Restic pack entry types in raw and compressed order.
 pack-kinds : [ code_of Data none, code_of Tree none, code_of Data (some 9), code_of Tree (some 9) ] ≡ [ 0, 1, 2, 3 ]
 pack-kinds = refl
+
+
+-- Adjacent nonempty half-open slices. Only the sole slice of an empty file may be empty.
+abbrev pub Partition : (file start limit : ℕ) → List restore-Part → Type 0
+Partition _ _ _ [] = ⊥
+Partition file start limit (part ∷ rest) =
+    (part.file ≡ file) × (part.start ≡ start)
+    × (((part.end ≡ limit) × (rest ≡ []) × ((start < limit) ⊎ (start ≡ 0)))
+       ⊎ ((start < part.end) × (part.end < limit) × Partition file part.end limit rest))

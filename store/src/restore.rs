@@ -4,6 +4,7 @@ use crate::listing::WholeIndex;
 use crate::open_folder::OpenFolder;
 use crate::room::{Extent, Free, Room};
 use crate::work::in_parallel;
+use repository::restore::{Part, add_parts, is_hole, write_of};
 use repository::{Content, Id, Index, Kind, Piece, Time, Tree, Unplaced, open_tree, plan, size_of};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{OsStr, OsString};
@@ -17,16 +18,6 @@ use std::time::{Duration, UNIX_EPOCH};
 
 /// Reopening a branch should not take one descriptor per level, or one walk from the root per level.
 const RECENT_FOLDERS: usize = 32;
-
-/// A thread takes about this many bytes of a file at once.
-const PART_BYTES: u64 = 16 << 20;
-
-/// restic cuts a run of zeros into pieces of this length, whose hash this is.
-const HOLE_BYTES: u32 = 512 << 10;
-const HOLE: Id = [
-    0x07, 0x85, 0x4d, 0x2f, 0xef, 0x29, 0x7a, 0x06, 0xba, 0x81, 0x68, 0x5e, 0x66, 0x0c, 0x33, 0x2d, 0xe3, 0x6d, 0x5d, 0x18, 0xd5,
-    0x46, 0x92, 0x7d, 0x30, 0xda, 0xad, 0x6d, 0x7f, 0xda, 0x15, 0x41,
-];
 
 /// The errors of a system call that say something of one entry, such as a name that the file system can't have. After any
 /// other, such as a full disk, there is no use in going on.
@@ -134,13 +125,6 @@ struct FileToFill {
     finish: Finish,
     parts_left: AtomicUsize,
     damaged: AtomicBool,
-}
-
-/// Some pieces of the file with the number `file`.
-struct Part {
-    file: usize,
-    start: usize,
-    end: usize,
 }
 
 /// What went wrong with a part, and did not stop the restore.
@@ -509,17 +493,7 @@ impl Work {
     /// A file without content has one part too, since a part's end is where a file is finished.
     fn add_file(&mut self, place: Place, pieces: Vec<Piece>, unplaced: Option<Id>, size: Option<u64>, finish: Finish) {
         let file = self.files.len();
-        let mut parts = 0;
-        let mut start = 0;
-        for i in 0..pieces.len() {
-            if pieces[i].end() - pieces[start].offset >= PART_BYTES && i + 1 < pieces.len() {
-                self.parts.push(Part { file, start, end: i + 1 });
-                start = i + 1;
-                parts += 1;
-            }
-        }
-        self.parts.push(Part { file, start, end: pieces.len() });
-        let parts_left = AtomicUsize::new(parts + 1);
+        let parts_left = AtomicUsize::new(add_parts(&mut self.parts, file, &pieces));
         self.files.push(FileToFill { place, pieces, unplaced, size, finish, parts_left, damaged: AtomicBool::new(false) });
     }
 }
@@ -533,13 +507,19 @@ impl FileToFill {
         let file = folder.file(&self.place.name).map_err(|error| in_file(&path(), error))?;
 
         let mut end = PartEnd::default();
-        for piece in &self.pieces[part.start..part.end] {
+        let pieces = part.slice(&self.pieces).ok_or_else(|| in_file(&path(), io::Error::other("invalid part range")))?;
+        for piece in pieces {
             if is_hole(piece) {
                 continue;
             }
             match reader.piece(index, piece) {
                 Ok(blob) => {
-                    if let Err(error) = file.write_all_at(blob.bytes(), piece.offset) {
+                    let Some((offset, bytes)) = write_of(piece, &blob) else {
+                        end.unread += 1;
+                        end.first.get_or_insert(Error::TwoLengths(crate::error::hex(&piece.blob)));
+                        continue;
+                    };
+                    if let Err(error) = file.write_all_at(bytes, offset) {
                         end.unwritten = Some(if_it_is_the_file(error)?);
                         end.failed_before_last = part.end < self.pieces.len();
                         break;
@@ -669,11 +649,6 @@ impl Restored {
             *self.owners.entry(other).or_insert(0) += 1;
         }
     }
-}
-
-/// Whether the piece is zeros. A new file has them without being written, and they take no room.
-pub(crate) fn is_hole(piece: &Piece) -> bool {
-    piece.blob == HOLE && piece.length == HOLE_BYTES
 }
 
 fn is_about_one_entry(error: &io::Error) -> bool {

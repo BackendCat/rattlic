@@ -15,6 +15,7 @@ mod name;
 mod needs;
 mod pack;
 mod plan;
+pub mod restore;
 mod sealed;
 mod search;
 mod snapshot;

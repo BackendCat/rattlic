@@ -4,6 +4,8 @@ use super::blob::Id;
 use super::index::Index;
 use super::pack::Kind;
 
+ghost { from native.List use get_elem? as item_at };
+
 #[derive(Clone, Copy)]
 pub struct Piece {
     pub blob: Id,
@@ -38,13 +40,21 @@ pub fn plan(content: &[Id], index: &Index) -> Result<Vec<Piece>, Unplaced>
 }
 
 impl Piece {
-    pub fn end(&self) -> u64 {
+    pub fn end(&self) -> u64
+        ensures { result ≡ min (self.now.offset + self.now.length) (2 ^ 64 - 1) }
+    {
         self.offset.saturating_add(self.length as u64)
     }
 }
 
 /// The size of a file that has these pieces.
-pub fn size_of(pieces: &[Piece]) -> u64 {
+pub fn size_of(pieces: &[Piece]) -> u64
+    ensures empty { pieces.now ≡ [] → result ≡ 0 }
+    ensures last {
+        (last : _) → item_at pieces.now (length pieces.now - 1) ≡ Some last
+        → result ≡ min (last.offset + last.length) (2 ^ 64 - 1)
+    }
+{
     match pieces.last() {
         Some(last) => last.end(),
         None => 0,

@@ -3,7 +3,7 @@
 use crate::error::Error;
 use crate::folder::{Packs, Top};
 use crate::open_folder::{OpenFolder, done};
-use crate::restore::is_hole;
+use repository::restore::is_hole;
 use repository::{Content, Id, Index, Node, open_tree, plan};
 use std::collections::{BTreeMap, BTreeSet};
 use std::{io, slice};

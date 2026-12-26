@@ -1,0 +1,85 @@
+//! Pure steps of a restore. Part numbers refer to occurrences, even when two pieces have the same name.
+
+use super::{Id, Named, Piece};
+
+const PART_BYTES: u64 = 16 << 20;
+
+#[derive(Clone, Copy)]
+pub struct Part {
+    pub file: usize,
+    pub start: usize,
+    pub end: usize,
+}
+
+/// Extend the shared queue without changing its prefix. Even an empty file needs one finalizer.
+pub fn add_parts(parts: &mut Vec<Part>, file: usize, pieces: &[Piece]) -> usize
+    ensures {
+        (added : _) × (parts.new ≡ parts.old ++ added) × (length added ≡ result)
+        × specs.Partition file 0 (length pieces.now) added
+    }
+{
+    let mut count: usize = 0;
+    let mut start = 0;
+    for i in 0..pieces.len() {
+        if pieces[i].end().saturating_sub(pieces[start].offset) >= PART_BYTES && i + 1 < pieces.len() {
+            parts.push(Part { file, start, end: i + 1 });
+            start = i + 1;
+            count += 1;
+        }
+    }
+    parts.push(Part { file, start, end: pieces.len() });
+    count + 1
+}
+
+/// Only these bytes may be handed to write_all_at. In particular, the length from the index must agree.
+pub fn write_of<'a>(piece: &Piece, blob: &'a Named) -> Option<(u64, &'a [u8])>
+    ensures exact {
+        (at : ℕ) (bytes : _) → result ≡ Some (at, bytes)
+        → (at ≡ piece.now.offset) × (length bytes.now ≡ piece.now.length) × (specs.sha256 bytes.now ≡ piece.now.blob)
+    }
+    ensures accepted {
+        blob.now.id ≡ piece.now.blob → length blob.now.bytes ≡ piece.now.length
+        → (bytes : _) × (result ≡ Some (piece.now.offset, bytes)) × (bytes.now ≡ blob.now.bytes)
+    }
+{
+    let bytes = blob.bytes();
+    if blob.id() == &piece.blob && bytes.len() == piece.length as usize {
+        Some((piece.offset, bytes))
+    } else {
+        None
+    }
+}
+
+
+impl Part {
+    pub fn slice<'a>(&self, pieces: &'a [Piece]) -> Option<&'a [Piece]>
+        ensures exact {
+            (part : _) → result ≡ Some part
+            → (self.now.start ≤ self.now.end) × (self.now.end ≤ length pieces.now)
+              × (part.now ≡ take (self.now.end - self.now.start) (drop self.now.start pieces.now))
+        }
+        ensures valid {
+            self.now.start ≤ self.now.end → self.now.end ≤ length pieces.now → result ≢ None
+        }
+    {
+        if self.start <= self.end && self.end <= pieces.len() {
+            Some(&pieces[self.start..self.end])
+        } else {
+            None
+        }
+    }
+}
+
+/// restic cuts a run of zeros into pieces of this length, whose hash this is.
+const HOLE_BYTES: u32 = 512 << 10;
+const HOLE: Id = [
+    0x07, 0x85, 0x4d, 0x2f, 0xef, 0x29, 0x7a, 0x06, 0xba, 0x81, 0x68, 0x5e, 0x66, 0x0c, 0x33, 0x2d, 0xe3, 0x6d, 0x5d, 0x18, 0xd5,
+    0x46, 0x92, 0x7d, 0x30, 0xda, 0xad, 0x6d, 0x7f, 0xda, 0x15, 0x41,
+];
+
+/// Whether the piece is zeros. A new file has them without being written, and they take no room.
+pub fn is_hole(piece: &Piece) -> bool
+    ensures { result ≡ true ↔ (piece.now.blob ≡ types.restore-HOLE) × (piece.now.length ≡ 524288) }
+{
+    piece.blob == HOLE && piece.length == HOLE_BYTES
+}
