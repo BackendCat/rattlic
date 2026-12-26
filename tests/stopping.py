@@ -400,7 +400,7 @@ def check_ignored_lock(it, forgotten, parent):
             if is_synced and number == moment and folder == str(copy / "index"):
                 shutil.copy(it.folder / "snapshots" / it.old, copy / "snapshots")
         run = watched_calls([PROGRAM, "prune", copy], [SYNCFS, moment], bring, PASSWORD.encode())
-        expect(f"a snapshot comes, {run.stderr}", (run.returncode, b"the repository was changed" in run.stderr), (2, True))
+        expect(f"a snapshot comes, {run.stderr}", (run.returncode, b"the folder `snapshots` was listed twice, and the names differ" in run.stderr), (2, True))
         expect("the packs that are gone", len(packs_in(forgotten) - packs_in(copy)), going)
         remove(copy)
     copy, gone = parent / "copy", []

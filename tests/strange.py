@@ -176,6 +176,7 @@ def check_failing_looks(parent):
     for command, arguments in (("prune", []), ("prune", ["--dry-run"]), ("check", []), ("backup", [])):
         for number in (STAT, LSTAT, NEWFSTATAT, STATX, OPENAT):
             wanted = 0
+            snapshot_reads = 0
             while True:
                 wanted += 1
                 copy, count, failed = parent / "copy", 0, None
@@ -198,8 +199,15 @@ def check_failing_looks(parent):
                     break
                 calls += 1
                 said = os.strerror(errno.EIO).encode() in run.stderr + run.stdout
+                if command == "backup" and number == OPENAT and failed == str(copy / "snapshots"):
+                    snapshot_reads += 1
+                    if snapshot_reads <= 2:
+                        reason, _, stopped = run.stderr.partition(os.strerror(errno.EIO).encode())
+                        expect("the failed read before its consequence", (run.returncode, b"snapshots" in reason, b"no new snapshot" in stopped), (2, True, True))
                 expect(f"{command} {arguments}, look {wanted} of the kind {number} at {failed!r} fails: {run.stdout} {run.stderr}",
                        (run.returncode != 0, said) == (True, True) or command == "check" and run.stdout == sound, True)
+            if command == "backup" and number == OPENAT:
+                expect("both snapshot listings were tried", snapshot_reads >= 2, True)
     print(f"each of {calls} failing looks is told")
 
 

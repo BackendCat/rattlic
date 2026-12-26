@@ -310,6 +310,9 @@ impl fmt::Display for Error {
                 write!(f, "{path} lies in {outer}, but behind a link, and only the link would be saved: name {leads_to} instead of it")
             }
             Error::NoPlainPath(path) => write!(f, "{} is no path that names one place: give it without `..`", shown(path)),
+            Error::NoSnapshot(error) if matches!(error.as_ref(), Error::File(..)) => {
+                write!(f, "{error}. The backup stopped, and there is no new snapshot")
+            }
             Error::NoSnapshot(error) => write!(f, "the backup stopped, and there is no new snapshot: {error}"),
             Error::UnsureSnapshot(error) => {
                 write!(f, "the backup failed at its end. If it left a snapshot, don't rely on that, and make another backup: {error}")

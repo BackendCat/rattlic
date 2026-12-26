@@ -76,7 +76,8 @@ impl Repository {
             let before = names(&self.folder.join("snapshots"))?;
             let mut snapshots = self.snapshots();
             if before.ids.iter().any(|id| snapshots.ids.binary_search(&hex(id)).is_err()) {
-                return Err(Error::UnsureSnapshots);
+                // A failed directory read also gives an empty list. Keep the disk's reason.
+                return Err(snapshots.faults.into_iter().next().unwrap_or(Error::UnsureSnapshots));
             }
             let started = now();
             let written = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned().into_bytes();
