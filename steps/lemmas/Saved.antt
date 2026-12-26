@@ -1,0 +1,60 @@
+-- Compose the checks on a leaf and its ancestors, including the synthetic folders.
+from Prim.Native.Nat use ℕ
+from Rattle.repository.specs use IsAmong, IsAtPath, IsNamedIn, sha256
+from Rattle.repository.specs.Lemmas.Among use among-behind, among-cons, among-none, first-among
+from Rattle.repository.types use Folder, tree-Node
+from Rattle.steps.specs.Saved use ReadsBack, SameNode, SameNodes, nodes_of, restored
+from Rattle.steps.types use Keep, Miss, Skip, Folder as NewFolder, saved-Answer, saved-NewNode
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+mod _ (node : saved-NewNode) where
+  kept : (answers : List saved-Answer)
+      → IsAmong (Keep node) answers → IsAmong node (nodes_of answers)
+  kept [] there = absurd (among-none (Keep node) there)
+  kept (Keep other ∷ rest) there =
+      elim (among-cons (Keep node) (Keep other) rest there) [
+        | inl same ↦ subst (λ n. IsAmong n (other ∷ nodes_of rest))
+            (grind only same) (first-among other (nodes_of rest))
+        | inr later ↦ among-behind node other (nodes_of rest) (kept rest later)
+      ]
+  kept (Miss name why ∷ rest) there =
+      elim (among-cons (Keep node) (Miss name why) rest there) [
+        | inl impossible ↦ absurd (grind only impossible)
+        | inr later ↦ kept rest later
+      ]
+  kept (Skip name why ∷ rest) there =
+      elim (among-cons (Keep node) (Skip name why) rest there) [
+        | inl impossible ↦ absurd (grind only impossible)
+        | inr later ↦ kept rest later
+      ]
+
+  paired : (read : List tree-Node) (written : List saved-NewNode)
+      → SameNodes read written → IsAmong node written
+      → (entry : tree-Node) × IsAmong entry read × SameNode entry node
+  paired read [] same there = absurd (among-none node there)
+  paired [] (other ∷ rest) same there = absurd same
+  paired (first ∷ more) (other ∷ rest) (one, others) there =
+      elim (among-cons node other rest there) [
+        | inl equal ↦ (first, first-among first more, subst (SameNode first) (sym equal) one)
+        | inr later ↦ let (entry, found, agrees) = paired more rest others later in
+            (entry, among-behind entry first more found, agrees)
+      ]
+
+  pub at-leaf : (text : List ℕ) (answers : List saved-Answer)
+      → ReadsBack text (nodes_of answers) → IsAmong (Keep node) answers
+      → (entry : tree-Node) × IsNamedIn (sha256 text) node.name entry × SameNode entry node
+  at-leaf text answers (tree, reads, _, pairs) there =
+      let (entry, found, agrees) = paired tree.nodes (nodes_of answers) pairs (kept answers there) in
+      (entry, (text, tree, refl, reads, found, agrees.1), agrees)
+
+  pub through-folder : (text below next : List ℕ) (more : List (List ℕ)) (leaf : tree-Node)
+      (answers : List saved-Answer)
+      → ReadsBack text (nodes_of answers) → IsAmong (Keep node) answers
+      → node.content ≡ NewFolder below
+      → IsAtPath below (next ∷ more) leaf
+      → IsAtPath (sha256 text) (node.name ∷ next ∷ more) leaf
+  through-folder text below next more leaf answers reads there child found =
+      let (folder, named, agrees) = at-leaf text answers reads there in
+      (folder, below, named, agrees.0 ∙ ap restored child, found)

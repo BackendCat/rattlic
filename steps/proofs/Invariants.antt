@@ -23,6 +23,12 @@ from std.List use List, [], ◌++◌
 from std.Logic use ◌⊎◌
 from std.Path use ◌≡◌
 
+from Rattle.steps.crate.given use saved-account-given, saved-correspond-given
+from Rattle.steps.specs.Saved use names_of, nodes_of, missed, skipped
+from std.Logic use ◌↔◌
+from Rattle.steps.crate.given use saved-same_nodes-given
+from Rattle.steps.specs.Saved use SameNodes
+
 abbrev pub impl-Steps-lists_all {𝓁} : impl-Steps-lists_all-given {𝓁, _}
 impl-Steps-lists_all = record {
   loop-key = λ now.
@@ -222,4 +228,28 @@ prune-impl-Cleaning-drop_indexes = record {
       × AreDone
           (λ (file : prune-IndexFile). has_name now.gone file.id ≡ false → IsAmong file now.kept)
           now.args.self.old.files now.file-iterator;
+}
+
+
+abbrev pub saved-correspond {𝓁} : saved-correspond-given {𝓁, _}
+saved-correspond = record {
+  loop-answer = λ now.
+    now.left.now ≡ names_of now.answer-iterator ↔ now.names.now ≡ names_of now.answers.now;
+}
+
+abbrev pub saved-account {𝓁} : saved-account-given {𝓁, _}
+saved-account = record {
+  loop-answer = λ now.
+    (now.nodes ++ nodes_of now.answer-iterator ≡ nodes_of now.args.answers)
+    × (now.missing.old ++ missed now.path.bytes.now now.answer-iterator
+        ≡ now.args.missing.old ++ missed now.path.bytes.now now.args.answers)
+    × (now.left_out.old ++ skipped now.path.bytes.now now.answer-iterator
+        ≡ now.args.left_out.old ++ skipped now.path.bytes.now now.args.answers);
+}
+
+
+abbrev pub saved-same_nodes {𝓁} : saved-same_nodes-given {𝓁, _}
+saved-same_nodes = record {
+  loop-entry = λ now.
+    SameNodes now.entry-iterator now.left.now ↔ SameNodes now.read.now now.nodes.now;
 }

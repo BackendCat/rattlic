@@ -15,6 +15,10 @@ pub mod Lemmas
 -- A disk that many programs use, and that may lose its power.
 pub mod Disk
 pub mod Protocol
+pub mod Saved
+pub from Rattle.steps.specs.Saved use name_of, names_of, nodes_of, missed, skipped
+pub from Rattle.steps.specs.Saved use SameContent, SameNode, SameNodes, ReadsBack
+pub from Rattle.repository.specs use NamesPaths, NamesTree
 pub mod Backup
 pub from Rattle.steps.specs.Backup use accepts, needs_mark
 -- Which snapshots may be forgotten.

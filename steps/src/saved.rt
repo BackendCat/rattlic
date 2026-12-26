@@ -1,0 +1,185 @@
+//! Accounting for a folder, including the synthetic folders above the requested paths.
+
+use repository::{Id, Time};
+use std::ffi::OsStr;
+use std::io;
+use std::os::unix::ffi::OsStrExt;
+use std::path::{Path, PathBuf};
+
+/// An entry of a folder as it goes into the folder's listing.
+#[derive(Drop)]
+pub struct NewNode {
+    pub name: Vec<u8>,
+    pub content: NewContent,
+    /// As `stat` gives it.
+    pub mode: u32,
+    pub modified: Time,
+    pub changed: Time,
+    pub user: (u32, Vec<u8>),
+    pub group: (u32, Vec<u8>),
+    pub inode: u64,
+    pub file_system: u64,
+    pub links: u64,
+    pub attributes: Vec<(String, Vec<u8>)>,
+}
+
+#[derive(Drop)]
+pub enum NewContent {
+    /// Its pieces, and how many bytes they have together.
+    File(Vec<Id>, u64),
+    Folder(Id),
+    Link(Vec<u8>),
+    /// The number of the device.
+    Device(u64),
+    Pipe,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub enum Skipped {
+    Socket,
+    /// Linux makes up what is in there.
+    System,
+    Recovery,
+    Repository,
+}
+
+/// A local error still accounts for the name. An error that stops the backup never gets here.
+#[derive(Drop)]
+pub enum Answer {
+    Keep(NewNode),
+    Miss(Vec<u8>, io::Error),
+    Skip(Vec<u8>, Skipped),
+}
+
+#[derive(Debug, Drop)]
+pub enum Unsaved {
+    /// Nothing of it is in the snapshot.
+    Entry(io::Error),
+    /// The file is there, but may be a mix of what it was at several moments.
+    Changed,
+    /// It was asked for, and nothing of it is in the snapshot.
+    LeftOut,
+    /// It was asked for, and something else got its name while the backup ran. One of the two is in the snapshot.
+    Replaced,
+    /// It is there without its extended attributes, or without some of them.
+    Attributes(io::Error),
+}
+
+impl Answer {
+    fn name(&self) -> &[u8]
+        ensures { result.now ≡ specs.name_of self.now }
+    {
+        match self {
+            Answer::Keep(node) => &node.name,
+            Answer::Miss(name, _) => name,
+            Answer::Skip(name, _) => name,
+        }
+    }
+}
+
+/// The workers must give one answer per supplied name, in order. No shortening by zip.
+fn correspond(names: &[Vec<u8>], answers: &[Answer]) -> bool
+    ensures { result ≡ true ↔ names.now ≡ specs.names_of answers.now }
+{
+    let mut left = names;
+    for answer in answers {
+        let Some((name, more)) = left.split_first() else { return false };
+        if name.as_slice() != answer.name() {
+            return false;
+        }
+        left = more;
+    }
+    left.is_empty()
+}
+
+/// Each occurrence goes to exactly one output, in input order, with its payload.
+pub fn account(
+    path: &Path, names: &[Vec<u8>], answers: Vec<Answer>,
+    missing: &mut Vec<(PathBuf, Unsaved)>, left_out: &mut Vec<(PathBuf, Skipped)>,
+) -> Option<Vec<NewNode>>
+    ensures {
+        (result ≡ None ↔ names.now ≢ specs.names_of answers)
+        × ((nodes : _) → result ≡ Some nodes →
+            (names.now ≡ specs.names_of answers)
+            × (nodes ≡ specs.nodes_of answers)
+            × (missing.new ≡ missing.old ++ specs.missed path.bytes.now answers)
+            × (left_out.new ≡ left_out.old ++ specs.skipped path.bytes.now answers))
+    }
+{
+    if !correspond(names, &answers) {
+        return None;
+    }
+    let mut nodes = Vec::new();
+    for answer in answers {
+        match answer {
+            Answer::Keep(node) => nodes.push(node),
+            Answer::Miss(name, error) => missing.push((path.join(OsStr::from_bytes(&name)), Unsaved::Entry(error))),
+            Answer::Skip(name, why) => left_out.push((path.join(OsStr::from_bytes(&name)), why)),
+        }
+    }
+    Some(nodes)
+}
+
+/// Called on the final report, after the checks for changed files and requested paths.
+pub fn has_problem(missing: &[(PathBuf, Unsaved)], marked: bool, clock: bool, faults: bool) -> bool
+    ensures { result ≡ false ↔ (missing.now ≡ []) × (marked ≡ false) × (clock ≡ false) × (faults ≡ false) }
+{
+    marked || clock || !missing.is_empty() || faults
+}
+
+fn same_content(read: &repository::Content, written: &NewContent) -> bool
+    ensures { result ≡ true ↔ specs.SameContent read.now written.now }
+{
+    use repository::Content;
+    match (read, written) {
+        (Content::File(read), NewContent::File(pieces, _)) => read == pieces,
+        (Content::Folder(read), NewContent::Folder(tree)) => read == tree,
+        (Content::Link(read), NewContent::Link(target)) => read == target,
+        (Content::Special, NewContent::Device(_) | NewContent::Pipe) => true,
+        _ => false,
+    }
+}
+
+fn same_node(read: &repository::Node, node: &NewNode) -> bool
+    ensures { result ≡ true ↔ specs.SameNode read.now node.now }
+{
+    same_content(&read.content, &node.content) && read.name == node.name
+        && read.permissions == node.mode & 0o777 && read.modified == node.modified
+}
+
+fn same_nodes(read: &[repository::Node], nodes: &[NewNode]) -> bool
+    ensures { result ≡ true ↔ specs.SameNodes read.now nodes.now }
+{
+    let mut left = nodes;
+    for entry in read {
+        let Some((node, more)) = left.split_first() else { return false };
+        if !same_node(entry, node) {
+            return false;
+        }
+        left = more;
+    }
+    left.is_empty()
+}
+
+/// The restore reader finds the same names and content in order, including every child tree id.
+pub fn reads_back(text: &[u8], nodes: &[NewNode]) -> bool
+    ensures { result ≡ true → specs.ReadsBack text.now nodes.now }
+{
+    let Some(tree) = repository::read_tree(text) else { return false };
+    tree.odd.is_empty() && same_nodes(&tree.nodes, nodes)
+}
+
+/// The root tree and the requested paths, in their on-disk (UTF-8) spelling.
+pub fn checked_snapshot(text: &[u8], root: &Id, paths: &[Vec<u8>]) -> Option<repository::Snapshot>
+    ensures {
+        (snapshot : _) → result ≡ Some snapshot →
+        (snapshot.tree ≡ root.now) × (snapshot.paths ≡ paths.now) × specs.NamesTree root.now text.now
+        × specs.NamesPaths paths.now text.now
+    }
+{
+    let snapshot = repository::read_snapshot(text)?;
+    if snapshot.tree != *root || snapshot.paths.as_slice() != paths {
+        return None;
+    }
+    Some(snapshot)
+}

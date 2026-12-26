@@ -1,0 +1,64 @@
+from Prim.Native.Nat use ℕ
+from Rattle.steps.types use Keep, Miss, Skip, saved-Answer, saved-NewNode, saved-Skipped
+from std.List use List, [], ◌∷◌
+
+from Rattle.std.specs.System.Path.Parts use joined
+from Rattle.std.types use path-buffer-PathBuf
+from Rattle.steps.types use saved-Unsaved, Entry
+from Prim.Native.Nat use bit_and
+from Rattle.repository.specs use Pairwise, ReadsTree
+from Rattle.repository.types use File, Folder, Link, Special, tree-Content, tree-Node, tree-Tree
+from Rattle.steps.types use
+    File as NewFile, Folder as NewFolder, Link as NewLink, Pipe, Device, saved-NewContent
+from std.Path use ◌≡◌
+
+abbrev pub name_of : saved-Answer → List ℕ
+name_of (Keep node) = node.name
+name_of (Miss name _) = name
+name_of (Skip name _) = name
+
+abbrev pub names_of : List saved-Answer → List (List ℕ)
+names_of [] = []
+names_of (a ∷ rest) = name_of a ∷ names_of rest
+
+abbrev pub nodes_of : List saved-Answer → List saved-NewNode
+nodes_of [] = []
+nodes_of (Keep node ∷ rest) = node ∷ nodes_of rest
+nodes_of (_ ∷ rest) = nodes_of rest
+
+
+-- As in std::io::Error, the model sees errno or zero for a custom message.
+abbrev pub missed : List ℕ → List saved-Answer → List (path-buffer-PathBuf × saved-Unsaved)
+missed parent [] = []
+missed parent (Miss name error ∷ rest) = (record { bytes = joined parent name }, Entry error) ∷ missed parent rest
+missed parent (_ ∷ rest) = missed parent rest
+
+abbrev pub skipped : List ℕ → List saved-Answer → List (path-buffer-PathBuf × saved-Skipped)
+skipped parent [] = []
+skipped parent (Skip name why ∷ rest) = (record { bytes = joined parent name }, why) ∷ skipped parent rest
+skipped parent (_ ∷ rest) = skipped parent rest
+
+
+abbrev pub restored : saved-NewContent → tree-Content
+restored (NewFile ids _) = File ids
+restored (NewFolder id) = Folder id
+restored (NewLink path) = Link path
+restored Pipe = Special
+restored (Device _) = Special
+
+abbrev pub SameContent : tree-Content → saved-NewContent → Type 0
+SameContent read written = read ≡ restored written
+
+abbrev pub SameNode : tree-Node → saved-NewNode → Type 0
+SameNode entry node =
+    SameContent entry.content node.content
+    × (entry.name ≡ node.name)
+    × (entry.permissions ≡ bit_and node.mode 511)
+    × (entry.modified ≡ node.modified)
+
+abbrev pub SameNodes : List tree-Node → List saved-NewNode → Type 0
+SameNodes = Pairwise SameNode
+
+abbrev pub ReadsBack : List ℕ → List saved-NewNode → Type 0
+ReadsBack text nodes = (tree : tree-Tree) × ReadsTree tree text
+    × (tree.odd ≡ []) × SameNodes tree.nodes nodes
