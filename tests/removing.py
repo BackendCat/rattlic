@@ -434,7 +434,9 @@ def check_disappearing(parent):
             return node(name, "file", content=[], size=0)
         files = [empty(name) for name in ["a b", "b", "c", "d", "e", "f", r"g\xfe", r"g\xff"]]
         tree = it.tree([*files, empty("same")])
-        first, newer = [snapshot(tree, time=f"2020-01-0{i}T00:00:00Z") for i in (1, 2)]
+        # Different trees force both visits even with the subtree cache.
+        first = snapshot(it.tree(files), time="2020-01-01T00:00:00Z")
+        newer = snapshot(tree, time="2020-01-02T00:00:00Z")
         snapshot(tree, hostname="elsewhere")
         snapshot(it.tree([empty("renamed"), node("same", "file", size=1, content=[full])]))
         it.index([*it.packs, it.close_pack()])
