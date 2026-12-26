@@ -110,6 +110,12 @@ def check(parent):
         for name in arrived:
             (folder / "snapshots" / name).unlink()
 
+    odd = folder / "snapshots" / "unrecognized"
+    odd.touch()
+    _, why = invoke(folder, "catalog", status=1, why=b"unrecognized")
+    expect("unchanged odd name", b"changed while" in why, False)
+    odd.unlink()
+
     # An unfinished copy can hide the latest snapshot.
     incomplete = folder / "snapshots" / (key + ".partial")
     incomplete.touch()
@@ -144,6 +150,8 @@ def check(parent):
     expect("corrupt", invoke(folder, "stream", key, "file", status=2, why=b"byte 5")[0], b"first")
     pack.unlink()
     expect("late loss", invoke(folder, "stream", key, "file", status=2, why=b.encode())[0], b"first")
+    # Inventory covers the metadata. The missing pack affects only payload reads.
+    expect("logical inventory", invoke(folder, "inventory", key, "/")[0].splitlines(), lines)
     (folder / "config").write_bytes(seal(b'{"version":42}'))
     for mode in ("catalog", "key"):
         invoke(folder, mode, status=2)

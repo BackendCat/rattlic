@@ -35,9 +35,19 @@ impl Reader {
         let mut read: Vec<&str> = found.iter().map(|item| item.id.as_str()).collect();
         read.sort_unstable();
         match names(&self.0.folder.join("snapshots")) {
-            Ok(now) if now.ids.iter().map(|id| hex(id)).eq(ids.iter().cloned())
-                && now.others.is_empty() && now.unfinished.len() + now.left_behind.len() == unfinished.len() => {}
-            Ok(_) => faults.push(Error::Changed),
+            Ok(mut now) => {
+                let odd = faults.iter().filter_map(|error| match error {
+                    Error::OddName(path) => Some(path),
+                    _ => None,
+                });
+                now.unfinished.extend(now.left_behind);
+                now.unfinished.sort();
+                if !now.ids.iter().map(|id| hex(id)).eq(ids.iter().cloned())
+                    || now.unfinished != unfinished || !now.others.iter().eq(odd)
+                {
+                    faults.push(Error::Changed);
+                }
+            }
             Err(error) => faults.push(error),
         }
         let whole = complete(ids.concat().as_bytes(), read.concat().as_bytes(), unfinished.len(), faults.len());
