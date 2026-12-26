@@ -57,7 +57,10 @@ impl Repository {
 
     /// The index of all that is there, for a restore: what the index files say, and the packs that they don't name.
     pub(crate) fn whole_index(&self, faults: &mut Vec<Error>) -> WholeIndex {
-        let mut packs = self.readable_packs(faults);
+        self.with_unlisted(self.readable_packs(faults), faults)
+    }
+
+    pub(crate) fn with_unlisted(&self, mut packs: Vec<Pack>, faults: &mut Vec<Error>) -> WholeIndex {
         let mut unread = Vec::new();
         let unlisted = self.unlisted_packs(&packs, &mut unread);
         let unlisted = self.described(&unlisted, &mut unread);

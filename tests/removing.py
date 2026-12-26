@@ -514,6 +514,45 @@ def check_relative_names(parent):
     expect("a match only for the list", (run.returncode, names_in(it.folder / "snapshots")), (1, {old, new}))
 
 
+def check_missing_pack(parent):
+    it = Forged(parent / "missing data", PASSWORD)
+    ids = []
+    for year in (2020, 2021):
+        blob = it.blob("data", bytes([year % 10]))
+        pack = it.close_pack()
+        tree = it.tree([node("a", "file", content=[blob], size=1)])
+        ids.append(it.snapshot(tree, paths=["/a"], time=f"{year}-01-01T00:00:00Z"))
+        it.close_pack()
+    index = it.folder / "index" / it.index(it.packs)
+    repo = it.folder
+    warning = b"check --read-data"
+    expect("healthy names", warning in program("forget", "--dry-run", repo, ids[0]).stdout, False)
+    path = it.pack_path(pack)
+    saved = path.read_bytes()
+    path.unlink()
+    for flags in (["--dry-run"], []):
+        expect_refused("a missing data pack", repo, "restic repair index", "forget", *flags, "--keep-last", 1, repo)
+
+    def warned(*flags):
+        run = program("forget", *flags, repo, ids[0])
+        expect("named status and one warning", (run.returncode, run.stdout.count(warning)), (0, 1))
+        expect("damage before the list", b"damaged" in run.stdout.splitlines()[0] and warning in run.stdout.splitlines()[0], True)
+
+    warned("--dry-run")
+    index.unlink()
+    # After an index repair the tree can still name an absent piece.
+    repaired = it.folder / "index" / it.index([one for one in it.packs if one != pack])
+    warned("--dry-run")
+    path.write_bytes(saved)
+    repaired.write_bytes(b"bad index")
+    warned("--dry-run")
+    repaired.unlink()
+    it.index(it.packs)
+    path.unlink()
+    warned()
+    expect("only the named snapshot went", names_in(repo / "snapshots"), {ids[1]})
+
+
 def check_advice(parent):
     it = Forged(parent / "repair", PASSWORD)
     it.finish(it.tree([]))
@@ -634,6 +673,7 @@ def main():
         check_reviewed(parent)
         check_disappearing(parent)
         check_relative_names(parent)
+        check_missing_pack(parent)
         check_advice(parent)
         check_unreadable(parent)
         check_keep_last(parent)

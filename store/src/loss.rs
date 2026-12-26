@@ -17,6 +17,7 @@ pub(crate) struct Coverage {
     // Candidates are read newest first. A shared subtree therefore needs only its first visit.
     last: BTreeMap<PathBuf, Id>,
     originals: BTreeMap<PathBuf, PathBuf>,
+    missing_data: bool,
     contents: BTreeSet<Vec<Id>>,
     // Equal trees at different paths can lose different files.
     measured: BTreeMap<(PathBuf, Id), Measured>,
@@ -99,12 +100,13 @@ pub struct Disappearing {
     pub host: Vec<u8>,
     pub paths: Vec<Vec<u8>>,
     pub files: Vec<(PathBuf, String)>,
+    pub(crate) missing_data: bool,
     pub differing: Vec<String>,
     pub unreadable: Vec<(String, bool)>,
 }
 
 impl Coverage {
-    /// For named removals we also want the readable part of damaged trees. No size or data checks here.
+    /// For named removals we also want the readable part of damaged trees. Check references without reading data.
     /// The aliases are for this list alone, after the choice of snapshots.
     pub(crate) fn paths(
         &mut self, reader: &mut Packs, index: &Index, root: Id, id: Id, stays: bool,
@@ -133,7 +135,9 @@ impl Coverage {
                 let path = folder.join(OsStr::from_bytes(&node.name));
                 match node.content {
                     Content::Folder(child) => waiting.push((path, child)),
-                    Content::File(_) => {
+                    Content::File(blobs) => {
+                        // A rebuilt index may no longer name the lost pack.
+                        self.missing_data |= blobs.iter().any(|blob| index.find(Kind::Data, blob).is_empty());
                         let full = aliases.iter().find_map(|(short, full)| {
                             let rest = path.strip_prefix(short).ok()?;
                             Some(if rest == Path::new("") { full.clone() } else { full.join(rest) })
@@ -169,7 +173,7 @@ impl Coverage {
         if relative {
             files.sort();
         }
-        Disappearing { host, paths, files, unreadable: Vec::new(), differing: Vec::new() }
+        Disappearing { host, paths, files, missing_data: self.missing_data, unreadable: Vec::new(), differing: Vec::new() }
     }
 
     pub(crate) fn has_paths(&self) -> bool {

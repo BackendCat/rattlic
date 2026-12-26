@@ -9,7 +9,7 @@ use crate::loss::{Coverage, Disappearing, Measured};
 use crate::maker::now;
 use crate::remove::Removed;
 use crate::texts::Maker;
-use repository::{Id, Index};
+use repository::{Id, Index, Pack};
 use std::ffi::OsStr;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
@@ -31,6 +31,7 @@ pub struct Chosen {
     pub going: Vec<Found>,
     /// Those of which nobody can say what group they are in. They stay, unless they were named.
     pub unclear: Vec<Found>,
+    pub damaged: bool,
     pub tagged: Vec<String>,
     pub disappearing: Vec<Disappearing>,
     pub held: Vec<(Found, Held)>,
@@ -74,6 +75,7 @@ impl Repository {
         if let Some(fault) = faults.into_iter().next() {
             return Err(fault);
         }
+        let mut damaged = false;
         let mut tagged = BTreeSet::new();
         let mut disappearing = Vec::new();
         let mut reasons = BTreeMap::new();
@@ -82,7 +84,7 @@ impl Repository {
                 if let Some(id) = ids.iter().find(|id| !found.iter().any(|found| found.id == **id)) {
                     return Err(Error::NoSuchSnapshot(id.clone()));
                 }
-                disappearing = self.named_paths(&found, ids)?;
+                (disappearing, damaged) = self.named_paths(&found, ids)?;
                 these(&ids.iter().map(|id| id_of(id)).collect::<Vec<Id>>())
             }
             Unwanted::AllButLast(count, tags) => {
@@ -106,7 +108,7 @@ impl Repository {
         };
         let gone: BTreeSet<Id> = removals.iter().map(|removal| *removal.id()).collect();
         let tagged = tagged.iter().map(|id| hex(id)).collect();
-        let mut chosen = Chosen { going: Vec::new(), unclear: Vec::new(), held: Vec::new(), disappearing, tagged };
+        let mut chosen = Chosen { going: Vec::new(), unclear: Vec::new(), held: Vec::new(), disappearing, damaged, tagged };
         for one in found {
             let id = id_of(&one.id);
             if gone.contains(&id) {
@@ -120,13 +122,27 @@ impl Repository {
         Ok((chosen, removals))
     }
 
-    fn named_paths(&self, found: &[Found], ids: &BTreeSet<String>) -> Result<Vec<Disappearing>, Error> {
+    /// Check even packs that contain only file data. No need to open them.
+    fn check_pack_names(&self, packs: &[Pack]) -> Result<(), Error> {
+        let present: BTreeSet<_> = self.present_packs()?.into_iter().collect();
+        if let Some(pack) = packs.iter().find(|pack| !present.contains(&pack.id)) {
+            return Err(Error::Gone(self.pack_path(&pack.id)));
+        }
+        Ok(())
+    }
+
+    fn named_paths(&self, found: &[Found], ids: &BTreeSet<String>) -> Result<(Vec<Disappearing>, bool), Error> {
         let mut groups: BTreeMap<_, Vec<_>> = BTreeMap::new();
         for snapshot in found.iter().rev() {
             let one = taken(snapshot);
             groups.entry((one.host, one.paths)).or_default().push(snapshot);
         }
-        let index = self.whole_index(&mut Vec::new()).index;
+        let mut faults = Vec::new();
+        let packs = self.readable_packs(&mut faults);
+        let missing = self.check_pack_names(&packs).is_err();
+        let whole = self.with_unlisted(packs, &mut faults);
+        let index = whole.index;
+        let damaged = missing || !faults.is_empty() || !whole.unread.is_empty();
         let mut reader = Packs::new(self);
         let mut reports = Vec::new();
         for ((host, paths), group) in groups {
@@ -135,7 +151,8 @@ impl Repository {
             }
             reports.push(self.group_paths(&mut reader, &index, host, paths, &group, |one| ids.contains(&one.id))?);
         }
-        Ok(reports)
+        let damaged = damaged || reports.iter().any(|report| report.missing_data || !report.unreadable.is_empty());
+        Ok((reports, damaged))
     }
 
     /// Newest first. Compare the same names across writers, but report the spelling that restore takes.
@@ -229,6 +246,7 @@ impl Repository {
         if let Some(fault) = faults.into_iter().next() {
             return Err(fault);
         }
+        self.check_pack_names(&packs)?;
 
         let mut reader = Packs::new(self);
         let mut removals = Vec::new();

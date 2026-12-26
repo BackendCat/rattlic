@@ -23,9 +23,12 @@ pub fn forget(folder: &Path, ids: &[&Path], keep_last: Option<&[u8]>, tags: BTre
 
     let renewal = Duration::from_secs(LOCK_RENEWAL_SECONDS);
     let chosen = if is_trial { repository.unwanted(&unwanted)? } else { repository.forget(&unwanted, renewal)? };
-    let Chosen { going: found, unclear, held, disappearing, tagged } = chosen;
+    let Chosen { going: found, unclear, held, disappearing, damaged, tagged } = chosen;
     let what = if is_trial { "would be removed" } else { "removed" };
     let mut lines: Vec<String> = found.iter().map(|found| format!("{what}: {}", described(found, digits))).collect();
+    if damaged {
+        lines.insert(0, format!("warning: some copies counted here may be damaged. Run rattlic check --read-data -- {} first", shown(folder)));
+    }
     for id in tagged {
         lines.push(format!("held by tag: {}", &id[..digits]));
     }
@@ -36,11 +39,11 @@ pub fn forget(folder: &Path, ids: &[&Path], keep_last: Option<&[u8]>, tags: BTre
             lines.push(format!("disappearing: {} {which}", counted(group.files.len(), "file")));
         } else {
             lines.push(format!("disappearing: count unknown {which}"));
-            for id in group.differing {
+            for id in &group.differing {
                 lines.push(format!("disappearing: names differ in snapshot {}. Some paths may stay or be missing from this list", &id[..digits]));
             }
-            for (id, stays) in group.unreadable {
-                let why = if stays { "some files listed may stay" } else { "some files or newer copies may be missing from this list" };
+            for (id, stays) in &group.unreadable {
+                let why = if *stays { "some files listed may stay" } else { "some files or newer copies may be missing from this list" };
                 lines.push(format!("disappearing: unreadable listing in {}. {why}", &id[..digits]));
             }
         }
