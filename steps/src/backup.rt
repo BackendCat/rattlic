@@ -7,32 +7,11 @@ pub fn may_start_history(has_index: bool, has_pack: bool) -> bool
     !has_index && !has_pack
 }
 
-/// A tie also leaves the order of the two backups uncertain.
-pub fn clock_warning(start: &repository::Time, last: &repository::Time) -> bool
-    ensures { result ≡ true ↔ specs.is_later start.now last.now ≡ false }
-{
-    start.seconds < last.seconds || start.seconds == last.seconds && start.nanoseconds <= last.nanoseconds
-}
-
-/// The two path lists are sorted by their bytes before comparing.
-pub fn same_group(host: &[u8], paths: &[Vec<u8>], other: &repository::Snapshot) -> bool
-    ensures { result ≡ specs.same_group host.now paths.now other.now }
-{
-    host == other.hostname.as_slice() && paths == other.paths.as_slice()
-}
-
 /// Reading the names can advance the access time, so it has no part in this test.
 pub fn folder_changed(before: &repository::Time, after: &repository::Time, metadata_before: &repository::Time, metadata_after: &repository::Time) -> bool
     ensures { result ≡ false ↔ (before.now ≡ after.now) × (metadata_before.now ≡ metadata_after.now) }
 {
     before != after || metadata_before != metadata_after
-}
-
-/// Ignore unsuccessful attempts even if there have been many in a row.
-pub fn counts(start: &repository::Time, time: &repository::Time, marked: bool) -> bool
-    ensures { result ≡ true ↔ (marked ≡ false) × (specs.is_later time.now start.now ≡ false) }
-{
-    !marked && (time.seconds < start.seconds || time.seconds == start.seconds && time.nanoseconds <= start.nanoseconds)
 }
 
 /// What the last counting snapshot says about a gap in this one.

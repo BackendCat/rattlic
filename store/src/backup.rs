@@ -16,10 +16,11 @@ use crate::work::in_parallel;
 use chunking::Cutter;
 use repository::{Id, Pack, read_snapshot};
 use std::collections::BTreeSet;
+use std::mem::take;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
-use steps::backup::{clock_warning, same_group};
+use steps::{Taken, is_later};
 
 /// A snapshot that is on the disk with all that it needs.
 pub struct Backup {
@@ -63,34 +64,19 @@ impl Repository {
             self.prepare_history()?;
 
             // Take the time after listing. Another backup may finish before this one does.
-            let mut history = self.snapshots();
+            let mut snapshots = self.snapshots();
             let started = now();
             let written = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned().into_bytes();
             let named: Vec<_> = requests.keys().map(|place| written(place.as_os_str().as_bytes())).collect();
-            let host = written(&maker.hostname);
             let mut paths = named.clone();
             paths.sort();
-            for found in &mut history.found {
-                found.snapshot.paths.sort();
-            }
-            let group = history.found.iter().filter(|found| same_group(&host, &paths, &found.snapshot));
-            let last = group.clone().next_back();
-            let parent = last.map(|found| found.id.as_str());
-            let clock = last.filter(|last| clock_warning(&started, &last.snapshot.time)).map(|last| last.id.clone());
-            let accept = accept_missing.and_then(|prefix| {
-                let mut ids = history.ids.iter().filter(|id| id.starts_with(prefix));
-                let id = ids.next()?;
-                if prefix.is_empty() || ids.next().is_some() {
-                    return None;
-                }
-                group.clone().find(|one| one.id == *id)
-            });
-            let comparison = History::new(&history.found, group, started, accept, !history.faults.is_empty());
-            let mut faults = history.faults;
+            // It gets its id when it is written.
+            let this = Taken { id: Id::default(), time: started, parent: None, marked: false, host: written(&maker.hostname), paths };
+            let mut faults = take(&mut snapshots.faults);
+            let history = History::new(&snapshots, &this, accept_missing, &mut faults);
+            let parent = history.last.map(|last| last.id.as_str());
+            let clock = history.last.filter(|last| !is_later(&started, &last.snapshot.time)).map(|last| last.id.clone());
 
-            if let Some(prefix) = accept_missing.filter(|_| accept.is_none()) {
-                faults.push(Error::NotAccepted(prefix.to_string()));
-            }
             let packs = self.usable_packs(&mut faults);
             self.sync_found()?;
             let packer = Packer::new(self, watch, &packs);
@@ -102,7 +88,7 @@ impl Repository {
             if !steps.may_write_snapshot() {
                 return Err(Error::Unreadable("a piece that this backup needs"));
             }
-            let mark = self.compare(comparison, &requests, &saved, &packs, &mut faults);
+            let mark = self.compare(history, &requests, &saved, &packs, &mut faults);
             saved.check_folders();
             watch.go_on()?;
             lock.expect_held()?;

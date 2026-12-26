@@ -103,7 +103,7 @@ def check_mount(parent):
     expect("what is in the mount", nodes(repository, ours["id"], source / "mount"), nodes(repository, theirs["id"], source / "mount"))
     expect("its content", restic(repository, "dump", ours["id"], source / "mount" / "a"), "a\n")
     run = program("backup", repository, source)
-    expect("unmounted since the backup", (run.returncode, b"tagged incomplete" in run.stdout, b"/mount" in run.stdout), (1, True, True))
+    expect("unmounted since the backup", (run.returncode, b"incomplete: " in run.stdout, b"/mount" in run.stdout), (1, True, True))
     print("what is mounted in a folder is saved too, but not `/proc`")
 
 
@@ -127,7 +127,7 @@ def check_commands(parent, version):
         (source / "1").chmod(0)
         run = program("backup", repository, source)
         (source / "1").chmod(0o600)
-        expect(f"mark before {what}", (run.returncode, b"tagged incomplete" in run.stdout), (1, True))
+        expect(f"mark before {what}", (run.returncode, b"incomplete: " in run.stdout), (1, True))
         marked = snapshots(repository)[-1]
         expect("restic reads the tag", marked["tags"], ["incomplete"])
         expect("parent written", bool(marked.get("parent")), True)

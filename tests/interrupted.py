@@ -350,7 +350,7 @@ def check_changing_files(repository, source, parent):
         lines = [line for line in run.stdout.splitlines() if line.startswith(b"missing: ")]
         expect(f"{what}: {lines}", (run.returncode, len(lines), all(reason in line for reason, line in zip(reasons, lines))), (1, len(reasons), True))
         expect(f"{what}, the last line", run.stdout.splitlines()[-1].startswith(b"NOT COMPLETE"), True)
-        expect(f"{what}, a missing entry marks but a busy file does not", b"tagged incomplete" in run.stdout, not saved)
+        expect(f"{what}, a missing entry marks but a busy file does not", b"incomplete: " in run.stdout, not saved)
         expect_sound(what, repository)
         run = program("list", repository, "latest", source)
         expect(f"{what}, whether it is saved", b"file 5" in run.stdout, saved)

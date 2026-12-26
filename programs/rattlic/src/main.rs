@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Duration;
 use store::{
-    Backup, Depth, Entry, EntryKind, Error, Found, Hit, LOCK_RENEWAL_SECONDS, LeftOut, Missing, ODD_ENTRY, Report,
+    Backup, Depth, Entry, EntryKind, Error, Found, Gap, Hit, LOCK_RENEWAL_SECONDS, LeftOut, Mark, Missing, ODD_ENTRY, Report,
     Repository, Restored, Room, Skipped, Snapshots, Unsaved, in_words, in_words_exactly, quoted,
 };
 
@@ -38,13 +38,13 @@ NAME is the name of a file or a folder, or a part of it, in capitals or small le
 SNAPSHOT is the start of a snapshot's id, or `latest` for the last of all hosts and paths, or of HOST.
 PATH is a file or a folder of the snapshot, as `list` prints it. Without it, all is meant. What follows `--` is no option.
 For `backup` it is one of this machine, and all that lies in it is saved.
-With --accept-missing ID only gaps also present in that snapshot of this host and paths are accepted.
-`forget` removes snapshots named by 8 digits of their id or more. With `--keep-last N` it needs N later snapshots of the same host
-and paths without the tag `incomplete`. It keeps future snapshots and those that would lose half their files or bytes or more.
-What they needed is still there. `prune` removes the packs that hold nothing needed, and leaves
-unneeded data in the others, so to get rid of a secret use `restic prune --max-unused 0`. Neither can be undone. `--dry-run` only says
-what would be removed. Never run them beside rustic, which has no lock. `backup` has one, and the other commands have none: if one of
-those says that a file is not there, and `prune` ran at the same time, run it again.
+A snapshot that lacks what an earlier one has gets the tag `incomplete`. With `--accept-missing ID` it may lack what snapshot ID lacks.
+`forget` removes these snapshots, each named by 8 digits of its id or more. With `--keep-last N`, one goes if N later ones of the same
+host and paths count: incomplete ones don't, nor do those from the future. One stays if half of its files or bytes would be lost.
+What they needed is still there. `prune` removes the packs that hold nothing needed, and leaves unneeded data in the others, so to get
+rid of a secret use `restic prune --max-unused 0`. Neither can be undone. `--dry-run` only says what would be removed. Never run them
+beside rustic, which has no lock. `backup` has one, and the other commands have none: if one of those says that a file is not there,
+and `prune` ran at the same time, run it again.
 TARGET is a folder that does not exist yet. What is restored is put into it.
 The password comes from the file that RESTIC_PASSWORD_FILE names, from RESTIC_PASSWORD, or from the first line of the input.
 On a terminal, `init` asks for it once more. `rattlic.sh`, which lies beside the program, hides what is typed.
@@ -101,6 +101,8 @@ const LATEST: &str = "latest";
 
 /// The options without a value.
 const FLAGS: [&[u8]; 5] = [b"--help", b"--full-ids", b"--read-data", b"--skip-space-check", b"--dry-run"];
+/// Of a kind that can have very many. What follows is counted.
+const MOST_LINES: usize = 5;
 /// Of a snapshot's id.
 const ID_DIGITS: usize = 64;
 const LEAST_DIGITS: usize = 8;
@@ -229,11 +231,11 @@ fn backup(folder: &Path, paths: &[&Path], accept_missing: Option<&str>) -> Resul
     let Backup { id, saved, clock, mark, added, faults, zone_fault } = backup?;
     let mut lines: Vec<String> = zone_fault.iter().map(Error::to_string).collect();
     if let Some(last) = &clock {
-        lines.push(format!("fault: snapshot {last} of this host and paths is as new as this backup or newer. Check the clock before using latest or forgetting snapshots"));
+        lines.push(format!("fault: the clock looks wrong: snapshot {last} of this host and paths is as new as this backup or newer"));
     }
     if saved.changed_folders > 0 {
         let folders = counted(saved.changed_folders, "folder");
-        lines.push(format!("{folders} changed during backup. A file moved meanwhile may be missing from the snapshot"));
+        lines.push(format!("{folders} changed during the backup, so a file that was moved meanwhile may not be in it"));
     }
     for (path, what) in &saved.left_out {
         let what = match what {
@@ -254,41 +256,46 @@ fn backup(folder: &Path, paths: &[&Path], accept_missing: Option<&str>) -> Resul
             Unsaved::Attributes(error) => format!("missing: extended attributes of {path}: {error}"),
         });
     }
-    if let Some(mark) = &mark {
-        if let Some(old) = &mark.expired {
-            lines.push(format!("A later rattlic backup counts, so --accept-missing {old} no longer accepts any gaps"));
-        }
-        for gap in mark.gaps.iter().take(5) {
-            let snapshot = match &gap.previous {
-                Some(id) => format!("snapshot {id}"),
-                None => "the unreadable snapshot history".to_string(),
+    if let Some(Mark { gaps, expired }) = &mark {
+        for Gap { previous, path, empty, uncertain } in gaps.iter().take(MOST_LINES) {
+            let now = if *empty { "is empty" } else { "is not saved" };
+            let before = match (uncertain, empty) {
+                (true, _) => "nobody can say what was there in",
+                (false, true) => "had something in it in",
+                (false, false) => "was in",
             };
-            let path = shown(&gap.path);
-            let what = if gap.empty { "is empty" } else { "could not be saved as requested" };
-            let before = if gap.uncertain { "could not be compared with" } else if gap.empty { "had contents in" } else { "was in" };
-            lines.push(format!("incomplete: {path} {what} now and {before} {snapshot}"));
+            let previous = previous.as_ref().map_or("one that can't be read".to_string(), |id| format!("snapshot {id}"));
+            lines.push(format!("incomplete: {} {now}, and {before} {previous}", shown(path)));
         }
-        if mark.gaps.len() > 5 {
-            lines.push(format!("and {} more", counted(mark.gaps.len() - 5, "path")));
+        if gaps.len() > MOST_LINES {
+            lines.push(format!("and {} like these", counted(gaps.len() - MOST_LINES, "more path")));
         }
-        let arguments = std::iter::once(folder).chain(paths.iter().map(|path| path.as_path())).map(shown).collect::<Vec<_>>();
-        lines.push("incomplete backups do not count for --keep-last. Check free space. Get the missing files back and run again".to_string());
-        lines.push(format!("If this is intended, run rattlic backup --accept-missing {id} -- {}", arguments.join(" ")));
+        if let Some(old) = expired {
+            lines.push(format!("`--accept-missing {old}` no longer accepts anything, since a later snapshot counts"));
+        }
+        let paths: Vec<_> = paths.iter().map(|path| shown(path)).collect();
+        lines.push(way_on(folder, &id, &paths));
     }
     let (files, folders, links) = (counted(saved.files, "file"), counted(saved.folders, "folder"), counted(saved.links, "link"));
     let specials = if saved.specials == 0 { String::new() } else { format!(" and {}", counted(saved.specials, "device or pipe")) };
     lines.push(format!("{files} with {} bytes, {folders}, {links}{specials} saved, and the repository grew by {added} bytes", saved.bytes));
-    let end = if mark.is_some() {
-        format!("NOT COMPLETE, tagged incomplete: snapshot {}", &id[..LEAST_DIGITS])
-    } else if saved.missing.is_empty() {
-        format!("complete: snapshot {}", &id[..LEAST_DIGITS])
-    } else {
-        format!("NOT COMPLETE, as the lines say that start with `missing:`: snapshot {}", &id[..LEAST_DIGITS])
+    let start = match (&mark, saved.missing.is_empty()) {
+        (None, true) => "complete",
+        (None, false) => "NOT COMPLETE, as the lines say that start with `missing:`",
+        (Some(_), _) => "NOT COMPLETE, as the lines say that start with `incomplete:`",
     };
+    let end = format!("{start}: snapshot {}", &id[..LEAST_DIGITS]);
     lines.push(end.clone());
     // The snapshot is there by now, so whoever reads only the error must learn how it ended.
     print(&lines).map_err(|error| format!("{error}\nthis is about the report. The backup ended: {end}"))?;
     Ok(mark.is_some() || clock.is_some() || !saved.missing.is_empty() || !faults.is_empty())
+}
+
+/// What to do about an incomplete snapshot. The command accepts the gaps of the one with this id.
+fn way_on(folder: &Path, id: &str, paths: &[String]) -> String {
+    let command = format!("rattlic backup --accept-missing {id} -- {} {}", shown(folder), paths.join(" "));
+    format!("an incomplete snapshot takes the place of no older one, so `forget --keep-last` removes less and the disk fills up. \
+             Bring back what is missing and run the backup again, or if you don't need it:\n    {command}")
 }
 
 fn restore(folder: &Path, snapshot: &Path, host: Option<&[u8]>, from: &Path, target: &Path, room: Room) -> Result<bool, Failure> {

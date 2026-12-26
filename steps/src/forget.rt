@@ -102,16 +102,26 @@ fn has_mark(text: &[u8]) -> bool
     false
 }
 
-/// How many of these were made later than this one, of the same host and paths.
+/// Whether it can take the place of older ones. One with the mark lacks something, and one from the future has a wrong date.
+pub fn counts(this: &Taken, now: &Time) -> bool
+    ensures { result ≡ specs.counts this.now now.now }
+{
+    !this.marked && !is_later(&this.time, now)
+}
+
+pub fn same_group(one: &Taken, other: &Taken) -> bool
+    ensures { result ≡ specs.same_group one.now other.now }
+{
+    one.host == other.host && one.paths == other.paths
+}
+
+/// How many of these count, and were made later than this one, of the same host and paths.
 pub fn later_ones(dates: Dates, this: &Taken, snapshots: &[Taken]) -> usize
     ensures { result ≡ specs.later_ones dates this.now snapshots.now }
 {
     let mut count = 0;
     for other in snapshots {
-        if !other.marked && !is_later(&other.time, &dates.now)
-            && after_parent(dates, &other.time) && is_later(&other.time, &this.time)
-            && other.host == this.host && other.paths == this.paths
-        {
+        if counts(other, &dates.now) && after_parent(dates, &other.time) && is_later(&other.time, &this.time) && same_group(other, this) {
             count += 1;
         }
     }

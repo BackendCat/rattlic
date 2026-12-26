@@ -11,7 +11,7 @@ mod forget;
 mod prune;
 mod removal;
 
-pub use forget::{Dates, Loss, Taken, expire, is_later, is_old, is_unclear, later_ones, these};
+pub use forget::{Dates, Loss, Taken, counts, expire, is_later, is_old, is_unclear, later_ones, same_group, these};
 pub use prune::{Cleaning, IndexFile};
 pub use removal::{Removal, Stored};
 

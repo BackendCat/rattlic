@@ -1,11 +1,11 @@
 //! The commands that remove something: `forget` and `prune`.
 
-use crate::{Failure, LEAST_DIGITS, as_faults, chosen, counted, described, digits, open, print};
+use crate::{Failure, LEAST_DIGITS, MOST_LINES, as_faults, chosen, counted, described, digits, open, print, shown, way_on};
 use std::collections::BTreeSet;
 use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 use std::time::Duration;
-use store::{Chosen, Held, Kept, LOCK_RENEWAL_SECONDS, Snapshots, Unwanted, quoted};
+use store::{Chosen, Held, Kept, LOCK_RENEWAL_SECONDS, Measured, Snapshots, Unwanted, quoted};
 
 /// Has one line for each snapshot that goes. Either there are ids, or `keep_last` is given.
 pub fn forget(folder: &Path, ids: &[&Path], keep_last: Option<&[u8]>, is_trial: bool) -> Result<bool, Failure> {
@@ -30,38 +30,29 @@ pub fn forget(folder: &Path, ids: &[&Path], keep_last: Option<&[u8]>, is_trial: 
         let why = "since their host or paths are no UTF-8, so nobody can tell which ones belong together";
         lines.push(format!("{}, {why}. Name the ones that shall go", stay(unclear.len(), "snapshot")));
     }
-    let path = folder.as_os_str().as_bytes();
-    let separator = if path.starts_with(b"--") { "-- " } else { "" };
-    let command = format!("rattlic forget {separator}{}", quoted(path));
-    let mut kept = 0;
+    let mut kept = Vec::new();
     for (one, reason) in &held {
         let why = match reason {
             Held::Incomplete { count, since } => {
-                let paths: Vec<_> = one.snapshot.paths.iter().map(|path| quoted(path)).collect();
-                let separator = if path.starts_with(b"--") || paths.iter().any(|p| p.starts_with("--")) { "-- " } else { "" };
-                let how_many = counted(*count, "incomplete snapshot");
-                let host = quoted(&one.snapshot.hostname);
-                let command = format!("rattlic backup --accept-missing {} {separator}{} {}", one.id, quoted(path), paths.join(" "));
-                lines.push(format!("{how_many} since {since} on {host}. Nothing expires in this group. Restore access and back up again. If the gaps in the latest marked snapshot are intended, run {command}"));
+                let (host, paths) = (quoted(&one.snapshot.hostname), one.snapshot.paths.iter().map(|path| quoted(path)).collect::<Vec<_>>());
+                let why = format!("{} since {since}", counted(*count, "incomplete snapshot"));
+                lines.push(format!("none goes for {} on {host}: {why}. {}", paths.join(" "), way_on(folder, &one.id, &paths)));
                 continue;
             }
-            _ if kept >= 5 => {
-                kept += 1;
-                continue;
-            }
-            Held::Future => "dated in the future, check the clock".to_string(),
-            Held::Missing(measured) => {
-                let loss = measured.loss;
-                let names: Vec<_> = measured.examples.iter().map(|path| quoted(path.as_os_str().as_bytes())).collect();
-                format!("{} of {} files ({} of {} bytes) missing, including {}",
-                    loss.lost_files, loss.files, loss.lost_bytes, loss.bytes, names.join(", "))
+            Held::Future => "it is from the future, so check the clock".to_string(),
+            Held::Missing(Measured { loss, examples }) => {
+                let examples: Vec<_> = examples.iter().map(|path| shown(path)).collect();
+                format!("{} of {} files ({} of {} bytes) would be lost, as from {}",
+                    loss.lost_files, loss.files, loss.lost_bytes, loss.bytes, examples.join(", "))
             }
         };
-        kept += 1;
-        lines.push(format!("kept: {}  {why}. To remove it: {command} {}", described(one, digits), one.id));
+        kept.push(format!("kept: {}  {why}. To remove it: rattlic forget -- {} {}", described(one, digits), shown(folder), one.id));
     }
-    if kept > 5 {
-        lines.push(format!("{} more kept. Run again after reviewing those above", kept - 5));
+    let more = kept.len().saturating_sub(MOST_LINES);
+    let is_all_done = kept.is_empty();
+    lines.extend(kept.into_iter().take(MOST_LINES));
+    if more > 0 {
+        lines.push(format!("and {more} more kept. They are named once these are gone"));
     }
     let end = format!("{} {what}", counted(found.len(), "snapshot"));
     lines.push(end.clone());
@@ -70,7 +61,7 @@ pub fn forget(folder: &Path, ids: &[&Path], keep_last: Option<&[u8]>, is_trial: 
     }
     // They are gone by now, so whoever reads only the error must learn how it ended.
     print(&lines).map_err(|error| format!("{error}\nthis is about the report. The end was: {end}"))?;
-    Ok(kept > 0)
+    Ok(!is_all_done)
 }
 
 /// Says what went, and how much room that gives.

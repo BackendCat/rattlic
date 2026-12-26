@@ -50,7 +50,7 @@ impl Repository {
             if exists {
                 return Ok(());
             }
-            return Err(Error::Damaged(snapshots, "the snapshots folder is missing but indexes or packs remain. Recover the folder before backing up or pruning, or start a new repository"));
+            return Err(Error::Damaged(snapshots, "it is missing, though there are index files or packs. Bring it back from a copy before you back up or prune, or start a new repository"));
         }
         if let Some(fault) = faults.into_iter().next() {
             return Err(fault);

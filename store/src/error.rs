@@ -240,7 +240,7 @@ impl fmt::Display for Error {
             Error::NoRoom(needed, free) => {
                 write!(f, "the snapshot needs {needed} bytes, and the target's file system has {free} free")
             }
-            Error::TooMuchToCount => write!(f, "the files or bytes in one snapshot are too many to count"),
+            Error::TooMuchToCount => write!(f, "a snapshot has more files or bytes than can be counted"),
             Error::TooManyEntries(needed, free) => {
                 write!(f, "the snapshot has {needed} files, folders and links, and the target's file system has room for {free}")
             }
@@ -323,7 +323,7 @@ impl fmt::Display for Error {
                 write!(f, "there is no snapshot, so all would be removed. If that is what you want, remove the repository's folder")
             }
             Error::Unsaid => write!(f, "the new index files would not say what the old ones do: this is a mistake in rattlic"),
-            Error::NotAccepted(id) => write!(f, "--accept-missing {id} does not name one readable snapshot of this host and paths. Nothing was accepted"),
+            Error::NotAccepted(id) => write!(f, "`--accept-missing {id}` names no snapshot of this host and paths that can be read, so nothing was accepted"),
             Error::NoSuchSnapshot(id) => write!(f, "there is no snapshot {id}"),
             Error::ForgetStopped(gone, error) if gone.is_empty() => write!(f, "nothing was removed: {error}"),
             Error::ForgetStopped(gone, error) => {

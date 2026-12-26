@@ -152,7 +152,7 @@ def check_stalled(parent):
         expect("marks stop expiry", run.returncode, 0)
         expect("the count and first date", b"2 incomplete snapshots since 2020-01-02" in run.stdout, True)
         command = run.stdout.decode().split("rattlic backup ")[1].splitlines()[0]
-        expect("review the latest", shlex.split(command), ["--accept-missing", latest, str(it.folder), *paths])
+        expect("review the latest", shlex.split(command), ["--accept-missing", latest, "--", str(it.folder), *paths])
     run = program("forget", "--keep-last", 3, it.folder)
     expect("too few even without marks", b"--accept-missing" in run.stdout, False)
     print("when marks alone stop expiry the warning names the latest and the first date")
@@ -279,7 +279,7 @@ def check_deletions(parent):
         warning, = retention(it.folder, 1, set(), [good])
         expect("the missing path", b"/new" in warning and b"1 of 2 files" in warning, True)
     command = shlex.split(warning.decode().split("To remove it: ")[1])
-    expect("a complete command", command, ["rattlic", "forget", str(it.folder), good])
+    expect("a complete command", command, ["rattlic", "forget", "--", str(it.folder), good])
     expect("by name", program(*command[1:]).returncode, 0)
     expect("gone", good in names_in(it.folder / "snapshots"), False)
 

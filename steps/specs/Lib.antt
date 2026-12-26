@@ -16,12 +16,12 @@ pub mod Lemmas
 pub mod Disk
 pub mod Protocol
 pub mod Backup
-pub from Rattle.steps.specs.Backup use accepts, same_group, needs_mark
+pub from Rattle.steps.specs.Backup use accepts, needs_mark
 -- Which snapshots may be forgotten.
 pub mod Forget
 pub mod History
 pub from Rattle.steps.specs.Forget use
-    after_parent, expire, has_mark, is_later, is_old, is_unclear, later_ones, little_lost, replaced, these
+    after_parent, counts, expire, has_mark, is_later, is_old, is_unclear, later_ones, little_lost, replaced, same_group, these
 -- When index files and packs may go.
 pub mod Prune
 pub from Rattle.steps.specs.Prune use

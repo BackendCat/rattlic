@@ -2,16 +2,16 @@
 
 use crate::error::Error;
 use crate::folder::{Found, Packs, Repository, Snapshots};
+use crate::history::{Times, id_of, taken};
 use crate::lock::Sharing;
 use crate::loss::{Coverage, Measured};
 use crate::maker::now;
 use crate::remove::Removed;
 use crate::texts::Maker;
-use encoding::from_hex;
-use repository::{INCOMPLETE, Id};
+use repository::Id;
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
-use steps::{Dates, Removal, Taken, expire, is_later, is_old, is_unclear, these};
+use steps::{Removal, Taken, expire, is_later, is_old, is_unclear, these};
 
 /// Which snapshots shall go.
 pub enum Unwanted {
@@ -100,6 +100,7 @@ impl Repository {
         let now = now();
         let mut groups: BTreeMap<_, Vec<Taken>> = BTreeMap::new();
         let mut snapshots = BTreeMap::new();
+        let times = Times::of(found);
         for snapshot in found {
             let one = taken(snapshot);
             if is_later(&one.time, &now) {
@@ -109,7 +110,7 @@ impl Repository {
             groups.entry((one.host.clone(), one.paths.clone())).or_default().push(one);
         }
 
-        let dates = |one: &Taken| Dates { now, parent: one.parent.and_then(|id| snapshots.get(&id).map(|parent| parent.time)) };
+        let dates = |one: &Taken| times.dates(now, one);
         let mut faults = Vec::new();
         let packs = self.readable_packs(&mut faults);
         let index = self.index(&packs, &mut faults);
@@ -154,17 +155,4 @@ impl Repository {
         }
         Ok(removals)
     }
-}
-
-pub(crate) fn taken(found: &Found) -> Taken {
-    let snapshot = &found.snapshot;
-    let mut paths = snapshot.paths.clone();
-    paths.sort();
-    let marked = snapshot.tags.iter().any(|tag| tag.as_slice() == INCOMPLETE.as_bytes());
-    Taken { id: id_of(&found.id), time: snapshot.time, parent: snapshot.parent, marked, host: snapshot.hostname.clone(), paths }
-}
-
-/// The id of a snapshot that was found, whose digits are therefore right.
-fn id_of(digits: &str) -> Id {
-    from_hex(digits.as_bytes()).and_then(|bytes| Id::try_from(bytes.as_slice()).ok()).expect("an id has 64 digits")
 }

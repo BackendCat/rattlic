@@ -176,7 +176,7 @@ def empty_source(parent):
         current, lines = save(repository, source, status=1, marked=True)
         expect("marked parents count too", parent_of(repository, current), last)
         last = current
-        for word in (first, str(source), "Get the missing files back", f"rattlic backup --accept-missing {current} -- {repository} '{source}'"):
+        for word in (first, str(source), "Bring back what is missing", f"rattlic backup --accept-missing {current} -- {repository} '{source}'"):
             expect(f"advice on night {night}", word.encode() in lines, True)
 
     listings = program("snapshots", repository)
@@ -233,7 +233,7 @@ def named_gaps(parent):
     reviewed, _ = save(repository, source, status=1, marked=True)
     save(repository, source, status=1, marked=True, accept=full)
     _, lines = save(repository, source, status=1, marked=True, accept=wrong)
-    expect("different group", b"Nothing was accepted" in lines, True)
+    expect("different group", b"nothing was accepted" in lines, True)
     accepted, _ = save(repository, source, status=1, accept=reviewed[:12])
     y.chmod(0)
     for night in range(10):
@@ -242,7 +242,7 @@ def named_gaps(parent):
         expect(f"new gap on night {night}", (len(gaps), b"/y" in gaps[0], accepted.encode() in gaps[0]), (1, True, True))
     expect("remove by id", program("forget", repository, reviewed).returncode, 0)
     _, lines = save(repository, source, status=1, marked=True, accept=reviewed)
-    expect("no such id", b"Nothing was accepted" in lines, True)
+    expect("no such id", b"nothing was accepted" in lines, True)
     x.chmod(0o600)
     y.chmod(0o600)
     save(repository, source)
@@ -272,6 +272,22 @@ def stale_approval(parent):
     print("a standing option cannot excuse the loss of a new or recovered file")
 
 
+def many_gaps(parent):
+    repository, source = parent / "many", parent / "deep" / "one folder"
+    source.mkdir(parents=True)
+    Forged(repository, PASSWORD)
+    files = [source / f"{number:04}" for number in range(5000)]
+    for file in files:
+        file.write_bytes(b"")
+    save(repository, source)
+    for file in files:
+        file.chmod(0)
+    # The program has a minute. Looking up each file from the top takes several.
+    _, lines = save(repository, source, status=1, marked=True)
+    expect("five gaps and a count", (lines.count(b"\nincomplete: "), b"\nand 4995 more paths like these\n" in lines), (5, True))
+    print("5000 unreadable files in one folder are compared at once")
+
+
 def unreadable_listing(parent):
     repository, source = parent / "damaged", parent / "trees"
     source.mkdir()
@@ -295,7 +311,7 @@ def relative(parent):
     (source / "one").unlink()
     for night in range(5):
         marked, lines = save(repository, source, status=1, marked=True)
-        expect("different root", b"could not be compared" in lines, True)
+        expect("different root", b"nobody can say" in lines, True)
     save(repository, source, accept=marked)
     save(repository, source)
     print("a relative root cannot explain away an empty source")
@@ -368,6 +384,7 @@ if __name__ == "__main__":
         unreadable(parent)
         named_gaps(parent)
         stale_approval(parent)
+        many_gaps(parent)
         unreadable_listing(parent)
         relative(parent)
         devices(parent)

@@ -39,10 +39,15 @@ is_later one other =
     ltb_ℤ other.seconds one.seconds
     || (eqb_ℤ one.seconds other.seconds && ltb other.nanoseconds one.nanoseconds)
 
+abbrev pub same_group : (one other : forget-Taken) → Bool
+same_group one other = text_eq one.host other.host && list_eq text_eq one.paths other.paths
+
 abbrev pub is_later_of_group : (other this : forget-Taken) → Bool
-is_later_of_group other this =
-    is_later other.time this.time
-    && (text_eq other.host this.host && list_eq text_eq other.paths this.paths)
+is_later_of_group other this = is_later other.time this.time && same_group other this
+
+-- Whether it can replace older ones at this moment.
+abbrev pub counts : (this : forget-Taken) (now : time-Time) → Bool
+counts this now = not this.marked && not (is_later this.time now)
 
 abbrev pub after_parent : forget-Dates → time-Time → Bool
 after_parent dates time = after dates.parent
@@ -51,15 +56,14 @@ after_parent dates time = after dates.parent
     after none = true
     after (some parent) = is_later parent dates.now || is_later time parent
 
-abbrev pub counts : (dates : forget-Dates) (other this : forget-Taken) → Bool
-counts dates other this =
-    not other.marked && (not (is_later other.time dates.now)
-      && (after_parent dates other.time && is_later_of_group other this))
+abbrev pub replaces : (dates : forget-Dates) (other this : forget-Taken) → Bool
+replaces dates other this =
+    counts other dates.now && (after_parent dates other.time && is_later_of_group other this)
 
 abbrev pub later_ones : (dates : forget-Dates) (this : forget-Taken) (all : List forget-Taken) → ℕ
 later_ones dates this [] = 0
 later_ones dates this (other ∷ more) =
-    cond (counts dates other this) (suc (later_ones dates this more)) (later_ones dates this more)
+    cond (replaces dates other this) (suc (later_ones dates this more)) (later_ones dates this more)
 
 abbrev pub is_old : ℕ → forget-Dates → forget-Taken → List forget-Taken → Bool
 is_old count dates this all =

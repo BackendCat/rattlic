@@ -37,5 +37,5 @@ allowances = [
   ("forget::is_old", allocations),
   -- Comparing two `Vec`s names their allocator, though it allocates nothing.
   ("forget::later_ones", allocations),
-  ("backup::same_group", allocations),
+  ("forget::same_group", allocations),
 ]
