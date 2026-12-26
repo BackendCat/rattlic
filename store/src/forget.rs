@@ -357,6 +357,10 @@ impl Repository {
             }
             reports.push(coverage.report(host, paths));
         }
+        // Also in a trial. A real run holds the exclusive lock through the last unlink.
+        if !removals.is_empty() {
+            self.verify_before_expiry(&packs)?;
+        }
         Ok(removals)
     }
 }

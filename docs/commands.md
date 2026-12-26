@@ -429,6 +429,10 @@ keeps it, and says so.
 
 Before expiry the program opens each indexed pack and checks that its length covers the indexed pieces.
 A missing, unreadable or too short pack stops `--keep-last` with status 2, even outside the group.
+If the plan would remove anything, both the trial and real run also read every indexed pack
+and check every indexed piece, including pieces outside the group. A fault stops expiry with 2
+before any removal. The real run holds the exclusive lock during this check. Allow time and
+memory as for `check --read-data`. Schedule cleanup less often than backups if needed.
 Read the repair advice and run `rattlic check --read-data REPOSITORY` before repair.
 
 1. If another copy of the repository has that pack, put it back.
@@ -439,7 +443,7 @@ Read the repair advice and run `rattlic check --read-data REPOSITORY` before rep
    after each change. There may be more than one such snapshot.
 
 Naming ids still works despite an index or pack warning. The real run prints it **after removal**.
-Check the trial first. Checking names and lengths does not detect changed bytes inside a pack.
+Named removal, including the command printed by a trial, skips the full read. Check the bytes again before using it.
 An unfinished snapshot file stops `--keep-last`. If `forget` is interrupted during removal, it reports which snapshots went.
 
 Rules like restic's `--keep-daily` are missing. `restic forget` knows none of these rules: for it an

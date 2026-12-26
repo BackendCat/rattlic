@@ -72,6 +72,14 @@ impl Repository {
         }
     }
 
+    /// Check the very packs used to plan expiry. Keep only the first error per pack.
+    pub(crate) fn verify_before_expiry(&self, packs: &[Pack]) -> Result<(), Error> {
+        let checks = in_parallel(packs, || Packs::new(self), |reader, pack| {
+            reader.check(pack, Depth::Everything).0.into_iter().next()
+        });
+        checks.into_iter().flatten().next().map_or(Ok(()), Err)
+    }
+
     /// Gives the blobs that were read, if that was asked.
     fn check_packs(&self, packs: &[Pack], depth: Depth, faults: &mut Vec<Error>) -> Vec<Seen> {
         let mut seen = Vec::new();

@@ -61,8 +61,10 @@ Once a week, at an hour when the other does not run:
 
     rattlic check --read-data /mnt/backup/copies
 
-This reads every byte, which takes about three hours for each terabyte at 100 MB a second. The nightly job can miss a bad byte in
-a saved file. The weekly check finds it while you may still have another copy.
+This reads every byte, which takes about three hours for each terabyte at 100 MB a second. From the build with the expiry check, a night with a planned
+expiry also reads all indexed packs under the exclusive lock. A fault stops the script before deletion
+and prune. Earlier builds, nights without expiry and removal by id can miss changed bytes. If the scan
+does not fit between backups, schedule backups alone and run policy cleanup less often.
 
 All jobs need `RESTIC_PASSWORD_FILE`. Let the scheduler tell you of **any status that is not 0**, and of a night without a run.
 
