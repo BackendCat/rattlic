@@ -391,7 +391,7 @@ def check_holds(parent):
         expect("held tags", {line.split()[-1].decode() for line in run.stdout.splitlines() if line.startswith(b"held by tag: ")},
                {tagged[:8], away[:8]})
         expect("no extra removal", names_in(folder), before if flags else {first, tagged, now, away})
-        expect("a survivor shields the path", b"last copy: " in run.stdout, False)
+        expect("a survivor shields the path", b"last in this group: " in run.stdout, False)
     print("tags subtract from the original plan even across hosts, ties and a loss hold")
 
 
@@ -446,7 +446,7 @@ def check_disappearing(parent):
             result = program("forget", *flags, *args)
             expect("normal deletion", result.returncode, 0)
             expect("one group loses eight names", result.stdout.count(b"disappearing: 8 files for /x on h"), 1)
-            copies = [line.split(None, 3)[2:] for line in result.stdout.splitlines() if line.startswith(b"last copy: ")]
+            copies = [line.split(None, 5)[4:] for line in result.stdout.splitlines() if line.startswith(b"last in this group: ")]
             expect("last copy at each path", copies, [[newer[:8].encode(), path] for path in expected[:limit]])
     # The candidate kept for its bytes shields a name but cannot help the other one expire.
     it = Forged(parent / "spared", PASSWORD)
@@ -459,7 +459,7 @@ def check_disappearing(parent):
     it.index([*it.packs, it.close_pack()])
     run = program("forget", "--dry-run", "--keep-last", 1, it.folder)
     expect("one held", (run.returncode, spared.encode() in run.stdout), (1, True))
-    expect("one path", [line.split()[2:] for line in run.stdout.splitlines() if line.startswith(b"last copy: ")],
+    expect("one path", [line.split()[4:] for line in run.stdout.splitlines() if line.startswith(b"last in this group: ")],
            [[removed[:8].encode(), b"/gone"]])
     print("both forms report disappearing paths even when every byte survives")
 
@@ -551,6 +551,16 @@ def check_missing_pack(parent):
     path.unlink()
     warned()
     expect("only the named snapshot went", names_in(repo / "snapshots"), {ids[1]})
+
+
+def check_group_label(parent):
+    it = Forged(parent / "another group", PASSWORD)
+    tree = it.tree([node("a", "file", content=[], size=0)])
+    old = it.snapshot(tree, paths=["/a"], time="2020-01-01T00:00:00Z")
+    it.snapshot(tree, paths=["/a", "/b"])
+    it.index([it.close_pack()])
+    run = program("forget", "--dry-run", it.folder, old)
+    expect("only in this group", f"last in this group: {old[:8]}  /a\n".encode() in run.stdout, True)
 
 
 def check_advice(parent):
@@ -674,6 +684,7 @@ def main():
         check_disappearing(parent)
         check_relative_names(parent)
         check_missing_pack(parent)
+        check_group_label(parent)
         check_advice(parent)
         check_unreadable(parent)
         check_keep_last(parent)

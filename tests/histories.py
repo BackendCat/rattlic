@@ -117,7 +117,7 @@ class Model:
             lines = result.stdout.decode().splitlines()
             counts = [int(line.split()[1]) for line in lines if line.startswith("disappearing: ")]
             expect("disappearing paths", counts, [len(lost)])
-            copies = [shlex.split(line)[2:] for line in lines if line.startswith("last copy: ")]
+            copies = [shlex.split(line)[4:] for line in lines if line.startswith("last in this group: ")]
             expect("exact names", [Path(path) for _, path in copies], wanted)
             for key, path in copies:
                 expect("newest removed copy", latest[Path(path)].startswith(key) and len(key) >= 8, True)

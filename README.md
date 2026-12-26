@@ -135,7 +135,7 @@ before your first `forget`. [Check for missing files](docs/guarantees.md#what-ca
     removed: e5874bb4  2026-12-21T20:00:01+01:00  laptop  /home/ada/photos
     removed: 86c9a53c  2026-12-22T20:00:01+01:00  laptop  /home/ada/photos
     disappearing: 1 file for /home/ada/photos on laptop
-    last copy: 86c9a53c  /home/ada/photos/trip.jpg
+    last in this group: 86c9a53c  /home/ada/photos/trip.jpg
     2 snapshots removed
     what only they needed is still there: `rattlic prune` removes the packs that hold nothing else
     $ ./rattlic prune /mnt/backup

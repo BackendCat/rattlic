@@ -49,7 +49,7 @@ pub fn forget(folder: &Path, ids: &[&Path], keep_last: Option<&[u8]>, tags: BTre
         }
         let limit = if is_trial { group.files.len() } else { MOST_LINES };
         for (path, id) in group.files.iter().take(limit) {
-            lines.push(format!("last copy: {}  {}", &id[..digits], shown(path)));
+            lines.push(format!("last in this group: {}  {}", &id[..digits], shown(path)));
         }
     }
     if !unclear.is_empty() {

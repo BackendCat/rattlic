@@ -304,7 +304,7 @@ with `--dry-run` first, which says what would go and changes nothing.
     removed: e5874bb4  2026-12-21T20:00:01+01:00  laptop  /home/ada/photos
     removed: 86c9a53c  2026-12-22T20:00:01+01:00  laptop  /home/ada/photos
     disappearing: 1 file for /home/ada/photos on laptop
-    last copy: 86c9a53c  /home/ada/photos/trip.jpg
+    last in this group: 86c9a53c  /home/ada/photos/trip.jpg
     2 snapshots removed
     what only they needed is still there: `rattlic prune` removes the packs that hold nothing else
 
@@ -337,7 +337,7 @@ in the group (host and sorted backup paths). Even an empty file counts. A rename
 even if every byte stays. A regular file at the same path with different contents hides that change.
 Links and folders do not cover regular files. This list says nothing about which bytes `prune` can free.
 
-Each `last copy:` line gives the newest snapshot with the file and its path as in `list`.
+Each `last in this group:` line gives the newest snapshot with the file and its path as in `list`.
 Use `--dry-run` to see them all and restore before removal. The real run shows the first five per group
 in path order, after removal. Keep the log private. These lines do not change the exit status.
 A named removal still works with damaged trees. An unreadable listing makes the count unknown.
