@@ -259,6 +259,21 @@ def hostile_trees():
     yield "a blob under another name", 1, renamed
 
 
+def check_missing_size(parent):
+    repo = Forged(parent / "wrong-size", PASSWORD)
+    blob = repo.blob("data", b"giraffe")
+    pack = repo.close_pack()
+    repo.finish(repo.tree([node("bad", "file", size=9, content=[blob], links=2)]))
+    repo.pack_path(pack).unlink()
+    run = program("restore", repo.folder, "latest", parent / "short")
+    expect_ends_well("missing bytes and inconsistent size", run, {1})
+    expect("what arrived", (parent / "short.incomplete" / "bad").read_bytes(), bytes(7))
+    expect("length only", b"missing: the size of bad: it should have 9 bytes, and the index accounts for 7" in run.stdout, True)
+    expect("no claim of success", b"is restored as a file" in run.stdout or b"which are restored" in run.stdout, False)
+    remove(parent / "short.incomplete")
+    remove(repo.folder)
+
+
 def check_hostile(parent):
     count = 0
     for what, code, write in hostile_trees():
@@ -296,4 +311,5 @@ random.seed(numbers[0] if numbers else 1)
 with tempfile.TemporaryDirectory() as parent:
     for version in (1, 2):
         check_damage(pathlib.Path(parent), version, numbers[1] if len(numbers) > 1 else 60)
+    check_missing_size(pathlib.Path(parent))
     check_hostile(pathlib.Path(parent))
