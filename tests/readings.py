@@ -39,6 +39,9 @@ def expect_restore(what, it, wanted, missing=(), snapshot="latest", faults=0, mo
     expect(f"{what}: the faults", run.stdout.count(b"\nfault: "), faults)
     for line, start in zip(found, missing, strict=True):
         expect(f"{what}: {line!r} starts with {start!r}", line.startswith(start), True)
+    for name in wanted:
+        if name.endswith(b".damaged"):
+            expect(f"{what}: the name on disk", any(line.endswith("on disk: " + os.fsdecode(name)) for line in found), True)
     expect(f"{what}: the files", files(folder), wanted)
     return folder
 
@@ -278,7 +281,7 @@ def check_paths(parent):
             one = listed(program("list", it.folder, "latest", os.fsdecode(path)))
             expect(f"the list of {path}", [entry[0] for entry in one], [path])
     remove(expect_part(it, b"/pipe", {}))
-    remove(expect_part(it, b"/top", {b"top/" + raw: raw for raw in names.values()} | {b"top/loose": b""}, ["top/loose"]))
+    remove(expect_part(it, b"/top", {b"top/" + raw: raw for raw in names.values()} | {b"top/loose.damaged": b""}, ["top/loose from byte 0 on"]))
     remove(expect_part(it, b"/lost", {}, ["what was in lost: "]))
     for path in ("/top/none", "/link/x", "/top/loose/x", "/lost/x", "/top/..", "..", "/TOP"):
         for command in (["list", it.folder, "latest", path], ["restore", it.folder, "latest", parent / "target", "--path", path]):
