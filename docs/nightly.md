@@ -1,8 +1,9 @@
 # Back up your files each night
 
 This is for one Linux computer, one backup disk, and rattlic 0.5 or later. **Never use [nightly.sh](nightly.sh) with 0.4**: there
-it can remove the last good copy of a file. If the repository has backups of 0.4, read [what they can lack](guarantees.md#what-can-still-be-lost)
-first. One disk can fail or be stolen, so keep a second copy of what you can't replace.
+it can remove the last good copy of a file. Backups of 0.4 may be in the repository. None of them goes before a new backup of
+the same paths [has looked for what they lack](guarantees.md#when-an-old-backup-goes). One disk can fail or be stolen, so keep a second
+copy of what you can't replace.
 
 ## Set up once
 
@@ -43,10 +44,12 @@ The whole report comes first, and stays in the notes until the next night. At th
 were not there the night before come first.
 
 - `missing:` something could not be saved, or changed while it was read. A log that is written at night gives this each time.
-- `incomplete:` something that an earlier snapshot has is not in this one. Older snapshots stay until you act, and the disk fills up.
+- `incomplete:` something that an earlier snapshot has is not in this one. No old snapshot goes until you act, and the disk fills up.
   Mount the disk or allow the reading again. If you don't need the file any more, the report has the command that says so.
 - `kept:` an old snapshot has files that are nowhere else, and they are half of it or more. Get them back with `restore`, or remove
   the snapshot with the command in the report. A loss under half goes through without a word: [an example](guarantees.md#what-can-still-be-lost).
+- `none goes for`, with the paths, in the report: the last snapshot of these is incomplete or by rattlic 0.4 or older, maybe on another computer. The
+  status can be 0. Run the command below it there, or the disk fills up.
 - `fault:` the repository is damaged, or the clock looks wrong. Run `check --read-data`, and look at the clock.
 
 With status 1 all three steps ran. With any other the script stopped at that step, and its last lines say why. If the disk

@@ -161,10 +161,10 @@ hide the loss, and the next `prune` would remove what the lost snapshots need. B
 
     missing: /home/ada/photos/trip.jpg: Permission denied (os error 13)
     incomplete: /home/ada/photos/trip.jpg is not saved, and was in snapshot 2907bb5c...
-    an incomplete snapshot takes the place of no older one, so `forget --keep-last` removes less and the disk fills up. Bring back what is missing and run the backup again, or if you don't need it:
+    while this snapshot is the last one, `forget --keep-last` removes none of this host and paths, and the disk fills up. Bring back what is missing and run the backup again, or if you don't need it:
         rattlic backup --accept-missing 8d87ecae... -- /mnt/backup /home/ada/photos
 
-A snapshot gets the tag `incomplete`, which restic shows too, if the snapshot before it has something at a path that now
+A snapshot gets the tag `incomplete`, which restic shows too, if an earlier one has something at a path that now
 
 - can't be read, vanished while the backup ran, or was replaced meanwhile, or
 - is an empty folder that had something in it and was either a `PATH` or a possible mount point (the snapshot records a device
@@ -183,9 +183,10 @@ that they give. `--accept-missing ID` makes a new backup that may lack what snap
 counts, ID accepts nothing any more, so an option that stays in a script does no harm. If ID is not there or is of another host or other
 paths, a line with `fault:` says so, nothing is accepted, and the backup is made. What can't be read keeps its line with `missing:`.
 
-**What it is compared with** is the last snapshot of the same host and paths that rattlic made, that is not incomplete itself, and that is not
-from the future. After a night with a wrong clock there can be two. If rattlic made none, it is the last one of restic's. After `restic backup photos`
-the paths inside are other ones, so every gap marks then.
+**What it is compared with** is the last snapshot of the same host and paths by rattlic 0.5 or later. After a night with a wrong clock there can be two.
+Snapshots by restic and by rattlic 0.4 or older can't say what they lack. So all of them that are later than that one are looked at too, and
+**all of them if there is none**, as in the first backup after an update. The line names the newest that has it. Incomplete ones
+and those from the future are passed over. After `restic backup photos` the paths inside are other ones, so every gap marks then.
 
 **The clock.** Each snapshot also names the last one before it, as restic does with `parent`. If that one is not older than the start of the
 backup, a line with `fault:` says that the clock looks wrong. The backup is made.
@@ -301,7 +302,11 @@ If that is half of the files or half of the bytes, the snapshot stays, and the s
 **Use that command only if you meant to delete these files.** A snapshot from the future has such a line too. There are five at most, and
 a count of the others.
 
-**If nothing goes because of incomplete ones**, a line says how many there are and since when, with the command that accepts what the last one lacks.
+**When none goes.** While the last snapshot of a host and paths is incomplete, all of them stay. If one is due, a line with `none goes for` says how many
+incomplete ones there are and since when, with the command that accepts what the last one lacks. The next whole backup sets the rest free.
+
+The same goes while the last one is by rattlic 0.4 or older, which could leave something out without a mark. The line has the command for the backup that
+finds that out. It has to run on that computer, with these paths. If that computer is gone, see [what to do](guarantees.md#what-we-do-not-promise).
 
 **A clock that was wrong.** A snapshot is only later than another if it is also later than the one that the other names as the one before it.
 So a backup that was made with the clock set back does not go at once. One that names none, or one that is gone or from the future, has only its own time.

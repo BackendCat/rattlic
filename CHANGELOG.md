@@ -7,9 +7,12 @@ An old backup goes only when good ones have taken its place. [What that means, a
 - `backup` gives a snapshot the tag `incomplete` if it lacks what an earlier one has, because that can't be read any more or a disk is not
   mounted, including a disk directly under `/` such as `/photos`. It names the files, the snapshot that has them, and the command
   that accepts the loss: `backup --accept-missing ID`.
-- `forget --keep-last N` counts neither incomplete snapshots nor those from the future. **Before, a few bad nights could remove the last good
-  copy of a file.** A script that ran it only after status 0 can now run it after 1 too. Backups of 0.4 have no tag, whatever they lack:
-  [what to do before the first `forget`](docs/guarantees.md#what-can-still-be-lost).
+- `forget --keep-last N` counts neither incomplete snapshots nor those from the future, and removes nothing of a host and its paths while the last
+  snapshot of them is incomplete. **Before, a few bad nights could remove the last good copy of a file.** A script that ran it only after status 0
+  can now run it after 1 too.
+- **Backups of 0.4 or older have no tag, whatever they lack.** So nothing goes of a host and its paths either while the last snapshot is by such a
+  version. A line has the command for the backup that is needed first. That one is compared with all of the same host and paths, and is incomplete if
+  one of them has a file that can't be read now, or files in the folder of a disk that is empty now. A snapshot says now which version made it.
 - It keeps a snapshot if half of its files or bytes would be lost. A line with `kept:` says so, and the status is 1.
 - A backup made with the clock set back is no longer removed at once. `backup` says if the clock looks wrong, with status 1.
 - `backup` refuses if the folder `snapshots` is missing although there are index files or packs.
