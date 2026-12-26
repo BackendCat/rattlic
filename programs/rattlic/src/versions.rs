@@ -49,7 +49,7 @@ pub(super) fn run(folder: &Path, paths: &[&Path], read_data: bool, save: Option<
                     format!("missing: {id}  {error}")
                 }
             };
-            print(&[line])?;
+            print(&[line]).map_err(|error| format!("{error}. Copies may already be in {}. Check the folder before retrying.", shown(target)))?;
         }
     }
     Ok(failed)

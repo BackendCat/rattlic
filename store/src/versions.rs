@@ -2,7 +2,7 @@
 
 use crate::error::{Error, hex};
 use crate::folder::{Packs, Repository, Snapshots, names};
-use crate::open_folder::OpenFolder;
+use crate::open_folder::{Identity, OpenFolder};
 use crate::quoted;
 use crate::transfer::transfer;
 use repository::{Blob, Content, Id, Index, Kind, Node, Tree, account, complete, matching, open_tree};
@@ -280,6 +280,7 @@ impl Repository {
     }
 
     /// The id is for selection only. Grouping never uses a prefix or even the digest.
+    /// If the destination cannot be confirmed after the last attempt, report the names in the original folder.
     pub fn save_versions(&self, versions: &Versions, choice: &str, target: &Path) -> Result<Vec<(String, Result<PathBuf, String>)>, String> {
         if versions.copies.is_empty() {
             return Err("no versions to save at these paths".to_string());
@@ -292,10 +293,26 @@ impl Repository {
         let mut reader = Packs::new(self);
         let mut results = Vec::new();
         for copy in selected {
-            let result = save(&mut reader, &versions.index, copy, &folder).map(|name| target.join(name));
+            let result = save(&mut reader, &versions.index, copy, &folder);
             results.push((copy.id.clone(), result));
         }
-        Ok(results)
+        // A move during a later copy can invalidate every path, including the first.
+        let same = folder.identity().and_then(|held| target.symlink_metadata().map(|now| Identity::of(&now) == held));
+        let reason = match same {
+            Ok(true) => return Ok(results.into_iter().map(|(id, result)| (id, result.map(|name| target.join(name)))).collect()),
+            Ok(false) => "a different folder or file is there now".to_string(),
+            Err(error) => error.to_string(),
+        };
+        let path = quoted(target.as_os_str().as_bytes());
+        let mut report = format!("cannot confirm the export folder {path}: {reason}\n\
+            Look for the names below in the original folder. It may have moved. Check its contents before retrying.");
+        for (id, result) in results {
+            match result {
+                Ok(name) => report.push_str(&format!("\nwritten: {id}  {}", quoted(name.as_os_str().as_bytes()))),
+                Err(error) => report.push_str(&format!("\nmissing: {id}  {error}")),
+            }
+        }
+        Err(report)
     }
 }
 

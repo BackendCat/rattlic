@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **`versions --save` could name files that are not there.** If the export folder was moved or replaced meanwhile, the copies were whole in
+  the moved folder, but `saved:` gave their old paths, with status 0. Now the folder is looked at again after the last copy. If it is not the
+  same one, the command names each written file, says to look in the original folder and returns 2.
 - **Replacing labels could cost the last good copy.** `restic tag --set nightly` also took away the tag `incomplete`, and then
   `forget --keep-last` could remove the last snapshot with the missing files, with status 0. Now an incomplete snapshot also says so in its
   `program_version`, which `restic tag` keeps. Removing the tag by hand no longer accepts a gap: use `--accept-missing`.

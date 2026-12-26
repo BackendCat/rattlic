@@ -1,4 +1,4 @@
-"""One path across snapshots. Run versions.py [real1|real2|damage|output|paths|sizes|large] PROGRAM."""
+"""One path across snapshots. Run versions.py [real1|real2|damage|output|export|paths|sizes|large] PROGRAM."""
 
 import errno
 import json
@@ -316,6 +316,84 @@ def output(root):
     print("output: collision, dangling link, occupied stage, late arrival, refused rename, invalid options and full stdout")
 
 
+def export(root):
+    """Move the destination at publication, between copies or at the final directory sync."""
+    repo = Forged(root / "repo", PASSWORD)
+    contents = [b"new", b"old"]
+    for day, data in enumerate(reversed(contents), 1):
+        piece = repo.blob("data", data)
+        tree = repo.tree([node(FILE, "file", size=len(data), content=[piece])])
+        repo.snapshot(tree, time=f"2025-01-0{day}T00:00:00Z")
+    repo.close_pack()
+    repo.index(repo.packs)
+    ids = [row[0] for row in LINE.findall(run(repo.folder, FILE))]
+    assert len(ids) == 2
+    names = [key[:16].decode() + "-" + FILE for key in ids]
+    expected = dict(zip(names, contents))
+
+    def files(folder):
+        return {path.name: path.read_bytes() for path in folder.iterdir()}
+
+    def command(dest, choice="all"):
+        return [P, "versions", "--save", choice, "--to", dest, repo.folder, FILE]
+
+    for case in ("first", "single", "between", "last", "parent", "collision"):
+        parent = root / case
+        dest = parent / "copies"
+        dest.mkdir(parents=True)
+        moved = root / ("moved-" + case)
+        choice = ids[0].decode() if case == "single" else "all"
+        wanted = expected.copy()
+        if case == "single":
+            del wanted[names[1]]
+        if case == "collision":
+            (dest / names[1]).write_bytes(b"keep")
+            wanted[names[1]] = b"keep"
+
+        def move(process, descriptor, *_):
+            if moved.exists():
+                return
+            if case in ("between", "last"):
+                # fsync on the open directory, after one or both renames.
+                if not dest.samefile(f"/proc/{process}/fd/{descriptor}"):
+                    return
+                if case == "last" and not (dest / names[1]).exists():
+                    return
+            if case == "parent":
+                parent.rename(moved)
+            else:
+                dest.rename(moved)
+            if case in ("between", "parent", "collision"):
+                dest.mkdir(parents=True)
+
+        number = 74 if case in ("between", "last") else 316
+        result = watched(command(dest, choice), number, move, PASSWORD.encode())
+        expect(case, files(moved / "copies" if case == "parent" else moved), wanted)
+        if case in ("between", "parent", "collision"):
+            expect("replacement untouched", files(dest), {})
+        else:
+            assert not dest.exists()
+        expect_ends_well(case, result, [2])
+        assert b"saved:" not in result.stdout + result.stderr
+        assert b"original folder" in result.stderr and b"before retrying" in result.stderr
+        for key, name in zip(ids, names):
+            if name not in wanted:
+                assert key not in result.stderr
+            elif wanted[name] == b"keep":
+                assert b"missing: " + key in result.stderr and b"written: " + key not in result.stderr
+            else:
+                assert b"written: " + key + b"  '" + name.encode() + b"'" in result.stderr
+
+    dest = root / "report"
+    def full(process, descriptor, *_):
+        if descriptor == 1 and dest.exists():
+            return errno.ENOSPC
+    result = watched(command(dest), 1, full, PASSWORD.encode())
+    expect_ends_well("failed save report", result, [2])
+    assert b"standard output" in result.stderr and b"before retrying" in result.stderr
+    expect("both files survived", files(dest), expected)
+
+
 def large(root):
     # 200 directories, 200,000 files in every snapshot. One changes. All 1000 roots differ.
     repo = Forged(root / "repo", PASSWORD)
@@ -364,9 +442,9 @@ def large(root):
 
 
 def main():
-    cases = {"paths": paths, "output": output, "damage": damage, "sizes": sizes, "large": large,
+    cases = {"paths": paths, "output": output, "export": export, "damage": damage, "sizes": sizes, "large": large,
              "real1": lambda root: real(root, 1), "real2": lambda root: real(root, 2)}
-    for name in sys.argv[1:-1] or ["real1", "real2", "paths", "damage", "output", "sizes"]:
+    for name in sys.argv[1:-1] or ["real1", "real2", "paths", "damage", "output", "export", "sizes"]:
         with tempfile.TemporaryDirectory() as temporary:
             cases[name](Path(temporary))
 
