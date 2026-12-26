@@ -171,7 +171,8 @@ more files than a program may open.
 and checks missing entries and empty directories, newest snapshot first. It looks up each distinct root tree
 only once per path convention. A known gap takes precedence over an uncertain answer. The snapshot reader
 uses the prefix `rattlic ` (including the space) in `program_version` to recognize writers that check gaps.
-Older releases wrote just `rattlic`. The proofs of `accepts` and `needs_mark` cover individual answers.
+Older releases wrote just `rattlic`. An incomplete
+snapshot has the word `incomplete` after the version too, since `restic tag` rewrites the tags and keeps the version. The proofs of `accepts` and `needs_mark` cover individual answers.
 Tests cover which answers are requested, the approval date and the tag written to disk.
 
 **`chunking`** (`chunks_join` in `chunking/lemmas/Joined.antt`): the pieces of a file, one after the other, are the bytes that

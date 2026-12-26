@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Replacing labels could cost the last good copy.** `restic tag --set nightly` also took away the tag `incomplete`, and then
+  `forget --keep-last` could remove the last snapshot with the missing files, with status 0. Now an incomplete snapshot also says so in its
+  `program_version`, which `restic tag` keeps. Removing the tag by hand no longer accepts a gap: use `--accept-missing`.
+  Snapshots made by older versions have only the tag.
 - **One incomplete listing could cost a snapshot its files.** If a network share or a failing disk left a snapshot out of one of the
   listings that `prune` makes, `prune` could remove the packs that only this snapshot needs, with status 0. In `forget --keep-last` it could lift
   the hold of an incomplete backup. Now both list the snapshots twice before they choose. If the names differ, they remove nothing,

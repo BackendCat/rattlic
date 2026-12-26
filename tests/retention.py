@@ -52,6 +52,50 @@ def week(parent):
     print("a week of unmarked read errors cannot expire the only copy")
 
 
+def relabelled(parent):
+    """`restic tag` writes a snapshot anew. Whatever it does to the tags, the mark of a gap stays known."""
+    source = parent / "labels"
+    source.mkdir()
+    for i in range(5):
+        (source / str(i)).write_bytes(bytes([i]) * 1024)
+    lost = source / "only copy"
+    for case, change in enumerate((["--add", "nightly"], ["--set", "nightly"], ["--remove", "incomplete"])):
+        for later in (False, True):
+            repo = parent / f"labels {case} {later}"
+            Forged(repo, PASSWORD)
+            folder = repo / "snapshots"
+
+            def save(*options):
+                before = {p.name for p in folder.iterdir()}
+                run = program("backup", *options, repo, source)
+                made, = {p.name for p in folder.iterdir()} - before
+                return run, made
+
+            lost.write_text("only here")
+            _, good = save()
+            lost.chmod(0)
+            for _ in range(3):
+                run, _ = save()
+                expect("the gap is named", (run.returncode, b"incomplete: " in run.stdout), (1, True))
+            restic(repo, "tag", *change, "--tag", "incomplete")
+            if later:
+                run, _ = save()
+                expect("a later backup accepts nothing by itself", b"incomplete: " in run.stdout, True)
+            for flags in (["--dry-run"], []):
+                program("forget", *flags, "--keep-last", 2, repo)
+                expect(f"last good copy after {change}", (folder / good).exists(), True)
+            expect("prune", program("prune", repo).returncode, 0)
+            expect("recoverable", restic(repo, "dump", good, lost), "only here")
+            # Consent is given by name, and expiry goes on.
+            _, last = save()
+            save("--accept-missing", last)
+            save()
+            expect("expiry after consent", program("forget", "--keep-last", 2, repo).returncode, 0)
+            expect("released", (folder / good).exists(), False)
+            lost.chmod(0o600)
+    print("a gap stays known after restic tag --add, --set and --remove, and goes by --accept-missing")
+
+
 def overlapping(parent):
     """The last copies can live on different nights, even with a shared subtree."""
     repo = parent / "mixed"
@@ -120,5 +164,6 @@ def memory(parent):
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as folder:
         week(Path(folder))
+        relabelled(Path(folder))
         overlapping(Path(folder))
         memory(Path(folder))

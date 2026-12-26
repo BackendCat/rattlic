@@ -713,8 +713,10 @@ def tags(parent):
     restic(repository, "tag", "--remove", "incomplete", marked)
     latest = json.loads(restic(repository, "snapshots", "--json"))[-1]
     expect("tag removal rewrites the id", (latest["id"] != marked, bool(latest.get("tags"))), (True, False))
-    save(repository, source)
-    print("restic shows the tag, uses the parent, groups as before and can accept the snapshot")
+    # `tag --set nightly` takes the tag away too, so its absence is no consent.
+    again, _ = save(repository, source, status=1, marked=True)
+    expect("consent by id", program("backup", "--accept-missing", again, repository, source).returncode, 0)
+    print("restic shows the tag, uses the parent and groups as before, and removing the tag accepts nothing")
 
 
 if __name__ == "__main__":

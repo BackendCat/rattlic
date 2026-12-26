@@ -7,6 +7,8 @@ use json::Value;
 
 /// A backup with this tag cannot take the place of an older one.
 pub const INCOMPLETE: &str = "incomplete";
+/// It follows the version in such a snapshot, since `restic tag` can take the tag away and keeps the version.
+pub const INCOMPLETE_VERSION: &str = " incomplete";
 
 #[derive(Drop)]
 pub struct Snapshot {
@@ -22,6 +24,8 @@ pub struct Snapshot {
     pub by_rattlic: bool,
     /// Made by rattlic 0.5 or later, so it has the tag if it lacks what it was compared with. Before, rattlic wrote no version.
     pub has_judged: bool,
+    /// The version says that it is incomplete, whatever became of the tag.
+    pub made_incomplete: bool,
 }
 
 fn path_names(values: &[Value]) -> Option<Vec<Vec<u8>>>
@@ -64,6 +68,7 @@ pub fn read_snapshot(text: &[u8]) -> Option<Snapshot>
         tags,
         by_rattlic: has_judged || version == b"rattlic",
         has_judged,
+        made_incomplete: has_judged && version.ends_with(b" incomplete"),
         hostname: match optional_field(&file, b"hostname")? {
             Some(name) => name.as_text()?.to_vec(),
             None => Vec::new(),

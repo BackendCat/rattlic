@@ -34,7 +34,7 @@ impl Found {
 }
 
 pub(crate) fn incomplete(snapshot: &Snapshot) -> bool {
-    snapshot.tags.iter().any(|tag| tag.as_slice() == INCOMPLETE.as_bytes())
+    snapshot.made_incomplete || snapshot.tags.iter().any(|tag| tag.as_slice() == INCOMPLETE.as_bytes())
 }
 
 pub(crate) fn taken(found: &Found) -> Taken {

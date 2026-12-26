@@ -192,9 +192,9 @@ known to be absent from all the snapshots compared.
 **What to do.** Mount the disk, or allow the reading again, and run the backup once more. If a file is gone, `restore` it from the snapshot
 that the line names, if known. See [when the whole group stays](#forget).
 
-**Preserve the tag.** To add a label with restic, use `tag --add nightly`. A command such as
-`tag --set nightly` replaces all tags, including `incomplete`. That can let the last good copy expire.
-A later backup can also take the unmarked snapshot as evidence that the gap was accepted.
+**Labels.** `restic tag` can add, replace or remove labels. The snapshot stays incomplete for rattlic even without the tag, since
+its `program_version` says so too. Only `--accept-missing` accepts a gap. Snapshots made by rattlic 0.8 or older have only the tag: for them use
+`tag --add nightly`, since `tag --set nightly` also takes `incomplete` away. That can let the last good copy expire.
 
 **If you no longer need what is missing**, read every `incomplete:` line before using the command below them.
 `--accept-missing ID` makes a new backup. It can excuse a gap only if ID lacks the same entry or contents.

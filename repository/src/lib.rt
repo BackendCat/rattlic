@@ -36,7 +36,7 @@ pub use plan::{Piece, Unplaced, plan, size_of};
 pub use reading::{page, size_matches};
 pub use sealed::{Keys, unseal};
 pub use search::{Listings, Readable, Search, Searched, Unsearched, Version, readable, without_case};
-pub use snapshot::{INCOMPLETE, Snapshot, is_known_version, read_snapshot};
+pub use snapshot::{INCOMPLETE, INCOMPLETE_VERSION, Snapshot, is_known_version, read_snapshot};
 pub use time::{Time, read_time};
 pub use tree::{Content, Extras, Node, Odd, Tree, read_tree};
 pub use versions::{account, complete, matching};

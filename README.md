@@ -194,7 +194,7 @@ With ids alone, `forget` skips the rule and that read, and can remove the named 
 - If a [gap](docs/commands.md#incomplete-snapshots) remains unaccepted, it tags the snapshot `incomplete`.
   A marked backup can hold the only copy of a file. The comparison includes marked snapshots dated after
   the last unmarked check, excluding future dates. Read the full report before accepting any loss.
-  To label backups with restic, use `tag --add`. Replacing the tags with `tag --set` can erase this warning.
+  To label backups with restic, use `tag --add`. In snapshots by rattlic 0.8 or older, replacing the tags with `tag --set` erases this warning.
 - For `--keep-last`, marked snapshots can go but cannot replace others. Future snapshots stay and do not count.
   Among the rest, if the last snapshot is marked or from rattlic 0.4 or older, the group stays.
   If a disk's folder vanishes when you unmount it, its files look deleted. Give it a [separate backup](docs/nightly.md).

@@ -81,7 +81,7 @@ snapshots can expire under the usual rules.
   gone, it would stay. Half is our choice, and nothing proves that it is the right one for you.
 - **A name or an older version.** Even after a restic backup, a copy elsewhere can cost the name.
   Another regular file at the same path can cost the old contents. Links and empty folders get no such protection.
-  The check trusts the writer and tags in the snapshot. Replacing all tags with `restic tag --set` can erase
+  The check trusts the writer and tags in the snapshot. If rattlic 0.8 or older made it, replacing all tags with `restic tag --set` can erase
   `incomplete` and release a hold. Use [`tag --add`](commands.md#incomplete-snapshots) to add a label.
 - **A disk whose folder vanishes when you unmount it.** If you save the folder above it, the files look deleted.
   Give a folder on that disk a [backup of its own](nightly.md).

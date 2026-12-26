@@ -165,10 +165,12 @@ pub(crate) fn snapshot(moment: &Time, top: &Id, paths: &[Vec<u8>], maker: &Maker
     if let Some(parent) = parent {
         members.push(("parent", text(parent.as_bytes())));
     }
+    let mut version = PROGRAM_VERSION.to_string();
     if incomplete {
         members.push(("tags", Value::Array(vec![text(repository::INCOMPLETE.as_bytes())])));
+        version.push_str(repository::INCOMPLETE_VERSION);
     }
-    members.push(("program_version", text(PROGRAM_VERSION.as_bytes())));
+    members.push(("program_version", text(version.as_bytes())));
     written(object(members))
 }
 
