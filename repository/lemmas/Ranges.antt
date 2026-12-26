@@ -1,0 +1,71 @@
+-- Compose the ordered jobs with the bytes checked for each write. This says nothing about the disk.
+
+from Prim.Native.Nat use ℕ, ◌+◌, ◌≤◌
+from Rattle.repository.specs use IsPlan, Partition, sha256
+from Rattle.repository.specs.Lemmas.Restored use HasContents
+from Rattle.repository.types use plan-Piece, restore-Part
+from native.List use drop, drop-append_of_le, length, length-take_of_le, take, take-append-drop, take_of_length-le
+from std.List use List, [], append-nil, ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- Concatenate exactly what Part::slice gives the workers, in dispatch order.
+abbrev pub slices : List plan-Piece → List restore-Part → List plan-Piece
+slices _ [] = []
+slices pieces (part ∷ rest) =
+    drop part.start (take part.end pieces) ++ slices pieces rest
+
+rejoin : (pieces : List plan-Piece) (file start : ℕ) (parts : List restore-Part)
+    → Partition file start (length pieces) parts → slices pieces parts ≡ drop start pieces
+rejoin pieces file start [] impossible = absurd impossible
+rejoin pieces file start (part ∷ rest) (_, begin, inl (end, empty, _)) =
+    ap (λ tail. drop part.start (take part.end pieces) ++ slices pieces tail) empty
+    ∙ append-nil (drop part.start (take part.end pieces))
+    ∙ ap (drop part.start) (take_of_length-le pieces (omega end))
+    ∙ ap (λ n. drop n pieces) begin
+rejoin pieces file start (part ∷ rest) (_, begin, inr (longer, below, valid)) =
+    ap (λ tail. drop part.start (take part.end pieces) ++ tail) (rejoin pieces file part.end rest valid)
+    ∙ sym (drop-append_of_le part.start (take part.end pieces) (drop part.end pieces)
+        (omega (begin, longer, length-take_of_le part.end pieces (omega below))))
+    ∙ ap (drop part.start) (take-append-drop part.end pieces)
+    ∙ ap (λ n. drop n pieces) begin
+
+pub all-pieces : (pieces : List plan-Piece) (file : ℕ) (parts : List restore-Part)
+    → Partition file 0 (length pieces) parts → slices pieces parts ≡ pieces
+all-pieces pieces file parts valid = rejoin pieces file 0 parts valid
+
+-- One (position, bytes) per piece, as in write_of. Supply the zeros of sparse pieces too.
+abbrev pub Writes : List plan-Piece → List (ℕ × List ℕ) → Type 0
+Writes [] writes = writes ≡ []
+Writes (_ ∷ _) [] = ⊥
+Writes (piece ∷ pieces) ((at, bytes) ∷ writes) =
+    (at ≡ piece.offset) × (length bytes ≡ piece.length) × (sha256 bytes ≡ piece.blob) × Writes pieces writes
+
+-- Use the actual byte lengths, independently of the index. The next position is just past these bytes.
+abbrev pub Covers : ℕ → List (ℕ × List ℕ) → List ℕ → Type 0
+Covers _ [] contents = contents ≡ []
+Covers position ((at, bytes) ∷ writes) contents =
+    (at ≡ position) × ((tail : List ℕ) × (contents ≡ bytes ++ tail) × Covers (position + length bytes) writes tail)
+
+by-piece : (offset : ℕ) (blobs : List (List ℕ)) (pieces : List plan-Piece) (writes : List (ℕ × List ℕ))
+    → IsPlan offset blobs pieces → Writes pieces writes
+    → (contents : List ℕ) × Covers offset writes contents × HasContents blobs contents
+by-piece offset [] pieces writes empty checked =
+    let done : writes ≡ [] = subst (λ list. Writes list writes) empty checked in
+    ([], subst (λ list. Covers offset list []) (sym done) refl, refl)
+by-piece offset (_ ∷ _) [] _ impossible _ = absurd impossible
+by-piece offset (_ ∷ _) (_ ∷ _) [] _ impossible = absurd impossible
+by-piece offset (blob ∷ more) (piece ∷ rest) ((at, bytes) ∷ writes)
+    (named, here, plan) (where_at, size, hash, checked) =
+    let (tail, covers, has) = by-piece (offset + piece.length) more rest writes plan checked in
+    (bytes ++ tail, (where_at ∙ here, (tail, refl,
+      subst (λ n. Covers (offset + n) writes tail) (sym size) covers)),
+      (bytes, tail, refl, hash ∙ named, has))
+
+pub whole-file : (blobs : List (List ℕ)) (pieces : List plan-Piece) (file : ℕ) (parts : List restore-Part)
+    (writes : List (ℕ × List ℕ))
+    → IsPlan 0 blobs pieces → Partition file 0 (length pieces) parts → Writes (slices pieces parts) writes
+    → (contents : List ℕ) × Covers 0 writes contents × HasContents blobs contents
+whole-file blobs pieces file parts writes plan valid checked =
+    by-piece 0 blobs pieces writes plan
+      (subst (λ list. Writes list writes) (all-pieces pieces file parts valid) checked)

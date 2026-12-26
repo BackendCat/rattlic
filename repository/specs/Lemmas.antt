@@ -5,3 +5,4 @@ pub mod Keys
 pub mod Paths
 pub mod Readings
 pub mod Restored
+pub mod Ranges
