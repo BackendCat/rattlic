@@ -89,7 +89,10 @@ snapshots can expire under the usual rules.
 |---|---|---|
 | After "complete", a power cut takes nothing of the snapshot | proof of the order, tests for `store` | `backup_steps_allowed`, `sync_before_report`; `check_power_cuts` in `interrupted.py` |
 | `backup` changes and removes nothing that is there, apart from locks of programs that have ended, also if it is killed | tests | `check_kills_at_each_step` in `interrupted.py` |
-| What could not be read has a line with `missing:`, and the status is 1 | tests | `check_changing_files` in `interrupted.py` |
+| For each distinct name in a completed folder listing, the backup saves a node, records a missing entry or records a deliberate omission. The backup stops if answer names differ in number, order or spelling | proof for the ordered names and answers supplied, tests for listing, sorting, coalescing repeats and worker decisions | `account`, `not-silent`, `check_repeated_name` and `check_changing_files` in `interrupted.py` |
+| The restore reader must return the saved nodes in order, with the same names, content, low nine permission bits and modification times. Content here means file piece ids, child tree id, link target or the indication that a file is special | proof of the check and how it extends up a path, tests for passing the child ids and writing the checked bytes | `reads_back`, `at-leaf`, `through-folder` |
+| The snapshot check requires the root tree id and the ordered paths supplied for writing, in their UTF-8 spelling | proof of the check, tests for choosing the requests and spelling | `checked_snapshot`, `NamesTree`, `NamesPaths` |
+| On a completed backup, each final missing entry has a `missing:` line and makes the status 1. Deliberate omissions have a `left out:` line and alone allow 0 | proof of adding entries to the reports, moving eligible recovery folders and deciding the status, tests for eligibility, sorting, printing and returning it | `account`, `report_recovery`, `has_problem`, `check_changing_files` in `interrupted.py` and `lost_and_found` in `history.py` |
 | The backup names every [gap](commands.md#incomplete-snapshots) that marks it `incomplete`, including an uncertain one | proof of the decision, tests for the comparison and report | `needs_mark`, `unreadable`, `empty_source`, `devices`, `root_devices`, `many_gaps` and `relative` in `history.py` |
 | The comparison includes marked nights after the last unmarked check, or all nights before the first such check, except future dates | proof of dates and groups, tests for selection | `counts`, `same_group`, `later_ones`, `rollback`, `first_night`, `vouching` and `disk_on_a_marked_night` in `history.py` |
 | `--accept-missing ID` covers only gaps shared with a checked snapshot, and cannot excuse a gap against a snapshot dated later than ID | proof of the gap test, tests for dates and versions | `accepts`, `named_gaps`, `unreviewed_gap` and `stale_approval` in `history.py` |
@@ -99,6 +102,10 @@ snapshots can expire under the usual rules.
 | If folders changed while the backup ran, one line says how many. The status stays | proof of the comparison, tests | `folder_changed`; `moves` and `crossing` in `history.py` |
 | A new snapshot relies on no pack that is missing, cut short or has a damaged header | tests | `check_damaged_packs` and `check_copies` in `backups.py` |
 | restic restores our backups, and we restic's, with the same bytes | tests | `check_beside_restic` in `backups.py`, `check_with` in `restores.py` |
+
+A saved file can also have a warning about a change or unreadable attributes. An explicitly requested path can add a
+missing line even if it was deliberately left out. If a folder read fails part way through, the missing line names the
+folder. An error at the root can stop the backup.
 
 **Check**
 
@@ -163,6 +170,9 @@ snapshots can expire under the usual rules.
 
 - **Rattle's checker and compiler.** If they are wrong, the proofs may be.
 - **SHA-256.** Two texts with one hash would be taken for the same.
+- **The source file system.** We rely on directory reads giving all the names, `stat` reporting the right file and times,
+  and reads returning that file's bytes. A live walk sees no single instant. A replacement before open can be saved in
+  place of the earlier file. A move into a folder already read can escape the walk.
 - **The disk keeps what it confirmed.** If not, a power cut may cost snapshots.
 - **Other programs heed the locks.** rustic does not, and data may be lost if it runs beside `prune`.
 - **Nobody removes the lock of a program that is alive**, also of one that is paused or on another machine. A lost lock is noticed
