@@ -55,6 +55,8 @@ pub struct Restored {
     pub bytes: u64,
     /// What could not be restored. Here and below, paths start in the folder.
     pub missing: Vec<(PathBuf, Missing)>,
+    /// Saved path to actual path, or why a partial file had to keep its name.
+    pub damaged: BTreeMap<PathBuf, io::Result<PathBuf>>,
     /// What is wrong with index files, and whether another program changed the repository. Nothing needs to be missing then.
     pub faults: Vec<Error>,
     /// Packs that no index file names. What they hold was used too.
@@ -131,6 +133,7 @@ struct FileToFill {
     size: Option<u64>,
     finish: Finish,
     parts_left: AtomicUsize,
+    damaged: AtomicBool,
 }
 
 /// Some pieces of the file with the number `file`.
@@ -148,6 +151,7 @@ struct PartEnd {
     unwritten: Option<io::Error>,
     failed_before_last: bool,
     unmarked: Option<io::Error>,
+    renamed: Option<io::Result<PathBuf>>,
 }
 
 #[derive(Default)]
@@ -156,6 +160,7 @@ struct Work {
     parts: Vec<Part>,
     folders: Vec<Folder>,
     links: Vec<(Place, Vec<u8>, Time)>,
+    reserved: BTreeMap<Option<usize>, BTreeSet<Vec<u8>>>,
 }
 
 /// Where the restored folder will be. Its names are looked up in the folder that was open from the start, so nothing is made
@@ -173,6 +178,7 @@ struct Root<'a> {
     room: Room,
     /// Trees that could not be read when it was looked how much room the restore needs.
     unmeasured: BTreeSet<Id>,
+    single: Option<(&'a Found, &'a Path)>,
 }
 
 impl Repository {
@@ -194,7 +200,8 @@ impl Repository {
         target.parent.make_folder(name_of(path), 0o700).map_err(|error| in_file(path, error))?;
         // `sync` tells of all writes that fail from here on.
         let folder = target.parent.folder(name_of(path)).map_err(|error| in_file(path, error))?;
-        let root = Root { folder, path, room, unmeasured };
+        let single = matches!(&top, Top::One(_)).then_some((found, from));
+        let root = Root { folder, path, room, unmeasured, single };
         let mut restored = Restored::new(path, faults, unlisted_packs);
         self.write(&index, top, &root, &mut restored)
             .map_err(|error| Error::Stopped(path.clone(), Box::new(error)))?;
@@ -289,7 +296,13 @@ impl Repository {
             let nodes = match top {
                 Top::One(node) => vec![node],
                 Top::Tree(tree) => match open_tree(&mut reader, index, &tree) {
-                    Ok(Tree { nodes, odd }) => {
+                    Ok(listing) => {
+                        // Include links made later, special files and even skipped entries.
+                        let names = reserved(&listing);
+                        if !names.is_empty() {
+                            work.reserved.insert(parent, names);
+                        }
+                        let Tree { nodes, odd } = listing;
                         if root.unmeasured.contains(&tree) {
                             let free = Free::around(&root.folder).map_err(|error| in_file(root.path, error))?;
                             Extent::of(&Top::Tree(tree), index, &mut reader, &mut BTreeSet::new()).fits(free, root.room)?;
@@ -342,6 +355,18 @@ impl Repository {
         Ok(work)
     }
 
+    fn siblings(&self, found: &Found, from: &Path, index: &Index) -> Result<BTreeSet<Vec<u8>>, Error> {
+        let parent = from.parent().unwrap_or(Path::new(""));
+        let id = match self.top(found, parent, index)? {
+            Top::Tree(id) => id,
+            Top::One(node) => match node.content {
+                Content::Folder(id) => id,
+                _ => return Err(Error::NoSuchPath(parent.to_path_buf())),
+            },
+        };
+        Ok(reserved(&open_tree(&mut Packs::new(self), index, &id)?))
+    }
+
     fn fill(&self, index: &Index, work: &Work, root: &Root, restored: &mut Restored) -> Result<(), Error> {
         let has_failed = AtomicBool::new(false);
         let ends = in_parallel(&work.parts, || (Packs::new(self), RecentFolders::new(1)), |(reader, open), part| {
@@ -350,7 +375,16 @@ impl Repository {
             }
             let file = &work.files[part.file];
             let end = open.at(root, &work.folders, file.place.parent).and_then(|folder| {
-                file.fill(reader, index, folder, part, || root.path.join(file.place.path(&work.folders)))
+                let rename = || {
+                    let parent = file.place.parent;
+                    if parent.is_none() && let Some((found, from)) = root.single {
+                        // With --path the siblings did not enter Work.
+                        let names = self.siblings(found, from, index).map_err(|error| io::Error::other(error.to_string()))?;
+                        return file.place.rename(folder, Some(&names));
+                    }
+                    file.place.rename(folder, work.reserved.get(&parent))
+                };
+                file.fill(reader, index, folder, part, || root.path.join(file.place.path(&work.folders)), rename)
             });
             if end.is_err() {
                 has_failed.store(true, Ordering::Relaxed);
@@ -405,7 +439,33 @@ fn folder_path(folders: &[Folder], mut at: Option<usize>) -> PathBuf {
     names.into_iter().rev().collect()
 }
 
+/// Keep only names that could collide with a suffix.
+fn reserved(tree: &Tree) -> BTreeSet<Vec<u8>> {
+    tree.nodes.iter().map(|node| &node.name).chain(tree.odd.iter().filter_map(|odd| odd.name.as_ref()))
+        .filter(|name| name.windows(8).any(|part| part == b".damaged")).cloned().collect()
+}
+
 impl Place {
+    fn rename(&self, folder: &OpenFolder, reserved: Option<&BTreeSet<Vec<u8>>>) -> io::Result<PathBuf> {
+        let mut number = 1usize;
+        loop {
+            let mut name = self.name.clone().into_os_string();
+            name.push(".damaged");
+            if number > 1 {
+                name.push(format!("-{number}"));
+            }
+            number += 1;
+            if reserved.is_some_and(|names| names.contains(name.as_bytes())) {
+                continue;
+            }
+            match folder.rename_exclusive(&self.name, Path::new(&name)) {
+                Err(error) if error.raw_os_error() == Some(EEXIST) => continue,
+                result => return result.map(|()| PathBuf::from(name)),
+            }
+        }
+    }
+
+
     fn path(&self, folders: &[Folder]) -> PathBuf {
         folder_path(folders, self.parent).join(&self.name)
     }
@@ -460,12 +520,13 @@ impl Work {
         }
         self.parts.push(Part { file, start, end: pieces.len() });
         let parts_left = AtomicUsize::new(parts + 1);
-        self.files.push(FileToFill { place, pieces, unplaced, size, finish, parts_left });
+        self.files.push(FileToFill { place, pieces, unplaced, size, finish, parts_left, damaged: AtomicBool::new(false) });
     }
 }
 
 impl FileToFill {
-    fn fill(&self, reader: &mut Packs, index: &Index, folder: &OpenFolder, part: &Part, path: impl Fn() -> PathBuf) -> Result<PartEnd, Error> {
+    fn fill(&self, reader: &mut Packs, index: &Index, folder: &OpenFolder, part: &Part,
+            path: impl Fn() -> PathBuf, rename: impl FnOnce() -> io::Result<PathBuf>) -> Result<PartEnd, Error> {
         let if_it_is_the_file = |error: io::Error| {
             if is_about_one_entry(&error) { Ok(error) } else { Err(in_file(&path(), error)) }
         };
@@ -490,6 +551,10 @@ impl FileToFill {
                 }
             }
         }
+        // Publish the failure before releasing this part. Only the last writer can change the name.
+        if end.first.is_some() || end.unwritten.is_some() {
+            self.damaged.store(true, Ordering::Relaxed);
+        }
         if self.parts_left.fetch_sub(1, Ordering::AcqRel) == 1 {
             // Pieces that were not written may be the last.
             if let Err(error) = file.set_len(size_of(&self.pieces)) {
@@ -497,6 +562,9 @@ impl FileToFill {
             }
             if let Err(error) = self.finish.apply(&file) {
                 end.unmarked = Some(if_it_is_the_file(error)?);
+            }
+            if self.damaged.load(Ordering::Relaxed) || self.unplaced.is_some() || end.unwritten.is_some() {
+                end.renamed = Some(rename());
             }
         }
         Ok(end)
@@ -510,6 +578,7 @@ impl PartEnd {
         self.unwritten = self.unwritten.take().or(next.unwritten);
         self.failed_before_last |= next.failed_before_last;
         self.unmarked = self.unmarked.take().or(next.unmarked);
+        self.renamed = self.renamed.take().or(next.renamed);
     }
 }
 
@@ -533,6 +602,7 @@ impl Restored {
             links: 0,
             bytes: 0,
             missing: Vec::new(),
+            damaged: BTreeMap::new(),
             faults,
             unlisted_packs,
             left_out: Vec::new(),
@@ -561,6 +631,9 @@ impl Restored {
         if is_filled {
             self.files += 1;
             self.bytes += written;
+        }
+        if let Some(result) = end.renamed {
+            self.damaged.insert(path(), result.map(|name| path().with_file_name(name)));
         }
         if let Some(blob) = &file.unplaced {
             self.add_missing(&path(), Missing::Rest(written, Error::unlisted(Kind::Data, blob)));

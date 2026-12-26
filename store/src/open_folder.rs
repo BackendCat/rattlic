@@ -149,15 +149,21 @@ impl OpenFolder {
     /// of what is in it, and `config` is only written into folders that this program made. For a restored folder it can only
     /// strike one that is empty.
     pub(crate) fn rename(&self, old: &Path, new: &Path) -> io::Result<()> {
-        let (from, to) = (path_text(old.as_os_str().as_bytes())?, path_text(new.as_os_str().as_bytes())?);
-        match done(linux::renameat2(self.descriptor(), &from, self.descriptor(), &to, RENAME_NOREPLACE)) {
+        match self.rename_exclusive(old, new) {
             Err(error) if matches!(error.raw_os_error(), Some(EINVAL | ENOSYS)) => {}
             answer => return answer,
         }
         if self.has(new)? {
             return Err(io::Error::from_raw_os_error(EEXIST));
         }
+        let (from, to) = (path_text(old.as_os_str().as_bytes())?, path_text(new.as_os_str().as_bytes())?);
         done(linux::renameat(self.descriptor(), &from, self.descriptor(), &to))
+    }
+
+    /// A damaged file must never replace another file, even on a mount without this operation.
+    pub(crate) fn rename_exclusive(&self, old: &Path, new: &Path) -> io::Result<()> {
+        let (from, to) = (path_text(old.as_os_str().as_bytes())?, path_text(new.as_os_str().as_bytes())?);
+        done(linux::renameat2(self.descriptor(), &from, self.descriptor(), &to, RENAME_NOREPLACE))
     }
 
     pub(crate) fn remove_file(&self, name: &Path) -> io::Result<()> {

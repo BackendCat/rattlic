@@ -467,13 +467,13 @@ def check_unlisted(parent):
     def lose_middle(it, packs):
         it.index(packs[:1] + packs[2:3])
         it.pack_path(packs[1]).unlink()
-    attempt("no word of the middle", {b"a": b"keep"}, ["a from byte 4 on"], ["is missing: no pack is known"], lose_middle)
+    attempt("no word of the middle", {b"a.damaged": b"keep"}, ["a from byte 4 on"], ["is missing: no pack is known"], lose_middle)
 
     def damage_unlisted(it, packs):
         it.index(packs[:1] + packs[2:3])
         path = it.pack_path(packs[1])
         path.write_bytes(path.read_bytes()[:-1] + b"x")
-    attempt("the middle in a damaged pack", {b"a": b"keep"}, ["a from byte 4 on"], ["is missing: no pack is known"], damage_unlisted, 1)
+    attempt("the middle in a damaged pack", {b"a.damaged": b"keep"}, ["a from byte 4 on"], ["is missing: no pack is known"], damage_unlisted, 1)
 
     # The pack that the index names is gone, and another one has the same piece.
     it = forged(parent)
@@ -482,7 +482,7 @@ def check_unlisted(parent):
     it.pack_path(packs[1]).unlink()
     run = program("check", "--read-data", it.folder)
     expect("check without the middle", (run.returncode, b"no copy that an index file names is undamaged" in run.stdout), (1, True))
-    remove(expect_restore("a lost pack", it, {b"a": b"keep\0\0\0\0also"}, ["1 of the 3 pieces of a, "]))
+    remove(expect_restore("a lost pack", it, {b"a.damaged": b"keep\0\0\0\0also"}, ["1 of the 3 pieces of a, "]))
     it.blob("data", b"more")
     it.blob("data", b"gone")
     it.close_pack()
@@ -509,7 +509,7 @@ def check_two_lengths(parent):
             remove(expect_restore(what, it, {b"a": b"keepgonealso"}, faults=1))
             if is_listed:
                 it.pack_path(packs[1]).unlink()
-                remove(expect_restore(f"{what}, all lost", it, {b"a": b"keep"}, ["a from byte 4 on"], faults=1))
+                remove(expect_restore(f"{what}, all lost", it, {b"a.damaged": b"keep"}, ["a from byte 4 on"], faults=1))
             remove(it.folder)
 
 

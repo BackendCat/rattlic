@@ -80,11 +80,36 @@ def check_failed_part(parent):
         expect("failed part named", message in run.stdout, True)
         expect("no whole file", b"0 files with 0 bytes" in run.stdout, True)
         expect("no target", (parent / "out").exists(), False)
-        with (parent / "out.incomplete" / "split").open("rb") as file:
+        with (parent / "out.incomplete" / "split.damaged").open("rb") as file:
             for at in (0, size - 4):
                 file.seek(at)
                 expect("the other write survived", file.read(4), bytes(4) if at == offset else b"test")
         remove(parent / "out.incomplete")
+    remove(repo.folder)
+
+
+def check_damaged_stop(parent):
+    repo = Forged(parent / "broken", PASSWORD)
+    blob = repo.blob("data", b"gone")
+    pack = repo.close_pack()
+    repo.finish(repo.tree([node("a", "file", size=4, content=[blob])]))
+    repo.pack_path(pack).unlink()
+    out = parent / "out.incomplete"
+    def take_name(process, *_):
+        (out / "a.damaged").write_bytes(b"other")
+    run = restore_watched(repo.folder, parent / "out", FCHMOD, take_name)
+    expect("collision", (run.returncode, b"on disk: a.damaged-2" in run.stdout), (1, True))
+    expect("untouched", (out / "a.damaged").read_bytes(), b"other")
+    expect("damaged", (out / "a.damaged-2").read_bytes(), bytes(4))
+    remove(out)
+    for call, name in [(RENAMEAT2, "a"), (SYNCFS, "a.damaged")]:
+        def stop(process, *_):
+            os.kill(process, signal.SIGKILL)
+            while is_running(process):
+                time.sleep(0.001)
+        run = restore_watched(repo.folder, parent / "out", call, stop)
+        expect("stopped", (run.returncode, (parent / "out").exists(), names(out)), (-signal.SIGKILL, False, [name]))
+        remove(out)
     remove(repo.folder)
 
 
@@ -358,6 +383,7 @@ with tempfile.TemporaryDirectory() as folder:
     parent.mkdir()
     check_failing_calls(repository, parent)
     check_failed_part(parent)
+    check_damaged_stop(parent)
     check_moves(repository, parent)
     check_link_swap(parent)
     check_small_disks(repository, parent)

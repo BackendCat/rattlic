@@ -116,7 +116,7 @@ def expect_right_or_missing(what, backup, name, run, target):
             path = b"/" + match[3]
             pieces = backup.pieces[name][path]
             offset, zeros = 0, set()
-            content = pathlib.Path(os.fsdecode(os.fsencode(folder) + path)).read_bytes()
+            content = pathlib.Path(os.fsdecode(os.fsencode(folder) + path + b".damaged")).read_bytes()
             for i, (_, piece) in enumerate(pieces):
                 if content[offset:offset + len(piece)] != piece:
                     expect(f"{what}: piece {i} of {path} is empty", content[offset:offset + len(piece)].strip(b"\0"), b"")
@@ -125,7 +125,9 @@ def expect_right_or_missing(what, backup, name, run, target):
             expect(f"{what}: {line}", (len(zeros), len(pieces), len(content)), (int(match[1]), int(match[2]), offset))
             lacking |= zeros
             # The bytes were compared, and what remains is the rest of the entry.
-            wanted[path] = (*wanted[path][:-1], found[path][-1])
+            disk = path + b".damaged"
+            expect("both names", b"on disk: " + disk[1:] in line, True)
+            wanted[disk] = (*wanted.pop(path)[:-1], found[disk][-1])
         else:
             sys.exit(f"{what}: no damage should give the line {line}")
     expect_same(what, found, wanted)
@@ -267,10 +269,49 @@ def check_missing_size(parent):
     repo.pack_path(pack).unlink()
     run = program("restore", repo.folder, "latest", parent / "short")
     expect_ends_well("missing bytes and inconsistent size", run, {1})
-    expect("what arrived", (parent / "short.incomplete" / "bad").read_bytes(), bytes(7))
+    expect("what arrived", (parent / "short.incomplete" / "bad.damaged").read_bytes(), bytes(7))
     expect("length only", b"missing: the size of bad: it should have 9 bytes, and the index accounts for 7" in run.stdout, True)
     expect("no claim of success", b"is restored as a file" in run.stdout or b"which are restored" in run.stdout, False)
     remove(parent / "short.incomplete")
+    remove(repo.folder)
+
+
+def check_damaged_names(parent):
+    repo = Forged(parent / "names", PASSWORD)
+    blob = repo.blob("data", b"gone")
+    pack = repo.close_pack()
+    good = repo.blob("data", b"safe")
+    long = "x" * 249
+    files = [node(name, "file", mode=0o440, size=8, content=[good, blob], links=2, inode=3, device_id=1)
+             for name in ("a", "b", long)]
+    files += [node("a.damaged", "file", size=4, content=[good]),
+              node("a.damaged-2", "symlink", linktarget="b"),
+              node("a.damaged-3", "fifo")]
+    repo.finish(repo.tree([node("box", "dir", mode=0o500, subtree=repo.tree(files))]))
+    repo.pack_path(pack).unlink()
+    for more in ([], ["--path", "/box/a"]):
+        run = program("restore", *more, repo.folder, "latest", parent / "out")
+        expect_ends_well("lost piece", run, {1})
+        out = parent / "out.incomplete"
+        folder = out if more else out / "box"
+        for name, disk in [("a", "a.damaged-4")] + ([] if more else [("b", "b.damaged"), (long, long)]):
+            saved = name if more else "box/" + name
+            actual = disk if more else "box/" + disk
+            line, = [line for line in run.stdout.splitlines() if line.startswith(b"missing: ") and
+                     ("pieces of " + saved + ",").encode() in line]
+            expect("actual name", ("on disk: " + actual).encode() in line, True)
+            path = folder / disk
+            expect("contents", path.read_bytes(), b"safe" + bytes(4))
+            expect("marks", (path.stat().st_mode & 0o777, path.stat().st_mtime_ns), (0o440, 1767323045000000000))
+            expect("old name", (folder / name).exists(), name == long)
+        if not more:
+            expect("name too long", b"name too long" in run.stdout.lower(), True)
+            expect("whole sibling", (folder / "a.damaged").read_bytes(), b"safe")
+            expect("link sibling", os.readlink(folder / "a.damaged-2"), "b")
+            expect("no hard link", (folder / "b.damaged").samefile(folder / "a.damaged-4"), False)
+            expect("no success claim", b"is restored as a file" in run.stdout, False)
+            folder.chmod(0o700)
+        remove(out)
     remove(repo.folder)
 
 
@@ -312,4 +353,5 @@ with tempfile.TemporaryDirectory() as parent:
     for version in (1, 2):
         check_damage(pathlib.Path(parent), version, numbers[1] if len(numbers) > 1 else 60)
     check_missing_size(pathlib.Path(parent))
+    check_damaged_names(pathlib.Path(parent))
     check_hostile(pathlib.Path(parent))

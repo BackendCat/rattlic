@@ -321,7 +321,7 @@ fn restore(folder: &Path, snapshot: &Path, host: Option<&[u8]>, from: &Path, tar
     print(&[what].into_iter().chain(as_unfinished(&snapshots.unfinished)).collect::<Vec<_>>())?;
     let mut restored = repository.restore(found, from, target, room)?;
     restored.faults.extend(snapshots.faults);
-    print_restored(&restored)
+    print_restored(&restored, from)
 }
 
 /// One line for each entry. They are printed as they are found, since there may be more than the memory holds.
@@ -559,7 +559,7 @@ fn print_report(report: &Report, is_deep: bool) -> Result<bool, Failure> {
 }
 
 /// Says of each thing in the snapshot that is not in the target what it is, and at the end where the target is.
-fn print_restored(restored: &Restored) -> Result<bool, Failure> {
+fn print_restored(restored: &Restored, from: &Path) -> Result<bool, Failure> {
     let mut lines = Vec::new();
     // A file may have several lines. A known length alone says nothing about which bytes arrived.
     let mut partial = BTreeSet::new();
@@ -589,8 +589,16 @@ fn print_restored(restored: &Restored) -> Result<bool, Failure> {
     for (path, what) in &restored.missing {
         let failed = unwritten.contains(path);
         let incomplete = partial.contains(path);
+        let disk = restored.damaged.get(path).map(|result| {
+            let saved = from.parent().unwrap_or(Path::new("")).join(path);
+            let source = if saved == *path { String::new() } else { format!(", in snapshot: {}", shown(&saved)) };
+            match result {
+                Ok(name) => format!("{source}, on disk: {}", shown(name)),
+                Err(error) => format!("{source}, on disk: {} (kept the old name, could not add .damaged: {error})", shown(path)),
+            }
+        });
         let path = if path.as_os_str().is_empty() { "the snapshot".to_string() } else { shown(path) };
-        lines.push(match what {
+        let mut line = match what {
             Missing::Entry(error) => format!("missing: {path}: {error}"),
             Missing::Content(error) => format!("missing: what was in {path}: {error}"),
             Missing::Skipped(entry) => format!("missing: {entry}, in {path}: it is {ODD_ENTRY}"),
@@ -611,7 +619,11 @@ fn print_restored(restored: &Restored) -> Result<bool, Failure> {
                 format!("missing: the size of {path}: it should have {said} bytes, and the snapshot has {found}, which are restored")
             }
             Missing::Marks(error) => format!("missing: the permissions or the time of {path}: {error}"),
-        });
+        };
+        if let Some(disk) = disk {
+            line.push_str(&disk);
+        }
+        lines.push(line);
     }
 
     if restored.unlisted_packs > 0 {
