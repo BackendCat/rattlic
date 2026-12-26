@@ -256,7 +256,9 @@ impl<'a> Source<'a> {
         if depth > DEEPEST {
             return Err(io::Error::other(format!("it lies in more than {DEEPEST} folders")).into());
         }
-        let names = folder.names()?;
+        // A changing folder can give the same name twice. Only one entry can be restored there.
+        let mut names = folder.names()?;
+        names.dedup();
         if names.is_empty() {
             self.saved.lock().unwrap().empty.push(path.to_path_buf());
         }

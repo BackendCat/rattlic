@@ -3,6 +3,7 @@
 Usage: tests/interrupted.py [SEED] PROGRAM. It needs about 100 MB in TMPDIR.
 """
 
+import ctypes
 import errno
 import itertools
 import json
@@ -19,7 +20,7 @@ import time
 
 from forge import MASTER, Forged, after_restart, seal, write_named
 from helpers import PASSWORD, PROGRAM, contents, expect, expect_ends_well, expect_same, program, remove, restic
-from watched import text_at, watched, watched_calls
+from watched import libc, text_at, watched, watched_calls
 
 READ, WRITE, KILL, FSYNC, OPENAT, MKDIRAT, UNLINKAT, RENAMEAT2, SYNCFS = 0, 1, 62, 74, 257, 258, 263, 316, 306
 AT_FDCWD = -100
@@ -341,6 +342,46 @@ def check_full_disk(repository, source, parent):
     print("a full disk ends the backup, and the repository stays sound")
 
 
+def check_repeated_name(repository, source):
+    """Replay one batch of directory entries. A tree with duplicate names cannot be restored."""
+    calls = 0
+    refused = None
+
+    def repeat(process, descriptor, *_):
+        nonlocal calls, refused
+        if os.readlink(f"/proc/{process}/fd/{descriptor}") != str(source):
+            return
+        calls += 1
+        if calls != 2:
+            return
+        # The same open file description, including the read offset. Some containers disallow this.
+        child = os.pidfd_open(process)
+        try:
+            copy = libc.syscall(438, child, descriptor, 0)  # pidfd_getfd on x86-64
+        finally:
+            os.close(child)
+        if copy < 0:
+            refused = ctypes.get_errno()
+            return
+        try:
+            os.lseek(copy, 0, os.SEEK_SET)
+        finally:
+            os.close(copy)
+
+    run = watched([PROGRAM, "backup", repository, source], 217, repeat, PASSWORD.encode())
+    if refused in (errno.EPERM, errno.ENOSYS):
+        print("repeated name not tested here: pidfd_getfd refused")
+        return
+    expect("replayed a directory", (refused, calls), (None, 3))
+    expect("read each name once", (run.returncode, b"6 files with " in run.stdout), (0, True))
+    expect_sound("one entry per name", repository)
+    target = source.parent / "replayed"
+    run = program("restore", repository, "latest", "--path", source, target)
+    expect("restore repeated listing", run.returncode, 0)
+    expect_same("each file", contents(target / source.name), contents(source))
+    remove(target)
+
+
 def check_changing_files(repository, source, parent):
     """Files that change, vanish or become something else at the worst moment."""
     expect("a readable predecessor", program("backup", repository, source).returncode, 0)
@@ -561,6 +602,7 @@ with tempfile.TemporaryDirectory() as parent:
     check_failing_calls(repository, source, parent)
     check_power_cuts(repository, source, parent)
     check_full_disk(repository, source, parent)
+    check_repeated_name(repository, source)
     check_changing_files(repository, source, parent)
     check_replaced_requests(repository, parent)
     check_rights(repository, source, parent)
