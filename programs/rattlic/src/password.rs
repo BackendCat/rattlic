@@ -83,7 +83,6 @@ fn password_in(text: &[u8]) -> Vec<u8> {
     rest.to_vec()
 }
 
-/// One line, without its end.
 fn typed_password(prompt: &str, new: bool) -> Result<Vec<u8>, String> {
     // The standard library can read a terminal's settings but not change them.
     if io::stdin().is_terminal() && shows_what_is_typed() {
@@ -92,6 +91,9 @@ fn typed_password(prompt: &str, new: bool) -> Result<Vec<u8>, String> {
     typed_line(prompt, new).map_err(|error| format!("the password can't be read: {error}"))
 }
 
+/// One line, without its end.
+// `tests/secret_time.txt` follows the password from where this function returns it.
+#[inline(never)]
 fn typed_line(prompt: &str, new: bool) -> io::Result<Vec<u8>> {
     let is_terminal = io::stdin().is_terminal();
     if is_terminal {
