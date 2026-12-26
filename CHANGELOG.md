@@ -1,5 +1,11 @@
 # Changes
 
+## Not released yet
+
+- A crash no longer leaves a core file with keys, and your other programs can't read the memory of this one. Before, that was possible. If
+  rattlic crashed at your place, look with `coredumpctl list rattlic` and remove those files.
+- Reading the repository's keys no longer depends on their characters by a table or a branch.
+
 ## 0.6.0
 
 **If you use 0.5.0, stop automatic cleanup and update every writer first.** A missing pack can cost
