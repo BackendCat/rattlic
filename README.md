@@ -34,19 +34,19 @@ language like Rust whose compiler checks proofs about the code.
 
    <!-- script -->
    ```sh
-   curl -fLO --fail-early "https://github.com/BackendCat/rattlic/releases/download/v0.8.0/rattlic-0.8.0-linux-x86_64.tar.gz{,.sha256}" &&
-     sha256sum -c rattlic-0.8.0-linux-x86_64.tar.gz.sha256 &&
-     test ! -e rattlic-0.8.0-linux-x86_64 && tar -xf rattlic-0.8.0-linux-x86_64.tar.gz &&
-     cd rattlic-0.8.0-linux-x86_64
+   curl -fLO --fail-early "https://github.com/BackendCat/rattlic/releases/download/v0.9.0/rattlic-0.9.0-linux-x86_64.tar.gz{,.sha256}" &&
+     sha256sum -c rattlic-0.9.0-linux-x86_64.tar.gz.sha256 &&
+     test ! -e rattlic-0.9.0-linux-x86_64 && tar -xf rattlic-0.9.0-linux-x86_64.tar.gz &&
+     cd rattlic-0.9.0-linux-x86_64
    ```
    <!-- output -->
    ```text
-   rattlic-0.8.0-linux-x86_64.tar.gz: OK
+   rattlic-0.9.0-linux-x86_64.tar.gz: OK
    ```
 
    The checksum checks the download. To check [which workflow built it](.github/workflows/release.yml)
    before unpacking, use [gh](https://cli.github.com) 2.68 or later with `gh auth login` and run
-   `gh attestation verify rattlic-0.8.0-linux-x86_64.tar.gz --repo BackendCat/rattlic --signer-workflow BackendCat/rattlic/.github/workflows/release.yml --source-ref refs/tags/v0.8.0`.
+   `gh attestation verify rattlic-0.9.0-linux-x86_64.tar.gz --repo BackendCat/rattlic --signer-workflow BackendCat/rattlic/.github/workflows/release.yml --source-ref refs/tags/v0.9.0`.
 
 3. **Give the password** without leaving it in the shell's history. This line waits for it and shows nothing:
 

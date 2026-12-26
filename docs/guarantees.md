@@ -41,12 +41,14 @@ Nothing goes by itself. `backup` removes no snapshot, nor does `prune`, and `for
 `forget --keep-last N` needs **N later snapshots of the same host and paths that count and stay**.
 Adding `--keep-tag` can only subtract from that plan. Every removal, even before an interruption,
 belongs to the original plan and has none of the requested tags. This is a per-command hold.
-A snapshot counts unless it has the tag `incomplete` or is from the future. A partial backup without a tag still counts.
+A snapshot counts unless marked incomplete or dated in the future. The mark can be the tag
+`incomplete` or, since 0.9, a second mark in rattlic's `program_version`. A partial backup with
+neither mark can still count. A hold by tag checks only the tags actually present.
 Proxmox Backup Server and Kopia also exclude backups that did not finish.
 
 **A file saved on a marked night can be the only copy.** Back up one group at a time with
 the clock moving forward and the sources still. Before cleanup, make the last backup of each
-group with rattlic 0.5 or later. The [comparison](commands.md#incomplete-snapshots) includes
+group with the current rattlic. The [comparison](commands.md#incomplete-snapshots) includes
 marked nights since the last unmarked check. If the comparison finds a newly unreadable file or a newly
 empty source or mount point, an unaccepted gap marks the backup and holds the group.
 
@@ -94,7 +96,7 @@ snapshots can expire under the usual rules.
 
 ### What to do
 
-- When the last backup of each group is by rattlic 0.5 or later, you can run `forget --keep-last` after status 0 or 1.
+- When the last backup of each group is by the current rattlic, you can run `forget --keep-last` after status 0 or 1.
   [A script for each night](nightly.md) does it.
 - If two disks take turns and the absent one leaves an empty source folder, each switch can cause a mark.
   Give them separate [jobs and notes](nightly.md).
@@ -104,7 +106,7 @@ snapshots can expire under the usual rules.
 - Run `check --read-data` once a week. A planned policy removal also checks indexed bytes.
   Before any such removal the real run flushes the repository under lock. A failed read or flush stops it with 2.
   Removal by ids without `--keep-last` bypasses both protections.
-- `restic forget` knows none of these rules. Use only one of the two.
+- `restic forget` knows none of these rules. Use the current rattlic for cleanup. Releases through 0.8 ignore the second mark even on newer snapshots.
 
 ## Promises
 
@@ -121,11 +123,12 @@ snapshots can expire under the usual rules.
 | A damaged pack costs only the files that need it | tests | `try_damaged` in `damage.py` |
 | `TARGET` appears only when all is in it, and nothing that exists is replaced | tests | `check_stops` and `check_targets` in `trouble.py` |
 | No repository, however forged, makes `restore` write outside its target | proof for the names, tests for disk operations | `HavePlainNames`, `check_hostile` in `damage.py`, `check_link_swap` in `trouble.py` |
-| `restore`, `find` and `list` also work if a path in the snapshot is longer than the system takes | tests | `check_deep` and `check_deeper` in `deep.py` |
+| `restore`, `find` and `list` can follow paths longer than a single system call accepts. The restore filesystem must support that depth | tests | `check_deep` and `check_deeper` in `deep.py` |
 | What `find` shows is in that snapshot, at that path | proof, and tests for what is printed | `HasAtPath`; `check_history` in `find.py` |
 | `find` misses nothing, or says what it could not search | tests | `check_history` and `check_damage` in `find.py` |
 | `versions` gives each content a line or reports a gap. It combines sightings only for the same ordered piece ids | proof for name matches and each addition to the list, tests for paths, calls and lines | `matching`, `account`, `real`, `paths` and `damage` in `versions.py` |
 | `versions` gives status 0 only after reading every listed snapshot | proof for comparing the lists of ids, tests for their source and the exit status | `complete`, `damage` in `versions.py` |
+| If the export folder or a parent is moved and the final check cannot find the same folder at the given path, `versions --save` reports the change and returns 2 | tests | `versions.py` |
 | `versions --save` replaces no existing file | proof for the two system call requests, tests for their use on Linux | `exclusive.rt`, `output` in `versions.py` |
 
 The proofs start with the decoded entries and the selected parent. For a partial file plan they identify
@@ -151,7 +154,8 @@ A fatal error can stop the command before it lists individual losses.
 | The comparison includes marked nights after the last unmarked check, or all nights before the first such check, except future dates | proof of dates and groups, tests for selection | `counts`, `same_group`, `later_ones`, `rollback`, `first_night`, `vouching` and `disk_on_a_marked_night` in `history.py` |
 | `--accept-missing ID` covers only gaps shared with a checked snapshot, and cannot excuse a gap against a snapshot dated later than ID | proof of the gap test, tests for dates and versions | `accepts`, `named_gaps`, `unreviewed_gap` and `stale_approval` in `history.py` |
 | If the folder `snapshots` is missing although there are index files or packs, nothing is saved | proof of the decision, tests | `may_start_history`; `lost_folder` in `history.py` |
-| With packs but no snapshot, `nightly.sh` stops before `backup` with status 2 | tests | `check_lost_snapshots` in `years.py` |
+| If the second listing before a backup compares gaps lacks any earlier snapshot id, the backup stops before writing a snapshot. Another backup may add ids | tests | `missing_history` in `history.py` |
+| With visible packs but no visible snapshot, `nightly.sh` stops before `backup` with status 2 | tests | `check_lost_snapshots` in `years.py` |
 | If the last snapshot of the same host and paths is not older than the backup's start, a line with `fault:` says that the clock looks wrong | proof of the comparison, tests | `is_later`; `clock` in `history.py` |
 | If folders changed while the backup ran, one line says how many. The status stays | proof of the comparison, tests | `folder_changed`; `moves` and `crossing` in `history.py` |
 | A new snapshot relies on no pack that is missing, cut short or has a damaged header | tests | `check_damaged_packs` and `check_copies` in `backups.py` |
@@ -189,23 +193,29 @@ folder. An error at the root can stop the backup.
 | `prune` removes no snapshot | proof, and tests for `store` | `snapshots_stay`; `check_kills` in `stopping.py` |
 | If `prune` can't read all that decides, or index files contradict each other, it removes nothing, and names the file | tests | `check_refusals` in `pruning.py`, `check_index_files` in `strange.py` |
 | A pack that no index file names goes only if nothing in it is needed. If it can't be read, it stays, and the rest goes on | proof of the choice, tests | `unnamed_packs`; `check_unlisted_copies` and `check_stray_files` in `strange.py` |
-| If one listing of the snapshots lacks a name that another has, `prune` and `forget` remove nothing more | tests | `check_listings` in `pruning.py` |
+| If the initial two lists of snapshot ids differ, `prune` and `forget` refuse removal | tests | `check_listings` in `pruning.py` |
 | Each pack goes that has nothing needed, if its header can be read | proof for the supplied unnamed packs with a complete index list and nonempty needs, tests for the rest | `unnamed_packs`; `check_random` in `pruning.py` |
 | The bytes that `prune` names as free, or as grown, are those on the disk | tests | `check_random` and `check_growth` in `pruning.py` |
 | A `forget` that stops names the snapshots that went | tests | `check_stopped_forget` in `stopping.py` |
 | If a pack or an index file is lost or damaged, `prune` names the command of restic that helps, and that costs nothing that could still be restored | tests | `check_ways_out` in `strange.py` |
-| `--dry-run` changes nothing, and shows what the real run would do at that time | tests | `check_random` in `pruning.py`, `check_keep_last` in `removing.py` |
+| `--dry-run` removes no snapshots, packs or indexes. The plan can still fail, for example if the real run cannot flush the disk | tests | `check_random` in `pruning.py`, `check_keep_last` in `removing.py` |
 | Nothing behind a symbolic link in the repository is removed | tests | `check_links` in `strange.py` |
 
 **In a script**
 
 | Promise | Held by | Where |
 |---|---|---|
-| 0: all was done and no fault was found. 1: it was done as far as possible, and lines with `fault:`, `missing:`, `incomplete:` or `kept:` say what is wrong | tests | `check_changing_files` in `interrupted.py`, `try_damaged` in `damage.py`, `check_stray_files` in `strange.py` |
+| 0 allows warnings, including unfinished snapshot files and a group held back in full. With 1 the command did what it could and lines with `fault:`, `missing:`, `incomplete:` or `kept:` say what is wrong | tests | `check_changing_files` in `interrupted.py`, `try_damaged` in `damage.py`, `check_stray_files` in `strange.py` |
 | The command asks Linux to disable core dumps before reading credentials. If refused it warns and continues | test of process memory permissions and source inspection of the warning | `check_shield` in `terminal.py` |
-| 2: it was not done, or not all of it, and the standard error says why. Also for a failed report if the repository did not change | tests | `check_refusals` in `pruning.py`, `check_closed_output` in `trouble.py` |
+| 2: the command stopped. Standard error says why. Earlier changes may remain. Also for a failed report if the repository did not change | tests | `check_refusals` in `pruning.py`, `check_closed_output` in `trouble.py` |
 | 4: a repository change succeeded but the report could not be written | tests | `check_reports` in `removing.py` |
 | 10, 11 and 12: no repository, locked, wrong password, as for restic | tests | `check_password_sources` in `repositories.py`, `check_locks_after_restart` in `strange.py`, `check_refusals` in `backups.py` |
+
+The [nightly script](nightly.md) continues after 1 and returns the highest step status if
+all three steps finish with 0 or 1. A higher status stops the job at that step. A failure
+to save or deliver the final report gives 2 even if all three commands succeeded. The last
+report and its problem list are replaced separately. A cut can leave the list one run behind.
+See `tests/nightly.py`.
 
 ## The deletion step
 
@@ -225,17 +235,17 @@ disk are tested. A scan cannot protect against damage after the read.
 
 | Promise | Held by | Where |
 |---|---|---|
-| Wherever `prune` is stopped, also by a power cut, every snapshot stays whole | proof, and tests for `store` | `snapshots_stay_whole`, `snapshots_stay_whole_between`; `check_kills` and `check_power_cuts` in `stopping.py` |
+| Under the [disk model](architecture.md#how-a-prune-ends-well-or-tells), interrupting a prune of an intact repository preserves the listed snapshots, including across a power cut | proof, and tests for `store` | `snapshots_stay_whole`, `snapshots_stay_whole_between`; `check_kills` and `check_power_cuts` in `stopping.py` |
 | After an interrupted removal, `prune` can clean up what the remaining snapshots no longer need | tests | `check_kills` in `stopping.py` |
-| After a restart or a power cut too, if the lock that was left is of the same machine and 30 minutes old | tests | `check_power_cuts` in `stopping.py`, `check_locks_after_restart` in `strange.py` |
+| After a restart or power cut too, for an old lock that the program can identify as stale on this machine | tests | `check_power_cuts` in `stopping.py`, `check_locks_after_restart` in `strange.py` |
 | After a killed `backup`, the next `backup` can run. An unfinished snapshot can block cleanup | tests | `check_kills_at_each_step` in `interrupted.py`, `check_left_snapshots` in `strange.py` |
 | Ctrl+C or a termination soon ends `backup`, `prune` and `forget`, and gives the lock back | tests | `check_signals` in `strange.py` and in `interrupted.py` |
 | A backup beside a `prune`, also by restic or rattlic 0.3.0: one refuses, or both end well | proof of the rule, tests | `snapshots_stay_whole`; `check_others` in `stopping.py` |
 | Backups at the same time are all whole | tests | `check_together` in `interrupted.py` |
-| The lock of a `backup` or `prune` stays fresh, however long that takes | tests, with a shorter time | all of `renewal.py` |
+| A running `backup` or `prune` renews its lock while the disk responds and the renewal thread can run | tests, with a shorter time | all of `renewal.py` |
 | If its lock is lost, a `backup` writes no snapshot that it calls complete, and a `prune` ends before the next removal | tests | `check_ignored_lock` in `stopping.py`, all of `renewal.py` |
 | If two programs find the same dead lock, both go on | tests | `check_lock_that_two_remove` in `strange.py` |
-| Beside a `forget` and `prune`, no command that missed something ends with 0 | tests | `check_readers` in `stopping.py`, `check_prune` in `trouble.py` |
+| A reader that encounters a missing piece during removal reports trouble. An id absent from every listing can go unnoticed | tests | `check_readers` in `stopping.py`, `check_prune` in `trouble.py` |
 | After each of restic's commands that write, both programs go on, also with our `forget` and `prune` | tests | `check_commands` in `commands.py` |
 
 ## What we rely on

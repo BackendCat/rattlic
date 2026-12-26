@@ -80,9 +80,10 @@ refused. A terminal may cut a line short. For 4095 bytes or more before Enter, u
 This limit applies only to a new password typed at a terminal.
 Without the password nobody can read the backups, so keep it in another place than they are.
 
-A repository on NTFS, NFS or a mount of `rclone` works. There a file can't get its name in a call that fails if the name is
-taken, so the program looks first. In a repository no two files with different content can get one name. NFS and `rclone`
-were not tried, but only the error that they give.
+On filesystems without support for renaming only to a free name, rattlic checks the name first.
+The tests simulate `EINVAL` and `ENOSYS` from `renameat2`. There is also a test on NTFS when
+`ntfs-3g` and mounting are available. We have not tried a repository on NFS or a mount of `rclone`.
+Check that locks and directory listings work reliably before trusting a shared disk with cleanup.
 
 ## `backup`
 
@@ -195,6 +196,8 @@ that the line names, if known. See [when the whole group stays](#forget).
 **Labels.** `restic tag` can add, replace or remove labels. The snapshot stays incomplete for rattlic even without the tag, since
 its `program_version` says so too. Only `--accept-missing` accepts a gap. Snapshots made by rattlic 0.8 or older have only the tag: for them use
 `tag --add nightly`, since `tag --set nightly` also takes `incomplete` away. That can let the last good copy expire.
+Older rattlic versions also ignore the second mark on new snapshots. Update every writer and cleanup job.
+A hold by `--keep-tag` still needs that actual tag.
 
 **If you no longer need what is missing**, read every `incomplete:` line before using the command below them.
 `--accept-missing ID` makes a new backup. It can excuse a gap only if ID lacks the same entry or contents.

@@ -1,6 +1,20 @@
 # Changes
 
-## Unreleased
+## 0.9.0
+
+- **Update every backup and cleanup job together.** There is no repository conversion. Older programs
+  can still read the files, but they can miss a hold and expire the only good copy.
+- If a snapshot id disappears between the two listings before a backup compares gaps, the backup stops
+  with status 2. Previously an empty source could pass for a first backup. Later expiry could remove
+  the only copy. Additions from another backup are allowed.
+- [Nightly backups](docs/nightly.md) now take names such as `--help` literally. Otherwise the script could
+  show help, expire old backups and return 0 without saving anything. It keeps the last complete report
+  in the private notes folder. If sending that report fails, it returns 2. Read the saved copy before retrying.
+- **[Reader API changes](docs/library.md).** Handle partial answers and stream receipts explicitly.
+  Use `folder` for all children, or follow each page's `next`. Inventory gives a `reported_size`.
+  The reader checks piece contents during streaming. The example shows how to check the final write.
+- `list` and `find` now warn and return 1 for missing pieces and conflicting file sizes. They can still
+  show other entries. A size they cannot determine is shown as unknown.
 
 - **A snapshot that does not count could cost a good one.** When `forget --keep-last` looked at what would be lost, files in a snapshot
   from the future or an incomplete one counted as still there. The good snapshot could go, and the other one
