@@ -63,7 +63,7 @@ def check_progress(parent):
     expect("a backup without a terminal", (run.returncode, run.stderr), (0, b""))
     # Give the terminal interrupt to Bash, the wrapper and the child together.
     # Bash continues after an ordinary exit 130. It stops after a death by SIGINT.
-    script = '"$1" backup "$2" "$3"\necho continued'
+    script = '[ -x "$1" ] && "${1:?}" backup "$2" "$3"\necho continued'
     status, shown = on_terminal(["/bin/bash", "--norc", "-c", script, "job", WRAPPER, repository, source],
                                 [b"\x03"], (b"bytes read so far\x1b[K",), RESTIC_PASSWORD=PASSWORD)
     expect("interrupted shell", (status, b"continued" in shown, b"no new snapshot" in shown),
