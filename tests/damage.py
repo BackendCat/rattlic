@@ -370,6 +370,7 @@ def check_costly_keys(parent):
         started = time.monotonic()
         run = program("snapshots", it.folder)
         expect(f"a key file with {n}, {r}, {p}: {run.stderr}", (run.returncode, b"or for too much work" in run.stderr), (2, True))
+        expect("how to open it", b"use restic to open the repository" in run.stderr, True)
         expect(f"{n}, {r}, {p} are refused before the work", time.monotonic() - started < 1, True)
     # Key files are tried by their names, and the costly one is tried first.
     (it.folder / "keys" / ("0" * 64)).write_bytes(json.dumps(settings).encode())

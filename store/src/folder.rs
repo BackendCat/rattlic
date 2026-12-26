@@ -267,7 +267,8 @@ fn open_key(path: &Path, password: &[u8]) -> Result<Option<Keys>, Error> {
         Err(KeyError::Refused) => Ok(None),
         Err(KeyError::Malformed) => Err(Error::damaged(path.to_path_buf(), Damage::Malformed)),
         Err(KeyError::Unsupported) => {
-            let reason = "it asks for another function than scrypt, for more than 1 GiB of memory, or for too much work";
+            let reason = "it asks for another function than scrypt, for more than 1 GiB of memory, or for too much work. \
+                If this is your restic key, use restic to open the repository";
             Err(Error::Damaged(path.to_path_buf(), reason))
         }
     }
