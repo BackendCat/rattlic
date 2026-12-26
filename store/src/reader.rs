@@ -5,50 +5,20 @@ use crate::folder::{Found, Packs, Repository, Snapshots, Top, names};
 use crate::list::{Entry, children};
 use crate::listing::WholeIndex;
 use crate::transfer::{check_size, transfer};
-use repository::{Content, Keys, Named, Node, complete, page};
+use repository::{Content, Keys, Named, complete};
 use std::io;
 use std::ops::ControlFlow;
 use std::path::Path;
 
 pub struct Reader(Repository);
 
-/// The known part stays available, even when a damaged entry would otherwise hide its siblings.
-pub enum Answer<T> {
-    Complete(T),
-    Partial(T, Vec<Error>),
-}
-
-impl<T> Answer<T> {
-    fn new(value: T, faults: Vec<Error>) -> Self {
-        if faults.is_empty() { Answer::Complete(value) } else { Answer::Partial(value, faults) }
-    }
-
-    pub fn require(self) -> Result<T, Vec<Error>> {
-        match self {
-            Answer::Complete(value) => Ok(value),
-            Answer::Partial(_, faults) => Err(faults),
-        }
-    }
-}
+pub use crate::answers::{Answer, Pages};
 
 pub struct Catalog {
     /// Oldest first.
     pub found: Vec<Found>,
     /// Includes unreadable names. Sorted by full id.
     pub ids: Vec<String>,
-}
-
-/// One decoded directory. A page borrows it. No re-read on a page turn.
-pub struct Pages {
-    nodes: Vec<Node>,
-    limit: usize,
-}
-
-impl Pages {
-    /// The offset is an entry number, starting at zero.
-    pub fn page(&self, start: usize) -> Option<&[Node]> {
-        page(&self.nodes, start, self.limit)
-    }
 }
 
 impl Reader {

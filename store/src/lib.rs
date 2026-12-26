@@ -4,6 +4,7 @@
 //! This crate makes the system calls. What the bytes of a repository mean is decided in the crate `repository`, which has
 //! contracts and does no IO.
 
+mod answers;
 mod backup;
 mod check;
 mod create;

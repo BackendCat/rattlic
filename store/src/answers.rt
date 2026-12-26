@@ -1,0 +1,52 @@
+//! Recoverable answers and stable pages of one listing.
+
+use crate::error::Error;
+use repository::{Node, page};
+
+/// The known part stays available, even when a damaged entry would otherwise hide its siblings.
+#[derive(Drop)]
+pub enum Answer<T> {
+    Complete(T),
+    Partial(T, Vec<Error>),
+}
+
+impl<T: Drop> Answer<T> {
+    pub(crate) fn new(value: T, faults: Vec<Error>) -> Self
+        ensures { result ≡ types.Complete value ↔ faults ≡ [] }
+        ensures partial { faults ≢ [] → result ≡ types.Partial value faults }
+    {
+        if faults.is_empty() { Answer::Complete(value) } else { Answer::Partial(value, faults) }
+    }
+
+    pub fn require(self) -> Result<T, Vec<Error>>
+        ensures { (value : _) → result ≡ Ok value ↔ self ≡ types.Complete value }
+        ensures reasons { (value : _) (faults : _) → self ≡ types.Partial value faults → result ≡ Err faults }
+    {
+        match self {
+            Answer::Complete(value) => Ok(value),
+            Answer::Partial(_, faults) => Err(faults),
+        }
+    }
+}
+
+/// One decoded directory. A page borrows it. No re-read on a page turn.
+#[derive(Drop)]
+pub struct Pages {
+    pub(crate) nodes: Vec<Node>,
+    pub(crate) limit: usize,
+}
+
+impl Pages {
+    /// The offset is an entry number, starting at zero.
+    pub fn page(&self, start: usize) -> Option<&[Node]>
+        ensures exists { result ≢ None ↔ (start < length self.now.nodes) × (0 < self.now.limit) }
+        ensures exact {
+            (part : _) → result ≡ Some part
+            → (part.now ≡ drop start (take (min (start + self.now.limit) (length self.now.nodes)) self.now.nodes))
+              × (length part.now ≡ min self.now.limit (length self.now.nodes - start))
+              × (0 < length part.now)
+        }
+    {
+        page(&self.nodes, start, self.limit)
+    }
+}
