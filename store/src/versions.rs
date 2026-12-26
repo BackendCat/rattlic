@@ -4,10 +4,10 @@ use crate::error::{Error, hex};
 use crate::folder::{Packs, Repository, Snapshots, names};
 use crate::open_folder::OpenFolder;
 use crate::quoted;
-use repository::{Blob, Content, Id, Index, Kind, Node, Tree, account, complete, matching, open_blob, open_tree};
+use repository::{Blob, Content, Id, Index, Kind, Node, Tree, account, complete, matching, open_tree};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
-use std::fs::File;
+use crate::transfer::transfer;
 use std::io::{self, Write};
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
@@ -180,7 +180,7 @@ impl Repository {
         for (copy, pieces) in copies.iter_mut().zip(rows) {
             copy.pieces = pieces;
             let check = if read_data {
-                transfer(&mut reader, &index, copy, None)
+                transfer(&mut reader, &index, &copy.pieces, |size| check_size(copy, size), |_| Ok(()))
             } else {
                 inspect(&mut reader, &index, copy, &ends, &mut headers)
             };
@@ -248,23 +248,7 @@ fn check_size(copy: &FileVersion, size: u64) -> Result<u64, String> {
     if copy.conflicting_sizes() && !copy.stated_sizes.contains(&size) {
         return Err(format!("no snapshot size agrees with the {size} bytes in the pieces"));
     }
-    if let Some(expected) = copy.size && expected != size {
-        return Err(format!("snapshot says {expected} bytes, pieces give {size}"));
-    }
-    Ok(size)
-}
-
-/// open_blob tries every copy until one verifies. Never publish a placeholder for a missing piece.
-fn transfer(reader: &mut Packs, index: &Index, copy: &FileVersion, mut file: Option<&mut File>) -> Result<u64, String> {
-    let mut size = 0u64;
-    for id in &copy.pieces {
-        let piece = open_blob(reader, index, Kind::Data, id).map_err(|e| Error::from(e).to_string())?;
-        size = size.checked_add(piece.bytes().len() as u64).ok_or("file size overflow")?;
-        if let Some(output) = &mut file {
-            output.write_all(piece.bytes()).map_err(|e| e.to_string())?;
-        }
-    }
-    check_size(copy, size)
+    crate::transfer::check_size(copy.size, size)
 }
 
 impl Repository {
@@ -330,7 +314,7 @@ fn save(reader: &mut Packs, index: &Index, copy: &FileVersion, folder: &OpenFold
     }
     let name = PathBuf::from(name);
     let mut file = folder.stage_version(&staged).map_err(|e| e.to_string())?;
-    let result = transfer(reader, index, copy, Some(&mut file))
+    let result = transfer(reader, index, &copy.pieces, |size| check_size(copy, size), |piece| file.write_all(piece.bytes()))
         .and_then(|_| file.sync_all().map_err(|e| e.to_string()))
         .and_then(|_| folder.publish_version(&staged, &name).map_err(|e| e.to_string()));
     if let Err(error) = result {

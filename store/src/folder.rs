@@ -72,16 +72,26 @@ impl Repository {
         }
         for name in keys.ids {
             match open_key(&folder.join("keys").join(hex(&name)), password) {
-                Ok(Some(keys)) => {
-                    let repository = Repository { folder: folder.to_path_buf(), keys, should_stop: Arc::default() };
-                    repository.check_version()?;
-                    return Ok(repository);
-                }
+                Ok(Some(keys)) => return Repository::with_key(folder, keys),
                 Ok(None) => {}
                 Err(error) => problem = Some(error),
             }
         }
         Err(problem.unwrap_or(Error::WrongPassword))
+    }
+
+    pub(crate) fn with_key(folder: &Path, keys: Keys) -> Result<Repository, Error> {
+        let repository = Repository { folder: folder.to_path_buf(), keys, should_stop: Arc::default() };
+        repository.check_version()?;
+        Ok(repository)
+    }
+
+    /// Never interpret untrusted text as a file name. Use the canonical hex of the parsed id.
+    pub(crate) fn snapshot(&self, id: &str) -> Result<Found, Error> {
+        let name = from_hex(id.as_bytes()).and_then(|bytes| Id::try_from(bytes.as_slice()).ok())
+            .ok_or_else(|| Error::NoSuchSnapshot(crate::quoted(id.as_bytes())))?;
+        let snapshot = self.named_file("snapshots", &name, read_snapshot)?;
+        Ok(Found { id: hex(&name), snapshot })
     }
 
     fn check_version(&self) -> Result<(), Error> {
