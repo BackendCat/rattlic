@@ -14,7 +14,7 @@ from Rattle.repository.crate.given use
     snapshot-path_names-given, tree-is_plain_part-given, tree-read_tree-given, versions-account-given, versions-matching-given, walk-impl-Walk-follow-given
 from Rattle.repository.specs use
     AllReach, AreFromTrees, HasBlob, HasFolder, HasKey, HasTree, HasVersion, HavePlainNames,
-    IsAmong, IsComplete, IsGiven, IsId, IsListed, IsMet, IsNamedBy, IsPlaceOf, IsPlan, IsSeen, Key,
+    IsAmong, IsComplete, IsGiven, IsId, IsListed, IsMet, IsNamedBy, IsPlaceOf, Indexed, IsPlan, IsSeen, Key,
     LeadsToTree, Pairwise, ReadsEach, WritesHeader, Before, Filled, Marked, Partition, Prepared, Scheduled, SoundParts, ranges, path_values
 from Rattle.repository.specs.Lemmas.Paths use IsKept
 from Rattle.repository.types use
@@ -29,7 +29,7 @@ from native.List use get_elem?, length
 from std.Bool use false, true
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Logic use ◌↔◌, ◌≢◌, ◌⊎◌
-from std.Option use some
+from std.Option use Option, some
 from std.Path use ◌≡◌
 
 -- A loop over a list promises: what holds of the rest, holds of the whole when it is added to what was made so far.
@@ -68,12 +68,15 @@ time-fraction = record {
 abbrev pub plan-plan {𝓁} : plan-plan-given {𝓁, _}
 plan-plan = record {
   loop-blob = λ now.
-      ((more : List plan-Piece)
+      ((more : List plan-Piece) (stop : Option (List ℕ))
+          → Indexed now.index.now now.offset more stop
+          → Indexed now.index.now 0 (now.pieces ++ more) stop)
+      × (((more : List plan-Piece)
         → IsPlan now.offset now.blob-iterator more
         → IsPlan 0 now.content.now (now.pieces ++ more))
       × ((more : List plan-Piece) (missing : List ℕ)
           → Before now.offset now.blob-iterator more missing
-          → Before 0 now.content.now (now.pieces ++ more) missing);
+          → Before 0 now.content.now (now.pieces ++ more) missing));
 }
 
 abbrev pub tree-read_tree {𝓁} : tree-read_tree-given {𝓁, _}

@@ -436,6 +436,21 @@ IsPlan offset (blob ∷ more) (piece ∷ rest) =
     (piece.blob ≡ blob) × (piece.offset ≡ offset) × (offset + piece.length < 2 ^ 64)
     × IsPlan (offset + piece.length) more rest
 
+-- A compressed entry states its plain length. Otherwise remove the nonce and tag.
+abbrev pub opened : pack-Blob → ℕ
+opened blob = elim blob.plain_length [ | none ↦ blob.length - 32 | some n ↦ n ]
+
+abbrev pub DataLength : index-Index → List ℕ → ℕ → Type 0
+DataLength index id n = (place : index-Place) × IsPlaceOf index Data id place × (n ≡ opened place.blob)
+
+-- Each piece uses a data entry. A prefix stops only at an absent or unaddressable piece.
+abbrev pub Indexed : index-Index → ℕ → List plan-Piece → Option (List ℕ) → Type 0
+Indexed index offset [] none = Unit {0}
+Indexed index offset [] (some id) =
+    (IsListed index Data id → ⊥) ⊎ ((n : ℕ) × DataLength index id n × (2 ^ 64 ≤ offset + n))
+Indexed index offset (piece ∷ rest) stop =
+    DataLength index piece.blob piece.length × Indexed index (offset + piece.length) rest stop
+
 -- What size_of reports when the last end fits. An empty suffix ends at its starting position.
 abbrev pub Measured : ℕ → List plan-Piece → ℕ → Type 0
 Measured offset pieces size =

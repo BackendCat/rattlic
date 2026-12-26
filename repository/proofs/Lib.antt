@@ -23,6 +23,8 @@ from Rattle.repository.crate.needs use
     key_file-open_key_file-split-keys-requires-goal, key_file-settings-returns-goal,
     pack-read_header-loop-rest-preserved-goal, pack-read_header-returns-goal,
     plan-plan-returns-else-checked_add-clause-prefix-goal, plan-plan-returns-else-first-clause-prefix-goal,
+    plan-plan-returns-else-checked_add-clause-stopped-goal, plan-plan-returns-else-first-clause-stopped-goal,
+    plan-plan-loop-blob-preserved-goal,
     restore-prepare-returns-goal, sealed-unseal-returns-clause-read-goal, sealed-unseal-returns-clause-refused-goal,
     sealed-unseal-returns-in_err-encrypted-clause-refused-goal, tree-content-returns-goal,
     tree-content-returns-then-eq-2-goal, tree-content-returns-then-eq-3-goal,
@@ -34,7 +36,7 @@ from Rattle.repository.crate.needs use
     walk-impl-Walk-next-returns-clause-some-goal
 from Rattle.repository.specs use
     path_values, AreSettings, AreSplit, DerivesKeys, HasBlob, HasBytes, HasFolder, HasItems, HasMember,
-    HavePlainNames, IsAmong, IsContent, IsGiven, IsId, IsMet, IsNamedBy, IsPlaceOf, IsPlainLength,
+    HavePlainNames, Indexed, IsAmong, IsContent, IsGiven, IsId, IsMet, IsNamedBy, IsPlaceOf, IsPlainLength,
     IsPlainPart, IsSealed, IsSplit, Pairwise, Prepared, ReadsEach, WritesHeader, code_of, compare_keys,
     is_tree, key_of
 from Rattle.repository.specs.Lemmas.Among use
@@ -46,7 +48,7 @@ from Rattle.repository.specs.Lemmas.Order use
     same-first, same_iff, then_nothing
 from Rattle.repository.specs.Lemmas.Sealed use drop-front, in_parts, parts-of, take-front
 from Rattle.repository.types use
-    Data, Tree, index-Place, key_file-Settings, pack-Blob, pack-Kind, tree-Node, tree-Odd, walk-Walk
+    Data, Tree, index-Place, key_file-Settings, pack-Blob, pack-Kind, plan-Piece, tree-Node, tree-Odd, walk-Walk
 from native.Decide use ℕ_discrete
 from native.List use
     drop, get_elem?, length, length-take, lengths, replicate, take, take-append-drop,
@@ -956,10 +958,47 @@ restore-prepare-returns known =
 
 pub plan-plan-returns-else-first-clause-prefix {𝓁} : plan-plan-returns-else-first-clause-prefix-goal {𝓁}
 plan-plan-returns-else-first-clause-prefix known missing eq =
-    grind (known.loop-blob.invariant.1 [] known.in-Some.field-0.now,
+    grind (known.loop-blob.invariant.1.1 [] known.in-Some.field-0.now,
       known.next.ensures.value, known.in-Some.is, append-nil known.loop-blob.pieces, eq)
 
 pub plan-plan-returns-else-checked_add-clause-prefix {𝓁} : plan-plan-returns-else-checked_add-clause-prefix-goal {𝓁}
 plan-plan-returns-else-checked_add-clause-prefix known missing eq =
-    grind (known.loop-blob.invariant.1 [] known.in-Some.field-0.now,
+    grind (known.loop-blob.invariant.1.1 [] known.in-Some.field-0.now,
       known.next.ensures.value, known.in-Some.is, append-nil known.loop-blob.pieces, eq)
+
+pub plan-plan-returns-else-first-clause-stopped {𝓁} : plan-plan-returns-else-first-clause-stopped-goal {𝓁}
+plan-plan-returns-else-first-clause-stopped known missing eq =
+    let id = known.in-Some.field-0.now in
+    let empty : known.find.result.now ≡ [] =
+      grind (with_lists, known.first-place.ensures.value, known.in-None.is) in
+    let stop = known.loop-blob.invariant.0 [] (some id)
+      (inl (λ (place, there). among-none place
+        (subst (IsAmong place) empty ((known.find.ensures.value place).1 there)))) in
+    grind (stop, append-nil known.loop-blob.pieces, eq)
+
+pub plan-plan-returns-else-checked_add-clause-stopped {𝓁} : plan-plan-returns-else-checked_add-clause-stopped-goal {𝓁}
+plan-plan-returns-else-checked_add-clause-stopped known missing eq =
+    let place = known.in-Some-first.field-0.now in
+    let listed = (known.find.ensures.value place).0
+      (0, grind (known.first-place.ensures.value, known.in-Some-first.is)) in
+    let stop = known.loop-blob.invariant.0 [] (some known.in-Some.field-0.now)
+      (inr (known.opened_length-length.result, (place, listed, known.opened_length-length.ensures.value),
+        grind (known.checked_add-end.ensures.value, known.in-None-checked_add.is))) in
+    grind (stop, append-nil known.loop-blob.pieces, eq)
+
+pub plan-plan-loop-blob-preserved {𝓁} : plan-plan-loop-blob-preserved-goal {𝓁}
+plan-plan-loop-blob-preserved known =
+    let place = known.in-Some-first.field-0.now in
+    let listed = (known.find.ensures.value place).0
+      (0, grind (known.first-place.ensures.value, known.in-Some-first.is)) in
+    let item : plan-Piece = record {
+      blob = known.in-Some.field-0.now; offset = known.loop-blob.offset; length = known.opened_length-length.result;
+    } in
+    let added : (more : List plan-Piece) → known.borrow-push.new ++ more ≡ known.loop-blob.pieces ++ item ∷ more =
+      λ more. ap (λ xs. xs ++ more) known.push.ensures.value ∙ append_assoc known.loop-blob.pieces [ item ] more in
+    (λ more stop tail. subst (λ xs. Indexed known.args.index.now 0 xs stop) (sym (added more))
+        (known.loop-blob.invariant.0 (item ∷ more) stop
+          ((place, listed, known.opened_length-length.ensures.value),
+            grind (tail, known.checked_add-end.ensures.value, known.in-Some-checked_add.is))),
+      grind (known.loop-blob.invariant.1, known.next.ensures.value, known.in-Some.is,
+        known.push.ensures.value, known.checked_add-end.ensures.value, known.in-Some-checked_add.is))

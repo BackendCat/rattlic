@@ -26,7 +26,9 @@ const SEAL_BYTES: u32 = 32;
 
 impl Blob {
     /// How long it is when it is opened, by what is said of it.
-    pub fn opened_length(&self) -> u32 {
+    pub fn opened_length(&self) -> u32
+        ensures { result ≡ specs.opened self.now }
+    {
         self.plain_length.unwrap_or(self.length.saturating_sub(SEAL_BYTES))
     }
 }

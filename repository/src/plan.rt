@@ -21,8 +21,10 @@ pub struct Unplaced {
     pub before: Vec<Piece>,
 }
 
-/// The pieces of a file with this content, one behind the other. Fails with the first blob that is not in the index.
+/// The pieces of a file with this content, one behind the other. Stops at the first missing data entry or offset overflow.
 pub fn plan(content: &[Id], index: &Index) -> Result<Vec<Piece>, Unplaced>
+    ensures indexed { (pieces : _) → result ≡ Ok pieces → specs.Indexed index.now 0 pieces None }
+    ensures stopped { (missing : _) → result ≡ Err missing → specs.Indexed index.now 0 missing.before (Some missing.blob) }
     ensures prefix { (missing : _) → result ≡ Err missing → specs.PrefixPlan content.now missing }
     ensures { (pieces : _) → result ≡ Ok pieces → specs.IsPlan 0 content.now pieces }
 {
