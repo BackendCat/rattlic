@@ -106,15 +106,15 @@ again what the other has saved.
   a state that it never had.
 - **A new copy relies on what the repository already has**, and looks only at headers and sizes there. So run
   `rattlic check --read-data` now and then, and before you delete originals.
-- "Complete" is printed when all is on the disk. What is not in the snapshot, or not as it was, has a line with `missing:`.
+- Read `missing:` for what could not be saved as it was and `incomplete:` for gaps found by comparing snapshots.
 - After a killed backup, the next one goes on, but restic's `forget` and others ask for `restic unlock`.
 
 [More about `backup`](docs/commands.md#backup).
 
 ## Remove old backups
 
-If you have backups made by rattlic 0.4 or restic, run a backup with rattlic 0.5 before your first `forget`
-and [check what the older backups may lack](docs/guarantees.md#what-can-still-be-lost).
+If you used rattlic 0.4 or older or restic, mount your disks and run a backup with 0.5 on each host with the same paths
+before your first `forget`. [Check for missing files](docs/guarantees.md#what-can-still-be-lost) in each group.
 
     $ ./rattlic forget --keep-last 2 /mnt/backup
     removed: e5874bb4  2026-12-21T20:00:01+01:00  laptop  /home/ada/photos
@@ -125,20 +125,20 @@ and [check what the older backups may lack](docs/guarantees.md#what-can-still-be
     18000512 bytes that no snapshot needs stay, in packs that also hold something needed
     2 packs and 2 index files removed, 10489 bytes are free
 
-A snapshot goes when 2 later ones of the same host and paths count. With ids, `forget` removes those. **Neither can be
+Here a snapshot needs 2 later ones of the same host and paths before it can go. With ids, `forget` removes just the named snapshots. **Neither can be
 undone**: try `--dry-run` first. If something needed for the decision is unreadable, nothing is removed. If `prune` is
 stopped, the next one does the rest.
 
-- If rattlic [detects a gap](docs/commands.md#incomplete-snapshots) since the last backup, it tags the snapshot `incomplete`.
-  A tagged snapshot does not count toward the 2 later backups.
-  While it is the last one, nothing of its host and paths goes, nor while the last one is by rattlic 0.4 or older.
+- If rattlic [detects a gap](docs/commands.md#incomplete-snapshots), it tags the snapshot `incomplete`.
+  An incomplete snapshot does not count toward the 2 later backups. Snapshots from the future stay and do not count either.
+  Among the rest, if the newest is incomplete or by rattlic 0.4 or older, the whole group stays.
   If a disk's folder vanishes when you unmount it, its files look deleted. Give it a [separate backup](docs/nightly.md).
-- **An old snapshot stays if half of its files or bytes would be lost.** A line with `kept:` says what to do.
+- **An old snapshot stays if at least half of its files or bytes would be lost.** A line with `kept:` says what to do.
   [Less than half can still be lost](docs/guarantees.md#what-can-still-be-lost).
 - After a partial backup by restic, which leaves no mark, don't run `forget`.
 - **[A script for each night](docs/nightly.md)** backs up, forgets and prunes in the right order.
 - **A secret is not gone after that.** A pack, often 16 MB, stays if one piece is needed, so `prune` may free little, as here.
-  `restic prune --max-unused 0` leaves nothing.
+  Use `restic prune --max-unused 0` to clear unused pieces and change the secret.
 - **Never run rustic beside `prune`**: it takes no lock. rattlic's and restic's backups do.
 - **Never remove the lock of a program that may be alive.** The message about a lock says what to do.
 

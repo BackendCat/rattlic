@@ -37,11 +37,13 @@ usage: rattlic init REPOSITORY
 NAME is the name of a file or a folder, or a part of it, in capitals or small letters. All snapshots are searched.
 SNAPSHOT is the start of a snapshot's id, or `latest` for the last of all hosts and paths, or of HOST.
 PATH is a file or a folder of the snapshot, as `list` prints it. Without it, all is meant. What follows `--` is no option.
-For `backup` it is one of this machine, and all that lies in it is saved.
-A snapshot that lacks what an earlier one has gets the tag `incomplete`. With `--accept-missing ID` it may lack what snapshot ID lacks.
-`forget` removes these snapshots, each named by 8 digits of its id or more. With `--keep-last N`, one goes if N later ones of the same
-host and paths count: incomplete ones don't, nor do those from the future. While the last one is incomplete or by rattlic
-0.4 or older, none of them goes. One stays if half of its files or bytes would be lost.
+For `backup` give a path on this machine. The program reads its contents too.
+`backup` checks missing entries and empty folders against earlier backups of the same host and paths.
+It tags the snapshot `incomplete` for gaps it finds or cannot rule out. Read every gap before using `--accept-missing ID`.
+`forget` removes the snapshots named by 8 digits of their ids or more. With `--keep-last N`, a snapshot needs N later
+ones of the same host and paths to replace it. Future snapshots stay and do not count. Of the rest, incomplete ones
+do not count. If the newest is incomplete or by rattlic 0.4 or older, the whole group stays. A snapshot also stays
+if at least half its files or bytes would be lost.
 What they needed is still there. `prune` removes the packs that hold nothing needed, and leaves unneeded data in the others, so to get
 rid of a secret use `restic prune --max-unused 0`. Neither can be undone. `--dry-run` only says what would be removed. Never run them
 beside rustic, which has no lock. `backup` has one, and the other commands have none: if one of those says that a file is not there,

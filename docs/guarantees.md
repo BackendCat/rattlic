@@ -10,21 +10,17 @@ program turns into lines and a status.
 ## When an old backup goes
 
 Nothing goes by itself. `backup` removes no snapshot, nor does `prune`, and `forget` with ids removes those that you name.
-`forget --keep-last N` removes a snapshot when **N later ones of the same host and paths count**. These don't count:
+`forget --keep-last N` needs **N later snapshots of the same host and paths that count and stay**.
+A snapshot counts unless it has the tag `incomplete` or is from the future. A partial backup without a tag still counts.
+Proxmox Backup Server and Kopia also exclude backups that did not finish.
 
-- One with the tag `incomplete`. `backup` gives it to a snapshot that lacks what an earlier one has: a file that can't be read any
-  more, or a disk that is not mounted. So bad nights push out nothing, however many they are.
-- One with a date in the future.
+**What else holds an old snapshot back**, even with N later backups:
 
-So only complete backups count. Proxmox Backup Server and Kopia did that before us, for backups that did not finish.
-
-**What else holds an old snapshot back**, although N later ones count:
-
-- The last one of its host and paths is incomplete. Then none of them goes until a whole one follows or you accept what is missing.
-- The last one is by rattlic 0.4 or older, which could leave something out without a mark. Then none of them goes until this version has made a
-  backup of the same host and paths. That one is compared with all of them.
-- Half of its files or half of its bytes would be lost, since no snapshot that stays has them. A line with `kept:` names it.
-- It is from the future. It gets such a line too.
+- Set aside future dates. If the newest snapshot in the group is incomplete or was made by rattlic 0.4 or older,
+  the whole group stays. Older versions could leave files out without a mark. With each disk mounted, run a new
+  backup on that host with the same paths and [read its report](commands.md#incomplete-snapshots).
+- The [last look](commands.md#forget) shows that at least half of its files or bytes would be lost. The report shows up to five `kept:` lines.
+- It is from the future. These snapshots also count toward the five lines.
 - It was made with the clock set back. A clock that was wrong for a night costs no backup: that night's stays as long as any other, and
   the program says that the clock looks wrong.
 - A snapshot, an index file or a folder listing can't be read. Then `--keep-last` removes nothing at all.
@@ -34,9 +30,8 @@ So only complete backups count. Proxmox Backup Server and Kopia did that before 
 - **Less than half, without a word.** 1,000 files of one size are saved each night, and one day 400 of them are deleted by mistake. The next
   backups are not incomplete, since nobody can tell a mistake from a wish. After N of them the last snapshot with the 400 files goes. If 500 were
   gone, it would stay. Half is our choice, and nothing proves that it is the right one for you.
-- **What a partial backup by restic lacks.** It has no mark, so it counts like a whole one, and nothing holds the older ones if it is the last. So
-  run `forget --keep-last` after restic only with status 0. The next `rattlic backup` looks at restic's snapshots too, and is incomplete if one of
-  them has what it lacks.
+- **What a partial backup by restic lacks.** It can end a hold on a group even if files are missing.
+  Run `forget --keep-last` after restic only with status 0.
 - **A disk whose folder vanishes when you unmount it.** If you save the folder above it, the files look deleted.
   Give the disk a [backup of its own](nightly.md). Use its folder as the only `PATH` and separate notes.
 - **A backup between two errors of the clock.** One night the clock is far ahead, and a later night it is set back. The snapshot of that later
@@ -46,9 +41,9 @@ So only complete backups count. Proxmox Backup Server and Kopia did that before 
 
 ### What to do
 
-- Run `forget --keep-last` after each `rattlic backup` with status 0 or 1, and after a `restic backup` only with status 0.
+- Run `forget --keep-last` after each `rattlic backup` with status 0 or 1, when you want to expire old snapshots.
   [A script for each night](nightly.md) does it.
-- Read the lines with `incomplete:` and `kept:`. While nobody acts on them, old snapshots stay and the disk fills up.
+- Read the lines with `incomplete:` and `kept:`. Also look for `none goes for`, which can leave the status at 0 while the disk fills up.
 - If you miss a file, look with `find` before N more nights have passed. No line warns of a loss under half.
 - Give files that you can't replace a backup of their own with a larger N, and keep a second copy on another disk.
 - Run `check --read-data` once a week. Only that finds a byte that went bad on the disk.
@@ -75,9 +70,9 @@ So only complete backups count. Proxmox Backup Server and Kopia did that before 
 | After "complete", a power cut takes nothing of the snapshot | proof of the order, tests for `store` | `backup_steps_allowed`, `sync_before_report`; `check_power_cuts` in `interrupted.py` |
 | `backup` changes and removes nothing that is there, apart from locks of programs that have ended, also if it is killed | tests | `check_kills_at_each_step` in `interrupted.py` |
 | What could not be read has a line with `missing:`, and the status is 1 | tests | `check_changing_files` in `interrupted.py` |
-| A snapshot gets the tag `incomplete` if it lacks what an earlier one has, by [these rules](commands.md#incomplete-snapshots). It names that one, each night again | proof of the decision, tests for the look into earlier ones | `needs_mark`; `unreadable`, `empty_source`, `devices` and `relative` in `history.py` |
-| It is compared with the last snapshot of the same host and paths by rattlic 0.5 or later, with two after a night with a wrong clock, and with each later one by restic or rattlic 0.4 or older, since those can't say what they lack. If 0.5 made none, with all of them. Only those that count | proof of what counts and what is later, tests for the rest | `counts`, `same_group`, `later_ones`; `rollback`, `first_night`, `vouching` and `tags` in `history.py` |
-| `--accept-missing ID` accepts only what ID lacks too, and nothing any more once a later snapshot counts | proof of the first part, tests | `accepts`; `named_gaps` and `stale_approval` in `history.py` |
+| The backup names every [gap](commands.md#incomplete-snapshots) that marks it `incomplete`, including an uncertain one | proof of the decision, tests for the comparison and report | `needs_mark`, `unreadable`, `empty_source`, `devices`, `root_devices`, `many_gaps` and `relative` in `history.py` |
+| It compares counting snapshots of the same group, including all of them until one by 0.5 or later counts | proof of what counts and what is later, tests for the selection | `counts`, `same_group`, `later_ones`, `rollback`, `first_night`, `vouching` and `tags` in `history.py` |
+| `--accept-missing ID` accepts only what ID lacks too. A later counting snapshot by rattlic 0.5 or newer ends the approval | proof of the first part, tests | `accepts`, `named_gaps` and `stale_approval` in `history.py` |
 | If the folder `snapshots` is missing although there are index files or packs, nothing is saved | proof of the decision, tests | `may_start_history`; `lost_folder` in `history.py` |
 | With packs but no snapshot, `nightly.sh` stops before `backup` with status 2 | tests | `check_lost_snapshots` in `years.py` |
 | If the last snapshot of the same host and paths is not older than the backup's start, a line with `fault:` says that the clock looks wrong | proof of the comparison, tests | `is_later`; `clock` in `history.py` |
@@ -129,9 +124,9 @@ So only complete backups count. Proxmox Backup Server and Kopia did that before 
 | Promise | Held by | Where |
 |---|---|---|
 | Wherever `prune` is stopped, also by a power cut, every snapshot stays whole | proof, and tests for `store` | `snapshots_stay_whole`, `snapshots_stay_whole_between`; `check_kills` and `check_power_cuts` in `stopping.py` |
-| After a `prune` or `forget` was killed, the next `prune` does the rest | tests | `check_kills` in `stopping.py` |
+| After an interrupted removal, `prune` can clean up what the remaining snapshots no longer need | tests | `check_kills` in `stopping.py` |
 | After a restart or a power cut too, if the lock that was left is of the same machine and 30 minutes old | tests | `check_power_cuts` in `stopping.py`, `check_locks_after_restart` in `strange.py` |
-| After a killed `backup`, the next `backup` and `prune` work | tests | `check_kills_at_each_step` in `interrupted.py`, `check_left_snapshots` in `strange.py` |
+| After a killed `backup`, the next `backup` can run. An unfinished snapshot can block cleanup | tests | `check_kills_at_each_step` in `interrupted.py`, `check_left_snapshots` in `strange.py` |
 | Ctrl+C or a termination soon ends `backup`, `prune` and `forget`, and gives the lock back | tests | `check_signals` in `strange.py` and in `interrupted.py` |
 | A backup beside a `prune`, also by restic or rattlic 0.3.0: one refuses, or both end well | proof of the rule, tests | `snapshots_stay_whole`; `check_others` in `stopping.py` |
 | Backups at the same time are all whole | tests | `check_together` in `interrupted.py` |
@@ -164,9 +159,9 @@ So only complete backups count. Proxmox Backup Server and Kopia did that before 
   itself or had a recorded device with no matching device recorded for its parent. A bind mount with the same device recorded for both
   goes unnoticed. Since `/` has no recorded device, a folder just below it that you emptied on purpose can also cause a mark, so check
   all the gaps before using the printed `--accept-missing` command. A file that is deleted before its folder is read looks like any
-  deleted file. A file that nobody could ever read marks nothing.
-- **That old snapshots go while the last one is incomplete or by rattlic 0.4 or older.** If its computer is gone, none follows, and all of that
-  computer stay, also with a smaller N. If you need the space, compare the `list` of the last one with an older one's, and `forget` old ones by
+  deleted file. A file known to be absent from all snapshots compared marks nothing.
+- **That old snapshots go while the last one is incomplete or by rattlic 0.4 or older.** If its computer is gone, none follows, and all snapshots of that
+  group stay, also with a smaller N. If you need the space, compare the `list` of the last one with an older one's, and `forget` old ones by
   their ids. Keep the last one, which is the newest copy of all else, and the last that has what it lacks. And if two users save the same paths of
   one host, and the one who can't read all is always the last, nothing of either goes: run both as one user.
 - **That `kept:` only comes when it matters.** If most of a backup was one large file that you made much smaller, the old snapshot stays too.
@@ -179,7 +174,7 @@ So only complete backups count. Proxmox Backup Server and Kopia did that before 
 - **Owners, attributes, devices and hard links** after `restore`. Use restic.
 - **That others can read what root wrote.** It is root's. Run all commands as one user.
 - **A good copy of the repository made while a command writes.** Copy when nothing runs.
-- **That tags protect** a snapshot from `--keep-last`. Name ids instead.
+- **That a tag keeps a snapshot forever.** Even an incomplete one can go after enough later backups. Other tags have no effect.
 - **`prune` on a full disk.** It needs room for its lock, and up to some megabytes for index files. Free some first.
 - **That packs on a bind mount are only yours.** A symbolic link in the repository is refused, but a mount can't be told from a folder.
 - **A message if there is far too little memory.** A signal can end the program then, without a line. The status is not 0, and `backup` may leave its

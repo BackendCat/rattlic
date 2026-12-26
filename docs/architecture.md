@@ -193,9 +193,11 @@ values a backup writes, so which name, time or right, is tested against restic's
 **What is proved.** `steps` decides what goes. `Cleaning` in `steps/src/prune.rt` gives the lists of files to remove, and
 `forget.rt` those of snapshots. A `Removal` can be made nowhere else.
 
-- `forget` removes only the snapshots that were named (`only-named-ones-go`), or those that `expire` gives (`only-old-ones-go`), and none
-  whose group is not sure (`unclear-ones-stay`), in `steps/lemmas/Forgotten.antt`. `store` asks `is_old` which may go, and then sums up what
-  each of them has that none of those that stay has. `expire` looks at both, and counts only those that stay.
+- With ids, `forget` removes only named snapshots (`only-named-ones-go`). With `--keep-last` it removes only those that
+  `expire` gives (`only-old-ones-go`), excluding unclear groups (`unclear-ones-stay` in `steps/lemmas/Forgotten.antt`).
+  The additional hold for a group whose newest snapshot (ignoring future dates) is incomplete or by rattlic 0.4 or older
+  is tested in `store`. For the other groups, `store` asks `is_old` which snapshots may go and measures what the others
+  cover. `expire` checks the loss and counts only replacements that stay.
 - What follows from that over a whole history is in `steps/lemmas/History.antt`. A history (`steps/specs/History.antt`) starts empty and is a
   list of saves, removals by `expire`, and removals by name, with any times in any order, since clocks go wrong. The sums are what `store`
   says: that they are right is tested.

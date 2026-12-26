@@ -2,18 +2,16 @@
 
 ## 0.5.0
 
-An old backup goes only when good ones have taken its place. [What that means, and what can still be lost](docs/guarantees.md#when-an-old-backup-goes).
+[When an old backup goes and what can still be lost](docs/guarantees.md#when-an-old-backup-goes).
 
-- `backup` gives a snapshot the tag `incomplete` if it lacks what an earlier one has, because that can't be read any more or a disk is not
-  mounted, including a disk directly under `/` such as `/photos`. It names the files, the snapshot that has them, and the command
-  that accepts the loss: `backup --accept-missing ID`.
-- `forget --keep-last N` counts neither incomplete snapshots nor those from the future, and removes nothing of a host and its paths while the last
-  snapshot of them is incomplete. **Before, a few bad nights could remove the last good copy of a file.** A script that ran it only after status 0
-  can now run it after 1 too.
-- **Backups of 0.4 or older have no tag, whatever they lack.** So nothing goes of a host and its paths either while the last snapshot is by such a
-  version. A line has the command for the backup that is needed first. That one is compared with all of the same host and paths, and is incomplete if
-  one of them has a file that can't be read now, or files in the folder of a disk that is empty now. A snapshot says now which version made it.
-- It keeps a snapshot if half of its files or bytes would be lost. A line with `kept:` says so, and the status is 1.
+- `backup` checks missing entries and empty folders against earlier backups, including disks directly under `/` such as `/photos`.
+  It tags the snapshot `incomplete` for gaps it detects or cannot rule out. It names each gap before offering `--accept-missing ID`.
+- **Before, a few bad nights could remove the last good copy of a file.** `forget --keep-last N` now excludes incomplete and future
+  snapshots from the count. Set aside future dates. If the newest snapshot of a host and paths is incomplete or by rattlic
+  0.4 or older, the whole group stays. The report asks for a fresh backup when this stops a removal.
+- A snapshot now records the version that made it. Until a backup by 0.5 or later counts, `backup` compares all counting
+  snapshots of that host and paths. Scripts can run `forget --keep-last` after status 0 or 1 of `rattlic backup`.
+- `forget --keep-last` keeps a snapshot if at least half its files or bytes would be lost. The status is 1.
 - A backup made with the clock set back is no longer removed at once. `backup` says if the clock looks wrong, with status 1.
 - `backup` refuses if the folder `snapshots` is missing although there are index files or packs.
 - `backup` says how many folders changed while it ran, since a file that was moved meanwhile may not be in the snapshot.

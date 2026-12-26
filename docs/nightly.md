@@ -1,8 +1,8 @@
 # Back up your files each night
 
-This is for one Linux computer, one backup disk, and rattlic 0.5 or later. **Never use [nightly.sh](nightly.sh) with 0.4**: there
-it can remove the last good copy of a file. Backups of 0.4 may be in the repository. None of them goes before a new backup of
-the same paths [has looked for what they lack](guarantees.md#when-an-old-backup-goes). One disk can fail or be stolen, so keep a second
+This is for one Linux computer, one backup disk, and rattlic 0.5 or later. **Never use [nightly.sh](nightly.sh) with 0.4 or older.**
+It can then remove the last good copy of a file. Before scheduling the job, update each computer and back up
+[each old set of paths](guarantees.md#when-an-old-backup-goes) once with the disks mounted. One disk can fail or be stolen, so keep a second
 copy of what you can't replace.
 
 ## Set up once
@@ -24,7 +24,7 @@ Each night:
     nightly.sh "$HOME/.local/state/nightly-home" /mnt/backup/copies "$HOME"
 
 It runs `backup`, `forget --keep-last 30` and `prune`. The first folder is for its notes, and each job needs its own. More folders
-to save go to the end of the line. If you add one, the older snapshots become a group of their own and all stay, up to 30.
+to save go to the end of the line. Adding a path starts a new group. The same retention rules still apply to the old group.
 
 Give a disk that is sometimes away its own job and notes. Run it at a different hour. Save just its folder.
 
@@ -39,7 +39,7 @@ Once a week, at an hour when the other does not run:
 This reads every byte, which takes about three hours for each terabyte at 100 MB a second. The nightly job can miss a bad byte in
 a saved file. The weekly check finds it while you may still have another copy.
 
-Both lines need `RESTIC_PASSWORD_FILE`. Let the scheduler tell you of **any status that is not 0**, and of a night without a run.
+All jobs need `RESTIC_PASSWORD_FILE`. Let the scheduler tell you of **any status that is not 0**, and of a night without a run.
 
 **Put the few files that you can't replace into a backup of their own**, with a line of its own for just their folder, so that a busy
 log can't stand in their way.
@@ -50,12 +50,12 @@ The whole report comes first, and stays in the notes until the next night. At th
 were not there the night before come first.
 
 - `missing:` something could not be saved, or changed while it was read. A log that is written at night gives this each time.
-- `incomplete:` something that an earlier snapshot has is not in this one. No old snapshot goes until you act, and the disk fills up.
-  Mount the disk or allow the reading again. If you don't need the file any more, the report has the command that says so.
-- `kept:` an old snapshot has files that are nowhere else, and they are half of it or more. Get them back with `restore`, or remove
-  the snapshot with the command in the report. A loss under half goes through without a word: [an example](guarantees.md#what-can-still-be-lost).
-- `none goes for`, with the paths, in the report: the last snapshot of these is incomplete or by rattlic 0.4 or older, maybe on another computer. The
-  status can be 0. Run the suggested backup on that computer and read its full report before accepting any loss.
+- `incomplete:` the backup found a gap or could not rule one out. Mount the disk or allow the reading again.
+  Read every gap in the full report. The command there accepts them all.
+- `kept:` the snapshot is from the future or at least half its files or bytes would be lost. Check the clock or
+  recover the files before deciding whether to remove it. [Smaller losses can go unnoticed](guarantees.md#what-can-still-be-lost).
+- `none goes for`, with the paths, in the report: of the snapshots not in the future, the newest in this group is incomplete
+  or by rattlic 0.4 or older. The status can be 0. Run the suggested backup on that computer and read its full report before accepting any loss.
 - `fault:` check the clock and run `rattlic check --read-data /mnt/backup/copies`. If it names a damaged pack, stop the jobs.
   You need restic. Use the file name at the end of the damaged pack's path for `ID`. Use the original files for the backup.
 
