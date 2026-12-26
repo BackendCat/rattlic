@@ -80,6 +80,18 @@ fn little_lost(total: u64, lost: u64) -> bool
     lost == 0 || lost < total && lost < total - lost
 }
 
+/// Whether the comparison that a snapshot records was with this repository. `parent_is_here` is None for one without a parent.
+/// An ordinary backup names the last snapshot that it saw, which may be forgotten since. A copy names one that is not here, or
+/// none, although there was an older one to see.
+pub fn compared_here(parent_is_here: Option<bool>, copied: bool, has_older: bool) -> bool
+    ensures { result ≡ specs.compared_here parent_is_here copied has_older }
+{
+    match parent_is_here {
+        Some(is_here) => is_here || !copied,
+        None => !copied && !has_older,
+    }
+}
+
 /// Only strictly later snapshots count. Those made at one moment have the same age.
 pub fn is_old(count: usize, dates: Dates, this: &Taken, snapshots: &[Taken]) -> bool
     ensures { result ≡ specs.is_old count dates this.now snapshots.now }

@@ -26,6 +26,8 @@ pub struct Snapshot {
     pub has_judged: bool,
     /// The version says that it is incomplete, whatever became of the tag.
     pub made_incomplete: bool,
+    /// It names another snapshot as its original: restic copied or rewrote it.
+    pub copied: bool,
 }
 
 fn path_names(values: &[Value]) -> Option<Vec<Vec<u8>>>
@@ -56,6 +58,10 @@ pub fn read_snapshot(text: &[u8]) -> Option<Snapshot>
         None => b"",
     };
     let has_judged = version.starts_with(b"rattlic ");
+    let copied = match optional_field(&file, b"original")? {
+        None | Some(Value::Null) => false,
+        Some(_) => true,
+    };
     Some(Snapshot {
         tree: id(field(&file, b"tree")?)?,
         parent: match optional_field(&file, b"parent")? {
@@ -69,6 +75,7 @@ pub fn read_snapshot(text: &[u8]) -> Option<Snapshot>
         by_rattlic: has_judged || version == b"rattlic",
         has_judged,
         made_incomplete: has_judged && version.ends_with(b" incomplete"),
+        copied,
         hostname: match optional_field(&file, b"hostname")? {
             Some(name) => name.as_text()?.to_vec(),
             None => Vec::new(),

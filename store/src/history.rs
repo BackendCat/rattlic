@@ -10,7 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use steps::backup::{Earlier, accepts, needs_mark};
-use steps::{Dates, Taken, counts, is_later, later_ones, same_group};
+use steps::{Dates, Taken, compared_here, counts, is_later, later_ones, same_group};
 
 pub struct Mark {
     pub gaps: Vec<Gap>,
@@ -28,6 +28,11 @@ pub struct Gap {
 }
 
 impl Found {
+    /// Its comparison for gaps speaks for the snapshots of this repository.
+    pub(crate) fn has_judged(&self) -> bool {
+        self.snapshot.has_judged && !self.from_elsewhere
+    }
+
     pub fn incomplete(&self) -> bool {
         incomplete(&self.snapshot)
     }
@@ -35,6 +40,17 @@ impl Found {
 
 pub(crate) fn incomplete(snapshot: &Snapshot) -> bool {
     snapshot.made_incomplete || snapshot.tags.iter().any(|tag| tag.as_slice() == INCOMPLETE.as_bytes())
+}
+
+/// `found` is all that could be read, and `ids` all that was listed.
+pub(crate) fn mark_from_elsewhere(found: &mut [Found], ids: &[Id]) {
+    let all: Vec<Taken> = found.iter().map(taken).collect();
+    let natives: Vec<&Taken> = all.iter().zip(&*found).filter(|(_, one)| !one.snapshot.copied).map(|(taken, _)| taken).collect();
+    for (one, taken) in found.iter_mut().zip(&all) {
+        let parent_is_here = taken.parent.map(|parent| ids.binary_search(&parent).is_ok());
+        let has_older = natives.iter().any(|other| same_group(other, taken) && is_later(&taken.time, &other.time));
+        one.from_elsewhere = !compared_here(parent_is_here, one.snapshot.copied, has_older);
+    }
 }
 
 pub(crate) fn taken(found: &Found) -> Taken {
@@ -84,7 +100,7 @@ impl<'a> History<'a> {
         let mut previous: Vec<_> = group.iter().filter(|(_, one)| !is_later(&one.time, &this.time)).collect();
         let times = Times::of(&snapshots.found);
         // Only an unmarked snapshot that checked for gaps can speak for earlier ones.
-        let judges = |found: &Found, one: &Taken| found.snapshot.has_judged && counts(one, &this.time);
+        let judges = |found: &Found, one: &Taken| found.has_judged() && counts(one, &this.time);
         let judged = previous.iter().rfind(|(found, one)| judges(found, one)).map(|(found, _)| taken(found));
         let judged = judged.as_slice();
         let is_replaced = |one: &Taken| later_ones(times.dates(this.time, one), one, judged) > 0;
@@ -93,7 +109,7 @@ impl<'a> History<'a> {
             let mut ids = snapshots.ids.iter().filter(|id| id.starts_with(start));
             let only = ids.next().filter(|_| ids.next().is_none());
             // Other writers may have left a disk out without ever naming it.
-            let named = only.and_then(|id| group.iter().find(|(found, _)| found.id == *id && found.snapshot.has_judged));
+            let named = only.and_then(|id| group.iter().find(|(found, _)| found.id == *id && found.has_judged()));
             if named.is_none() {
                 faults.push(Error::NotAccepted(start.to_string()));
             }

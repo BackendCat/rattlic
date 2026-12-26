@@ -95,6 +95,11 @@ pub fn forget(folder: &Path, ids: &[&Path], keep_last: Option<&[u8]>, tags: BTre
                 lines.push("if that computer is gone, look what the last one lacks, and remove older ones by their ids".to_string());
                 continue;
             }
+            Held::Elsewhere => {
+                let why = "the last snapshot was copied or rewritten, so nobody compared it with what is here";
+                lines.push(format!("{none_goes}: {why}. Back up these paths into this repository, then forget again:\n    {command}"));
+                continue;
+            }
             Held::Future => "it is from the future, so check the clock".to_string(),
             Held::Unchecked(path) => {
                 let why = "The latest backup has no gap check. Check the source before removing snapshot";

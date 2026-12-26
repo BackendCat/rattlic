@@ -1,5 +1,6 @@
 //! The repository's folder: opening it, and reading its files and blobs.
 
+use crate::history::mark_from_elsewhere;
 use crate::error::{Error, hex};
 use crate::open_folder::Identity;
 use chunking::Polynomial;
@@ -37,6 +38,8 @@ pub struct Repository {
 pub struct Found {
     pub id: String,
     pub snapshot: Snapshot,
+    /// What it was compared with is not tied to this repository. Only known for one of a whole listing.
+    pub from_elsewhere: bool,
 }
 
 /// The snapshots that can be read, the oldest first, and what is wrong with the others.
@@ -91,7 +94,7 @@ impl Repository {
         let name = from_hex(id.as_bytes()).and_then(|bytes| Id::try_from(bytes.as_slice()).ok())
             .ok_or_else(|| Error::NoSuchSnapshot(crate::quoted(id.as_bytes())))?;
         let snapshot = self.named_file("snapshots", &name, read_snapshot)?;
-        Ok(Found { id: hex(&name), snapshot })
+        Ok(Found { id: hex(&name), snapshot, from_elsewhere: false })
     }
 
     fn check_version(&self) -> Result<(), Error> {
@@ -120,21 +123,35 @@ impl Repository {
     }
 
     pub fn snapshots(&self) -> Snapshots {
+        self.listed_snapshots().0
+    }
+
+    /// Also gives every name in the folder as it was listed. A removal goes on only while another listing gives the same.
+    pub(crate) fn listed_snapshots(&self) -> (Snapshots, Names) {
         let mut faults = Vec::new();
         let mut found = Vec::new();
-        let names = self.names("snapshots", &mut faults);
-        let ids = names.ids.iter().map(|name| hex(name)).collect();
-        for name in names.ids {
-            match self.named_file("snapshots", &name, read_snapshot) {
-                Ok(snapshot) => found.push(Found { id: hex(&name), snapshot }),
+        let listing = names(&self.folder.join("snapshots")).unwrap_or_else(|fault| {
+            faults.push(fault);
+            Names::default()
+        });
+        faults.extend(listing.others.iter().cloned().map(Error::OddName));
+        let ids = listing.ids.iter().map(|name| hex(name)).collect();
+        for name in &listing.ids {
+            match self.named_file("snapshots", name, read_snapshot) {
+                Ok(snapshot) => found.push(Found { id: hex(name), snapshot, from_elsewhere: false }),
                 Err(fault) => faults.push(fault),
             }
         }
         found.sort_by_key(|found| (found.snapshot.time.seconds, found.snapshot.time.nanoseconds));
-        let mut unfinished = names.unfinished;
-        unfinished.extend(names.left_behind);
+        mark_from_elsewhere(&mut found, &listing.ids);
+        let mut unfinished = listing.unfinished.clone();
+        unfinished.extend(listing.left_behind.iter().cloned());
         unfinished.sort();
-        Snapshots { found, ids, unfinished, faults }
+        (Snapshots { found, ids, unfinished, faults }, listing)
+    }
+
+    pub(crate) fn snapshot_names(&self) -> Result<Names, Error> {
+        names(&self.folder.join("snapshots"))
     }
 
     /// What this path of the snapshot leads to. An empty one, or `/`, is that of all.
@@ -387,7 +404,7 @@ impl Store for Packs<'_> {
 }
 
 /// What the files in a folder are called.
-#[derive(Default)]
+#[derive(Default, PartialEq)]
 pub(crate) struct Names {
     pub(crate) ids: Vec<Id>,
     /// An id and what stands behind it until the file is whole. A backup or a copy that was cut off leaves them.

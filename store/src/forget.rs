@@ -2,7 +2,7 @@
 
 use crate::error::{Error, hex};
 use crate::quoted::quoted;
-use crate::folder::{Found, Packs, Repository, Snapshots, names};
+use crate::folder::{Found, Names, Packs, Repository, Snapshots};
 use crate::history::{Times, id_of, taken};
 use crate::lock::Sharing;
 use crate::loss::{Coverage, Disappearing, Measured};
@@ -44,6 +44,8 @@ pub enum Held {
     Incomplete { count: usize, since: String },
     /// Made by rattlic 0.4 or older, which did not always say what it lacked.
     Older,
+    /// Copied or rewritten, so its comparison for gaps was not with this repository.
+    Elsewhere,
     Missing(Measured),
     Unchecked(PathBuf),
 }
@@ -62,11 +64,15 @@ impl Repository {
         let maker = Maker::here().map_err(Error::NoMachine)?;
         let (mut removed, mut names) = (Removed::default(), Vec::new());
         let ended = self.under_lock(Sharing::Alone, &maker, renewal, |_, _| {}, |lock, watch| {
-            let (chosen, removals) = self.chosen(unwanted)?;
+            let (chosen, removals, listing) = self.chosen(unwanted)?;
             // A copy can still be in the page cache. Do not commit the loss of an
             // older snapshot before the replacements and their dependencies are durable.
             if matches!(unwanted, Unwanted::AllButLast(..)) && !removals.is_empty() {
                 self.sync_found()?;
+            }
+            // A name that was left out before must not show up only when something is gone.
+            if !removals.is_empty() && self.snapshot_names()? != listing {
+                return Err(Error::UnsureSnapshots);
             }
             names.extend(removals.iter().map(|removal| *removal.id()));
             self.remove(&removals, lock, watch, &mut removed)?;
@@ -78,13 +84,13 @@ impl Repository {
     }
 
     /// Fails if any snapshot can't be read, since that one might be among the last.
-    fn chosen(&self, unwanted: &Unwanted) -> Result<(Chosen, Vec<Removal>), Error> {
-        let Snapshots { found, ids, faults, unfinished } = self.snapshots();
+    fn chosen(&self, unwanted: &Unwanted) -> Result<(Chosen, Vec<Removal>, Names), Error> {
+        let (Snapshots { found, faults, unfinished, .. }, listing) = self.listed_snapshots();
         if let Some(fault) = faults.into_iter().next() {
             return Err(fault);
         }
         // One that is left out can be the incomplete one that holds its group.
-        if !names(&self.folder.join("snapshots"))?.ids.iter().map(|id| hex(id)).eq(ids) {
+        if self.snapshot_names()? != listing {
             return Err(Error::UnsureSnapshots);
         }
         let mut damaged = false;
@@ -142,7 +148,7 @@ impl Repository {
                 chosen.unclear.push(one);
             }
         }
-        Ok((chosen, removals))
+        Ok((chosen, removals, listing))
     }
 
     /// Check even packs that contain only file data. A directory or a short copy can have the right name.
@@ -323,14 +329,15 @@ impl Repository {
             let not_future = group.iter().rev().filter(|one| !is_later(&one.time, &now));
             let marked: Vec<Id> = not_future.take_while(|one| one.marked).map(|one| one.id).collect();
             let newest = group.iter().rfind(|one| !is_later(&one.time, &now)).map(|one| one.id);
-            let checked = newest.is_some_and(|id| snapshots[&id].snapshot.has_judged);
+            let checked = newest.is_some_and(|id| snapshots[&id].has_judged());
+            let is_elsewhere = newest.is_some_and(|id| snapshots[&id].from_elsewhere && snapshots[&id].snapshot.has_judged);
             let is_older = newest.is_some_and(|id| snapshots[&id].snapshot.by_rattlic && !snapshots[&id].snapshot.has_judged);
             if !marked.is_empty() {
                 group.iter_mut().for_each(|one| one.marked = false);
             }
             let mut old: BTreeSet<Id> = group.iter().filter(|one| is_old(count, dates(one), one, &group)).map(|one| one.id).collect();
             let since = marked.last().map(|first| String::from_utf8_lossy(&snapshots[first].snapshot.written_time).into_owned());
-            let hold = since.map(|since| Held::Incomplete { count: marked.len(), since }).or(is_older.then_some(Held::Older));
+            let hold = since.map(|since| Held::Incomplete { count: marked.len(), since }).or(is_older.then_some(Held::Older)).or(is_elsewhere.then_some(Held::Elsewhere));
             if let (Some(newest), Some(hold), false) = (newest, hold, old.is_empty()) {
                 held.insert(newest, hold);
                 old.clear();

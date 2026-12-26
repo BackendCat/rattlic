@@ -1,7 +1,7 @@
 //! Removing what no snapshot needs any more.
 
 use crate::error::{Error, hex};
-use crate::folder::{Packs, Repository, Snapshots, names};
+use crate::folder::{Names, Packs, Repository, Snapshots, names};
 use crate::links::{is_folder, paths_in};
 use crate::lock::{Lock, Sharing, Watch};
 use crate::packer::are_same;
@@ -45,8 +45,8 @@ pub struct Kept {
 /// What is there, before anything changes.
 struct Survey {
     cleaning: Cleaning,
-    /// The names of the snapshots.
-    snapshots: Vec<Id>,
+    /// Every name in the folder of the snapshots.
+    listing: Names,
     /// Each pack that is where a reader looks for it, as its own header describes it.
     packs: Vec<Pack>,
     faults: Vec<Error>,
@@ -127,13 +127,13 @@ impl Repository {
     /// All that decides what is needed. The first thing that is wrong ends this. Only a pack that no index file names may be broken,
     /// since no snapshot is known to rely on it, and it would stop every prune.
     fn survey(&self) -> Result<Survey, Error> {
-        let names = names(&self.folder.join("snapshots"))?;
+        let listing = self.snapshot_names()?;
         // What a killed program of this kind left is not among these, since it never said that there is a snapshot.
-        first(names.unfinished.into_iter().map(Error::UnfinishedSnapshot).collect())?;
-        let Snapshots { found, ids, faults, .. } = self.snapshots();
+        first(listing.unfinished.iter().cloned().map(Error::UnfinishedSnapshot).collect())?;
+        let (Snapshots { found, faults, .. }, again) = self.listed_snapshots();
         first(faults)?;
         // What these need stays. A snapshot that only the other listing has would lose its packs.
-        if !names.ids.iter().map(|id| hex(id)).eq(ids) {
+        if again != listing {
             return Err(Error::UnsureSnapshots);
         }
         if found.is_empty() {
@@ -160,7 +160,7 @@ impl Repository {
         packs.extend(self.described(&unnamed, &mut faults));
         // A signal is no fault of the packs that were not read because of it.
         self.go_on()?;
-        Ok(Survey { cleaning: Cleaning::new(needed, files), snapshots: names.ids, packs, faults })
+        Ok(Survey { cleaning: Cleaning::new(needed, files), listing, packs, faults })
     }
 
     /// Fails if an index file describes a pack otherwise than that does itself. An empty description beside a full one is no harm.
@@ -204,7 +204,7 @@ impl Repository {
     /// Lets these index files go, and then the packs that no index file names and that have nothing needed.
     fn clear(&self, survey: &mut Survey, gone: &[Id], lock: &Lock, watch: &Watch, pruned: &mut Pruned) -> Result<(), Error> {
         // Nobody should have made one, but a program that does not respect the lock may have.
-        if names(&self.folder.join("snapshots"))?.ids != survey.snapshots {
+        if self.snapshot_names()? != survey.listing {
             return Err(Error::UnsureSnapshots);
         }
         let removals = survey.cleaning.drop_indexes(gone).ok_or(Error::Unsaid)?;

@@ -12,7 +12,7 @@ mod forget;
 mod prune;
 mod removal;
 
-pub use forget::{Dates, Loss, Taken, after_review, counts, expire, is_later, is_old, is_unclear, later_ones, same_group, these, unless_held};
+pub use forget::{Dates, Loss, Taken, after_review, compared_here, counts, expire, is_later, is_old, is_unclear, later_ones, same_group, these, unless_held};
 pub use prune::{Cleaning, IndexFile};
 pub use removal::{Removal, Stored};
 
