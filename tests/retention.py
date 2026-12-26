@@ -6,7 +6,7 @@ import subprocess
 import tempfile
 
 from forge import Forged, node
-from helpers import PASSWORD, PROGRAM, expect, program, restic
+from helpers import PASSWORD, expect, program, restic
 
 
 def week(parent):
@@ -52,6 +52,42 @@ def week(parent):
     print("a week of unmarked read errors cannot expire the only copy")
 
 
+def overlapping(parent):
+    """The last copies can live on different nights, even with a shared subtree."""
+    repo = parent / "mixed"
+    it = Forged(repo, PASSWORD)
+    files = {name: node(name, "file", content=[it.blob("data", name.encode())], size=1) for name in "abcdef"}
+    it.close_pack()
+    nested = node("nested", "dir", subtree=it.tree([files["a"]]))
+    common = [files[x] for x in "cdef"]
+    moved = files["f"] | {"name": "g"}
+    changed = files["d"] | {"name": "c"}
+
+    def night(day, nodes, **extra):
+        tree = it.tree(sorted(nodes, key=lambda entry: entry["name"]))
+        return it.snapshot(tree, paths=["/"], time=f"2025-01-0{day}T00:00:00Z", **extra)
+
+    duplicate = night(1, [*common, nested])
+    a = night(2, [*common, nested, files["b"]], tags=["reviewed"])
+    b = night(3, [*common, files["b"]])
+    latest = night(4, [changed, files["d"], files["e"], moved])
+    it.index([*it.packs, it.close_pack()])
+    folder = repo / "snapshots"
+    rule = ["forget", "--keep-last", 1]
+    run = program(*rule, "--", repo, duplicate, b)
+    expect("none of a stale plan", (run.returncode, len(list(folder.iterdir()))), (2, 4))
+    run = program(*rule, "--keep-tag", "reviewed", repo)
+    expect("both last copies", (run.returncode, {p.name for p in folder.iterdir()}), (1, {a, b, latest}))
+    kept = {line.split()[-1].decode() for line in run.stdout.splitlines() if line.startswith(b"kept: ")}
+    expect("tag and last copy", (kept, b"held by tag: " + a[:8].encode() in run.stdout), ({a, b}, True))
+    restic(repo, "check", "--read-data")
+    expect("old path", restic(repo, "dump", a, "/nested/a"), "a")
+    expect("explicit removal", program("forget", repo, a, b).returncode, 0)
+    expect("only the newest remains", {p.name for p in folder.iterdir()}, {latest})
+    restic(repo, "check", "--read-data")
+    print("different snapshots hold different names, and a stale plan removes nothing")
+
+
 def memory(parent):
     repo = parent / "memory"
     it = Forged(repo, PASSWORD)
@@ -67,6 +103,15 @@ def memory(parent):
         line = run.stdout if check else run.stderr
         expect(args[0], (run.returncode, b"there is not enough memory" in line, list((repo / "locks").iterdir())),
                (1 if check else 2, True, []))
+    target = parent / "out"
+    source = parent / "input"
+    source.write_bytes(b"more")
+    for args in [("restore", repo, "latest", target), ("backup", repo, source)]:
+        run = program(*args, before=before)
+        expect(args[0], (run.returncode, b"there is not enough memory" in run.stdout, list((repo / "locks").iterdir())),
+               (1, True, []))
+    expect("restore finished", target.is_dir(), True)
+    expect("backup finished", len(list((repo / "snapshots").iterdir())), 2)
     index.unlink()
     restic(repo, "check", "--read-data")
     print("a file too large to read gives a diagnostic under a 220 MB address limit")
@@ -75,4 +120,5 @@ def memory(parent):
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as folder:
         week(Path(folder))
+        overlapping(Path(folder))
         memory(Path(folder))

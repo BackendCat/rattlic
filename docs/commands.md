@@ -192,6 +192,10 @@ known to be absent from all the snapshots compared.
 **What to do.** Mount the disk, or allow the reading again, and run the backup once more. If a file is gone, `restore` it from the snapshot
 that the line names, if known. See [when the whole group stays](#forget).
 
+**Preserve the tag.** To add a label with restic, use `tag --add nightly`. A command such as
+`tag --set nightly` replaces all tags, including `incomplete`. That can let the last good copy expire.
+A later backup can also take the unmarked snapshot as evidence that the gap was accepted.
+
 **If you no longer need what is missing**, read every `incomplete:` line before using the command below them.
 `--accept-missing ID` makes a new backup. It can excuse a gap only if ID lacks the same entry or contents.
 An empty folder in ID excuses only an empty folder. A missing entry in ID excuses either kind of gap.
@@ -567,7 +571,8 @@ Always check the status before cleanup. A signal after a completed backup leaves
 ## What it needs and refuses
 
 - The program reserves 64 MiB of addresses for tables at startup. Under a smaller address limit
-  Linux can end even `--version` with SIGSEGV before the program opens anything.
+  Linux can end even `--version` with SIGSEGV before the program opens anything. Filling the tables
+  or running out of stack can end a command with SIGTRAP and no message.
 - Index files are held in memory: 60 MB of them take about 430 MB. If memory runs out for a file, that is told as a
   fault. Elsewhere it ends the program.
 - rattlic skips a key file if its scrypt settings give `(N + 32) * r * p` above 2^24. This is a work limit per key file.

@@ -80,7 +80,8 @@ were not there the night before come first.
 - `incomplete:` the backup found a gap or could not rule one out. Mount the disk or allow the reading again.
   Read all the gaps before using the [approval command](commands.md#incomplete-snapshots).
   It makes a new backup and can excuse matching gaps through the date of the named snapshot.
-- `kept:` the snapshot is from the future or at least half its files or bytes would be lost. Check the clock or
+- `kept:` a file has no replacement after an unchecked backup, the snapshot is from the future,
+  or at least half its files or bytes would be lost. Check the source and the clock or
   recover the files before deciding whether to remove it. [Smaller losses can go unnoticed](guarantees.md#what-can-still-be-lost).
 - `none goes for`, with the paths, in the report: of the snapshots not in the future, the newest in this group is incomplete
   or by rattlic 0.4 or older. The status can be 0. Run the suggested backup on that computer and read its full report before accepting any loss.

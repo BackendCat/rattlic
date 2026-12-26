@@ -81,7 +81,8 @@ snapshots can expire under the usual rules.
   gone, it would stay. Half is our choice, and nothing proves that it is the right one for you.
 - **A name or an older version.** Even after a restic backup, a copy elsewhere can cost the name.
   Another regular file at the same path can cost the old contents. Links and empty folders get no such protection.
-  The check trusts the writer and tags in the snapshot. Removing an `incomplete` tag can release a hold.
+  The check trusts the writer and tags in the snapshot. Replacing all tags with `restic tag --set` can erase
+  `incomplete` and release a hold. Use [`tag --add`](commands.md#incomplete-snapshots) to add a label.
 - **A disk whose folder vanishes when you unmount it.** If you save the folder above it, the files look deleted.
   Give a folder on that disk a [backup of its own](nightly.md).
 - **A file first saved with a date in the future.** Until the clock catches up, backups skip that snapshot
@@ -281,6 +282,7 @@ disk are tested. A scan cannot protect against damage after the read.
 - **That packs on a bind mount are only yours.** A symbolic link in the repository is refused, but a mount can't be told from a folder.
 - **A message if there is far too little memory.** With a 220 MB address limit and one extra 300 MB index file,
   `check` reports the failed read and exits with 1. Policy removal and pruning refuse with 2.
+  In the same test, `backup` saves a snapshot and `restore` finishes its target. Both report a fault and return 1.
   See `memory` in `tests/retention.py`. Smaller limits can prevent even `--version` from starting.
   A signal can end the program then, without a line. The status is not 0, and `backup` may leave its
   lock and new packs. We limited `backup`, `forget` and `prune` to many sizes under 400 MB of addresses, with an index of 300,000 pieces.
