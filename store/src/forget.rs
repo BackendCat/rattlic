@@ -339,9 +339,13 @@ impl Repository {
             let (candidates, staying): (Vec<_>, Vec<_>) = group.into_iter().partition(|one| old.contains(&one.id));
 
             // A candidate saved by the last look must not help another candidate go.
+            // Nor may one that does not count: what it alone has can go with it later. It is read all the same, since a fault in it stops all.
             let mut coverage = Coverage::default();
+            let mut uncounted = Coverage::default();
+            let counts = |one: &Taken| !one.marked && !is_later(&one.time, &now);
             for one in &staying {
-                coverage.measure(&mut reader, &index, snapshots[&one.id].snapshot.tree, None)
+                let cover = if counts(one) { &mut coverage } else { &mut uncounted };
+                cover.measure(&mut reader, &index, snapshots[&one.id].snapshot.tree, None)
                     .map_err(|error| in_snapshot(&one.id, error))?;
             }
             let start = removals.len();
@@ -379,7 +383,7 @@ impl Repository {
                 continue;
             }
             let mut seen = BTreeSet::new();
-            for id in spared {
+            for id in staying.iter().filter(|one| !counts(one)).map(|one| one.id).chain(spared) {
                 if !coverage.has_paths() {
                     break;
                 }

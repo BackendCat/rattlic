@@ -66,7 +66,7 @@ snapshots can expire under the usual rules.
   With no check on the last backup, take the snapshots old enough to go, newest first. At each missing regular
   file path, keep the first snapshot with that path unless its contents survive elsewhere in the group.
   Different files can keep different snapshots. This uses the stored path and the ordered list of piece ids.
-  Only snapshots outside the age selection can supply a replacement. A future or marked snapshot can do so.
+  Only snapshots outside the age selection can supply a replacement. A future or marked snapshot cannot.
   A further hold, including a tag, cannot help another snapshot go.
 - The [last look](commands.md#forget) shows that at least half of its files or bytes would be lost. The report shows up to five `kept:` lines.
 - It is from the future. These snapshots also count toward the five lines.
@@ -179,6 +179,7 @@ folder. An error at the root can stop the backup.
 | While the last snapshot of a host and paths that is not from the future is incomplete or by rattlic 0.4 or older, `--keep-last` removes none of them, and a line says so if one is due | tests | `first_night`, `older_last` and `one_bad_night` in `history.py`, `check_history` in `removing.py` |
 | A snapshot never named for removal stays if every expiry used at least N and fewer than N later backups ever qualified to replace it | proof, for the same | `last-good-ones-stay` in `steps/lemmas/History.antt` |
 | A backup made with the clock set back stays until one is made that is later than it and than the one before it, if that one is there and not from the future | proof, for the same | `parent-protects`, `tonight-stays` in `steps/lemmas/History.antt` |
+| A file that only a future or incomplete snapshot still has counts as lost when an older one is due | tests | `check_uncounted_cover` in `removing.py` |
 | Those dates, tags and sums are the ones in the repository | tests | `check_counting`, `check_parent`, `check_deletions`, `check_shrinking` and `check_history` in `removing.py` |
 | After 60 nights of 0.4, two years of nights with one disk, a file that stays unreadable, wrong clocks, lost folders and a full disk cost none of the last 30 good snapshots, except between two errors of the clock | tests | all of `years.py` |
 | If a folder listing can't be read, `--keep-last` removes nothing | tests | `check_unreadable` in `removing.py` |

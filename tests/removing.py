@@ -181,6 +181,31 @@ def check_clock(parent):
     print("a future date neither counts nor goes, past dates still order the saves")
 
 
+def check_uncounted_cover(parent):
+    """The good copy has three files. One that does not count has two of them, and is large enough to lose those two later."""
+    for what, more in (("future", {"time": "2098-01-01T00:00:00Z"}), ("incomplete", {"time": "2026-01-03T00:00:00Z", "tags": ["incomplete"]})):
+        def group(name, *listings):
+            it = Forged(parent / f"{name} {what}", PASSWORD)
+            ids = []
+            for listing, facts in zip(listings, ({"time": "2026-01-01T00:00:00Z"}, {"time": "2026-01-02T00:00:00Z"}, more, {"time": "2026-01-04T00:00:00Z"})):
+                files = listing.split()
+                tree = it.tree([node(file, "file", content=[it.blob("data", file.encode())], size=len(file)) for file in files])
+                it.index([it.close_pack()])
+                ids.append(it.snapshot(tree, program_version="rattlic 0.5.0", **facts))
+            return it.folder, ids
+
+        clock = what == "future"
+        folder, (good, _, partial, _) = group("cover", "a1 a2 a3", "b1", "a1 a2 b1 b2 b3", "b1 b2 b3")
+        warnings = retention(folder, 2, set(), [good] + [partial] * clock)
+        expect("the whole loss", any(good[:8].encode() in line and b"3 of 3 files" in line for line in warnings), True)
+
+        folder, (old, _, partial, _) = group("still there", "a1 b1 b2 b3", "b1", "a1", "b1 b2 b3")
+        shown = program("forget", "--dry-run", "--keep-last", 2, folder).stdout
+        expect("a file in a snapshot that stays does not disappear", b"disappearing: 0 files" in shown, True)
+        retention(folder, 2, {old}, [partial] * clock)
+    print("a future or incomplete snapshot can't stand in for a file that the counted ones lack")
+
+
 def check_parent(parent):
     it = Forged(parent / "nights", PASSWORD)
     tree = it.tree([])
@@ -825,7 +850,7 @@ def check_history(parent):
                   for key in sorted(old, key=lambda k: (live[k][1], k)) for path in live[key][3]}
         for name in old:
             host, _, _, files = live[name]
-            others = [f for other, (h, _, _, f) in live.items() if h == host and other not in old]
+            others = [f for other, (h, y, marked, f) in live.items() if h == host and other not in old and y < 2099 and not marked]
             missing = shorter = 0
             for path, size in files.items():
                 if any(size in f.values() for f in others):
@@ -868,6 +893,7 @@ def main():
         check_counting(parent)
         check_stalled(parent)
         check_clock(parent)
+        check_uncounted_cover(parent)
         check_parent(parent)
         check_partial(parent)
         check_selection(parent)

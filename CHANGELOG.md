@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **A snapshot that does not count could cost a good one.** When `forget --keep-last` looked at what would be lost, files in a snapshot
+  from the future or an incomplete one counted as still there. The good snapshot could go, and the other one
+  later. Now only snapshots that count can replace a file, so more old snapshots can stay, with a `kept:` line and status 1.
 - **`versions --save` could name files that are not there.** If the export folder was moved or replaced meanwhile, the copies were whole in
   the moved folder, but `saved:` gave their old paths, with status 0. Now the folder is looked at again after the last copy. If it is not the
   same one, the command names each written file, says to look in the original folder and returns 2.

@@ -400,8 +400,8 @@ Use the id and full path from `find`, including the tree id at the front, with `
 Recovery cannot replace missing bytes. A tree already in use may only appear in another snapshot.
 
 **A last look.** For each candidate, count regular files and their bytes. Only snapshots in the same
-group outside the candidate set provide cover, including marked and future snapshots. A candidate
-that survives this check cannot help another one go.
+group outside the candidate set provide cover, and only if they [count](#forget): not the incomplete ones and not those from the
+future. A candidate that survives this check cannot help another one go.
 
 - If a snapshot outside the candidate set in this group lists the same pieces in the same order, at any path, nothing of the file is lost.
 - Otherwise, if such snapshots have a file at the same path, only a decrease from the original size to the largest remaining size counts as lost bytes.
