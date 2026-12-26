@@ -125,7 +125,7 @@ snapshots can expire under the usual rules.
 | `prune` removes no snapshot | proof, and tests for `store` | `snapshots_stay`; `check_kills` in `stopping.py` |
 | If `prune` can't read all that decides, or index files contradict each other, it removes nothing, and names the file | tests | `check_refusals` in `pruning.py`, `check_index_files` in `strange.py` |
 | A pack that no index file names goes only if nothing in it is needed. If it can't be read, it stays, and the rest goes on | proof of the choice, tests | `unnamed_packs`; `check_unlisted_copies` and `check_stray_files` in `strange.py` |
-| Each pack goes that has nothing needed, if its header can be read | proof of the choice, tests | `unnamed_packs`; `check_random` in `pruning.py` |
+| Each pack goes that has nothing needed, if its header can be read | proof for the supplied unnamed packs with a complete index list and nonempty needs, tests for the rest | `unnamed_packs`; `check_random` in `pruning.py` |
 | The bytes that `prune` names as free, or as grown, are those on the disk | tests | `check_random` and `check_growth` in `pruning.py` |
 | A `forget` that stops names the snapshots that went | tests | `check_stopped_forget` in `stopping.py` |
 | If a pack or an index file is lost or damaged, `prune` names the command of restic that helps, and that costs nothing that could still be restored | tests | `check_ways_out` in `strange.py` |

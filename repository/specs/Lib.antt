@@ -22,7 +22,7 @@ from std.Bool use Bool, false, true
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Logic use ◌↔◌, ◌≢◌, ◌⊎◌
 from std.Option use Option, none, some
-from std.Path use ◌≡◌
+from std.Path use refl, ◌≡◌
 -- What each function may do besides computing: also to be read and trusted.
 pub mod Allows
 -- Theorems about the definitions. AnTT checks them, so a reader can skip their proofs.
@@ -423,3 +423,7 @@ IsPlan offset [] pieces = pieces ≡ []
 IsPlan offset (blob ∷ more) [] = ⊥
 IsPlan offset (blob ∷ more) (piece ∷ rest) =
     (piece.blob ≡ blob) × (piece.offset ≡ offset) × IsPlan (offset + piece.length) more rest
+
+-- Restic pack entry types in raw and compressed order.
+pack-kinds : [ code_of Data none, code_of Tree none, code_of Data (some 9), code_of Tree (some 9) ] ≡ [ 0, 1, 2, 3 ]
+pack-kinds = refl
