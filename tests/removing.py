@@ -18,6 +18,10 @@ from forge import Forged, node
 from helpers import PASSWORD, PROGRAM, contents, expect, expect_same, program, restic
 
 
+# The parent that a real backup records, where the test does not care which one it was: forgotten since.
+FORGOTTEN = "f" * 64
+
+
 def names_in(folder):
     return {path.name for path in folder.iterdir()}
 
@@ -199,7 +203,7 @@ def check_uncounted_cover(parent):
                 files = listing.split()
                 tree = it.tree([node(file, "file", content=[it.blob("data", file.encode())], size=len(file)) for file in files])
                 it.index([it.close_pack()])
-                ids.append(it.snapshot(tree, program_version="rattlic 0.5.0", **facts))
+                ids.append(it.snapshot(tree, program_version="rattlic 0.5.0", parent=(ids or [None])[-1], **facts))
             return it.folder, ids
 
         clock = what == "future"
@@ -212,6 +216,59 @@ def check_uncounted_cover(parent):
         expect("a file in a snapshot that stays does not disappear", b"disappearing: 0 files" in shown, True)
         retention(folder, 2, {old}, [partial] * clock)
     print("a future or incomplete snapshot can't stand in for a file that the counted ones lack")
+
+
+def check_copied(parent):
+    """A backup elsewhere never saw what this repository holds, so its copy can't say that nothing is missing here."""
+    here, there, live, disk = (parent / f"copied {name}" for name in ("here", "there", "live", "disk"))
+    live.mkdir()
+    disk.mkdir()
+    for number in range(5):
+        (live / str(number)).write_bytes(bytes([number]) * 1024)
+    only = disk / "unique"
+    only.write_text("first version")
+    Forged(here, PASSWORD)
+    Forged(there, PASSWORD)
+    expect("an older backup", program("backup", here, live, disk).returncode, 0)
+    before = names_in(here / "snapshots")
+    only.write_text("sole copy")
+    expect("the only backup of this version", program("backup", here, live, disk).returncode, 0)
+    original, = names_in(here / "snapshots") - before
+    only.unlink()
+    expect("a first backup elsewhere", program("backup", there, live, disk).returncode, 0)
+    os.environ["RESTIC_FROM_PASSWORD"] = PASSWORD
+    restic(here, "copy", "--from-repo", there)
+    run = program("forget", "--keep-last", 1, here)
+    expect("the copy is no check", (run.returncode, b"was copied or rewritten" in run.stdout), (0, True))
+    expect("the original stays", (here / "snapshots" / original).exists(), True)
+    run = program("backup", here, live, disk)
+    expect("compared with what is here", (run.returncode, b"incomplete:" in run.stdout), (1, True))
+    program("forget", "--keep-last", 1, here)
+    expect("prune", program("prune", here).returncode, 0)
+    expect("the only copy", restic(here, "dump", original, only), "sole copy")
+    print("a copied snapshot can't stand in for a check of what is here")
+
+
+def check_origins(parent):
+    """What ties a comparison to this repository: the parent is here, or an own backup left it out and it was forgotten since."""
+    gone, old = "1" * 64, "rattlic 0.9.0"
+    cases = (
+        ("no parent though there was an older one", {}, False),
+        ("a copy of one whose parent is not here", {"parent": gone, "original": "2" * 64}, False),
+        ("a parent that was forgotten", {"parent": gone}, True),
+        ("an own one that restic tagged", {"parent": "older", "original": "2" * 64}, True),
+    )
+    for what, facts, goes in cases:
+        it = Forged(parent / what, PASSWORD)
+        trees = [it.tree([node(name, "file", content=[it.blob("data", name.encode())], size=len(name)) for name in names])
+                 for names in (["a", "b", "c", "d"], ["a", "b", "c"])]
+        it.index([it.close_pack()])
+        older = it.snapshot(trees[0], time="2026-01-01T00:00:00Z", program_version=old)
+        facts = {name: older if value == "older" else value for name, value in facts.items()}
+        it.snapshot(trees[1], time="2026-01-02T00:00:00Z", program_version=old, **facts)
+        program("forget", "--keep-last", 1, it.folder)
+        expect(what, (it.folder / "snapshots" / older).exists(), not goes)
+    print("only a comparison that is tied to this repository lets a lost file go")
 
 
 def check_parent(parent):
@@ -454,7 +511,7 @@ def check_holds(parent):
     first = it.snapshot(it.tree([a]), time="2020-01-01T00:00:00Z")
     tagged = it.snapshot(it.tree([a, b, c]), time="2020-01-02T00:00:00Z", tags=["reviewed", "x"])
     other = it.snapshot(it.tree([b, c]), time="2020-01-02T00:00:00Z", tags=["reviewed again"])
-    now = it.snapshot(it.tree([b, c]), program_version="rattlic 0.5.0")
+    now = it.snapshot(it.tree([b, c]), program_version="rattlic 0.5.0", parent=FORGOTTEN)
     away = it.snapshot(it.tree([]), hostname="elsewhere", tags=["other host"])
     it.index([*it.packs, it.close_pack()])
     base = ["forget", "--keep-last", 1, repo]
@@ -507,7 +564,7 @@ def check_reviewed(parent):
 
 def check_disappearing(parent):
     def snapshot(tree, **more):
-        return it.snapshot(tree, program_version="rattlic 0.5.0", **more)
+        return it.snapshot(tree, program_version="rattlic 0.5.0", parent=FORGOTTEN, **more)
 
     for named in (True, False):
         it = Forged(parent / f"disappearing {named}", PASSWORD)
@@ -566,7 +623,8 @@ def check_relative_names(parent):
         before, after = (long, short) if reverse else (short, long)
         old = it.snapshot(under(before, file("a"), file("b")), time="2020-01-01T00:00:00Z", paths=paths,
                           program_version="rattlic 0.5.0" if reverse else "restic 0.18.0")
-        it.snapshot(under(after, file("a")), paths=paths, program_version="restic 0.18.0" if reverse else "rattlic 0.5.0")
+        it.snapshot(under(after, file("a")), paths=paths, parent=FORGOTTEN,
+                    program_version="restic 0.18.0" if reverse else "rattlic 0.5.0")
         it.index([it.close_pack()])
         for args in ([it.folder, old], ["--keep-last", 1, it.folder]):
             run = program("forget", "--dry-run", *args)
@@ -593,7 +651,7 @@ def check_relative_names(parent):
     it.close_pack()
     paths = ["/home/ada/photos"]
     old = it.snapshot(under("photos", file("a", [a])), paths=paths, time="2020-01-01T00:00:00Z")
-    new = it.snapshot(under("home/ada/photos", file("a", [b])), paths=paths, program_version="rattlic 0.5.0")
+    new = it.snapshot(under("home/ada/photos", file("a", [b])), paths=paths, program_version="rattlic 0.5.0", parent=FORGOTTEN)
     it.index([*it.packs, it.close_pack()])
     run = program("forget", "--keep-last", 1, it.folder)
     expect("a match only for the list", (run.returncode, names_in(it.folder / "snapshots")), (1, {old, new}))
@@ -601,7 +659,7 @@ def check_relative_names(parent):
     # A lone child can be indistinguishable from a relative source.
     it = Forged(parent / "dot with just a matching child", PASSWORD)
     old = it.snapshot(under("photos", file("a")), paths=paths, time="2020-01-01T00:00:00Z")
-    it.snapshot(under("home/ada/photos", file("a")), paths=paths, program_version="rattlic 0.5.0")
+    it.snapshot(under("home/ada/photos", file("a")), paths=paths, program_version="rattlic 0.5.0", parent=FORGOTTEN)
     it.index([it.close_pack()])
     for args in ([it.folder, old], ["--keep-last", 1, it.folder]):
         run = program("forget", "--dry-run", *args)
@@ -612,7 +670,7 @@ def check_relative_names(parent):
     it = Forged(parent / "dot with a matching child", PASSWORD)
     tree = it.tree([file("a"), node("photos", "dir", subtree=it.tree([file("a")]))])
     old = it.snapshot(tree, paths=["/home/ada/photos"], time="2020-01-01T00:00:00Z")
-    it.snapshot(under("home/ada/photos", file("a")), paths=["/home/ada/photos"], program_version="rattlic 0.5.0")
+    it.snapshot(under("home/ada/photos", file("a")), paths=["/home/ada/photos"], program_version="rattlic 0.5.0", parent=FORGOTTEN)
     it.index([it.close_pack()])
     for args in ([it.folder, old], ["--keep-last", 1, it.folder]):
         run = program("forget", "--dry-run", *args)
@@ -902,6 +960,8 @@ def main():
         check_stalled(parent)
         check_clock(parent)
         check_uncounted_cover(parent)
+        check_copied(parent)
+        check_origins(parent)
         check_parent(parent)
         check_partial(parent)
         check_selection(parent)

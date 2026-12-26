@@ -32,6 +32,14 @@
   each name. The build labels stay the same. This avoids name clashes with other libraries.
 - `list` and `find` now warn and return 1 for missing pieces and conflicting file sizes. They can still
   show other entries. A size they cannot determine is shown as unknown.
+- **A copied snapshot could cost the only copy of a file.** After `restic copy` from another repository, a backup
+  compared itself with the copy, which had never seen what this repository holds. A file from an unmounted disk
+  went unmarked, and `forget --keep-last` could remove the last snapshot that had it. Now such a comparison is
+  trusted only if it was tied to this repository. While the last snapshot of a group is a copied or rewritten one,
+  `--keep-last` removes none of the group, and says so. Back up the same paths into this repository, then forget again.
+- **A listing that left a name out could let `prune` take what a snapshot needs.** A snapshot under the name of a
+  file that is not whole yet, such as `ID.partial`, was not compared between the listings. Now `prune` and `forget`
+  compare every name in `snapshots` before they remove, and stop with status 2 if one differs.
 - **A snapshot that does not count could cost a good one.** When `forget --keep-last` looked at what would be lost, files in a snapshot
   from the future or an incomplete one counted as still there. The good snapshot could go, and the other one
   later. Now only snapshots that count can replace a file, so more old snapshots can stay, with a `kept:` line and status 1.

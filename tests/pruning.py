@@ -3,6 +3,7 @@
 Usage: tests/pruning.py [SEED] PROGRAM. It needs about 200 MB in TMPDIR.
 """
 
+import itertools
 import json
 import os
 import pathlib
@@ -305,17 +306,19 @@ def check_restic_repository(parent):
 
 
 def check_listings(parent):
-    """A network folder can leave a name out of one listing. Each listing of the snapshots in turn lacks the newest."""
-    for command in (["prune"], ["forget", "--keep-last", "1"]):
+    """A network folder can leave a name out of one listing. Each listing of the snapshots in turn lacks the newest, also
+    while that has the name of a file that is not whole yet."""
+    for command, ending in itertools.product((["prune"], ["forget", "--keep-last", "1"]), ("", ".partial")):
         shown = hidden = 1
         while hidden <= shown:
-            place = parent / f"{command[0]} {hidden}"
+            place = parent / f"{command[0]}{ending} {hidden}"
             repo = Forged(place, PASSWORD)
             for day, more in enumerate(({}, {}, {"tags": ["incomplete"]}), 1):
                 text = f"day {day}".encode() if command == ["prune"] else b"the same"
                 tree = repo.tree([node("file", "file", content=[repo.blob("data", text)], size=len(text))])
                 repo.index([repo.close_pack()])
                 newest = place / "snapshots" / repo.snapshot(tree, time=f"2026-01-0{day}T00:00:00Z", program_version="rattlic 0.5.0", **more)
+            newest = newest.rename(newest.with_name(newest.name + ending))
             before = {name: entry for name, entry in contents(place).items() if entry[0] == "file"}
             aside, reads = parent / "aside", 0
 
@@ -336,10 +339,14 @@ def check_listings(parent):
             what = f"{command[0]}, listing {hidden}: {run.stderr.decode()}"
             after = {name: entry for name, entry in contents(place).items() if entry[0] == "file"}
             expect_same(what, after, before)
-            expect(what, (run.returncode, b"listed twice" in run.stderr) in ((2, True), (0, False), (1, False)), True)
+            refused = (run.returncode, b"listed twice" in run.stderr) == (2, True)
+            if ending:
+                expect(what, refused or (run.returncode, b"may become a snapshot" in run.stderr) == (2, True), True)
+            else:
+                expect(what, refused or run.returncode in (0, 1) and b"listed twice" not in run.stderr, True)
             hidden += 1
         expect("listings", shown > 1, True)
-        print(f"{command[0]}: each of the {shown} listings of the snapshots lacked the newest once, and nothing went")
+        print(f"{command[0]}: each of the {shown} listings of the snapshots lacked the newest{ending} once, and nothing went")
 
 
 def main():

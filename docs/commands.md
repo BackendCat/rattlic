@@ -236,6 +236,10 @@ starting snapshot cannot replace, for example after a clock change or a tie.
 For each gap, the report names the newest snapshot that shows it, if known. Otherwise it says the
 comparison was uncertain. A snapshot that shows a folder was nonempty need not have every file you lost.
 
+**Copied snapshots.** A comparison for gaps speaks only for the repository where it was made. A snapshot that
+`restic copy` brought here, or one without a parent although an older one of its group was already here, counts
+like one by restic: it was not checked. So does a rewritten or retagged snapshot whose parent is gone.
+
 **The clock.** A backup records the last readable snapshot of the group as its `parent`, even if marked
 or from the future. If the parent is at least as recent as the start of the backup, the backup runs and
 prints a clock warning. Resolve clock errors before accepting gaps or removing snapshots.
@@ -562,6 +566,8 @@ packs anew and so frees more. These stay too:
 damaged, missing or not finished, it removes nothing, names it, and the status is 2. The same goes if there is no snapshot at
 all, and for a file that doesn't belong into `snapshots` or `index`, such as a `.DS_Store`, a folder `@eaDir` of a Synology or the
 "conflicted copy" of a cloud client: move that away.
+Before each removal, `prune` and `forget` list `snapshots` again. If any name differs, they stop: run them again when
+nothing else writes there, and if it happens again, check the disk or the share.
 It doesn't read the data of files: a byte that has changed there is found by `check --read-data`.
 
 For what is lost or damaged, the message says what helps:

@@ -70,11 +70,14 @@ snapshots can expire under the usual rules.
   Different files can keep different snapshots. This uses the stored path and the ordered list of piece ids.
   Only snapshots outside the age selection can supply a replacement. A future or marked snapshot cannot.
   A further hold, including a tag, cannot help another snapshot go.
+- The newest snapshot in the group was [copied or rewritten](commands.md#incomplete-snapshots), so nobody compared
+  it with what is here. Back up the same paths into this repository.
 - The [last look](commands.md#forget) shows that at least half of its files or bytes would be lost. The report shows up to five `kept:` lines.
 - It is from the future. These snapshots also count toward the five lines.
 - Its parent has a later date. While the parent is present and not from the future,
   replacements must be newer than the parent too.
 - A snapshot, an index file or a folder listing can't be read. Then `--keep-last` removes nothing at all.
+  Nor does it, or `prune`, if two listings of `snapshots` differ in any name.
 
 ### What can still be lost
 
@@ -198,7 +201,8 @@ folder. An error at the root can stop the backup.
 | `prune` removes no snapshot | proof, and tests for `store` | `snapshots_stay`; `check_kills` in `stopping.py` |
 | If `prune` can't read all that decides, or index files contradict each other, it removes nothing, and names the file | tests | `check_refusals` in `pruning.py`, `check_index_files` in `strange.py` |
 | A pack that no index file names goes only if nothing in it is needed. If it can't be read, it stays, and the rest goes on | proof of the choice, tests | `unnamed_packs`; `check_unlisted_copies` and `check_stray_files` in `strange.py` |
-| If the initial two lists of snapshot ids differ, `prune` and `forget` refuse removal | tests | `check_listings` in `pruning.py` |
+| If two listings of `snapshots` differ in any name before a removal, `prune` and `forget` refuse it | tests | `check_listings` in `pruning.py` |
+| A copied snapshot, and one without a parent beside an older one of its group, is no check for gaps | proof of the decision on what `store` hands over, tests for choosing that | `compared_here`; `check_copied` and `check_origins` in `removing.py` |
 | Each pack goes that has nothing needed, if its header can be read | proof for the supplied unnamed packs with a complete index list and nonempty needs, tests for the rest | `unnamed_packs`; `check_random` in `pruning.py` |
 | The bytes that `prune` names as free, or as grown, are those on the disk | tests | `check_random` and `check_growth` in `pruning.py` |
 | A `forget` that stops names the snapshots that went | tests | `check_stopped_forget` in `stopping.py` |
