@@ -17,7 +17,7 @@ from forge import Forged, node
 from helpers import PASSWORD, PROGRAM, contents, expect, program, remove
 from watched import text_at, watched
 
-PWRITE64, FCHMOD, OPENAT, UTIMENSAT, SYNCFS, RENAMEAT2 = 18, 91, 257, 280, 306, 316
+PWRITE64, FCHMOD, OPENAT, SYMLINKAT, UTIMENSAT, SYNCFS, RENAMEAT2 = 18, 91, 257, 266, 280, 306, 316
 
 
 def make_repository(parent):
@@ -46,6 +46,9 @@ def check_failing_calls(repository, parent):
         (FCHMOD, errno.EPERM, 1, 0, 1, "missing: the permissions or the time of a: "),
         (UTIMENSAT, errno.EPERM, 0, 0, 1, "missing: the permissions or the time of b: "),
         (UTIMENSAT, errno.EPERM, 0, 0, 1, "1 file with 2800000 bytes, 1 folder and 1 link restored whole, apart from permissions and times"),
+        (SYMLINKAT, errno.EIO, 0, 0, 1, "missing: b: "),
+        (SYMLINKAT, errno.EIO, 0, 0, 1, "1 file with 2800000 bytes, 1 folder and 0 links restored"),
+        (SYMLINKAT, errno.ENOSPC, 0, 0, 2, "target.incomplete/b"),
         (SYNCFS, errno.EIO, 0, 0, 2, "the restore stopped, and what it wrote is in"),
         (RENAMEAT2, errno.EIO, 0, 0, 2, "could not be renamed"),
     ]:

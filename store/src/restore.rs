@@ -36,10 +36,13 @@ const EACCES: i32 = 13;
 const EEXIST: i32 = 17;
 const EINVAL: i32 = 22;
 const EFBIG: i32 = 27;
+const ENOSPC: i32 = 28;
+const EROFS: i32 = 30;
 const ENAMETOOLONG: i32 = 36;
 const ELOOP: i32 = 40;
 const EILSEQ: i32 = 84;
 const EOPNOTSUPP: i32 = 95;
+const EDQUOT: i32 = 122;
 
 /// What was restored, and all that was not although the snapshot has it.
 pub struct Restored {
@@ -238,7 +241,12 @@ impl Repository {
         for (place, leads_to, modified) in work.links {
             let folder = open.at(root, &work.folders, place.parent)?;
             if let Err(error) = folder.make_link(&leads_to, &place.name) {
-                restored.miss(root, &place.path(&work.folders), error, Missing::Entry)?;
+                let path = place.path(&work.folders);
+                // A mount without links may answer with any error, `rclone mount` with EIO. The files are written by now.
+                if matches!(error.raw_os_error(), Some(ENOSPC | EROFS | EDQUOT)) {
+                    return Err(in_file(&root.path.join(path), error));
+                }
+                restored.add_missing(&path, Missing::Entry(error));
                 continue;
             }
             restored.links += 1;
