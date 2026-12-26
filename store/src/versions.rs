@@ -57,9 +57,9 @@ impl Lookup<'_> {
     /// Resolve a link against its containing directory, never against the live file system.
     fn files(&mut self, root: Id, path: &Path, faults: &mut Vec<String>) -> Result<Arc<Vec<Node>>, String> {
         let mut folders = vec![root];
-        let mut pending = parts(path.as_os_str().as_bytes());
+        let mut pending = parts(path.as_os_str().as_bytes(), false);
         let mut links = 0;
-        while let Some(name) = pending.pop() {
+        while let Some((name, in_link)) = pending.pop() {
             if name == b"." {
                 continue;
             }
@@ -73,7 +73,8 @@ impl Lookup<'_> {
             let tree = *folders.last().unwrap();
             let found = self.entries(tree, &name, faults).map_err(|e| e.to_string())?;
             if found.is_empty() {
-                if links > 0 {
+                // A missing child of a resolved directory link is an ordinary absence.
+                if in_link {
                     return Err("link target absent from the snapshot".to_string());
                 }
                 return Ok(found);
@@ -98,9 +99,9 @@ impl Lookup<'_> {
                         folders.truncate(1);
                     }
                     if to.ends_with(b"/") {
-                        pending.push(b".".to_vec());
+                        pending.push((b".".to_vec(), true));
                     }
-                    pending.extend(parts(to));
+                    pending.extend(parts(to, true));
                 }
                 _ => return Err("expected a regular file or a folder on the way".to_string()),
             }
@@ -109,8 +110,8 @@ impl Lookup<'_> {
     }
 }
 
-fn parts(path: &[u8]) -> Vec<Vec<u8>> {
-    path.split(|b| *b == b'/').rev().filter(|part| !part.is_empty()).map(<[u8]>::to_vec).collect()
+fn parts(path: &[u8], in_link: bool) -> Vec<(Vec<u8>, bool)> {
+    path.split(|b| *b == b'/').rev().filter(|part| !part.is_empty()).map(|part| (part.to_vec(), in_link)).collect()
 }
 
 impl Repository {

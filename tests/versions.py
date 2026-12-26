@@ -209,7 +209,8 @@ def paths(root):
         return node(name, "dir", subtree=tree)
     nested = repo.tree([file("two\\nlines"), link("up", "../documents/two\nlines")])
     repo.finish(repo.tree([link("abs", "/documents/two\nlines"), link("dangling", "/gone"), folder("documents", nested),
-                           link("loop", "loop"), link("slash", "abs/"), link("shortcut", "documents"), file("two\\nlines", other),
+                           link("loop", "loop"), link("slash", "abs/"), link("shortcut", "documents"),
+                           link("nested", "shortcut/absent"), link("chain", "shortcut"), file("two\\nlines", other),
                            file("x" * 250 + ".docx")]))
     r = repo.folder
     for i, path in enumerate(("abs", "documents/up", "/documents/two\nlines", "./shortcut/two\nlines")):
@@ -220,7 +221,9 @@ def paths(root):
     long = root / "long"
     run(r, "x" * 250 + ".docx", "--save", "all", "--to", long)
     expect("long name", [p.suffix for p in long.iterdir()], [".docx"])
-    for path in ("loop", "slash", "dangling", "../abs", "/documents"):
+    for path in ("documents/absent", "shortcut/absent", "chain/absent"):
+        assert b"no readable" in run(r, path)
+    for path in ("loop", "slash", "dangling", "nested", "../abs", "/documents"):
         assert b"fault:" in run(r, path, status=1)
     for path in ("", "/", "abs/"):
         run(r, path, status=2)
