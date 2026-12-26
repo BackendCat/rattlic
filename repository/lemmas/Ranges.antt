@@ -1,10 +1,10 @@
 -- Compose the ordered jobs with the bytes checked for each write. This says nothing about the disk.
 
-from Prim.Native.Nat use ℕ, ◌+◌, ◌≤◌
-from Rattle.repository.specs use IsPlan, Partition, sha256
+from Prim.Native.Nat use suc, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌^◌
+from Rattle.repository.specs use IsPlan, Measured, Partition, sha256
 from Rattle.repository.specs.Lemmas.Restored use HasContents
 from Rattle.repository.types use plan-Piece, restore-Part
-from native.List use drop, drop-append_of_le, length, length-take_of_le, take, take-append-drop, take_of_length-le
+from native.List use drop, drop-append_of_le, get_elem?, length, length-append, length-take_of_le, take, take-append-drop, take_of_length-le
 from std.List use List, [], append-nil, ◌++◌, ◌∷◌
 from std.Logic use inl, inr
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
@@ -47,25 +47,40 @@ Covers _ [] contents = contents ≡ []
 Covers position ((at, bytes) ∷ writes) contents =
     (at ≡ position) × ((tail : List ℕ) × (contents ≡ bytes ++ tail) × Covers (position + length bytes) writes tail)
 
+after-piece : (offset : ℕ) (piece : plan-Piece) (rest : List plan-Piece) (size : ℕ)
+    → piece.offset ≡ offset → offset + piece.length < 2 ^ 64
+    → Measured offset (piece ∷ rest) size → Measured (offset + piece.length) rest size
+after-piece offset piece [] size here fits measured =
+    (λ _. measured.1 piece refl (omega (here, fits)) ∙ ap (λ n. n + piece.length) here,
+      λ last found _. absurd (cc only found))
+after-piece offset piece (other ∷ rest) size here fits measured =
+    let step : length (piece ∷ other ∷ rest) - 1 ≡ suc (length (other ∷ rest) - 1) = omega in
+    (λ empty. absurd (cc only empty), λ last found.
+      measured.1 last (ap (get_elem? (piece ∷ other ∷ rest)) step ∙ found))
+
 by-piece : (offset : ℕ) (blobs : List (List ℕ)) (pieces : List plan-Piece) (writes : List (ℕ × List ℕ))
-    → IsPlan offset blobs pieces → Writes pieces writes
+    (size : ℕ) → IsPlan offset blobs pieces → Writes pieces writes → Measured offset pieces size
     → (contents : List ℕ) × Covers offset writes contents × HasContents blobs contents
-by-piece offset [] pieces writes empty checked =
+        × (offset + length contents ≡ size)
+by-piece offset [] pieces writes size empty checked measured =
     let done : writes ≡ [] = subst (λ list. Writes list writes) empty checked in
-    ([], subst (λ list. Covers offset list []) (sym done) refl, refl)
-by-piece offset (_ ∷ _) [] _ impossible _ = absurd impossible
-by-piece offset (_ ∷ _) (_ ∷ _) [] _ impossible = absurd impossible
-by-piece offset (blob ∷ more) (piece ∷ rest) ((at, bytes) ∷ writes)
-    (named, here, plan) (where_at, size, hash, checked) =
-    let (tail, covers, has) = by-piece (offset + piece.length) more rest writes plan checked in
+    ([], subst (λ list. Covers offset list []) (sym done) refl, refl, omega (measured.0 empty))
+by-piece offset (_ ∷ _) [] _ _ impossible _ _ = absurd impossible
+by-piece offset (_ ∷ _) (_ ∷ _) [] _ _ impossible _ = absurd impossible
+by-piece offset (blob ∷ more) (piece ∷ rest) ((at, bytes) ∷ writes) size
+    (named, here, fits, plan) (where_at, width, hash, checked) measured =
+    let (tail, covers, has, end) = by-piece (offset + piece.length) more rest writes size plan checked
+        (after-piece offset piece rest size here fits measured) in
     (bytes ++ tail, (where_at ∙ here, (tail, refl,
-      subst (λ n. Covers (offset + n) writes tail) (sym size) covers)),
-      (bytes, tail, refl, hash ∙ named, has))
+      subst (λ n. Covers (offset + n) writes tail) (sym width) covers)),
+      (bytes, tail, refl, hash ∙ named, has), omega (length-append bytes tail, width, end))
 
 pub whole-file : (blobs : List (List ℕ)) (pieces : List plan-Piece) (file : ℕ) (parts : List restore-Part)
-    (writes : List (ℕ × List ℕ))
+    (writes : List (ℕ × List ℕ)) (size : ℕ)
     → IsPlan 0 blobs pieces → Partition file 0 (length pieces) parts → Writes (slices pieces parts) writes
-    → (contents : List ℕ) × Covers 0 writes contents × HasContents blobs contents
-whole-file blobs pieces file parts writes plan valid checked =
-    by-piece 0 blobs pieces writes plan
-      (subst (λ list. Writes list writes) (all-pieces pieces file parts valid) checked)
+    → Measured 0 pieces size
+    → (contents : List ℕ) × Covers 0 writes contents × HasContents blobs contents × (length contents ≡ size)
+whole-file blobs pieces file parts writes size plan valid checked measured =
+    let (contents, covers, has, end) = by-piece 0 blobs pieces writes size plan
+          (subst (λ list. Writes list writes) (all-pieces pieces file parts valid) checked) measured in
+    (contents, covers, has, omega end)

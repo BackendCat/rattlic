@@ -1,11 +1,6 @@
 -- What restic's format document says of its files. A reader has to trust this file.
 
-from Rattle.repository.types use Descend, Fill, LeaveOut, Symlink, plan-Unplaced, restore-Action, restore-Job
-from RattleGenerated.Prelude use Err, Ok
-from Rattle.repository.types use restore-Receipt
-from Rattle.repository.types use restore-Part
-from Prim.Native.Nat use ◌<◌
-from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌≤◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
 from Rattle.aes.specs.Aes128 use cipher
 from Rattle.aes.specs.Counter use ctr
 from Rattle.core.specs.Numbers.Bits use of_little_endian
@@ -17,11 +12,13 @@ from Rattle.json.types use Array, Null, Text, value-Value, value-Value-list-view
 from Rattle.kdf.specs.Scrypt use IsPowerOfTwo, scrypt
 from Rattle.poly1305.specs use poly1305
 from Rattle.repository.types use
-    Data, File, Folder, Link, Special, Tree, blob-Seen, index-Index, index-Pack, index-Place,
+    Data, Descend, File, Fill, Folder, LeaveOut, Link, Special, Symlink, Tree, blob-Seen,
+    index-Index, index-Pack, index-Place, plan-Unplaced, restore-Action, restore-Job, restore-Part, restore-Receipt,
     key_file-Settings, pack-Blob, pack-Kind, plan-Piece, sealed-Keys, search-Folder, search-Listing,
     search-Reached, search-Version, snapshot-Snapshot, tree-Content, tree-Node, tree-Odd, tree-Tree,
     walk-Walk
 pub from Rattle.sha256.specs use sha256
+from RattleGenerated.Prelude use Err, Ok
 from native.List use get_elem?, length
 from std.Bool use Bool, false, true
 from std.List use List, [], map, ◌++◌, ◌∷◌
@@ -436,12 +433,19 @@ abbrev pub IsPlan : (offset : ℕ) (content : List (List ℕ)) (pieces : List pl
 IsPlan offset [] pieces = pieces ≡ []
 IsPlan offset (blob ∷ more) [] = ⊥
 IsPlan offset (blob ∷ more) (piece ∷ rest) =
-    (piece.blob ≡ blob) × (piece.offset ≡ offset) × IsPlan (offset + piece.length) more rest
+    (piece.blob ≡ blob) × (piece.offset ≡ offset) × (offset + piece.length < 2 ^ 64)
+    × IsPlan (offset + piece.length) more rest
+
+-- What size_of reports when the last end fits. An empty suffix ends at its starting position.
+abbrev pub Measured : ℕ → List plan-Piece → ℕ → Type 0
+Measured offset pieces size =
+    (pieces ≡ [] → size ≡ offset)
+    × ((last : plan-Piece) → get_elem? pieces (length pieces - 1) ≡ some last
+        → last.offset + last.length < 2 ^ 64 → size ≡ last.offset + last.length)
 
 -- Restic pack entry types in raw and compressed order.
 pack-kinds : [ code_of Data none, code_of Tree none, code_of Data (some 9), code_of Tree (some 9) ] ≡ [ 0, 1, 2, 3 ]
 pack-kinds = refl
-
 
 -- Adjacent nonempty half-open slices. Only the sole slice of an empty file may be empty.
 abbrev pub Partition : (file start limit : ℕ) → List restore-Part → Type 0
@@ -472,7 +476,8 @@ abbrev pub Before : ℕ → List (List ℕ) → List plan-Piece → List ℕ →
 Before _ [] _ _ = ⊥
 Before _ (blob ∷ _) [] missing = blob ≡ missing
 Before offset (blob ∷ more) (piece ∷ rest) missing =
-    (piece.blob ≡ blob) × (piece.offset ≡ offset) × Before (offset + piece.length) more rest missing
+    (piece.blob ≡ blob) × (piece.offset ≡ offset) × (offset + piece.length < 2 ^ 64)
+    × Before (offset + piece.length) more rest missing
 
 abbrev pub PrefixPlan : List (List ℕ) → plan-Unplaced → Type 0
 PrefixPlan blobs missing = Before 0 blobs missing.before missing.blob

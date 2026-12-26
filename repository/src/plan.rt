@@ -50,6 +50,7 @@ impl Piece {
 
 /// The size of a file that has these pieces.
 pub fn size_of(pieces: &[Piece]) -> u64
+    ensures measured { specs.Measured 0 pieces.now result }
     ensures empty { pieces.now ≡ [] → result ≡ 0 }
     ensures last {
         (last : _) → item_at pieces.now (length pieces.now - 1) ≡ Some last
