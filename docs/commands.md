@@ -404,7 +404,7 @@ a count of the others.
 **Remove only what you reviewed.** If a trial with `--keep-last` selects any snapshots, its last line gives
 `rattlic forget --keep-last N -- REPOSITORY ID ...` with the same tags and each full id. Check the ids and disappearing paths.
 The printed command applies the same rule again, with every check. It removes just those ids, also if a later backup
-lets the rule choose more. If the rule no longer chooses each of them, or a pack is damaged, nothing goes and the status is 2.
+lets the rule choose more. If the rule no longer chooses each of them, or a pack is damaged, nothing goes and the status is 2. This form needs the `--`.
 With ids and without `--keep-last`, holds, tags and pack warnings cannot stop the removal.
 If the list is too long for the shell, run the trial again with a larger number to keep.
 

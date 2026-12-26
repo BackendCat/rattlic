@@ -37,7 +37,7 @@ def check(root, damage, named):
         pack.write_bytes(data)
     trial = run("forget", "--dry-run", "--keep-last", "1", repo)
     assert ids() == {old, new}
-    real = run("forget", "--keep-last", "1", repo, *([old] if named else []))
+    real = run("forget", "--keep-last", "1", "--", repo, *([old] if named else []))
     target = root / "out"
     saved = run("restore", repo, old if damage else new, target)
     print(damage, "trial", trial.returncode, "expiry", real.returncode,
