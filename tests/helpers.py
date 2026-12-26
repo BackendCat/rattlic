@@ -64,9 +64,33 @@ def expect_same(what, found, wanted):
 
 
 def remove(folder):
-    """Also folders that their owner may not change."""
-    subprocess.run(["chmod", "-R", "u+rwx", folder], check=True)
-    subprocess.run(["rm", "-r", folder], check=True)
+    """Remove even read-only trees, with one open folder regardless of depth."""
+    folder_fd = None
+    names = [folder]
+    parents = []
+    try:
+        while names or parents:
+            if names:
+                name = names.pop()
+                try:
+                    os.unlink(name, dir_fd=folder_fd)
+                except IsADirectoryError:
+                    os.chmod(name, 0o700, dir_fd=folder_fd, follow_symlinks=False)
+                    below = os.open(name, os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=folder_fd)
+                    if folder_fd is not None:
+                        os.close(folder_fd)
+                    folder_fd = below
+                    parents.append((name, names))
+                    names = os.listdir(folder_fd)
+            else:
+                name, names = parents.pop()
+                above = os.open("..", os.O_DIRECTORY, dir_fd=folder_fd) if parents else None
+                os.close(folder_fd)
+                folder_fd = above
+                os.rmdir(name, dir_fd=folder_fd)
+    finally:
+        if folder_fd is not None:
+            os.close(folder_fd)
 
 
 def listed(run):

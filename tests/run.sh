@@ -17,8 +17,11 @@ renewing=$PWD/.scratch/unproved/renewing
 
 TMPDIR=$(mktemp -d "${TMPDIR:-/tmp}/rattlic.XXXXXX")
 export TMPDIR
-# Some restored folders may not be written to by their owner.
-trap 'chmod -R u+rwx "${TMPDIR:?}"; rm -rf "${TMPDIR:?}"' EXIT
+# Use the same walk for a deep tree left by a failed test. Keep the test's exit status.
+cleanup() {
+  PYTHONPATH=tests python3 -c 'import helpers, os; helpers.remove(os.environ["TMPDIR"])' || :
+}
+trap cleanup EXIT
 trap 'exit 130' INT TERM HUP
 
 for name; do
