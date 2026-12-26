@@ -534,8 +534,8 @@ Always check the status before cleanup. A signal after a completed backup leaves
 
 - Index files are held in memory: 60 MB of them take about 430 MB. If memory runs out for a file, that is told as a
   fault. Elsewhere it ends the program.
-- rattlic skips a key file if its scrypt settings give `(N + 32) * r * p` above 2^24. This is a work limit per key file,
-  roughly seven seconds on the test computer. It keeps trying the other files. If your restic key exceeds the limit,
+- rattlic skips a key file if its scrypt settings give `(N + 32) * r * p` above 2^24. This is a work limit per key file.
+  The time depends on the processor. It keeps trying the other files. If your restic key exceeds the limit,
   open the repository with restic. Keep the key file.
 - Zstandard windows over 8 MiB and dictionaries are refused. restic uses neither.
 - If a `prune` runs at the same time, a restore can miss data, and says what. [Run it again](#prune), into another `TARGET`.
