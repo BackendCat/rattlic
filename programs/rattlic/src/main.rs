@@ -10,6 +10,7 @@ use std::env;
 use std::ffi::OsString;
 use std::io::{self, BufWriter, IsTerminal, Write};
 use std::ops::ControlFlow;
+use std::os::linux;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -123,7 +124,15 @@ const MOST_LINES: usize = 5;
 const ID_DIGITS: usize = 64;
 const LEAST_DIGITS: usize = 8;
 
+/// Linux's number for the setting that says whether a crash of this process may leave a file of its memory.
+const SET_DUMPABLE: u32 = 4;
+
 fn main() -> ExitCode {
+    // Before a secret is in memory. It also keeps the user's other programs from reading that.
+    if linux::prctl_set_dumpable(SET_DUMPABLE, 0) != 0 {
+        let _ = say("the system does not let this program protect its memory");
+        return ExitCode::from(NOT_DONE);
+    }
     let arguments: Vec<OsString> = env::args_os().skip(1).collect();
     match run(&arguments) {
         Ok(are_faults) => ExitCode::from(if are_faults { FAULTS } else { 0 }),
