@@ -6,7 +6,7 @@ use crate::requests::Requests;
 use crate::source::{Saved, Unsaved};
 use encoding::from_hex;
 use repository::{Content, INCOMPLETE, Id, Index, Node, Pack, Snapshot, Time, Tree, open_tree};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use steps::backup::{Earlier, accepts, needs_mark};
@@ -67,8 +67,8 @@ impl Times {
 pub(crate) struct History<'a> {
     /// The last snapshot of this host and paths by time, whatever it lacks.
     pub(crate) last: Option<&'a Found>,
-    /// Of those that count and have judged themselves, the ones without a later one: two after a backup with the clock set back, since each
-    /// may be the only one with a file. And all that count and are later than those but have not: they can lack something and not say so.
+    /// The latest complete judgments, including any protected by a clock change.
+    /// Each later snapshot can hold the only copy of a path, even if marked.
     previous: Vec<&'a Found>,
     accept: Option<&'a Found>,
     expired: Option<&'a Found>,
@@ -81,17 +81,19 @@ impl<'a> History<'a> {
     pub(crate) fn new(snapshots: &'a Snapshots, this: &Taken, accept: Option<&str>, faults: &mut Vec<Error>) -> History<'a> {
         let uncertain = !faults.is_empty();
         let group: Vec<_> = snapshots.found.iter().map(|found| (found, taken(found))).filter(|(_, one)| same_group(one, this)).collect();
-        let mut previous: Vec<_> = group.iter().filter(|(_, one)| counts(one, &this.time)).collect();
+        let mut previous: Vec<_> = group.iter().filter(|(_, one)| !is_later(&one.time, &this.time)).collect();
         let times = Times::of(&snapshots.found);
-        // One that has judged itself vouches for those that are older. If any of these is later than one, so is the last of them.
-        let judged = previous.iter().rfind(|(found, _)| found.snapshot.has_judged).map(|(found, _)| taken(found));
+        // Only an unmarked snapshot that checked for gaps can speak for earlier ones.
+        let judges = |found: &Found, one: &Taken| found.snapshot.has_judged && counts(one, &this.time);
+        let judged = previous.iter().rfind(|(found, one)| judges(found, one)).map(|(found, _)| taken(found));
         let judged = judged.as_slice();
         let is_replaced = |one: &Taken| later_ones(times.dates(this.time, one), one, judged) > 0;
 
         let mut named = accept.and_then(|start| {
             let mut ids = snapshots.ids.iter().filter(|id| id.starts_with(start));
             let only = ids.next().filter(|_| ids.next().is_none());
-            let named = only.and_then(|id| group.iter().find(|(found, _)| found.id == *id));
+            // Other writers may have left a disk out without ever naming it.
+            let named = only.and_then(|id| group.iter().find(|(found, _)| found.id == *id && found.snapshot.has_judged));
             if named.is_none() {
                 faults.push(Error::NotAccepted(start.to_string()));
             }
@@ -100,7 +102,7 @@ impl<'a> History<'a> {
         // Otherwise an option that stays in a script could hide the loss of a file that was added later.
         let expired = named.take_if(|(_, one)| is_replaced(one));
         previous.retain(|(found, one)| {
-            if found.snapshot.has_judged { !is_replaced(one) } else { judged.iter().all(|last| is_later(&one.time, &last.time)) }
+            if judges(found, one) { !is_replaced(one) } else { judged.iter().all(|last| is_later(&one.time, &last.time)) }
         });
         History {
             last: group.last().map(|(found, _)| *found),
@@ -117,7 +119,7 @@ struct Asked<'a> {
     path: &'a PathBuf,
     empty: bool,
     requested: bool,
-    accepted: bool,
+    accepted_through: Option<Time>,
     gap: Option<Gap>,
 }
 
@@ -125,7 +127,9 @@ impl Asked<'_> {
     /// What one earlier snapshot says of it. Only one that surely has it takes the place of an answer that is there.
     fn answer(&mut self, earlier: Earlier, found: Option<&Found>) {
         let uncertain = matches!(earlier, Earlier::Unknown);
-        if needs_mark(earlier, self.empty, self.requested, self.accepted) && (self.gap.is_none() || !uncertain) {
+        // An approval cannot cover a file first saved or recovered after the named backup.
+        let accepted = self.accepted_through.is_some_and(|time| found.is_none_or(|old| !is_later(&old.snapshot.time, &time)));
+        if needs_mark(earlier, self.empty, self.requested, accepted) && (self.gap.is_none() || !uncertain) {
             self.gap = Some(Gap { previous: found.map(|found| found.id.clone()), path: self.path.clone(), empty: self.empty, uncertain });
         }
     }
@@ -168,11 +172,19 @@ impl Repository {
         let mut accept = accept.map(lookup);
         let mut asked = Vec::new();
         for (path, empty) in candidates {
-            let accepted = accept.as_mut().is_some_and(|named| accepts(named.earlier(path, empty, true, faults), empty));
-            asked.push(Asked { path, empty, requested: requests.contains_key(path), accepted, gap: None });
+            let accepted_through = accept.as_mut().and_then(|named| {
+                accepts(named.earlier(path, empty, true, faults), empty).then_some(named.found.snapshot.time)
+            });
+            asked.push(Asked { path, empty, requested: requests.contains_key(path), accepted_through, gap: None });
         }
         // The newest first, and one after the other, so that the memory holds a folder of only one of them.
+        let mut seen = BTreeSet::new();
         for found in previous.into_iter().rev() {
+            // The same tree and path convention would give the same answers. An older
+            // copy cannot show a newer gap, and an approval covers at least as much.
+            if !seen.insert((found.snapshot.tree, found.snapshot.by_rattlic)) {
+                continue;
+            }
             let mut earlier = lookup(found);
             for one in asked.iter_mut().filter(|one| one.gap.as_ref().is_none_or(|gap| gap.uncertain)) {
                 let answer = earlier.earlier(one.path, one.empty, false, faults);
