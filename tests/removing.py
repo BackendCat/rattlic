@@ -423,6 +423,9 @@ def check_reviewed(parent):
 
 
 def check_disappearing(parent):
+    def snapshot(tree, **more):
+        return it.snapshot(tree, program_version="rattlic 0.5.0", **more)
+
     for named in (True, False):
         it = Forged(parent / f"disappearing {named}", PASSWORD)
         full = it.blob("data", b"x")
@@ -431,9 +434,9 @@ def check_disappearing(parent):
             return node(name, "file", content=[], size=0)
         files = [empty(name) for name in ["a b", "b", "c", "d", "e", "f", r"g\xfe", r"g\xff"]]
         tree = it.tree([*files, empty("same")])
-        first, newer = [it.snapshot(tree, time=f"2020-01-0{i}T00:00:00Z") for i in (1, 2)]
-        it.snapshot(tree, hostname="elsewhere")
-        it.snapshot(it.tree([empty("renamed"), node("same", "file", size=1, content=[full])]))
+        first, newer = [snapshot(tree, time=f"2020-01-0{i}T00:00:00Z") for i in (1, 2)]
+        snapshot(tree, hostname="elsewhere")
+        snapshot(it.tree([empty("renamed"), node("same", "file", size=1, content=[full])]))
         it.index([*it.packs, it.close_pack()])
         args = [it.folder, newer, first] if named else ["--keep-last", 1, it.folder]
         listing = program("list", it.folder, newer)
@@ -450,15 +453,65 @@ def check_disappearing(parent):
     data = it.blob("data", b"x")
     it.close_pack()
     shared = empty("shared")
-    spared = it.snapshot(it.tree([shared, node("big", "file", size=1, content=[data])]), time="2020-01-01T00:00:00Z")
-    removed = it.snapshot(it.tree([empty("gone"), shared]), time="2020-01-02T00:00:00Z")
-    it.snapshot(it.tree([empty("other")]))
+    spared = snapshot(it.tree([shared, node("big", "file", size=1, content=[data])]), time="2020-01-01T00:00:00Z")
+    removed = snapshot(it.tree([empty("gone"), shared]), time="2020-01-02T00:00:00Z")
+    snapshot(it.tree([empty("other")]))
     it.index([*it.packs, it.close_pack()])
     run = program("forget", "--dry-run", "--keep-last", 1, it.folder)
     expect("one held", (run.returncode, spared.encode() in run.stdout), (1, True))
     expect("one path", [line.split()[2:] for line in run.stdout.splitlines() if line.startswith(b"last copy: ")],
            [[removed[:8].encode(), b"/gone"]])
     print("both forms report disappearing paths even when every byte survives")
+
+
+def check_relative_names(parent):
+    def file(name, blobs=()):
+        return node(name, "file", size=len(blobs), content=list(blobs))
+
+    def under(path, *files):
+        tree = it.tree(files)
+        for name in reversed(path.split("/")):
+            tree = it.tree([node(name, "dir", subtree=tree)])
+        return tree
+
+    for reverse in (False, True):
+        it = Forged(parent / f"relative {reverse}", PASSWORD)
+        paths = ["/home/ada/photos"]
+        long, short = "home/ada/photos", "ada/photos"
+        before, after = (long, short) if reverse else (short, long)
+        old = it.snapshot(under(before, file("a"), file("b")), time="2020-01-01T00:00:00Z", paths=paths,
+                          program_version="rattlic 0.5.0" if reverse else "restic 0.18.0")
+        it.snapshot(under(after, file("a")), paths=paths, program_version="restic 0.18.0" if reverse else "rattlic 0.5.0")
+        it.index([it.close_pack()])
+        for args in ([it.folder, old], ["--keep-last", 1, it.folder]):
+            run = program("forget", "--dry-run", *args)
+            expect("only b disappears", (run.returncode, b"disappearing: 1 file for" in run.stdout), (0, True))
+            path = f"/{before}/b"
+            expect("stored spelling", f"{old[:8]}  {path}\n".encode() in run.stdout, True)
+        out = parent / f"back {reverse}"
+        expect("restore the printed path", program("restore", "--path", path, it.folder, old, out).returncode, 0)
+        expect("restored b", (out / "b").read_bytes(), b"")
+
+    it = Forged(parent / "ambiguous", PASSWORD)
+    for host, paths, tree in [("dot", ["/home/ada/photos"], it.tree([file("a")])),
+                              ("same", ["/ada/photos", "/bob/photos"], under("photos", file("a")))]:
+        old = it.snapshot(tree, paths=paths, hostname=host, time="2020-01-01T00:00:00Z")
+        if it.blobs:
+            it.index([it.close_pack()])
+        run = program("forget", "--dry-run", it.folder, old)
+        expect("uncertain names", (run.returncode, b"count unknown" in run.stdout,
+               run.stdout.count(b"names differ in snapshot " + old[:8].encode())), (0, True, 1))
+
+    # A change of contents at a relative name must still trip the original loss threshold.
+    it = Forged(parent / "different bytes", PASSWORD)
+    a, b = [it.blob("data", v) for v in (b"a", b"b")]
+    it.close_pack()
+    paths = ["/home/ada/photos"]
+    old = it.snapshot(under("photos", file("a", [a])), paths=paths, time="2020-01-01T00:00:00Z")
+    new = it.snapshot(under("home/ada/photos", file("a", [b])), paths=paths, program_version="rattlic 0.5.0")
+    it.index([*it.packs, it.close_pack()])
+    run = program("forget", "--keep-last", 1, it.folder)
+    expect("a match only for the list", (run.returncode, names_in(it.folder / "snapshots")), (1, {old, new}))
 
 
 def check_advice(parent):
@@ -477,8 +530,8 @@ def check_advice(parent):
 def check_unreadable(parent):
     it = Forged(parent / "unreadable", PASSWORD)
     empty = it.tree([])
-    it.snapshot(empty)
-    old = it.snapshot(empty, time="2000-01-01T00:00:00Z")
+    it.snapshot(empty, program_version="rattlic 0.5.0")
+    old = it.snapshot(empty, program_version="rattlic 0.5.0", time="2000-01-01T00:00:00Z")
     broken = it.snapshot(it.tree([node("bad", "dir", subtree="1" * 64)]), hostname="z")
     it.index([it.close_pack()])
     for trial in (["--dry-run"], []):
@@ -580,6 +633,7 @@ def main():
         check_holds(parent)
         check_reviewed(parent)
         check_disappearing(parent)
+        check_relative_names(parent)
         check_advice(parent)
         check_unreadable(parent)
         check_keep_last(parent)

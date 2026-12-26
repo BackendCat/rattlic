@@ -32,10 +32,13 @@ pub fn forget(folder: &Path, ids: &[&Path], keep_last: Option<&[u8]>, tags: BTre
     for group in disappearing {
         let paths: Vec<_> = group.paths.iter().map(|path| quoted(path)).collect();
         let which = format!("for {} on {}", paths.join(" "), quoted(&group.host));
-        if group.unreadable.is_empty() {
+        if group.unreadable.is_empty() && group.differing.is_empty() {
             lines.push(format!("disappearing: {} {which}", counted(group.files.len(), "file")));
         } else {
             lines.push(format!("disappearing: count unknown {which}"));
+            for id in group.differing {
+                lines.push(format!("disappearing: names differ in snapshot {}. Some paths may stay or be missing from this list", &id[..digits]));
+            }
             for (id, stays) in group.unreadable {
                 let why = if stays { "some files listed may stay" } else { "some files or newer copies may be missing from this list" };
                 lines.push(format!("disappearing: unreadable listing in {}. {why}", &id[..digits]));

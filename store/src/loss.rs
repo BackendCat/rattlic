@@ -6,7 +6,7 @@ use repository::{Content, Fault, Id, Index, Kind, open_tree, plan, repeated_name
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ffi::{OsStr, OsString};
 use std::os::unix::ffi::OsStrExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use steps::Loss;
 
 const EXAMPLES: usize = 3;
@@ -16,6 +16,7 @@ pub(crate) struct Coverage {
     largest: HashMap<OsString, u64>,
     // Candidates are read newest first. A shared subtree therefore needs only its first visit.
     last: BTreeMap<PathBuf, Id>,
+    originals: BTreeMap<PathBuf, PathBuf>,
     contents: BTreeSet<Vec<Id>>,
     // Equal trees at different paths can lose different files.
     measured: BTreeMap<(PathBuf, Id), Measured>,
@@ -97,16 +98,17 @@ impl Coverage {
 pub struct Disappearing {
     pub host: Vec<u8>,
     pub paths: Vec<Vec<u8>>,
-    pub files: BTreeMap<PathBuf, String>,
+    pub files: Vec<(PathBuf, String)>,
+    pub differing: Vec<String>,
     pub unreadable: Vec<(String, bool)>,
 }
 
 impl Coverage {
     /// For named removals we also want the readable part of damaged trees. No size or data checks here.
-    /// For automatic expiry only the candidates saved at the last look need this second visit.
+    /// The aliases are for this list alone, after the choice of snapshots.
     pub(crate) fn paths(
         &mut self, reader: &mut Packs, index: &Index, root: Id, id: Id, stays: bool,
-        seen: &mut BTreeSet<(PathBuf, Id)>,
+        seen: &mut BTreeSet<(PathBuf, Id)>, aliases: &[(PathBuf, PathBuf)],
     ) -> Result<(), Error> {
         let mut waiting = vec![(PathBuf::from("/"), root)];
         let mut fault = None;
@@ -131,8 +133,23 @@ impl Coverage {
                 let path = folder.join(OsStr::from_bytes(&node.name));
                 match node.content {
                     Content::Folder(child) => waiting.push((path, child)),
-                    Content::File(_) if stays => { self.last.remove(&path); }
-                    Content::File(_) => { self.last.entry(path).or_insert(id); }
+                    Content::File(_) => {
+                        let full = aliases.iter().find_map(|(short, full)| {
+                            let rest = path.strip_prefix(short).ok()?;
+                            Some(if rest == Path::new("") { full.clone() } else { full.join(rest) })
+                        });
+                        let key = full.as_ref().unwrap_or(&path);
+                        if stays {
+                            self.last.remove(key);
+                        } else if let Some(full) = full {
+                            self.last.entry(full.clone()).or_insert(id);
+                            if self.last[&full] == id {
+                                self.originals.insert(full, path);
+                            }
+                        } else {
+                            self.last.entry(path).or_insert(id);
+                        }
+                    }
                     Content::Link(_) | Content::Special => {}
                 }
             }
@@ -144,9 +161,15 @@ impl Coverage {
         Ok(())
     }
 
-    pub(crate) fn report(self, host: Vec<u8>, paths: Vec<Vec<u8>>, unreadable: Vec<(String, bool)>) -> Disappearing {
-        let files = self.last.into_iter().map(|(path, id)| (path, hex(&id))).collect();
-        Disappearing { host, paths, files, unreadable }
+    pub(crate) fn report(mut self, host: Vec<u8>, paths: Vec<Vec<u8>>) -> Disappearing {
+        let relative = !self.originals.is_empty();
+        let mut files: Vec<_> = self.last.into_iter().map(|(path, id)| {
+            (self.originals.remove(&path).unwrap_or(path), hex(&id))
+        }).collect();
+        if relative {
+            files.sort();
+        }
+        Disappearing { host, paths, files, unreadable: Vec::new(), differing: Vec::new() }
     }
 
     pub(crate) fn has_paths(&self) -> bool {
