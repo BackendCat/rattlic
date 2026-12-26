@@ -33,8 +33,22 @@ pub fn forget(folder: &Path, ids: &[&Path], keep_last: Option<&[u8]>, is_trial: 
     let path = folder.as_os_str().as_bytes();
     let separator = if path.starts_with(b"--") { "-- " } else { "" };
     let command = format!("rattlic forget {separator}{}", quoted(path));
-    for (one, reason) in held.iter().take(5) {
+    let mut kept = 0;
+    for (one, reason) in &held {
         let why = match reason {
+            Held::Incomplete { count, since } => {
+                let paths: Vec<_> = one.snapshot.paths.iter().map(|path| quoted(path)).collect();
+                let separator = if path.starts_with(b"--") || paths.iter().any(|p| p.starts_with("--")) { "-- " } else { "" };
+                let how_many = counted(*count, "incomplete snapshot");
+                let host = quoted(&one.snapshot.hostname);
+                let command = format!("rattlic backup --accept-missing {} {separator}{} {}", one.id, quoted(path), paths.join(" "));
+                lines.push(format!("{how_many} since {since} on {host}. Nothing expires in this group. Restore access and back up again. If the gaps in the latest marked snapshot are intended, run {command}"));
+                continue;
+            }
+            _ if kept >= 5 => {
+                kept += 1;
+                continue;
+            }
             Held::Future => "dated in the future, check the clock".to_string(),
             Held::Missing(measured) => {
                 let loss = measured.loss;
@@ -43,10 +57,11 @@ pub fn forget(folder: &Path, ids: &[&Path], keep_last: Option<&[u8]>, is_trial: 
                     loss.lost_files, loss.files, loss.lost_bytes, loss.bytes, names.join(", "))
             }
         };
+        kept += 1;
         lines.push(format!("kept: {}  {why}. To remove it: {command} {}", described(one, digits), one.id));
     }
-    if held.len() > 5 {
-        lines.push(format!("{} more kept. Run again after reviewing those above", held.len() - 5));
+    if kept > 5 {
+        lines.push(format!("{} more kept. Run again after reviewing those above", kept - 5));
     }
     let end = format!("{} {what}", counted(found.len(), "snapshot"));
     lines.push(end.clone());
@@ -55,7 +70,7 @@ pub fn forget(folder: &Path, ids: &[&Path], keep_last: Option<&[u8]>, is_trial: 
     }
     // They are gone by now, so whoever reads only the error must learn how it ended.
     print(&lines).map_err(|error| format!("{error}\nthis is about the report. The end was: {end}"))?;
-    Ok(!held.is_empty())
+    Ok(kept > 0)
 }
 
 /// Says what went, and how much room that gives.

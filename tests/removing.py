@@ -139,6 +139,25 @@ def check_counting(parent):
     print("a tag excludes a replacement, and an unreadable tag stops forget")
 
 
+def check_stalled(parent):
+    it = Forged(parent / "stalled backups", PASSWORD)
+    tree = it.tree([])
+    it.index([it.close_pack()])
+    paths = ["/a b", "/c"]
+    it.snapshot(tree, time="2020-01-01T00:00:00Z", paths=paths)
+    for day in (2, 3):
+        latest = it.snapshot(tree, time=f"2020-01-0{day}T00:00:00Z", paths=paths, tags=["incomplete"])
+    for flags in (["--dry-run"], []):
+        run = program("forget", *flags, "--keep-last", 2, it.folder)
+        expect("marks stop expiry", run.returncode, 0)
+        expect("the count and first date", b"2 incomplete snapshots since 2020-01-02" in run.stdout, True)
+        command = run.stdout.decode().split("rattlic backup ")[1].splitlines()[0]
+        expect("review the latest", shlex.split(command), ["--accept-missing", latest, str(it.folder), *paths])
+    run = program("forget", "--keep-last", 3, it.folder)
+    expect("too few even without marks", b"--accept-missing" in run.stdout, False)
+    print("when marks alone stop expiry the warning names the latest and the first date")
+
+
 def check_clock(parent):
     it = Forged(parent / "clock", PASSWORD)
     source = parent / "clock-file"
@@ -365,6 +384,7 @@ def main():
     with tempfile.TemporaryDirectory() as folder:
         parent = pathlib.Path(folder)
         check_counting(parent)
+        check_stalled(parent)
         check_clock(parent)
         check_parent(parent)
         check_partial(parent)

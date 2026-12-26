@@ -38,8 +38,9 @@ NAME is the name of a file or a folder, or a part of it, in capitals or small le
 SNAPSHOT is the start of a snapshot's id, or `latest` for the last of all hosts and paths, or of HOST.
 PATH is a file or a folder of the snapshot, as `list` prints it. Without it, all is meant. What follows `--` is no option.
 For `backup` it is one of this machine, and all that lies in it is saved.
-`forget` removes these snapshots, each named by 8 digits of its id or more, or for each group of the same host and paths all but the
-last N, which may be incomplete ones. What they needed is still there. `prune` removes the packs that hold nothing needed, and leaves
+`forget` removes snapshots named by 8 digits of their id or more. With `--keep-last N` it needs N later snapshots of the same host
+and paths without the tag `incomplete`. It keeps future snapshots and those that would lose half their files or bytes or more.
+What they needed is still there. `prune` removes the packs that hold nothing needed, and leaves
 unneeded data in the others, so to get rid of a secret use `restic prune --max-unused 0`. Neither can be undone. `--dry-run` only says
 what would be removed. Never run them beside rustic, which has no lock. `backup` has one, and the other commands have none: if one of
 those says that a file is not there, and `prune` ran at the same time, run it again.
@@ -50,7 +51,7 @@ Names and paths are printed as a shell takes them.
 Only `init`, `backup`, `forget` and `prune` change the repository. `backup` changes and removes nothing that is in it.
 
 ends with 0  all is well, and all was done, also if `find` finds nothing
-          1  it was done as far as possible, and lines that start with `fault:` or `missing:` say what is wrong
+          1  it was done as far as possible, and lines that start with `fault:`, `missing:` or `kept:` say what is wrong
           2  it was not done, or not all of it, and the standard error says why and what is there
          10  the same: there is no repository
          11  the same: another program has locked the repository
