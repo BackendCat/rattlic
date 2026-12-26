@@ -143,7 +143,7 @@ impl Repository {
     }
 }
 
-fn taken(found: &Found) -> Taken {
+pub(crate) fn taken(found: &Found) -> Taken {
     let snapshot = &found.snapshot;
     let mut paths = snapshot.paths.clone();
     paths.sort();

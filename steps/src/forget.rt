@@ -103,7 +103,7 @@ fn has_mark(text: &[u8]) -> bool
 }
 
 /// How many of these were made later than this one, of the same host and paths.
-fn later_ones(dates: Dates, this: &Taken, snapshots: &[Taken]) -> usize
+pub fn later_ones(dates: Dates, this: &Taken, snapshots: &[Taken]) -> usize
     ensures { result ≡ specs.later_ones dates this.now snapshots.now }
 {
     let mut count = 0;
