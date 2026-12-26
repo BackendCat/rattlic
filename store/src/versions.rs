@@ -25,6 +25,13 @@ pub struct FileVersion {
     stated_sizes: BTreeSet<u64>,
 }
 
+impl FileVersion {
+    /// A usable copy need not match the size recorded in its latest snapshot.
+    pub fn conflicting_sizes(&self) -> bool {
+        self.stated_sizes.len() > 1
+    }
+}
+
 pub struct Versions {
     pub copies: Vec<FileVersion>,
     pub faults: Vec<String>,
@@ -238,7 +245,7 @@ fn inspect(
 
 fn check_size(copy: &FileVersion, size: u64) -> Result<u64, String> {
     // If snapshots disagree, keep a recoverable version only when a stated size fits.
-    if copy.stated_sizes.len() > 1 && !copy.stated_sizes.contains(&size) {
+    if copy.conflicting_sizes() && !copy.stated_sizes.contains(&size) {
         return Err(format!("no snapshot size agrees with the {size} bytes in the pieces"));
     }
     if let Some(expected) = copy.size && expected != size {

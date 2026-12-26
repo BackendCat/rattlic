@@ -33,6 +33,9 @@ The size is in bytes. A question mark means the size could not be found.
 - Add `--read-data` to read the pieces of each listed version. **verified** means
   they passed the repository checks. **unreadable** means some part failed.
   A file backed up after it broke can pass all these checks.
+- **conflicting sizes** means the pieces passed the checks but the snapshots
+  disagree about the length. The saved bytes match at least one recorded size.
+  The latest snapshot on the line may give a different size. Check the copy.
 
 ## Get the copies
 

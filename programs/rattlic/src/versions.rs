@@ -20,10 +20,11 @@ pub(super) fn run(folder: &Path, paths: &[&Path], read_data: bool, save: Option<
         let last = &snapshots.found[copy.last];
         let size = copy.size.map_or("?".to_string(), |bytes| bytes.to_string());
         let state = match (read_data, copy.problem.is_some()) {
+            (true, false) if copy.conflicting_sizes() => "conflicting sizes",
             (true, false) => "verified",
             (true, true) => "unreadable",
-            (false, false) => "present (unchecked)",
-            (false, true) => "missing or uncertain",
+            (false, false) if !copy.conflicting_sizes() => "present (unchecked)",
+            (false, _) => "missing or uncertain",
         };
         lines.push(format!("{}  first {}  last {}  {size} bytes  {state}  {} in {} on {}", copy.id,
             in_words_exactly(&first.snapshot.time), in_words_exactly(&last.snapshot.time), shown(&copy.path),

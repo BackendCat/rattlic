@@ -193,6 +193,9 @@ def sizes(root):
             expect("copies with a supported size", [p.read_bytes() for p in target.iterdir()], [b"abc"] if recover else [])
             if status:
                 assert b"fault:" in result
+            if status and recover:
+                expect("cannot vouch for the last sighting", LINE.findall(result)[0][-1],
+                       b"conflicting sizes" if flags else b"missing or uncertain")
             if not recover:
                 assert b"missing:" in result and b"verified" not in result and b"present (unchecked)" not in result
 
