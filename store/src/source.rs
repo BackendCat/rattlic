@@ -11,7 +11,7 @@ use crate::texts::{self, FIRST_SECOND, LAST_SECOND, S_IFBLK, S_IFCHR, S_IFDIR, S
 use crate::work::in_parallel;
 use crate::zone::Zone;
 use chunking::{Cutter, LARGEST, Uncut};
-use repository::{Id, Kind, Time};
+use repository::{Id, Kind, Named, Time};
 use steps::saved::{Answer, EACCES, NewContent, NewNode, account, reads_back};
 pub use steps::saved::{Skipped, Unsaved};
 use std::collections::{BTreeMap, BTreeSet};
@@ -303,6 +303,7 @@ impl<'a> Source<'a> {
         }
         let mut buffer = vec![0; before.len().saturating_add(1).min(READ_BYTES) as usize];
         let mut uncut = Uncut::new();
+        let mut previous = None;
         let mut pieces = Vec::new();
         let mut size = 0;
         let mut is_whole = false;
@@ -322,7 +323,10 @@ impl<'a> Source<'a> {
                 }
             }
             let Some(piece) = uncut.next_piece(&self.cutter) else { break };
-            pieces.push(self.packer.add(Kind::Data, &piece)?);
+            let named = Named::after(piece, previous.as_ref());
+            pieces.push(self.packer.add(Kind::Data, &named)?);
+            // Hold at most one small piece per reader. Still read and cut the entire file.
+            previous = (named.bytes().len() <= 1 << 20).then_some(named);
         }
         let mut attributes = self.attributes(&through(&file), path);
         let after = file.metadata()?;
@@ -413,7 +417,7 @@ impl<'a> Source<'a> {
         if !reads_back(&text, &nodes) {
             return Err(Error::Unreadable("the listing of a folder"));
         }
-        self.packer.add(Kind::Tree, &text)
+        self.packer.add(Kind::Tree, &Named::after(text, None))
     }
 
     /// The extended attributes of what this path leads to, among them the access lists. The second path is its name for people.

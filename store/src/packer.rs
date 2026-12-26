@@ -5,7 +5,7 @@ use crate::folder::Repository;
 use crate::lock::Watch;
 use crate::seal::seal;
 use crate::texts;
-use repository::{Blob, Id, Kind, Pack, open_header};
+use repository::{Blob, Id, Kind, Named, Pack, open_header};
 use sha256::sha256;
 use std::mem;
 use std::sync::Mutex;
@@ -47,13 +47,13 @@ impl<'a> Packer<'a> {
     }
 
     /// Gives the blob's name, and stores it if the repository does not have it.
-    pub(crate) fn add(&self, kind: Kind, plain: &[u8]) -> Result<Id, Error> {
+    pub(crate) fn add(&self, kind: Kind, plain: &Named) -> Result<Id, Error> {
         self.watch.go_on()?;
-        let id = sha256(plain);
+        let id = *plain.id();
         if !self.state.lock().unwrap().steps.need(kind, &id) {
             return Ok(id);
         }
-        let sealed = seal(&self.repository.keys, plain)?;
+        let sealed = seal(&self.repository.keys, plain.bytes())?;
         let length = u32::try_from(sealed.len()).map_err(|_| Error::Unreadable("a listing of more than 4 GiB"))?;
         let full = {
             let mut state = self.state.lock().unwrap();

@@ -36,6 +36,18 @@ pub struct Named {
 }
 
 impl Named {
+    /// Name fresh bytes. An equal preceding piece already has their hash.
+    pub fn after(bytes: Vec<u8>, previous: Option<&Named>) -> Named
+        ensures { (result.bytes ≡ bytes) × (result.id ≡ specs.sha256 bytes) }
+    {
+        if let Some(last) = previous {
+            if last.bytes.as_slice() == bytes.as_slice() {
+                return Named { id: last.id, bytes };
+            }
+        }
+        Named { id: sha256(&bytes), bytes }
+    }
+
     /// `None` if the bytes have another name.
     pub fn new(id: &Id, bytes: Vec<u8>) -> Option<Named>
         ensures { (named : _) → result ≡ Some named → (named.id ≡ id.now) × (named.bytes ≡ bytes) }
