@@ -82,11 +82,11 @@ fn little_lost(total: u64, lost: u64) -> bool
 
 /// Whether the comparison that a snapshot records was with this repository. `parent_is_here` is None for one without a parent.
 /// An ordinary backup names the last snapshot that it saw, which may be forgotten since. A copy names one that is not here, or
-/// none, although there was an older one to see.
-pub fn compared_here(parent_is_here: Option<bool>, copied: bool, has_older: bool) -> bool
-    ensures { result ≡ specs.compared_here parent_is_here copied has_older }
+/// none, although there was an older one to see. A writer that trusted such a copy says no more than the copy did.
+pub fn compared_here(parent_is_here: Option<bool>, copied: bool, has_older: bool, relied_on_elsewhere: bool) -> bool
+    ensures { result ≡ specs.compared_here parent_is_here copied has_older relied_on_elsewhere }
 {
-    match parent_is_here {
+    !relied_on_elsewhere && match parent_is_here {
         Some(is_here) => is_here || !copied,
         None => !copied && !has_older,
     }

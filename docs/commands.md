@@ -238,7 +238,8 @@ comparison was uncertain. A snapshot that shows a folder was nonempty need not h
 
 **Copied snapshots.** A comparison for gaps speaks only for the repository where it was made. A snapshot that
 `restic copy` brought here, or one without a parent although an older one of its group was already here, counts
-like one by restic: it was not checked. So does a rewritten or retagged snapshot whose parent is gone.
+like one by restic: it was not checked. So does a rewritten or retagged snapshot whose parent is gone, and a backup
+that rattlic 0.8 or older made on top of any of these.
 
 **The clock.** A backup records the last readable snapshot of the group as its `parent`, even if marked
 or from the future. If the parent is at least as recent as the start of the backup, the backup runs and

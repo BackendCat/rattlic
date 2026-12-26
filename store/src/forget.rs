@@ -44,7 +44,7 @@ pub enum Held {
     Incomplete { count: usize, since: String },
     /// Made by rattlic 0.4 or older, which did not always say what it lacked.
     Older,
-    /// Copied or rewritten, so its comparison for gaps was not with this repository.
+    /// Its comparison for gaps is not tied to this repository, as with a copied one.
     Elsewhere,
     Missing(Measured),
     Unchecked(PathBuf),

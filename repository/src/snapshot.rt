@@ -28,6 +28,8 @@ pub struct Snapshot {
     pub made_incomplete: bool,
     /// It names another snapshot as its original: restic copied or rewrote it.
     pub copied: bool,
+    /// Made by rattlic 0.5 to 0.8, which trusted the comparison that a copied snapshot records.
+    pub trusted_copies: bool,
 }
 
 fn path_names(values: &[Value]) -> Option<Vec<Vec<u8>>>
@@ -76,6 +78,8 @@ pub fn read_snapshot(text: &[u8]) -> Option<Snapshot>
         has_judged,
         made_incomplete: has_judged && version.ends_with(b" incomplete"),
         copied,
+        trusted_copies: version.starts_with(b"rattlic 0.5.") || version.starts_with(b"rattlic 0.6.")
+            || version.starts_with(b"rattlic 0.7.") || version.starts_with(b"rattlic 0.8."),
         hostname: match optional_field(&file, b"hostname")? {
             Some(name) => name.as_text()?.to_vec(),
             None => Vec::new(),

@@ -96,7 +96,7 @@ pub fn forget(folder: &Path, ids: &[&Path], keep_last: Option<&[u8]>, tags: BTre
                 continue;
             }
             Held::Elsewhere => {
-                let why = "the last snapshot was copied or rewritten, so nobody compared it with what is here";
+                let why = "the last snapshot was copied or rewritten, or rests on such a one, so it may never have been compared with what is here";
                 lines.push(format!("{none_goes}: {why}. Back up these paths into this repository, then forget again:\n    {command}"));
                 continue;
             }

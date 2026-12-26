@@ -35,7 +35,7 @@
 - **A copied snapshot could cost the only copy of a file.** After `restic copy` from another repository, a backup
   compared itself with the copy, which had never seen what this repository holds. A file from an unmounted disk
   went unmarked, and `forget --keep-last` could remove the last snapshot that had it. Now such a comparison is
-  trusted only if it was tied to this repository. While the last snapshot of a group is a copied or rewritten one,
+  trusted only if it was tied to this repository, and so is one that 0.8 or older made on top of such a copy. While the last snapshot of a group is a copied or rewritten one,
   `--keep-last` removes none of the group, and says so. Back up the same paths into this repository, then forget again.
 - **A listing that left a name out could let `prune` take what a snapshot needs.** A snapshot under the name of a
   file that is not whole yet, such as `ID.partial`, was not compared between the listings. Now `prune` and `forget`

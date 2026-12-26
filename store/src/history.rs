@@ -46,10 +46,22 @@ pub(crate) fn incomplete(snapshot: &Snapshot) -> bool {
 pub(crate) fn mark_from_elsewhere(found: &mut [Found], ids: &[Id]) {
     let all: Vec<Taken> = found.iter().map(taken).collect();
     let natives: Vec<&Taken> = all.iter().zip(&*found).filter(|(_, one)| !one.snapshot.copied).map(|(taken, _)| taken).collect();
-    for (one, taken) in found.iter_mut().zip(&all) {
-        let parent_is_here = taken.parent.map(|parent| ids.binary_search(&parent).is_ok());
-        let has_older = natives.iter().any(|other| same_group(other, taken) && is_later(&taken.time, &other.time));
-        one.from_elsewhere = !compared_here(parent_is_here, one.snapshot.copied, has_older);
+    let mut elsewhere = BTreeSet::new();
+    // Again while one more is found, since a parent can be dated after its child.
+    loop {
+        let known = elsewhere.len();
+        for (one, taken) in found.iter_mut().zip(&all) {
+            let parent_is_here = taken.parent.map(|parent| ids.binary_search(&parent).is_ok());
+            let has_older = natives.iter().any(|other| same_group(other, taken) && is_later(&taken.time, &other.time));
+            let relied = one.snapshot.trusted_copies && taken.parent.is_some_and(|parent| elsewhere.contains(&parent));
+            one.from_elsewhere = !compared_here(parent_is_here, one.snapshot.copied, has_older, relied);
+            if one.from_elsewhere {
+                elsewhere.insert(taken.id);
+            }
+        }
+        if elsewhere.len() == known {
+            break;
+        }
     }
 }
 

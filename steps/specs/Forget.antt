@@ -63,9 +63,13 @@ after_parent dates time = after dates.parent
     after (some parent) = is_later parent dates.now || is_later time parent
 
 -- A copy is trusted only if the snapshot it was compared with is here. Without a parent, it may only be the first one.
-abbrev pub compared_here : (parent_is_here : Option Bool) (copied has_older : Bool) → Bool
-compared_here (some is_here) copied _ = is_here || not copied
-compared_here none copied has_older = not copied && not has_older
+abbrev pub compared_here : (parent_is_here : Option Bool) (copied has_older relied_on_elsewhere : Bool) → Bool
+compared_here parent_is_here copied has_older relied_on_elsewhere =
+    not relied_on_elsewhere && tied parent_is_here
+  where
+    tied : Option Bool → Bool
+    tied (some is_here) = is_here || not copied
+    tied none = not copied && not has_older
 
 abbrev pub replaces : (dates : forget-Dates) (other this : forget-Taken) → Bool
 replaces dates other this =

@@ -268,6 +268,16 @@ def check_origins(parent):
         it.snapshot(trees[1], time="2026-01-02T00:00:00Z", program_version=old, **facts)
         program("forget", "--keep-last", 1, it.folder)
         expect(what, (it.folder / "snapshots" / older).exists(), not goes)
+    for version, goes in (("rattlic 0.8.0", False), (old, True)):
+        it = Forged(parent / f"on top of a copy by {version}", PASSWORD)
+        tree, fewer = [it.tree([node(name, "file", content=[it.blob("data", name.encode())], size=len(name)) for name in names])
+                       for names in (["a", "b", "c", "d"], ["a", "b", "c"])]
+        it.index([it.close_pack()])
+        older = it.snapshot(tree, time="2026-01-01T00:00:00Z", program_version=old)
+        copy = it.snapshot(fewer, time="2026-01-02T00:00:00Z", program_version=version, original=gone)
+        it.snapshot(fewer, time="2026-01-03T00:00:00Z", program_version=version, parent=copy)
+        program("forget", "--keep-last", 1, it.folder)
+        expect(f"made on top of a copy by {version}", (it.folder / "snapshots" / older).exists(), not goes)
     print("only a comparison that is tied to this repository lets a lost file go")
 
 
