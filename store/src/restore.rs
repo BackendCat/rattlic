@@ -246,7 +246,7 @@ impl Repository {
         }
 
         if restored.missing.is_empty() {
-            target.publish(&root.folder)?;
+            target.publish(&root.folder, OpenFolder::rename)?;
             restored.folder = target.path;
         } else {
             restored.faults.extend(unread);
@@ -255,6 +255,22 @@ impl Repository {
             }
         }
         Ok(restored)
+    }
+
+    /// A content-only recovery uses the same private root, location checks and final sync as restore.
+    pub(crate) fn recover_into(&self, path: &Path, write: impl FnOnce(&OpenFolder) -> Result<(), String>) -> Result<(), String> {
+        let target = self.target(path).map_err(|error| error.to_string())?;
+        let path = &target.incomplete;
+        let start = || {
+            target.parent.make_folder(name_of(path), 0o700).map_err(|error| in_file(path, error))?;
+            let folder = target.parent.folder(name_of(path)).map_err(|error| in_file(path, error))?;
+            private(&folder, path, false)?;
+            Ok::<_, Error>(folder)
+        };
+        let folder = start().map_err(|error| error.to_string())?;
+        write(&folder).map_err(|error| format!("incomplete recovery in {}: {error}", crate::quoted(path.as_os_str().as_bytes())))?;
+        folder.sync().map_err(|error| in_file(path, error).to_string())?;
+        target.publish(&folder, OpenFolder::publish_version).map_err(|error| error.to_string())
     }
 
     fn target(&self, path: &Path) -> Result<Target, Error> {
@@ -282,12 +298,7 @@ impl Repository {
     /// Writes all, waits until it is on the disk, and lists what is missing.
     fn write(&self, index: &Index, top: Top, root: &Root, restored: &mut Restored, work: &mut Work) -> Result<(), Error> {
         if !root.open_disk {
-            let metadata = root.folder.as_file().metadata().map_err(|error| in_file(root.path, error))?;
-            if metadata.mode() & 0o077 != 0 || metadata.uid() != linux::geteuid() as u32 {
-                return Err(in_file(root.path, io::Error::other("the new folder is not private")));
-            }
-            attributes::clear_inherited(root.folder.as_file(), root.may_have_no_lists)
-                .map_err(|error| in_file(root.path, error))?;
+            private(&root.folder, root.path, root.may_have_no_lists)?;
         }
         let pending = self.make_entries(index, top, root, restored, work)?;
         let marks = self.fill(index, work, 0, root, restored)?;
@@ -707,9 +718,19 @@ impl Repository {
     }
 }
 
+fn private(folder: &OpenFolder, path: &Path, may_have_no_lists: bool) -> Result<(), Error> {
+    let metadata = folder.as_file().metadata().map_err(|error| in_file(path, error))?;
+    if metadata.mode() & 0o077 != 0 || metadata.uid() != linux::geteuid() as u32 {
+        return Err(in_file(path, io::Error::other("the new folder is not private")));
+    }
+    attributes::clear_inherited(folder.as_file(), may_have_no_lists)
+        .map_err(|error| in_file(path, error))?;
+    Ok(())
+}
+
 impl Target {
     /// Gives the restored folder its name, if it is still the one with the other name.
-    fn publish(&self, restored: &OpenFolder) -> Result<(), Error> {
+    fn publish(&self, restored: &OpenFolder, rename: fn(&OpenFolder, &Path, &Path) -> io::Result<()>) -> Result<(), Error> {
         let name = name_of(&self.path);
         let incomplete = name_of(&self.incomplete);
         let is_restored = |name: &Path| Ok(self.parent.folder(name)?.identity()? == restored.identity()?);
@@ -717,7 +738,7 @@ impl Target {
         if !is_restored(incomplete).map_err(unnamed)? {
             return Err(Error::Moved(self.incomplete.clone()));
         }
-        self.parent.rename(incomplete, name).map_err(unnamed)?;
+        rename(&self.parent, incomplete, name).map_err(unnamed)?;
         // Between the look and the renaming, another folder could still have come to that name.
         if !is_restored(name).map_err(|error| Error::Unsure(self.path.clone(), error))? {
             return Err(Error::Moved(self.path.clone()));

@@ -1,10 +1,12 @@
 """Find every affected regular path and the most recent verified copy. Run damaged.py PROGRAM."""
 
+import os
 from pathlib import Path
+import subprocess
 import tempfile
 
 from forge import Forged, name_of, node
-from helpers import PASSWORD, contents, expect, expect_ends_well, program
+from helpers import PASSWORD, PROGRAM, contents, expect, expect_ends_well, program
 
 
 def file(name, *ids, **kwargs):
@@ -131,9 +133,151 @@ def redundant(root):
     assert any(b"fault:" in line for line in lines)
 
 
+def replay(root):
+    repo = root / "repo ' $(touch oops) \n"
+    r = Forged(repo, PASSWORD)
+    a = r.blob("data", b"first")
+    z = r.blob("data", b"last", compressed=True)
+    made = r.close_pack()
+    gone = "4" * 64
+    # On one date /x is a file. On another it contains a file.
+    odd = r"price $1\n\xff"
+    sub = r.tree([file(odd, z, size=4)])
+    bad = r.tree([file(odd, gone)])
+    first = r.snapshot(r.tree([file("empty", size=0), file("x", a, z, a, size=14)]), time="2026-01-01T00:00:00Z")
+    r.snapshot(r.tree([file("empty", gone), file("x", gone), file("y", gone)]), time="2026-01-02T00:00:00Z")
+    r.snapshot(r.tree([node("x", "dir", subtree=bad)]), time="2026-01-03T00:00:00Z")
+    recent = r.tree([node("x", "dir", subtree=sub), file("unaffected", z)])
+    same = [r.snapshot(recent, time="2026-01-04T00:00:00Z", hostname="another host") for _ in range(2)]
+    r.close_pack()
+    r.index(r.packs)
+    before = contents(repo)
+    lines = report(repo)
+    assert any(b"across hosts" in line for line in lines), lines
+    assert any(max(same).encode() in line for line in rows(lines)), lines
+    command, = [line.strip() for line in lines if b" damaged --save " in line]
+    digest = command.split(b" --save ")[1].split()[0].decode()
+    assert len(digest) == 64
+    target = root / "recovered"
+
+    clean = {k: v for k, v in os.environ.items() if not k.startswith(("RESTIC_", "RATTLIC_"))}
+    wrapper = Path(__file__).resolve().parents[1] / "programs" / "rattlic" / "rattlic.sh"
+    wrapped = subprocess.run(["/bin/sh", wrapper, "damaged", repo], input=PASSWORD.encode(), capture_output=True,
+                             env=clean | {"RATTLIC": str(Path(PROGRAM).resolve())}, timeout=60)
+    expect_ends_well("wrapper", wrapped, [1])
+    wrapper_line, = [line.strip() for line in wrapped.stdout.splitlines() if b" damaged --save " in line]
+    assert b"rattlic.sh" in wrapper_line
+    assert digest.encode() in wrapper_line
+
+    def copy(status, line=command):
+        run = subprocess.run(["/bin/bash", "-c", line], cwd=root, env=clean, input=PASSWORD.encode(),
+                             capture_output=True, timeout=60)
+        expect_ends_well("copy printed command", run, [status])
+        assert not (root / "oops").exists()
+        return run.stdout
+
+    def refuse(path, key=digest):
+        run = program("damaged", "--save", key, "--to", path, "--", repo)
+        expect_ends_well("refused", run, [2])
+        assert not Path(str(path) + ".incomplete").exists()
+
+    refuse(repo / "inside")
+    refuse(target, "all")
+    refuse(target, "0" * 64)
+    refuse(target, digest[:12])
+    link = root / "linked"
+    link.symlink_to(root)
+    refuse(link / "outside")
+    assert not target.exists()
+    assert b"saved: 3" in copy(1)
+    names = {os.fsencode(p.relative_to(target)): p.read_bytes() for p in target.rglob("*") if p.is_file()}
+    expect("exact selection", names, {
+        f"{first}/empty".encode(): b"", f"{first}/x".encode(): b"firstlastfirst",
+        max(same).encode() + b"/x/price $1\n\xff": b"last"})
+    saved = contents(target)
+    copy(2, wrapper_line)
+    expect("no overwrite", contents(target), saved)
+    expect("read only", contents(repo), before)
+    # Even a return to the same bytes at a new date changes the required snapshot.
+    r.snapshot(recent, time="2026-01-05T00:00:00Z")
+    refuse(root / "later")
+    assert not (root / "later").exists()
+    r.pack_path(made).unlink()
+    refuse(root / "lost")
+    assert not (root / "lost").exists()
+    assert not any(b" damaged --save " in line for line in report_without_empty(root))
+
+
+def report_without_empty(root):
+    r = Forged(root / "none", PASSWORD)
+    r.finish(r.tree([file("a", "1" * 64)]))
+    return report(r.folder)
+
+
+def interrupted(root):
+    """Change the repository at the first mkdirat, after the selection was accepted."""
+    import errno
+    from watched import watched
+
+    r = Forged(root / "changing", PASSWORD)
+    good = r.blob("data", b"verified")
+    pack = r.close_pack()
+    bad = r.snapshot(r.tree([file("one", "f" * 64)]), time="2025-01-01T00:00:00Z")
+    r.finish(r.tree([file("one", good)]))
+    command, = [line for line in report(r.folder) if b" damaged --save " in line]
+    digest = command.split(b" --save ")[1].split()[0].decode()
+    # Drop a snapshot during the scan. Even the remaining readable copy must have no command.
+    snap = r.folder / "snapshots" / bad
+    original = snap.read_bytes()
+
+    def disappear(process, descriptor, *_):
+        if snap.exists() and Path(os.readlink(f"/proc/{process}/fd/{descriptor}")) == r.pack_path(pack):
+            snap.unlink()
+
+    changed = watched([PROGRAM, "damaged", r.folder], 17, disappear, PASSWORD.encode())
+    expect_ends_well("repository changed", changed, [1])
+    assert b"listing changed" in changed.stdout and b" damaged --save " not in changed.stdout
+    assert not snap.exists()
+    snap.write_bytes(original)
+
+    args = [PROGRAM, "damaged", "--save", digest, "--to"]
+    target = root / "late"
+    part = root / "late.incomplete"
+    with open("/dev/full", "wb") as full:
+        refused = subprocess.run([*args, target, r.folder], input=PASSWORD.encode(), stderr=subprocess.PIPE,
+                                 stdout=full, timeout=60, env={k: v for k, v in os.environ.items() if not k.startswith("RESTIC_")})
+    expect("failed report", refused.returncode, 2)
+    assert not target.exists() and not part.exists()
+
+    fail = root / "full"
+    sync = watched([*args, fail, r.folder], 74, lambda *_: errno.ENOSPC, PASSWORD.encode())
+    expect_ends_well("full disk", sync, [2])
+    assert not fail.exists()
+    assert not list((root / "full.incomplete").rglob("one"))
+
+    # Without an exclusive rename of the final folder, leave the contents staged.
+    no_rename = root / "unsupported"
+    failed = watched([*args, no_rename, r.folder], 316, lambda *_: errno.EINVAL, PASSWORD.encode())
+    expect_ends_well("mount without exclusive rename", failed, [2])
+    assert not no_rename.exists()
+    saved, = (root / "unsupported.incomplete").rglob("one")
+    expect("completed before rename", saved.read_bytes(), b"verified")
+
+    def corrupt(*_):
+        path = r.pack_path(pack)
+        path.write_bytes(b"!" * path.stat().st_size)
+
+    late = watched([*args, target, r.folder], 258, corrupt, PASSWORD.encode())
+    expect_ends_well("late pack damage", late, [2])
+    assert not target.exists() and part.is_dir()
+    assert not list(part.rglob("one"))
+
+
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as directory:
         mixed(Path(directory))
         boundaries(Path(directory))
+        replay(Path(directory))
+        interrupted(Path(directory))
         redundant(Path(directory))
     print("damaged paths and verified snapshots passed")

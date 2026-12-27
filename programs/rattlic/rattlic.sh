@@ -11,4 +11,4 @@ if [ -t 0 ]; then
   trap 'stty "$settings"; trap - INT; kill -INT $$' INT
   stty -echo
 fi
-"$program" "$@"
+RATTLIC_WRAPPER="$0" "$program" "$@"

@@ -194,7 +194,7 @@ impl OpenFolder {
     /// of what is in it, and `config` is only written into folders that this program made. For a restored folder it can only
     /// strike one that is empty.
     pub(crate) fn rename(&self, old: &Path, new: &Path) -> io::Result<()> {
-        match self.rename_exclusive(old, new) {
+        match self.rename_exclusive(old, self, new) {
             Err(error) if matches!(error.raw_os_error(), Some(EINVAL | ENOSYS)) => {}
             answer => return answer,
         }
@@ -208,25 +208,29 @@ impl OpenFolder {
     /// A restored file must never replace another file. Where rename can't refuse an occupied name,
     /// a hard link can. Both names then refer to the same whole file until the old name is removed.
     pub(crate) fn publish_file(&self, old: &Path, new: &Path, expected: Identity) -> io::Result<()> {
-        match self.rename_exclusive(old, new) {
+        self.publish_into(old, self, new, expected)
+    }
+
+    pub(crate) fn publish_into(&self, old: &Path, to: &OpenFolder, new: &Path, expected: Identity) -> io::Result<()> {
+        match self.rename_exclusive(old, to, new) {
             Ok(()) => {
-                if Identity::of(&self.entry(new)?.metadata()?) != expected {
+                if Identity::of(&to.entry(new)?.metadata()?) != expected {
                     return Err(io::Error::other("the restored file was exchanged"));
                 }
                 Ok(())
             }
             Err(error) if matches!(error.raw_os_error(), Some(EINVAL | ENOSYS | EOPNOTSUPP)) => {
                 // Check both names before removing the only copy we wrote.
-                self.hard_link(old, expected, self, new)?;
+                self.hard_link(old, expected, to, new)?;
                 self.remove_file(old)
             }
             Err(error) => Err(error),
         }
     }
 
-    fn rename_exclusive(&self, old: &Path, new: &Path) -> io::Result<()> {
+    fn rename_exclusive(&self, old: &Path, destination: &OpenFolder, new: &Path) -> io::Result<()> {
         let (from, to) = (path_text(old.as_os_str().as_bytes())?, path_text(new.as_os_str().as_bytes())?);
-        done(linux::renameat2(self.descriptor(), &from, self.descriptor(), &to, RENAME_NOREPLACE))
+        done(linux::renameat2(self.descriptor(), &from, destination.descriptor(), &to, RENAME_NOREPLACE))
     }
 
     pub(crate) fn remove_file(&self, name: &Path) -> io::Result<()> {

@@ -33,7 +33,7 @@ usage: rattlic init REPOSITORY
        rattlic versions [--also PATH]... [--read-data] [--save ID|all --to FOLDER] REPOSITORY PATH
        rattlic list [--host HOST] REPOSITORY SNAPSHOT [PATH]
        rattlic check [--read-data] REPOSITORY
-       rattlic damaged REPOSITORY
+       rattlic damaged [--save DIGEST --to FOLDER] REPOSITORY
        rattlic restore [--host HOST] [--skip-space-check] [--path PATH] REPOSITORY SNAPSHOT TARGET
        rattlic forget [--dry-run] REPOSITORY SNAPSHOT...
        rattlic forget [--dry-run] --keep-last N [--keep-tag NAME]... REPOSITORY
@@ -50,6 +50,7 @@ Use `--save all` or `--save ID` with the full 64 digits at the start of a versio
 `--to FOLDER` can make a folder outside the repository if its parent exists. Existing files stay.
 After `--also` or `--to`, use ./ for names starting with --.
 `damaged` reads all data and lists affected file paths with their newest verified copy, if any.
+Use the printed command to save those contents by snapshot in a new folder. A changed selection stops the copy.
 For `backup` give a path on this machine. The program reads its contents too.
 `backup` checks missing entries and empty folders against earlier backups of the same host and paths.
 Read `left out:` too. A disk's lost+found may hold files recovered by fsck.
@@ -231,7 +232,10 @@ fn run(arguments: &[OsString]) -> Result<bool, Failure> {
     if given.path.is_some_and(is_empty) || command == "list" && given.places.get(2).copied().is_some_and(is_empty) {
         return Err("PATH is empty: name something, or give `/` for all".to_string().into());
     }
-    if given.save.is_some() != given.to.is_some() || command != "versions" && (given.save.is_some() || !given.also.is_empty()) {
+    if given.save.is_some() != given.to.is_some()
+        || command != "versions" && !given.also.is_empty()
+        || command != "versions" && command != "damaged" && given.save.is_some()
+    {
         return Err(usage());
     }
     if given.host.is_some() && command != "list" && command != "restore" {
@@ -261,7 +265,7 @@ fn run(arguments: &[OsString]) -> Result<bool, Failure> {
         (b"find", [], None, [folder, name]) => find(folder, name.as_os_str().as_bytes()),
         (b"list", [], None, [folder, snapshot]) => list(folder, snapshot, given.host, Path::new("/")),
         (b"list", [], None, [folder, snapshot, path]) => list(folder, snapshot, given.host, path),
-        (b"damaged", [], None, [folder]) => damaged::run(folder),
+        (b"damaged", [], None, [folder]) => damaged::run(folder, given.save.zip(given.to)),
         (b"check", [], None, [folder]) => print_report(&open(folder)?.check(Depth::Structure), false),
         (b"check", [b"--read-data"], None, [folder]) => print_report(&open(folder)?.check(Depth::Everything), true),
         (b"restore", flags @ ([] | [b"--skip-space-check"]), path, [folder, snapshot, target]) => {
