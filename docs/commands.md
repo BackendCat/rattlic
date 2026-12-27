@@ -333,8 +333,16 @@ times alone do not change the name. Choose a destination that distinguishes all 
 For instance, a disk that ignores case can give two different paths the same name.
 A symbolic link keeps its target. It may now lead nowhere, or a previously dangling link may now lead to a damaged file.
 
-**Private destination.** Restore first makes a folder that only its user can open. Where the disk cannot do that, as
-NTFS as usually mounted, it stops with status 2 before it writes a file. Restore to a Linux file system.
+**Private destination.** Restore first makes a folder that only its user can open. A folder that is open to others,
+or belongs to another account, stops it with status 2 before it writes a file.
+
+The exception is a disk that keeps no permissions of its own, such as exFAT, FAT or NTFS as usually mounted. There
+restore prints `This disk keeps no permissions: everybody who can open it can read the restored files.` before the
+first file. It sets no owners and no permissions, says so in a `left out:` line and returns 1. The other limits of
+the disk still show as `missing:` lines, for instance a symbolic link that it cannot hold, or a time that it keeps
+less exactly. Restore takes a disk for one of these only if the system names it as FAT, exFAT, NTFS, SMB or FUSE, the
+new folder looks like the folder that it lies in, and a change of its permissions changes nothing. A network or FUSE
+disk with access rules of its own is as private as those rules make it.
 
 **Owners.** Restore uses the saved user and group numbers on files, folders and symbolic links.
 Check that these numbers still name the right accounts before sharing anything. The outer target
