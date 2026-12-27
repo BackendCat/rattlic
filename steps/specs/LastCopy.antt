@@ -42,8 +42,16 @@ from std.Logic use ◌⊎◌
 from std.Option use some
 from std.Path use ◌≡◌
 
--- The actual inputs of each decision, including the ids the caller
--- resolved, the proposed survivors and the counts it supplied.
+-- A named request has the resolved ids. A policy request has the
+-- requested count, dates, candidate, proposed survivors, losses and
+-- flags for review, an uncovered file and a hold.
+--
+-- Count a later survivor only for the same host and paths. It must be
+-- unmarked, no later than now and later than the candidate's parent
+-- if that date is known and not in the future. A replacement character
+-- (U+FFFD) in the candidate's host or paths makes the group unclear.
+-- Losing a positive number of files or bytes at least half the total
+-- stops expiry. An uncovered file needs a check for gaps.
 pub data Request : Type 0 where
   named : List Name → Request
   policy : ℕ → forget-Dates → forget-Taken → List forget-Taken → forget-Loss → Bool → Bool → Bool → Request
@@ -88,6 +96,10 @@ pub record Observed (c : Contents) (before : State) (first again : List Name)
   pub correct : (pair : Name × snapshot-Snapshot) → IsAmong pair opened
       → pair.1.tree ≡ c.tree_of pair.0
 
+-- A durable name is present and must survive a power cut. Each needed
+-- key (kind and id) must have a durable index that points to a durable
+-- pack holding the key. Restoring a folder needs its tree, every child
+-- tree and every piece of every file under it.
 abbrev pub Durable : Contents → State → Name → Type 0
 Durable c s z =
     (sure (s.folders snapshot z) ≡ true)

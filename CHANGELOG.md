@@ -6,6 +6,10 @@
   damaged version. For each path it gives the newest snapshot with a verified copy, if any.
   The printed command saves those contents to a new folder. Unreadable directories can hide other files.
   See [damaged](docs/commands.md#damaged).
+- `prune` checks the name on each snapshot read against both listings before walking the trees.
+  A disagreement stops cleanup. When several trees are damaged, the first error shown can change.
+  The [proof for cleanup](docs/guarantees.md#from-forget-to-prune) now follows a kept snapshot
+  from `forget` through an interrupted `prune`. The commands and repository format stay the same.
 
 ## 0.9.0
 

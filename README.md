@@ -239,6 +239,10 @@ recognise one case: a backup that 0.8.0 or older made on top of a copy that was 
 **Removal cannot be undone.** Try `--dry-run` first. Check the repository with
 `check --read-data` before removing anything. If `prune` is stopped, the next one does the rest.
 
+Before `prune` walks the trees, it checks the names of the snapshots it read against two listings.
+If the names differ, it stops. See [what stays after cleanup](docs/guarantees.md#from-forget-to-prune)
+and what the checks can miss.
+
 - If a [gap](docs/commands.md#incomplete-snapshots) remains unaccepted, it tags the snapshot `incomplete`.
   A marked backup can hold the only copy of a file. The comparison includes marked snapshots dated after
   the last unmarked check, excluding future dates. Read the full report before accepting any loss.

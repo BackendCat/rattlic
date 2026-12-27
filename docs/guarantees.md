@@ -210,7 +210,7 @@ folder. An error at the root can stop the backup.
 | `prune` removes no snapshot | proof, and tests for `store` | `snapshots_stay`; `check_kills` in `stopping.py` |
 | If `prune` can't read all that decides, or index files contradict each other, it removes nothing, and names the file | tests | `check_refusals` in `pruning.py`, `check_index_files` in `strange.py` |
 | A pack that no index file names goes only if nothing in it is needed. If it can't be read, it stays, and the rest goes on | proof of the choice, tests | `unnamed_packs`; `check_unlisted_copies` and `check_stray_files` in `strange.py` |
-| If two listings of `snapshots` differ in any name before a removal, `prune` and `forget` refuse it | tests | `check_listings` in `pruning.py` |
+| If two listings of `snapshots` differ in any name before a removal, `prune` and `forget` refuse it | proof for the comparison of snapshot ids, tests for the other names, reads and refusal | `same_snapshots` and `inventory` in `steps/src/inventory.rt`, `check_listings` and `check_substitution` in `pruning.py` |
 | A copied snapshot, and one without a parent beside an older one of its group, is no check for gaps | proof of the decision on what `store` hands over, tests for choosing that | `compared_here`; `check_copied` and `check_origins` in `removing.py` |
 | Each pack goes that has nothing needed, if its header can be read | proof for the supplied unnamed packs with a complete index list and nonempty needs, tests for the rest | `unnamed_packs`; `check_random` in `pruning.py` |
 | The bytes that `prune` names as free, or as grown, are those on the disk | tests | `check_random` and `check_growth` in `pruning.py` |
@@ -248,6 +248,33 @@ It cannot tell whether the user wanted a deletion, whether the system calls
 follow these rules or whether media still return those bytes. The expiry
 decision has separate proofs above. The scan, status and restored bytes on
 disk are tested. A scan cannot protect against damage after the read.
+
+## From forget to prune
+
+**Proof in the [disk model](architecture.md#how-a-prune-ends-well-or-tells).** Start with a snapshot whose
+name is durable. If every request protects it and the checks before `prune` succeed, it stays durable,
+with a durable index entry and pack for every tree and file piece it needs. This includes stopping
+between two removals, a power cut and other programs following the same rules. A pack plan at any
+step of this prune spares *every* copy of a needed piece in the pack descriptions it receives,
+even one missing from the index.
+
+No request may name that snapshot for explicit removal. Each time it comes up for expiry, at least
+one reason must keep it. It has too few later replacements, fails a file or byte loss check, needs
+review, has a tag hold, has an unclear host or path, or lies in the future. The proof uses the dates,
+groups, counts, loss estimates and flags supplied by the program. It cannot decide that a file lost
+with an expired snapshot should have stayed.
+
+See the [statement](../steps/specs/LastCopy.antt) and [proof](../steps/lemmas/LastCopy.antt).
+The two lists together must cover every visible snapshot. The [checked code](../steps/src/inventory.rt)
+requires the same ids in order in both lists and in the named reads. It passes every answer to the walk.
+The walk's guarantee applies when it succeeds. If both lists miss the same file, the comparison
+cannot detect the omission. A writer that ignores the lock can add a file after the last check.
+
+**Tested on disk.** The program must pair each name with the right read, supply all indexes and accurate
+pack descriptions, follow the lock and flush rules and carry out only approved removals. The model assumes
+fixed contents for each name and no conflicting tree texts with the same hash. A header can describe damaged
+data. Run `check --read-data` to read the bytes. See `check_last_copy` and `check_only_good_copy` in
+`tests/pruning.py`.
 
 ## Together
 

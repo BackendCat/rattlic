@@ -202,8 +202,9 @@ values a backup writes, so which name, time or right, is tested against restic's
 5. For index files that name such packs and others, new ones are written, which say the same of the others. The folder is
    synced and listed, and only then the old ones go. After another sync and listing go the packs that nothing names now.
 6. A program that ignores the lock may still have made a snapshot, and a network share can leave a name out of one listing. The names
-   are listed twice in 3 and again before 4 and 5, and if they differ, it stops. `forget` lists them twice before it chooses. That is a
-   net with holes, and no part of the proof.
+   are listed twice in 3 and again before the removal batches in 4 and 5. If they differ, it stops.
+   `forget` lists them twice before it chooses and again before it removes anything. The comparison of ids is proved.
+   No comparison can find a name that every listing missed or a change after the final check.
 
 **What is proved.** `steps` decides what goes. `Cleaning` in `steps/src/prune.rt` gives the lists of files to remove, and
 `forget.rt` those of snapshots. A `Removal` can be made nowhere else.
@@ -216,6 +217,10 @@ values a backup writes, so which name, time or right, is tested against restic's
 - What follows from that over a whole history is in `steps/lemmas/History.antt`. A history (`steps/specs/History.antt`) starts empty and is a
   list of saves, removals by `expire`, and removals by name, with any times in any order, since clocks go wrong. The sums are what `store`
   says: that they are right is tested.
+- The [cleanup theorem](guarantees.md#from-forget-to-prune) starts before `forget`. Under its conditions
+  the snapshot survives until the prune. In step 3, `inventory` in `steps/src/inventory.rt` accepts exactly when the ids
+  in both lists and in the named reads agree in order. Its `walk` passes all the answers to `repository::needs` and
+  gives the result to `Cleaning`. The proof derives the snapshot part of `HasRead` from this and the assumptions below.
 - What each function of `Cleaning` lets go is all that was asked for and may go, each once (`exact`), and it refuses only for a reason
   that its contract names (`reasons`, `refused`). So a program that does nothing would break the contracts too. That a prune as a whole comes to its end is only tested.
 - In any sequence of calls of `Cleaning`, every place that an index file gave for something needed is still given at the end, so
@@ -230,9 +235,11 @@ values a backup writes, so which name, time or right, is tested against restic's
 
 **What it rests on**, besides [what all promises rely on](guarantees.md#what-we-rely-on), and only tests cover:
 
-- `store` does what it tells `steps`: it holds the lock, syncs before it lists, reads and compares all that it listed (`HasRead` in
-  `steps/specs/Cleanup.antt`), and removes just the given files. `Cleaning::new` takes that on trust.
-- The index and snapshot files are read rightly: `read_index` promises nothing.
+- `store` holds the lock, syncs before it lists, compares the other names and removes only the given files.
+- Each visible snapshot occurs in at least one of the two lists. Each named read belongs to its id
+  (`Observed` in `steps/specs/LastCopy.antt`).
+- The index files and the packs they name satisfy `IndexReads` in `steps/specs/Cleanup.antt`. This includes reading
+  every index file and checking the pack headers. It does not check all the data in the packs.
 
 `tests/stopping.py` checks this from outside. It compares the order of the system calls, kills the program at each call that
 changes something, lets each of them fail, cuts the power after each, with all that was not synced kept or lost in every combination, and starts
