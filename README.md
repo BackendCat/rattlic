@@ -209,6 +209,12 @@ If any requested tag is missing from the whole repository, nothing goes. Include
 If anything would expire, even a trial reads all indexed packs and verifies their pieces.
 The real run holds the exclusive lock during that read. A fault stops expiry before removal.
 With ids alone, `forget` skips the rule and that read, and can remove the named snapshots even if a pack is missing.
+**In a synced or network folder, do not run `forget` or `prune` unattended with 0.8.0 or older.** Such storage can show
+an incomplete list of files for a moment. Then a good snapshot, or files that it needs, can go although every command returns 0.
+Run them by hand, and first check that `rattlic snapshots` lists every backup you expect. That lowers the risk but can't rule it out.
+**If you brought snapshots in with `restic copy`, do not use `--keep-last` with 0.8.0 or older on that repository.** A copied
+snapshot counts as checked, although it was compared with another repository. The only copy of a file can then go. Remove by id.
+
 **Removal cannot be undone.** Try `--dry-run` first. Check the repository with
 `check --read-data` before removing anything. If `prune` is stopped, the next one does the rest.
 
