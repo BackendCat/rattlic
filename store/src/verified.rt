@@ -1,0 +1,73 @@
+//! A pack can disappear after a read. Keep what was checked, without holding all its bytes.
+
+use repository::{Id, Named, Seen, size_matches};
+
+#[derive(Drop)]
+pub(crate) struct Evidence {
+    seen: Seen,
+    length: u64,
+}
+
+impl Evidence {
+    pub(crate) fn of(piece: &Named) -> Self
+        ensures { (result.seen.id ≡ piece.now.id) × (result.length ≡ length piece.now.bytes) }
+    {
+        Self { seen: piece.seen(), length: piece.bytes().len() as u64 }
+    }
+}
+
+#[derive(Drop)]
+pub(crate) struct Candidate<'a> {
+    remaining: &'a [Id],
+    bytes: u64,
+}
+
+impl<'a> Candidate<'a> {
+    pub(crate) fn new(pieces: &'a [Id]) -> Self
+        ensures { (result.remaining.now ≡ pieces.now) × (result.bytes ≡ 0) }
+    {
+        Self { remaining: pieces, bytes: 0 }
+    }
+
+    /// A cache hit for the wrong id cannot advance the cursor, even at the same length.
+    pub(crate) fn take(&mut self, piece: &Evidence) -> bool
+        ensures step {
+            result ≡ true → (self.old.remaining.now ≡ [ piece.now.seen.id ] ++ self.new.remaining.now)
+              × (self.new.bytes ≡ self.old.bytes + piece.now.length)
+        }
+        ensures accepted {
+            (rest : _) → self.old.remaining.now ≡ [ piece.now.seen.id ] ++ rest
+            → self.old.bytes + piece.now.length < 2 ^ 64 → result ≡ true
+        }
+        ensures refused { result ≡ false → self.new ≡ self.old }
+    {
+        let Some((id, rest)) = self.remaining.split_first() else { return false };
+        if id != piece.seen.id() {
+            return false;
+        }
+        let Some(end) = self.bytes.checked_add(piece.length) else { return false };
+        self.remaining = rest;
+        self.bytes = end;
+        true
+    }
+
+    pub(crate) fn whole(self, expected: Option<u64>) -> bool
+        ensures { result ≡ true ↔ (self.remaining.now ≡ []) × ((expected ≡ None) ⊎ (expected ≡ Some self.bytes)) }
+    {
+        self.remaining.is_empty() && size_matches(expected, self.bytes)
+    }
+}
+
+/// Snapshot indices increase with time. Keep a later verified version even when an older one failed.
+pub(crate) fn replace(previous: Option<usize>, here: usize, whole: bool) -> bool
+    ensures first { previous ≡ None → result ≡ whole }
+    ensures later { (earlier : ℕ) → previous ≡ Some earlier → (result ≡ true ↔ (whole ≡ true) × (earlier < here)) }
+{
+    if !whole {
+        return false;
+    }
+    match previous {
+        None => true,
+        Some(old) => old < here,
+    }
+}

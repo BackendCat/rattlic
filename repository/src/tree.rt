@@ -23,6 +23,21 @@ pub struct Odd {
     pub number: usize,
     /// What it is called, if that can be read. It may be any bytes.
     pub name: Option<Vec<u8>>,
+    /// Both the type and the quoted spelling of the name could be read.
+    pub file: bool,
+}
+
+impl Odd {
+    /// A file with malformed contents can still have a usable name.
+    pub fn file_name(&self) -> Option<&[u8]>
+        ensures { (name : _) → result ≡ Some name → specs.IsPlainPart name.now }
+    {
+        if !self.file {
+            return None;
+        }
+        let name = self.name.as_ref()?.as_slice();
+        if is_plain_part(name) { Some(name) } else { None }
+    }
 }
 
 /// An entry of a folder.
@@ -92,19 +107,22 @@ pub fn read_tree(text: &[u8]) -> Option<Tree>
         number = number.saturating_add(1);
         match node(entry) {
             Some(node) => nodes.push(node),
-            None => odd.push(Odd { number, name: readable_name(entry) }),
+            None => odd.push(readable_name(entry, number)),
         }
     }
     Some(Tree { nodes, odd })
 }
 
-/// If it is not written as restic does it, it is given as it stands there.
-fn readable_name(entry: &Value) -> Option<Vec<u8>> {
-    let written = field(entry, b"name")?.as_text()?;
-    match unquoted(written) {
-        Some(name) => Some(name),
-        None => Some(written.to_vec()),
-    }
+/// If the name is not written as restic does it, keep the spelling for diagnostics alone.
+fn readable_name(entry: &Value, number: usize) -> Odd {
+    let Some(value) = field(entry, b"name") else { return Odd { number, name: None, file: false } };
+    let Some(written) = value.as_text() else { return Odd { number, name: None, file: false } };
+    let Some(name) = unquoted(written) else { return Odd { number, name: Some(written.to_vec()), file: false } };
+    let file = match field(entry, b"type") {
+        Some(kind) => match kind.as_text() { Some(text) => text == b"file", None => false },
+        None => false,
+    };
+    Odd { number, name: Some(name), file }
 }
 
 fn node(entry: &Value) -> Option<Node>

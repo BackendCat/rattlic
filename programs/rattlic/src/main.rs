@@ -1,5 +1,6 @@
 //! Makes restic repositories and backups in them, lists their snapshots, checks them, restores from them, and removes old ones.
 
+mod damaged;
 mod password;
 mod removing;
 mod versions;
@@ -32,6 +33,7 @@ usage: rattlic init REPOSITORY
        rattlic versions [--also PATH]... [--read-data] [--save ID|all --to FOLDER] REPOSITORY PATH
        rattlic list [--host HOST] REPOSITORY SNAPSHOT [PATH]
        rattlic check [--read-data] REPOSITORY
+       rattlic damaged REPOSITORY
        rattlic restore [--host HOST] [--skip-space-check] [--path PATH] REPOSITORY SNAPSHOT TARGET
        rattlic forget [--dry-run] REPOSITORY SNAPSHOT...
        rattlic forget [--dry-run] --keep-last N [--keep-tag NAME]... REPOSITORY
@@ -47,6 +49,7 @@ Give old paths with `--also`. Use `--read-data` to verify the bytes of all versi
 Use `--save all` or `--save ID` with the full 64 digits at the start of a version line. Each copy is checked.
 `--to FOLDER` can make a folder outside the repository if its parent exists. Existing files stay.
 After `--also` or `--to`, use ./ for names starting with --.
+`damaged` reads all data and lists affected file paths with their newest verified copy, if any.
 For `backup` give a path on this machine. The program reads its contents too.
 `backup` checks missing entries and empty folders against earlier backups of the same host and paths.
 Read `left out:` too. A disk's lost+found may hold files recovered by fsck.
@@ -71,7 +74,7 @@ Names and paths are printed as a shell takes them.
 Only `init`, `backup`, `forget` and `prune` change the repository. `backup` changes and removes nothing that is in it.
 
 ends with 0  all is well, and all was done, also if `find` or a `versions` list finds nothing
-          1  it was done as far as possible, and lines that start with `fault:`, `missing:`, `incomplete:` or `kept:` say what is wrong
+          1  it was done as far as possible, and lines that start with `affected:`, `fault:`, `missing:`, `incomplete:` or `kept:` say what is wrong
           2  it was not done, or not all of it, and the standard error says why and what is there
           4  the repository changed but the report could not be written. Check before repeating
          10  there is no repository
@@ -258,6 +261,7 @@ fn run(arguments: &[OsString]) -> Result<bool, Failure> {
         (b"find", [], None, [folder, name]) => find(folder, name.as_os_str().as_bytes()),
         (b"list", [], None, [folder, snapshot]) => list(folder, snapshot, given.host, Path::new("/")),
         (b"list", [], None, [folder, snapshot, path]) => list(folder, snapshot, given.host, path),
+        (b"damaged", [], None, [folder]) => damaged::run(folder),
         (b"check", [], None, [folder]) => print_report(&open(folder)?.check(Depth::Structure), false),
         (b"check", [b"--read-data"], None, [folder]) => print_report(&open(folder)?.check(Depth::Everything), true),
         (b"restore", flags @ ([] | [b"--skip-space-check"]), path, [folder, snapshot, target]) => {

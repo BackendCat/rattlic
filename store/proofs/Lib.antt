@@ -1,7 +1,7 @@
 from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use suc, zero, ℕ
-pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic
+pub from Rattle.core.specs.Lemmas.Auto use with_lists as default_tactic
 from Rattle.std.specs.System.Linux use ends_at_first_zero
 from Rattle.store.crate.needs use
     lock-next_signal-poll-count-requires-clause-buffer_1_form-goal,

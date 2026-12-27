@@ -1,7 +1,7 @@
 use crate::error::Error;
 use crate::folder::{Packs, Repository, Snapshots};
 use crate::work::in_parallel;
-use repository::{Blob, Checked, Damage, Id, Index, Pack, Seen, Snapshot, is_named};
+use repository::{Blob, Checked, Damage, Id, Index, Named, Pack, Seen, Snapshot, is_named};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
@@ -114,21 +114,26 @@ impl Packs<'_> {
             faults.push(fault);
         }
         if depth == Depth::Everything {
-            match self.whole(&pack.id) {
-                Ok(content) if !is_named(&pack.id, &content) => {
-                    faults.push(Error::damaged(self.repository.pack_path(&pack.id), Damage::Misnamed));
-                }
-                Ok(_) => {}
-                Err(fault) => faults.push(fault),
-            }
-            for blob in &pack.blobs {
-                match self.blob_in(&pack.id, blob) {
-                    Ok(blob) => seen.push(blob.seen()),
-                    Err(fault) => faults.push(fault),
-                }
-            }
+            self.check_bytes(pack, |_, blob| seen.push(blob.seen()), |fault| faults.push(fault));
         }
         (faults, seen)
+    }
+
+    /// A failed pack hash still leaves independently verifiable pieces.
+    pub(crate) fn check_bytes(&mut self, pack: &Pack, mut accept: impl FnMut(&Blob, &Named), mut report: impl FnMut(Error)) {
+        match self.whole(&pack.id) {
+            Ok(content) if !is_named(&pack.id, &content) => {
+                report(Error::damaged(self.repository.pack_path(&pack.id), Damage::Misnamed));
+            }
+            Ok(_) => {}
+            Err(fault) => report(fault),
+        }
+        for blob in &pack.blobs {
+            match self.blob_in(&pack.id, blob) {
+                Ok(opened) => accept(blob, &opened),
+                Err(fault) => report(fault),
+            }
+        }
     }
 
     /// What the pack says itself, if restic takes its size and its header for right.

@@ -1,13 +1,13 @@
 #!/bin/bash
 # Builds the program without proofs, runs its tests, and removes all that they wrote, also when one fails or is interrupted.
-# Usage: tests/run.sh [TEST]..., where a test is readings, reader, find, versions, deep, trouble, damage, metadata, repositories, terminal, backups, history, histories, interrupted, removing, retention, pruning, stopping, strange, parts, short_restore, renewal, mounts, zones, commands, compare, restores, fallback, settled, cuts, years or nightly. Without one, all are run.
+# Usage: tests/run.sh [TEST]..., where a test is readings, reader, find, versions, damaged, deep, trouble, damage, metadata, repositories, terminal, backups, history, histories, interrupted, removing, retention, pruning, stopping, strange, parts, short_restore, renewal, mounts, zones, commands, compare, restores, fallback, settled, cuts, years or nightly. Without one, all are run.
 # They need Python 3.14, restic, and 2 GB in TMPDIR, or 500 MB without `restores`. If RATTLIC_0_3 names the released program of version
 # 0.3.0, `stopping` tries its backup beside a prune. RATTLIC_PROGRAM names a built program to test, such as that of a release.
 # Without it, one is built without proofs. Set RATTLIC_0_4 to the path of rattlic 0.4.0 to include it in histories.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
-[ $# -gt 0 ] || set -- readings reader find versions deep trouble damage metadata repositories terminal backups history histories interrupted removing retention pruning stopping strange parts short_restore renewal mounts zones commands compare restores fallback settled cuts years nightly
+[ $# -gt 0 ] || set -- readings reader find versions damaged deep trouble damage metadata repositories terminal backups history histories interrupted removing retention pruning stopping strange parts short_restore renewal mounts zones commands compare restores fallback settled cuts years nightly
 [ -n "${RATTLIC_PROGRAM:-}" ] || tools/unproved.sh programs/rattlic
 tools/unproved.sh tests/driver
 tools/unproved.sh tests/renewing
@@ -39,7 +39,7 @@ for name; do
     compare) python3 tests/compare.py "$driver" ;;
     renewal) python3 tests/renewal.py "$renewing" ;;
     repositories) python3 tests/repositories.py "$driver" "$program" ;;
-    readings | find | versions | deep | trouble | damage | metadata | terminal | backups | history | interrupted | removing | retention | pruning | stopping | strange | parts | short_restore | mounts | zones | commands | restores | fallback | settled | cuts | years) python3 "tests/$name.py" "$program" ;;
+    readings | find | versions | damaged | deep | trouble | damage | metadata | terminal | backups | history | interrupted | removing | retention | pruning | stopping | strange | parts | short_restore | mounts | zones | commands | restores | fallback | settled | cuts | years) python3 "tests/$name.py" "$program" ;;
     *) echo "there is no test $name" >&2; exit 2 ;;
   esac
 done

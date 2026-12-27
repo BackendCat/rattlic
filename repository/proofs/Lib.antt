@@ -367,10 +367,7 @@ tree-read_tree-loop-entry-preserved known =
                       (inl (node, more, refl, known.node.ensures.read node way.in-Some-node.is,
                         rest))))))
       | inr way ↦
-          let one : tree-Odd = record {
-            number = known.saturating_add-number.result;
-            name = way.readable_name.result;
-          } in
+          let one : tree-Odd = way.readable_name.result in
           let pushed : known.match-node.odd ≡ known.loop-entry.odd ++ [ one ] =
             way.odd-is ∙ way.push-in-None.ensures.value in
           (subst HavePlainNames (sym way.nodes-is) plain,
