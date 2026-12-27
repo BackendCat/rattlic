@@ -212,8 +212,13 @@ With ids alone, `forget` skips the rule and that read, and can remove the named 
 **In a synced or network folder, do not run `forget` or `prune` unattended with 0.8.0 or older.** Such storage can show
 an incomplete list of files for a moment. Then a good snapshot, or files that it needs, can go although every command returns 0.
 Run them by hand, and first check that `rattlic snapshots` lists every backup you expect. That lowers the risk but can't rule it out.
+0.9.0 removes nothing if two of its lists of snapshots differ. That makes the loss less likely, but does not rule it out:
+[a snapshot that every list leaves out](docs/guarantees.md#what-we-do-not-promise) can still lose its files. Check the list with 0.9.0 too.
+
 **If you brought snapshots in with `restic copy`, do not use `--keep-last` with 0.8.0 or older on that repository.** A copied
 snapshot counts as checked, although it was compared with another repository. The only copy of a file can then go. Remove by id.
+0.9.0 does not trust such a snapshot. It keeps its group until you back up the same paths into this repository. It cannot
+recognise one case: a backup that 0.8.0 or older made on top of a copy that was forgotten since.
 
 **Removal cannot be undone.** Try `--dry-run` first. Check the repository with
 `check --read-data` before removing anything. If `prune` is stopped, the next one does the rest.
