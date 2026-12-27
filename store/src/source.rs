@@ -241,10 +241,10 @@ impl<'a> Source<'a> {
 
     /// Resolve folders on the walking thread, keeping the name that went to the worker.
     fn entries(&self, folder: &OpenFolder, path: &Path, names: &[Vec<u8>], depth: usize) -> Result<Vec<Answer>, Error> {
-        let entries = in_parallel(names, || (), |(), name| {
+        let entries = in_parallel(names, || Box::new([0; ATTRIBUTE_BYTES]), |buffer, name| {
             self.watch.go_on()?;
             let child = path.join(OsStr::from_bytes(name));
-            match self.entry(folder, name, &child) {
+            match self.entry(folder, name, &child, buffer) {
                 Ok(entry) => Ok(entry),
                 Err(Failure::Here(error)) => Ok(Entry::Done(Answer::Miss(name.clone(), error))),
                 Err(Failure::Everywhere(error)) => Err(error),
@@ -268,7 +268,7 @@ impl<'a> Source<'a> {
     }
 
     /// Saves whatever has this name, unless it is a folder.
-    fn entry(&self, folder: &OpenFolder, name: &[u8], path: &Path) -> Result<Entry, Failure> {
+    fn entry(&self, folder: &OpenFolder, name: &[u8], path: &Path, buffer: &mut [u8; ATTRIBUTE_BYTES]) -> Result<Entry, Failure> {
         let entry = folder.entry(Path::new(OsStr::from_bytes(name)))?;
         let metadata = entry.metadata()?;
         let content = match metadata.mode() & S_IFMT {
@@ -276,7 +276,7 @@ impl<'a> Source<'a> {
             S_IFSOCK => return Ok(Entry::Done(Answer::Skip(name.to_vec(), Skipped::Socket))),
             S_IFREG => {
                 let file = folder.file_to_read(Path::new(OsStr::from_bytes(name)))?;
-                return Ok(Entry::Done(Answer::Keep(self.file(file, path)?)));
+                return Ok(Entry::Done(Answer::Keep(self.file(file, path, buffer)?)));
             }
             S_IFLNK => {
                 self.saved.lock().unwrap().links += 1;
@@ -289,14 +289,14 @@ impl<'a> Source<'a> {
         if !matches!(content, NewContent::Link(_)) {
             self.saved.lock().unwrap().specials += 1;
         }
-        let mut attributes = self.attributes(&through(&entry), path);
+        let mut attributes = self.attributes(AttributeFile::Path(&through(&entry)), path, buffer);
         if attributes.changed(&metadata, &entry.metadata()?) {
             self.miss(path, Unsaved::Changed);
         }
         Ok(Entry::Done(Answer::Keep(self.node(path, content, &metadata, attributes))))
     }
 
-    fn file(&self, mut file: File, path: &Path) -> Result<NewNode, Failure> {
+    fn file(&self, mut file: File, path: &Path, attribute_buffer: &mut [u8; ATTRIBUTE_BYTES]) -> Result<NewNode, Failure> {
         let before = file.metadata()?;
         if !before.is_file() {
             return Err(io::Error::other("it became something else while it was read").into());
@@ -328,7 +328,7 @@ impl<'a> Source<'a> {
             // Hold at most one small piece per reader. Still read and cut the entire file.
             previous = (named.bytes().len() <= 1 << 20).then_some(named);
         }
-        let mut attributes = self.attributes(&through(&file), path);
+        let mut attributes = self.attributes(AttributeFile::Open(&file), path, attribute_buffer);
         let after = file.metadata()?;
         if attributes.changed(&before, &after) || before.len() != after.len() || modified(&before) != modified(&after) || size != before.len() {
             self.miss(path, Unsaved::Changed);
@@ -379,7 +379,7 @@ impl<'a> Source<'a> {
     fn folder_marks(&self, folder: &OpenFolder, path: &Path) -> io::Result<(Metadata, Attributes)> {
         let file = folder.as_file();
         let before = file.metadata()?;
-        let mut attributes = self.attributes(&through(file), path);
+        let mut attributes = self.attributes(AttributeFile::Path(&through(file)), path, &mut Box::new([0; ATTRIBUTE_BYTES]));
         if attributes.changed(&before, &file.metadata()?) {
             self.miss(path, Unsaved::Changed);
         }
@@ -420,10 +420,10 @@ impl<'a> Source<'a> {
         self.packer.add(Kind::Tree, &Named::after(text, None))
     }
 
-    /// The extended attributes of what this path leads to, among them the access lists. The second path is its name for people.
-    fn attributes(&self, file: &Path, path: &Path) -> Attributes {
+    /// The worker keeps the buffer between entries. Only the bytes returned by each call belong to this file.
+    fn attributes(&self, file: AttributeFile<'_>, path: &Path, buffer: &mut [u8; ATTRIBUTE_BYTES]) -> Attributes {
         let mut attributes = Attributes::default();
-        let names = match read_attribute(file, None) {
+        let names = match read_attribute(&file, None, buffer) {
             Ok(names) => names,
             Err(error) => {
                 self.miss(path, Unsaved::Attributes(error));
@@ -433,7 +433,7 @@ impl<'a> Source<'a> {
         };
         for name in names.split(|byte| *byte == 0).filter(|name| !name.is_empty()) {
             let as_text = str::from_utf8(name).map_err(|_| io::Error::other("the name of one is not UTF-8"));
-            match as_text.and_then(|_| read_attribute(file, Some(name))) {
+            match as_text.and_then(|_| read_attribute(&file, Some(name), buffer)) {
                 Ok(value) => attributes.values.push(repository::Attribute { name: name.to_vec(), value }),
                 Err(error) => {
                     attributes.lost_access |= name == b"system.posix_acl_access";
@@ -481,18 +481,30 @@ fn through(file: &File) -> PathBuf {
     PathBuf::from(format!("/proc/self/fd/{}", file.as_raw_fd()))
 }
 
-/// The value of an attribute, or the names of all, each with a zero at its end. A file system without attributes has none.
-fn read_attribute(file: &Path, name: Option<&[u8]>) -> io::Result<Vec<u8>> {
-    let file = path_text(file.as_os_str().as_bytes())?;
+/// Only a regular file opened for reading can use the descriptor here. O_PATH needs the path through /proc.
+enum AttributeFile<'a> {
+    Open(&'a File),
+    Path(&'a Path),
+}
+
+/// The value of an attribute, or the names of all, each with a zero at its end.
+fn read_attribute(file: &AttributeFile<'_>, name: Option<&[u8]>, buffer: &mut [u8; ATTRIBUTE_BYTES]) -> io::Result<Vec<u8>> {
     let name = name.map(path_text).transpose()?;
-    let mut value = vec![0; ATTRIBUTE_BYTES];
-    let count = match &name {
-        Some(name) => linux::getxattr(&file, name, &mut value),
-        None => linux::listxattr(&file, &mut value),
+    let count = match file {
+        AttributeFile::Open(file) => match &name {
+            Some(name) => linux::fgetxattr(file.as_raw_fd() as u32, name, buffer),
+            None => linux::flistxattr(file.as_raw_fd() as u32, buffer),
+        },
+        AttributeFile::Path(path) => {
+            let file = path_text(path.as_os_str().as_bytes())?;
+            match &name {
+                Some(name) => linux::getxattr(&file, name, buffer),
+                None => linux::listxattr(&file, buffer),
+            }
+        }
     };
     done(count)?;
-    value.truncate(count as usize);
-    Ok(value)
+    Ok(buffer[..count as usize].to_vec())
 }
 
 pub(crate) fn leads_to(link: &File) -> io::Result<Vec<u8>> {

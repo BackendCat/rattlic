@@ -94,7 +94,8 @@ def check_link_failure(parent):
 
 
 ACCESS, DEFAULT = "system.posix_acl_access", "system.posix_acl_default"
-FSETXATTR, GETXATTR = 190, 191
+FSETXATTR, GETXATTR, FGETXATTR = 190, 191, 193
+LISTXATTR, FLISTXATTR = 194, 196
 
 
 def acl(owner=6):
@@ -117,7 +118,7 @@ def check_changed_acl(parent):
             os.removexattr(source, ACCESS)
             changed = True
 
-    run = watched([PROGRAM, "backup", repo, source], 194, drop, PASSWORD.encode())
+    run = watched([PROGRAM, "backup", repo, source], LISTXATTR, drop, PASSWORD.encode())
     snapshot, = json.loads(restic(repo, "snapshots", "--json"))
     saved, = json.loads(restic(repo, "cat", "tree", f"{snapshot['id']}:{source.parent}"))["nodes"]
     expect("old mask with a new ACL", (saved["mode"] & 0o077, run.returncode, b"changing" in run.stdout), (0, 1, True))
@@ -204,6 +205,51 @@ def attribute(name, value):
     return {"name": name, "value": base64.b64encode(value).decode()}
 
 
+def check_attribute_buffer(parent):
+    """One worker reads long, short and empty lists and values in succession."""
+    source, repo = parent / "adjacent", parent / "adjacent-repo"
+    source.mkdir()
+    wanted = {
+        "a": {"user.long": bytes(range(256)) * 4, "user.another": b"second"},
+        "b": {"user.x": b"x"},
+        "c": {},
+        "d": {"user.empty": b""},
+    }
+    for name, attributes in wanted.items():
+        file = source / name
+        file.touch()
+        for key, value in attributes.items():
+            os.setxattr(file, key, value)
+    Forged(repo, PASSWORD)
+    buffers = set()
+    lists, values = [], []
+
+    def observe(call, process, fd, *args):
+        if call == FLISTXATTR:
+            buffer, size = args[:2]
+            lists.append(size)
+        else:
+            buffer, size = args[1:3]
+            values.append(size)
+        buffers.add(buffer)
+
+    cpus = os.sched_getaffinity(0)
+    try:
+        os.sched_setaffinity(0, {min(cpus)})
+        run = watched_calls([PROGRAM, "backup", repo, source], [FLISTXATTR, FGETXATTR], observe, PASSWORD.encode())
+    finally:
+        os.sched_setaffinity(0, cpus)
+    expect("save adjacent attributes", (run.returncode, run.stderr), (0, b""))
+    snapshot, = json.loads(restic(repo, "snapshots", "--json"))
+    entries = json.loads(restic(repo, "cat", "tree", f"{snapshot['id']}:{source}"))["nodes"]
+    found = {entry["name"]: {a["name"]: base64.b64decode(a["value"]) for a in entry.get("extended_attributes", [])}
+             for entry in entries}
+    expect("only the attributes read for each file", found, wanted)
+    expect("one full list on each open file", lists, [65536] * len(wanted))
+    expect("one full read per value", values, [65536] * sum(map(len, wanted.values())))
+    expect("one buffer for this worker", len(buffers), 1)
+
+
 def check_alias_retry(parent):
     it = Forged(parent / "symlinks", PASSWORD)
     it.finish(it.tree([node(name, "symlink", linktarget="destination", links=2, inode=4, device_id=1) for name in ("a", "b")]))
@@ -243,7 +289,7 @@ def check_list_failure(parent):
     source.touch()
     os.setxattr(source, ACCESS, acl())
     restic(repo, "init")
-    run = watched([PROGRAM, "backup", repo, source], 194, lambda *_: errno.ENOTSUP, PASSWORD.encode())
+    run = watched_calls([PROGRAM, "backup", repo, source], [LISTXATTR, FLISTXATTR], lambda *_: errno.ENOTSUP, PASSWORD.encode())
     expect("attribute list unavailable", (run.returncode, b"list-failed" in run.stdout), (1, True))
     snapshot, = json.loads(restic(repo, "snapshots", "--json"))
     saved, = json.loads(restic(repo, "cat", "tree", f"{snapshot['id']}:{source.parent}"))["nodes"]
@@ -312,11 +358,11 @@ def check_lost_acl(parent):
     os.setxattr(source, ACCESS, acl())
     restic(repo, "init")
 
-    def deny(process, path, name, *_):
+    def deny(call, process, file, name, *_):
         if text_at(process, name) == ACCESS.encode():
             return errno.ENOTSUP
 
-    run = watched([PROGRAM, "backup", repo, source], GETXATTR, deny, PASSWORD.encode())
+    run = watched_calls([PROGRAM, "backup", repo, source], [GETXATTR, FGETXATTR], deny, PASSWORD.encode())
     expect("listed but unreadable ACL", (run.returncode, b"restricted" in run.stdout), (1, True))
     snapshot, = json.loads(restic(repo, "snapshots", "--json"))
     saved, = json.loads(restic(repo, "cat", "tree", f"{snapshot['id']}:{source.parent}"))["nodes"]
@@ -538,7 +584,7 @@ def check_folder_mode(parent):
 
 
 with tempfile.TemporaryDirectory() as temp:
-    for check in (check_links, check_identity, check_link_failure, check_attributes, check_bad_attributes, check_acl_failure, check_lost_acl,
+    for check in (check_links, check_identity, check_link_failure, check_attributes, check_attribute_buffer, check_bad_attributes, check_acl_failure, check_lost_acl,
                   check_owners, check_inherited, check_shared_failure, check_alias_retry, check_readonly_acl, check_list_failure,
                   check_denied_owner, check_readable_without_root, check_open_folder, check_invalid_owner, check_omissions, check_live_socket, check_folder_mode,
                   check_changed_acl, check_swapped_link, check_hidden_default, check_mixed_attributes):
