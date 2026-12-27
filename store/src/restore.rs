@@ -3,7 +3,7 @@ use crate::error::{Error, entry};
 use crate::folder::{Found, Packs, Repository, Top};
 use crate::listing::WholeIndex;
 use crate::open_folder::{Identity, OpenFolder, done};
-use crate::room::{Extent, Free, Room};
+use crate::room::{Extent, Free, Room, kind_of};
 use crate::work::in_parallel;
 use repository::restore::{Action, Part, Pending, Receipt, add_parts, is_hole, judge, share_write, success, write_of};
 use repository::{Content, Id, Index, Kind, Named, Piece, Time, Tree, Unplaced, open_tree, size_of};
@@ -38,6 +38,14 @@ const EILSEQ: i32 = 84;
 const EOPNOTSUPP: i32 = 95;
 const EDQUOT: i32 = 122;
 
+/// The kinds of file system on which a folder may not be private although it was asked for. FAT and exFAT keep no owners
+/// and permissions. NTFS, SMB and FUSE keep them or not, as they were mounted.
+const MSDOS: u64 = 0x4d44;
+const EXFAT: u64 = 0x2011_bab0;
+const NTFS: [u64; 2] = [0x7366_746e, 0x5346_544e];
+const SMB: [u64; 2] = [0xff53_4d42, 0xfe53_4d42];
+const FUSE: u64 = 0x6573_5546;
+
 /// What was restored, and all that was not although the snapshot has it.
 pub struct Restored {
     /// Where it is: the target, or if something is missing the folder beside it whose name ends in `.incomplete`.
@@ -59,6 +67,8 @@ pub struct Restored {
     pub left_out: Vec<(PathBuf, LeftOut)>,
     /// Failures grouped by the requested user and group.
     pub owners: BTreeMap<(u32, u32), usize>,
+    /// The disk keeps no permissions, so no owner and no permissions were set.
+    pub open_disk: bool,
 }
 
 pub enum Missing {
@@ -184,6 +194,8 @@ struct Root<'a> {
     /// Trees that could not be read when it was looked how much room the restore needs.
     unmeasured: BTreeSet<Id>,
     single: Option<(&'a Found, &'a Path)>,
+    open_disk: bool,
+    may_have_no_lists: bool,
 }
 
 impl Repository {
@@ -191,7 +203,15 @@ impl Repository {
     /// must not exist. It appears under this name only when all is restored and the system says that it is on the disk. Until
     /// then it has the name `target.incomplete`, and keeps that if something is missing or an error stops the restore. Every
     /// byte that is written had the hash that names it.
-    pub fn restore(&self, found: &Found, from: &Path, target: &Path, room: Room) -> Result<Restored, Error> {
+    ///
+    /// The new folder must be private: this account's, with no rights for others. The one exception is a disk that keeps no
+    /// permissions of its own, of which `on_open_disk` tells before anything is written into the folder. That is taken for
+    /// true only of the kinds of file system above, if the new folder looks like the one that it lies in and a change of
+    /// its permissions changes nothing. On every other kind, such as ext4, btrfs, XFS and tmpfs, a folder that is not
+    /// private is refused. Not covered: a mount of these kinds that claims to have changed nothing but lets others in by
+    /// rules of its own, such as a server's, is as private as that server makes it.
+    pub fn restore(&self, found: &Found, from: &Path, target: &Path, room: Room, on_open_disk: impl Fn())
+        -> Result<Restored, Error> {
         let target = self.target(target)?;
         let listing = self.listing();
         let mut faults = Vec::new();
@@ -206,8 +226,15 @@ impl Repository {
         // `sync` tells of all writes that fail from here on.
         let folder = target.parent.folder(name_of(path)).map_err(|error| in_file(path, error))?;
         let single = matches!(&top, Top::One(_)).then_some((found, from));
-        let root = Root { folder, path, room, unmeasured, single };
+        let kind = kind_of(&folder).map_err(|error| in_file(path, error))?;
+        let open_disk = keeps_no_permissions(kind, &folder, &target.parent).map_err(|error| in_file(path, error))?;
+        if open_disk {
+            on_open_disk();
+        }
+        let may_have_no_lists = kind == FUSE || NTFS.contains(&kind) || SMB.contains(&kind);
+        let root = Root { folder, path, room, unmeasured, single, open_disk, may_have_no_lists };
         let mut restored = Restored::new(path, faults, unlisted_packs);
+        restored.open_disk = open_disk;
         let mut work = Work::default();
         if let Err(error) = self.write(&index, top, &root, &mut restored, &mut work) {
             let unfinished = work.files.iter().filter(|file| !file.published).map(|file| {
@@ -254,11 +281,14 @@ impl Repository {
 
     /// Writes all, waits until it is on the disk, and lists what is missing.
     fn write(&self, index: &Index, top: Top, root: &Root, restored: &mut Restored, work: &mut Work) -> Result<(), Error> {
-        let metadata = root.folder.as_file().metadata().map_err(|error| in_file(root.path, error))?;
-        if metadata.mode() & 0o077 != 0 || metadata.uid() != linux::geteuid() as u32 {
-            return Err(in_file(root.path, io::Error::other("the new folder is not private")));
+        if !root.open_disk {
+            let metadata = root.folder.as_file().metadata().map_err(|error| in_file(root.path, error))?;
+            if metadata.mode() & 0o077 != 0 || metadata.uid() != linux::geteuid() as u32 {
+                return Err(in_file(root.path, io::Error::other("the new folder is not private")));
+            }
+            attributes::clear_inherited(root.folder.as_file(), root.may_have_no_lists)
+                .map_err(|error| in_file(root.path, error))?;
         }
-        attributes::clear_inherited(root.folder.as_file()).map_err(|error| in_file(root.path, error))?;
         let pending = self.make_entries(index, top, root, restored, work)?;
         let marks = self.fill(index, work, 0, root, restored)?;
 
@@ -311,6 +341,7 @@ impl Repository {
                     }
                 }
                 if let Some(ids) = finish.extras.owner
+                    && !root.open_disk
                     && let Err(error) = set_owner(&link, ids)
                 {
                     for name in std::iter::once(place).chain(shared.iter().copied()) {
@@ -354,7 +385,7 @@ impl Repository {
             let Some(finish) = &folder.finish else { continue };
             let parent = open.at(root, &work.folders, folder.place.parent)?;
             let child = parent.folder(&folder.place.name).map_err(|error| in_file(&root.path.join(folder.place.path(&work.folders)), error))?;
-            match finish.apply(child.as_file()) {
+            match finish.apply(child.as_file(), root.open_disk) {
                 Ok(Some(what)) => restored.add_missing(&folder.place.path(&work.folders), what),
                 Ok(None) => (),
                 Err(error) => restored.miss(root, &folder.place.path(&work.folders), error, Missing::Marks)?,
@@ -645,7 +676,7 @@ impl Repository {
                         file.published = true;
                         restored.files += 1;
                         restored.bytes += written;
-                        whole.unmarked = match file.finish.apply(&ready) {
+                        whole.unmarked = match file.finish.apply(&ready, root.open_disk) {
                             Ok(missing) => missing,
                             Err(error) if is_about_one_entry(&error) => Some(Missing::Marks(error)),
                             Err(error) => return Err(failure(error)),
@@ -904,7 +935,13 @@ fn set_owner(file: &File, ids: (u32, u32)) -> io::Result<()> {
 }
 
 impl Finish {
-    fn apply(&self, file: &File) -> io::Result<Option<Missing>> {
+    fn apply(&self, file: &File, open_disk: bool) -> io::Result<Option<Missing>> {
+        // Owners and permissions can't be set on such a disk, which was said once for all entries.
+        if open_disk {
+            let lost = attributes::apply(file, self.extras.attributes.as_deref()).map_or_else(Some, |(_, lost)| lost);
+            set_modified(file, self.modified)?;
+            return Ok(lost.map(Missing::Attributes));
+        }
         if let Some(ids) = self.extras.owner {
             let made_by = file.metadata()?.uid();
             if let Err(error) = set_owner(file, ids) {
@@ -949,7 +986,7 @@ impl Finish {
 impl Restored {
     /// Includes faults even when every file could be restored.
     pub fn succeeded(&self) -> bool {
-        success(self.missing.len(), self.faults.len())
+        success(self.missing.len(), self.faults.len()) && !self.open_disk
     }
 
     fn new(folder: &Path, faults: Vec<Error>, unlisted_packs: usize) -> Restored {
@@ -965,6 +1002,7 @@ impl Restored {
             unlisted_packs,
             left_out: Vec::new(),
             owners: BTreeMap::new(),
+            open_disk: false,
         }
     }
 
@@ -1019,6 +1057,35 @@ impl Restored {
             }
         }
     }
+}
+
+/// Whether the folder that was just made lies on a disk that keeps no permissions. A folder that somebody else put in its
+/// place on a disk that does keep them must not pass: there, changing our own folder's permissions works, and changing
+/// another's is refused.
+fn keeps_no_permissions(kind: u64, folder: &OpenFolder, above: &OpenFolder) -> io::Result<bool> {
+    let by_design = kind == MSDOS || kind == EXFAT;
+    if !(by_design || kind == FUSE || NTFS.contains(&kind) || SMB.contains(&kind)) {
+        return Ok(false);
+    }
+    let looks = |file: &File| file.metadata().map(|m| (m.dev(), m.uid(), m.gid(), m.mode() & 0o7777));
+    let file = folder.as_file();
+    let before = looks(file)?;
+    let (device, user, group, mode) = looks(above.as_file())?;
+    // A setgid bit of the folder above comes with the new one.
+    if (before.0, before.1, before.2, before.3 & 0o777) != (device, user, group, mode & 0o777) {
+        return Ok(false);
+    }
+    let other = if before.3 & 0o777 == 0o500 { 0o700 } else { 0o500 };
+    let refused = match file.set_permissions(Permissions::from_mode(other)) {
+        Ok(()) => false,
+        Err(error) if error.raw_os_error() == Some(EPERM) => true,
+        Err(error) => return Err(error),
+    };
+    if looks(file)? != before {
+        file.set_permissions(Permissions::from_mode(before.3))?;
+        return Ok(false);
+    }
+    Ok(!refused || by_design || before.1 == linux::geteuid() as u32)
 }
 
 fn is_about_one_entry(error: &io::Error) -> bool {

@@ -386,7 +386,11 @@ fn restore(folder: &Path, snapshot: &Path, host: Option<&[u8]>, from: &Path, tar
     let found = chosen(&snapshots, snapshot.as_os_str().as_bytes(), host)?;
     let what = format!("restoring {}", described(found, digits(&snapshots.ids, LEAST_DIGITS)));
     print(&[what].into_iter().chain(as_unfinished(&snapshots.unfinished)).collect::<Vec<_>>())?;
-    let mut restored = repository.restore(found, from, target, room)?;
+    // The report says it again in other words, so a line that can't be written here is not lost.
+    let warn = || {
+        let _ = print(&["This disk keeps no permissions: everybody who can open it can read the restored files.".to_string()]);
+    };
+    let mut restored = repository.restore(found, from, target, room, warn)?;
     restored.faults.extend(snapshots.faults);
     print_restored(&restored, from)
 }
@@ -665,6 +669,9 @@ fn print_restored(restored: &Restored, from: &Path) -> Result<bool, Failure> {
     }
     for ((user, group), count) in &restored.owners {
         lines.push(format!("left out: the owner of {count} of the entries, user {user} and group {group}"));
+    }
+    if restored.open_disk {
+        lines.push("left out: the owners and permissions of all entries: this disk keeps none".to_string());
     }
     lines.extend(as_faults(&restored.faults));
     for (path, what) in &restored.missing {

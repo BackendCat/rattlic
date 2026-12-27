@@ -102,6 +102,13 @@ impl Extent {
     }
 }
 
+/// The number that the kernel gives the kind of file system that the folder is on.
+pub(crate) fn kind_of(folder: &OpenFolder) -> io::Result<u64> {
+    let mut statistics = [0; STATFS_BYTES];
+    done(std::os::linux::fstatfs(folder.descriptor(), &mut statistics))?;
+    Ok(u64::from_le_bytes(statistics[..8].try_into().unwrap()))
+}
+
 impl Free {
     /// Of the file system that the folder is on.
     pub(crate) fn around(folder: &OpenFolder) -> io::Result<Free> {

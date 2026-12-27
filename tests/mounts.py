@@ -16,7 +16,11 @@ from watched import watched
 
 FSYNC, MKDIRAT, RENAMEAT2 = 74, 258, 316
 # A shell command that mounts the image, does the same as on any other mount, and removes the mount with its name space.
-IN_IMAGE = 'mkntfs -q -F "$1" > /dev/null 2>&1 && ntfs-3g "$1" "$2" && python3 "$3" --at "$2" "$4"; status=$?; umount "$2"; exit $status'
+IN_IMAGE = ('mkntfs -q -F "$1" > /dev/null 2>&1 && ntfs-3g -o "$5" "$1" "$2" && python3 "$3" --at "$2" "$4" "$5"; '
+            'status=$?; umount "$2"; exit $status')
+# As `ntfs-3g` mounts it by default it keeps no permissions, and with the option it does.
+OPEN, KEEPING = "rw", "permissions"
+OPEN_DISK = b"This disk keeps no permissions: everybody who can open it can read the restored files."
 
 
 def refusing(number):
@@ -28,9 +32,9 @@ def refusing(number):
     return run
 
 
-def check_all(what, run, folder, destination=None):
-    """Makes a repository in this folder, backs up twice, and restores into the destination, or else into the folder."""
-    source, repository, restored = folder / "source", folder / "repository", (destination or folder) / "restored"
+def check_all(what, run, folder, is_open=False):
+    """Makes a repository in this folder, backs up twice, and restores. On an open disk the restore says so."""
+    source, repository, restored = folder / "source", folder / "repository", folder / "restored"
     source.mkdir()
     for i in range(3):
         (source / f"file {i}").write_bytes(random.randbytes(1000))
@@ -40,7 +44,9 @@ def check_all(what, run, folder, destination=None):
     restic(repository, "backup", source)
     restic(repository, "check", "--read-data")
     done = run("restore", "--path", source, repository, "latest", restored)
-    expect(f"{what}: restore", (restored / "source" / "file 1").read_bytes(), (source / "file 1").read_bytes())
+    expect(f"{what}: restore", (done.returncode, done.stderr, done.stdout.count(OPEN_DISK)), (int(is_open), b"", int(is_open)))
+    for i in range(3):
+        expect(f"{what}: file {i}", (restored / "source" / f"file {i}").read_bytes(), (source / f"file {i}").read_bytes())
     return repository
 
 
@@ -73,13 +79,7 @@ def check_failing_init(parent):
 
 
 if len(sys.argv) > 3:
-    # NTFS as `ntfs-3g` mounts it can't keep a folder private, so restore writes nothing there. The repository may lie on it.
-    disk = pathlib.Path(sys.argv[2])
-    with tempfile.TemporaryDirectory() as linux:
-        repository = check_all("on the mount", program, disk, pathlib.Path(linux))
-    run = program("restore", repository, "latest", disk / "restored")
-    expect("onto a disk that keeps no folder private",
-           (run.returncode, b"not private" in run.stderr, list((disk / "restored.incomplete").iterdir())), (2, True, []))
+    check_all("on the mount", program, pathlib.Path(sys.argv[2]), is_open=sys.argv[3] == OPEN)
     sys.exit()
 
 with tempfile.TemporaryDirectory() as parent:
@@ -103,8 +103,10 @@ with tempfile.TemporaryDirectory() as parent:
         # Ubuntu's `ntfs-3g` sets its groups, which needs more ids than the one that every user can map.
         more_ids = ["unshare", "--mount", "--map-root-user", "--map-auto"]
         unshare = more_ids if subprocess.run([*more_ids, "true"], capture_output=True).returncode == 0 else ["unshare", "-Urm"]
-        run = subprocess.run([*unshare, "sh", "-c", IN_IMAGE, "sh", image, mount, __file__, PROGRAM], capture_output=True)
-        expect("on NTFS", (run.returncode, run.stderr), (0, b""))
-        print("a repository on NTFS works, and restic reads it")
+        for options in (OPEN, KEEPING):
+            run = subprocess.run([*unshare, "sh", "-c", IN_IMAGE, "sh", image, mount, __file__, PROGRAM, options],
+                                 capture_output=True)
+            expect(f"on NTFS, {options}", (run.returncode, run.stderr), (0, b""))
+        print("a repository on NTFS works, restic reads it, and a restore onto NTFS says when it is open to everybody")
     else:
         print("not tried on NTFS: `ntfs-3g`, `mkntfs` or `unshare` is missing")

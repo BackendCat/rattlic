@@ -431,6 +431,54 @@ def check_readable_without_root(parent):
     remove(out)
 
 
+OPENAT, FCHMOD, FSTATFS = 257, 91, 138
+EXFAT = 0x2011BAB0
+OPEN_DISK = b"This disk keeps no permissions: everybody who can open it can read the restored files."
+
+
+def check_open_folder(parent):
+    """A folder that is not private is taken only on a disk that keeps no permissions, and said so. Here the disk is a lie:
+    the kernel says that it is exFAT, and a change of permissions does nothing."""
+    it = Forged(parent / "open", PASSWORD)
+    it.finish(it.tree([node("data", "file", content=[it.blob("data", b"saved")], mode=0o600, uid=123400, gid=456700)]))
+    above = parent / "everybody"
+    above.mkdir()
+    above.chmod(0o777)
+    target, out = above / "out", above / "out.incomplete"
+
+    def restore(is_exfat, keeps_permissions, mode):
+        """The folder comes out with this mode, as if the disk or somebody else had seen to that."""
+        def act(number, process, first, second, *_):
+            if number == OPENAT and text_at(process, second) == b"out.incomplete" and out.is_dir():
+                out.chmod(mode)
+            elif number == FSTATFS and is_exfat:
+                with open(f"/proc/{process}/mem", "r+b") as memory:
+                    memory.seek(second)
+                    memory.write(EXFAT.to_bytes(8, "little"))
+                return 0
+            elif number == FCHMOD and not keeps_permissions:
+                return 0
+        run = watched_calls([PROGRAM, "restore", it.folder, "latest", target], [OPENAT, FCHMOD, FSTATFS], act,
+                            PASSWORD.encode())
+        for folder in (out, target):
+            if folder.exists():
+                folder.chmod(0o700)
+        return run
+
+    for what, case in [("an open folder", (False, True, 0o777)), ("one that claims to keep its mode", (False, False, 0o777)),
+                       ("exFAT that keeps permissions after all", (True, True, 0o777)),
+                       ("one unlike the folder above", (True, False, 0o775))]:
+        run = restore(*case)
+        expect(what, (run.returncode, b"not private" in run.stderr, OPEN_DISK in run.stdout, target.exists(), os.listdir(out)),
+               (2, True, False, False, []))
+        remove(out)
+    run = restore(True, False, 0o777)
+    expect("a disk without permissions", (run.returncode, run.stdout.count(OPEN_DISK), b"missing: " in run.stdout,
+                                          b"left out: the owners and permissions" in run.stdout), (1, 1, False, True))
+    expect("said before the files", run.stdout.index(OPEN_DISK) < run.stdout.index(b"1 file with 5 bytes"), True)
+    expect("all is there", (target / "data").read_bytes(), b"saved")
+
+
 def check_invalid_owner(parent):
     it = Forged(parent / "bad-ids", PASSWORD)
     it.finish(it.tree([node("user", "file", content=[], uid=2**32-1, gid=4),
@@ -492,7 +540,7 @@ def check_folder_mode(parent):
 with tempfile.TemporaryDirectory() as temp:
     for check in (check_links, check_identity, check_link_failure, check_attributes, check_bad_attributes, check_acl_failure, check_lost_acl,
                   check_owners, check_inherited, check_shared_failure, check_alias_retry, check_readonly_acl, check_list_failure,
-                  check_denied_owner, check_readable_without_root, check_invalid_owner, check_omissions, check_live_socket, check_folder_mode,
+                  check_denied_owner, check_readable_without_root, check_open_folder, check_invalid_owner, check_omissions, check_live_socket, check_folder_mode,
                   check_changed_acl, check_swapped_link, check_hidden_default, check_mixed_attributes):
         check(pathlib.Path(temp))
         print(check.__name__, "passed")

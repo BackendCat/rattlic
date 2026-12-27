@@ -15,8 +15,9 @@ const ENODATA: i32 = 61;
 const ENOTSUP: i32 = 95;
 
 /// Clear both inherited ACLs on the new outer folder before it has children.
-/// The saved default ACLs go on only after the last child has been created.
-pub(crate) fn clear_inherited(file: &File) -> io::Result<()> {
+/// The saved default ACLs go on only after the last child has been created. `may_have_none` says that the file system is
+/// of a kind that may have no access lists at all, so that it is enough if it says so.
+pub(crate) fn clear_inherited(file: &File, may_have_none: bool) -> io::Result<()> {
     let fd = file.as_raw_fd() as u32;
     for attribute in [DEFAULT, ACCESS] {
         let name = path_text(attribute)?;
@@ -29,7 +30,7 @@ pub(crate) fn clear_inherited(file: &File) -> io::Result<()> {
         };
         match done(linux::fgetxattr(fd, &name, &mut [0; 256])) {
             Err(error) if error.raw_os_error() == Some(ENODATA) => (),
-            Err(error) if error.raw_os_error() == Some(ENOTSUP) && cleared => (),
+            Err(error) if error.raw_os_error() == Some(ENOTSUP) && (cleared || may_have_none) => (),
             Err(error) => return Err(error),
             Ok(()) => return Err(io::Error::other("the file system kept an inherited access list")),
         }
