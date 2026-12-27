@@ -333,6 +333,9 @@ times alone do not change the name. Choose a destination that distinguishes all 
 For instance, a disk that ignores case can give two different paths the same name.
 A symbolic link keeps its target. It may now lead nowhere, or a previously dangling link may now lead to a damaged file.
 
+**Private destination.** Restore first makes a folder that only its user can open. Where the disk cannot do that, as
+NTFS as usually mounted, it stops with status 2 before it writes a file. Restore to a Linux file system.
+
 **Owners.** Restore uses the saved user and group numbers on files, folders and symbolic links.
 Check that these numbers still name the right accounts before sharing anything. The outer target
 stays private to the account doing the restore. On Linux, root can normally restore other owners.

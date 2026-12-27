@@ -28,9 +28,9 @@ def refusing(number):
     return run
 
 
-def check_all(what, run, folder):
-    """Makes a repository in this folder, backs up twice, and restores."""
-    source, repository, restored = folder / "source", folder / "repository", folder / "restored"
+def check_all(what, run, folder, destination=None):
+    """Makes a repository in this folder, backs up twice, and restores into the destination, or else into the folder."""
+    source, repository, restored = folder / "source", folder / "repository", (destination or folder) / "restored"
     source.mkdir()
     for i in range(3):
         (source / f"file {i}").write_bytes(random.randbytes(1000))
@@ -73,7 +73,13 @@ def check_failing_init(parent):
 
 
 if len(sys.argv) > 3:
-    check_all("on the mount", program, pathlib.Path(sys.argv[2]))
+    # NTFS as `ntfs-3g` mounts it can't keep a folder private, so restore writes nothing there. The repository may lie on it.
+    disk = pathlib.Path(sys.argv[2])
+    with tempfile.TemporaryDirectory() as linux:
+        repository = check_all("on the mount", program, disk, pathlib.Path(linux))
+    run = program("restore", repository, "latest", disk / "restored")
+    expect("onto a disk that keeps no folder private",
+           (run.returncode, b"not private" in run.stderr, list((disk / "restored.incomplete").iterdir())), (2, True, []))
     sys.exit()
 
 with tempfile.TemporaryDirectory() as parent:

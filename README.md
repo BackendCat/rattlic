@@ -277,6 +277,8 @@ cost of opening the repository can change the result.
 - Restore uses numeric owners and groups, including on symbolic links. If it cannot set them,
   it names the entries, keeps `TARGET.incomplete` and returns 1. Restoring another account's
   files usually needs root. [Details](docs/commands.md#restore).
+- Restore writes nothing, with status 2, where its new folder cannot be private, as on NTFS as usually mounted.
+  Restore to a Linux file system and copy from there. The repository may lie on such a disk.
 - Restore keeps sticky bits and setgid on folders. It skips devices, sockets, pipes,
   all setuid bits and setgid on files. **For scripts**, these omissions now mean status 1
   and `TARGET.incomplete`. Each has both a `left out:` and a `missing:` line.
