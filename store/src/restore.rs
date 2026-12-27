@@ -905,16 +905,18 @@ fn set_owner(file: &File, ids: (u32, u32)) -> io::Result<()> {
 
 impl Finish {
     fn apply(&self, file: &File) -> io::Result<Option<Missing>> {
-        if let Some(ids) = self.extras.owner
-            && let Err(error) = set_owner(file, ids)
-        {
-            // It stays with the account that restores, which gets the saved rights of an owner. Who the group and others
-            // would be is unknown. A file system that gave it to somebody else gets no rights for them.
-            let ours = file.metadata()?.uid() == linux::geteuid() as u32;
-            file.set_permissions(Permissions::from_mode(if ours { self.permissions & 0o700 } else { 0 }))?;
-            let time = set_modified(file, self.modified).err().map(|error| format!(". {error}")).unwrap_or_default();
-            let why = format!("{error}. Only the owner's permissions were kept. Extended attributes were withheld{time}");
-            return Ok(Some(Missing::Owner(ids, io::Error::other(why))));
+        if let Some(ids) = self.extras.owner {
+            let made_by = file.metadata()?.uid();
+            if let Err(error) = set_owner(file, ids) {
+                // It stays with the account that restores, which gets the saved rights of an owner. Who the group and others
+                // would be is unknown. A file system that gave it to somebody else gets no rights for them. The user number
+                // of this process says nothing here, since a mount can show another one for what the process makes.
+                let ours = file.metadata()?.uid() == made_by;
+                file.set_permissions(Permissions::from_mode(if ours { self.permissions & 0o700 } else { 0 }))?;
+                let time = set_modified(file, self.modified).err().map(|error| format!(". {error}")).unwrap_or_default();
+                let why = format!("{error}. Only the owner's permissions were kept. Extended attributes were withheld{time}");
+                return Ok(Some(Missing::Owner(ids, io::Error::other(why))));
+            }
         }
         let acl = attributes::apply(file, self.extras.attributes.as_deref());
         let restricted = || file.set_permissions(Permissions::from_mode(self.permissions & 0o700));
