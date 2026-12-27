@@ -20,6 +20,8 @@ HERE = pathlib.Path(__file__).parent
 WRAPPER = str(HERE.parent / "programs" / "rattlic" / "rattlic.sh")
 PROMPTS = (b"password: ", b"once more: ")
 HOLES = 3 << 30
+# A backup says how far it is after three seconds. One that took longer than this, with the time to open, must have said it.
+SILENCE = 8
 
 
 def on_terminal(command, typed, prompts=PROMPTS, **variables):
@@ -69,17 +71,24 @@ def check_progress(parent):
     expect("init", program("init", repository).returncode, 0)
     source.mkdir()
     (source / "a").write_bytes(b"small")
-    # Reading it takes some seconds. It takes no room, and all its pieces are the same.
+    # Holes take no room, and all their pieces are the same, so how long reading takes depends much on the machine.
+    # They grow until it takes some seconds.
     limit, _ = resource.getrlimit(resource.RLIMIT_FSIZE)
-    count = 1 if limit == resource.RLIM_INFINITY or limit >= HOLES else 12
-    for i in range(count):
-        with open(source / f"holes{i}", "wb") as file:
-            file.truncate(HOLES // count)
-    status, shown = on_terminal([PROGRAM, "backup", repository, source], [], RESTIC_PASSWORD=PASSWORD)
+    for size in (HOLES, 4 * HOLES, 16 * HOLES):
+        count = 1 if limit == resource.RLIM_INFINITY or limit >= size else -(-size // limit)
+        for i in range(count):
+            with open(source / f"holes{i}", "wb") as file:
+                file.truncate(size // count)
+        began = time.monotonic()
+        status, shown = on_terminal([PROGRAM, "backup", repository, source], [], RESTIC_PASSWORD=PASSWORD)
+        if b"read so far" in shown:
+            break
+        expect("a long backup that says nothing", (status, time.monotonic() - began < SILENCE), (0, True))
+    total = count * (size // count) + 5
     told = [int(count) for count in re.findall(rb"\r[0-9]+ files? with (\d+) bytes read so far\x1b\[K", shown)]
     *_, before, report = shown.split(b"\r\x1b[K")
-    expect("a backup on a terminal", (status, len(told) > 0, told == sorted(told), told[-1:] < [HOLES + 5]), (0, True, True, True))
-    expect("the report", (b"so far" in report, report.startswith(b"%d files with %d bytes" % (count + 1, HOLES + 5))), (False, True))
+    expect("a backup on a terminal", (status, len(told) > 0, told == sorted(told), told[-1:] < [total]), (0, True, True, True))
+    expect("the report", (b"so far" in report, report.startswith(b"%d files with %d bytes" % (count + 1, total))), (False, True))
     run = program("backup", repository, source)
     expect("a backup without a terminal", (run.returncode, run.stderr), (0, b""))
     # Give the terminal interrupt to Bash, the wrapper and the child together.
