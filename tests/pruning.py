@@ -349,6 +349,64 @@ def check_listings(parent):
         print(f"{command[0]}: each of the {shown} listings of the snapshots lacked the newest{ending} once, and nothing went")
 
 
+def check_substitution(parent):
+    """Replace one valid name by another between listings without changing their lengths."""
+    for command in (["prune"], ["forget", "--keep-last", "1"]):
+        place = parent / ("substitution " + command[0])
+        repo = Forged(place, PASSWORD)
+        tree = repo.tree([node("file", "file", content=[repo.blob("data", b"abc")], size=3)])
+        repo.index([repo.close_pack()])
+        names = [place / "snapshots" / repo.snapshot(tree, time=f"2026-01-0{day}T00:00:00Z") for day in range(1, 5)]
+        before = {key: value for key, value in contents(place).items() if value[0] == "file"}
+        aside = parent / "aside"
+        names[-1].rename(aside)
+        reads = 0
+
+        def replace(process, folder, *_):
+            nonlocal reads
+            # Skip the link check and any other scans before the lock.
+            if not any((place / "locks").iterdir()):
+                return
+            if os.readlink(f"/proc/{process}/fd/{folder}") == str(place / "snapshots"):
+                reads += 1
+                # One call for the entries and one for the end of this small directory.
+                if reads == 3:
+                    names[0].rename(parent / "old")
+                    aside.rename(names[-1])
+
+        run = watched([PROGRAM, *command, place], 217, replace, PASSWORD.encode())
+        expect(command[0], (run.returncode, b"listed twice" in run.stderr), (2, True))
+        (parent / "old").rename(names[0])
+        after = {key: value for key, value in contents(place).items() if value[0] == "file"}
+        expect_same("equal counts with different names", after, before)
+
+
+def check_last_copy(parent):
+    """Only the middle snapshot needs a nested file. The oldest may expire."""
+    place = parent / "last copy"
+    repo = Forged(place, PASSWORD)
+    common = [node(f"same{i}", "file", content=[repo.blob("data", bytes([i]))], size=1) for i in range(5)]
+    repo.index([repo.close_pack()])
+    previous = {}
+    names = []
+    for day in range(1, 4):
+        item = node("item", "file", content=[repo.blob("data", bytes([day + 5]))], size=1)
+        tree = repo.tree([node("dir", "dir", subtree=repo.tree([item])), *common])
+        repo.index([repo.close_pack()])
+        name = repo.snapshot(tree, time=f"2026-01-0{day}T00:00:00Z", program_version="rattlic 0.9.0", **previous)
+        names.append(name)
+        previous = {"parent": name}
+    expect("forget", program("forget", "--keep-last", "2", place).returncode, 0)
+    expect("survivors", files_in(place / "snapshots"), set(names[1:]))
+    expect("prune", program("prune", place).returncode, 0)
+    expect("one pack was idle", len(files_in(place / "data")), 3)
+    for day, name in enumerate(names[1:], 2):
+        target = parent / f"day {day}"
+        expect("restore", program("restore", place, name, target).returncode, 0)
+        expect("only copy", (target / "dir" / "item").read_bytes(), bytes([day + 5]))
+    expect("read every blob", program("check", "--read-data", place).returncode, 0)
+
+
 def main():
     seed = int(sys.argv[1]) if len(sys.argv) > 2 else random.randrange(1 << 32)
     print("seed", seed)
@@ -357,6 +415,8 @@ def main():
         parent = pathlib.Path(folder)
         check_refusals(parent)
         check_listings(parent)
+        check_substitution(parent)
+        check_last_copy(parent)
         check_random(parent)
         check_growth(parent)
         check_restic_repository(parent)

@@ -28,6 +28,9 @@ pub mod History
 pub from Rattle.steps.specs.Forget use
     after_parent, after_review, compared_here, counts, expire, has_mark, is_later, is_old, is_unclear, later_ones, little_lost, replaced, same_group, these, unless_held
 -- When index files and packs may go.
+pub mod Inventory
+pub from Rattle.steps.specs.Inventory use Agree, Accepted, opened_ids
+pub from Rattle.repository.specs use AreNeeds
 pub mod Prune
 pub from Rattle.steps.specs.Prune use
     Cleaned, Cleans, GoAsAsked, GoIfIdle, HasEntry, IsFile, IsNeeded, IsSet, Lists, MayGo,

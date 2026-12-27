@@ -1,0 +1,65 @@
+//! From the two listings and the named reads to what a prune has to keep.
+
+use super::{Cleaning, IndexFile};
+use repository::{Fault, Id, Index, Snapshot, Store, needs};
+
+/// Compare the names themselves, including the last one. The caller sorts them.
+pub fn same_snapshots(first: &[Id], again: &[Id]) -> bool
+    ensures { result ≡ true ↔ first.now ≡ again.now }
+{
+    first == again
+}
+
+fn correspond(names: &[Id], opened: &[(Id, Snapshot)]) -> bool
+    ensures { result ≡ true ↔ names.now ≡ specs.opened_ids opened.now }
+{
+    let mut left = names;
+    for pair in opened {
+        let Some((name, more)) = left.split_first() else { return false };
+        if *name != pair.0 {
+            return false;
+        }
+        left = more;
+    }
+    left.is_empty()
+}
+
+/// Only this module can supply the snapshots to the walk below.
+#[derive(Drop)]
+pub struct Inventory {
+    snapshots: Vec<Snapshot>,
+}
+
+pub fn inventory(first: &[Id], again: &[Id], opened: Vec<(Id, Snapshot)>) -> Option<Inventory>
+    ensures {
+        (result ≡ None ↔ ¬ specs.Agree first.now again.now opened)
+        × ((read : _) → result ≡ Some read →
+            specs.Accepted first.now again.now opened read.snapshots)
+    }
+{
+    if !same_snapshots(first, again) || !correspond(again, &opened) {
+        return None;
+    }
+    let mut snapshots = Vec::with_capacity(opened.len());
+    for pair in opened {
+        snapshots.push(pair.1);
+    }
+    Some(Inventory { snapshots })
+}
+
+impl Inventory {
+    /// As for `repository::needs`, the caller supplies the reader of the trees.
+    #[partial]
+    pub fn walk<S: Store>(
+        &self, files: Vec<IndexFile>, index: &Index, store: &mut S,
+    ) -> Result<Cleaning, Fault<S::Error>>
+        ensures {
+            (start : _) → result ≡ Ok start →
+            specs.AreNeeds index.now self.now.snapshots start.needed
+            × (start.files ≡ files) × (start.is_whole ≡ true)
+        }
+    {
+        let needed = needs(&self.snapshots, index, store)?;
+        Ok(Cleaning::new(needed, files))
+    }
+}

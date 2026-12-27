@@ -1,0 +1,25 @@
+-- Each name in each listing must have its own answer, in the same order.
+-- Keep the whole answer, even when two snapshots share a root.
+
+from Rattle.repository.types use snapshot-Snapshot
+from Rattle.steps.specs.Disk use Name
+from std.List use List, [], ◌∷◌
+from std.Path use ◌≡◌
+
+abbrev pub Opened : Type 0
+Opened = List (Name × snapshot-Snapshot)
+
+abbrev pub opened_ids : Opened → List Name
+opened_ids [] = []
+opened_ids (pair ∷ more) = pair.0 ∷ opened_ids more
+
+abbrev pub snapshots_of : Opened → List snapshot-Snapshot
+snapshots_of [] = []
+snapshots_of (pair ∷ more) = pair.1 ∷ snapshots_of more
+
+abbrev pub Agree : List Name → List Name → Opened → Type 0
+Agree first again opened = (first ≡ again) × (again ≡ opened_ids opened)
+
+abbrev pub Accepted : List Name → List Name → Opened → List snapshot-Snapshot → Type 0
+Accepted first again opened snapshots =
+    Agree first again opened × (snapshots ≡ snapshots_of opened)

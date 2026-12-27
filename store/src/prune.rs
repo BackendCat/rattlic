@@ -1,19 +1,19 @@
 //! Removing what no snapshot needs any more.
 
 use crate::error::{Error, hex};
-use crate::folder::{Names, Packs, Repository, Snapshots, names};
+use crate::folder::{Names, Packs, Repository, names};
 use crate::links::{is_folder, paths_in};
 use crate::lock::{Lock, Sharing, Watch};
 use crate::packer::are_same;
 use crate::remove::Removed;
 use crate::texts::{self, Maker};
 use crate::work::in_parallel;
-use repository::{Blob, Id, Pack, Snapshot, key, needs, read_index};
+use repository::{Blob, Id, Pack, key, read_index};
 use std::collections::{BTreeMap, BTreeSet};
 use std::mem::take;
 use std::path::Path;
 use std::time::Duration;
-use steps::{Cleaning, IndexFile};
+use steps::{Cleaning, IndexFile, inventory};
 
 /// How many blobs a new index file lists at most, but for those of its last pack.
 const BLOBS_LISTED: usize = 50_000;
@@ -130,16 +130,19 @@ impl Repository {
         let listing = self.snapshot_names()?;
         // What a killed program of this kind left is not among these, since it never said that there is a snapshot.
         first(listing.unfinished.iter().cloned().map(Error::UnfinishedSnapshot).collect())?;
-        let (Snapshots { found, faults, .. }, again) = self.listed_snapshots();
-        first(faults)?;
-        // What these need stays. A snapshot that only the other listing has would lose its packs.
-        if again != listing {
+        let again = self.snapshot_names()?;
+        first(again.others.iter().cloned().map(Error::OddName).collect())?;
+        let mut opened = Vec::with_capacity(again.ids.len());
+        for id in &again.ids {
+            opened.push(self.open_snapshot(id)?);
+        }
+        if !listing.same_other_names(&again) {
             return Err(Error::UnsureSnapshots);
         }
-        if found.is_empty() {
+        let read = inventory(&listing.ids, &again.ids, opened).ok_or(Error::UnsureSnapshots)?;
+        if listing.ids.is_empty() {
             return Err(Error::NoSnapshots);
         }
-        let snapshots: Vec<Snapshot> = found.into_iter().map(|found| found.snapshot).collect();
 
         let files = self.index_files().map_err(with_way_out)?;
         let named: BTreeSet<Id> = files.iter().flat_map(|file| &file.packs).map(|pack| pack.id).collect();
@@ -152,7 +155,7 @@ impl Repository {
         let mut faults = Vec::new();
         let index = self.index(&packs, &mut faults);
         first(faults)?;
-        let needed = needs(&snapshots, &index, &mut Packs::new(self)).map_err(|fault| with_way_out(fault.into()))?;
+        let cleaning = read.walk(files, &index, &mut Packs::new(self)).map_err(|fault| with_way_out(fault.into()))?;
 
         let mut unnamed = self.present_packs()?;
         unnamed.retain(|pack| named.binary_search(pack).is_err());
@@ -160,7 +163,7 @@ impl Repository {
         packs.extend(self.described(&unnamed, &mut faults));
         // A signal is no fault of the packs that were not read because of it.
         self.go_on()?;
-        Ok(Survey { cleaning: Cleaning::new(needed, files), listing, packs, faults })
+        Ok(Survey { cleaning, listing, packs, faults })
     }
 
     /// Fails if an index file describes a pack otherwise than that does itself. An empty description beside a full one is no harm.

@@ -6,8 +6,11 @@ from Rattle.repository.specs.Lemmas.Among use
     added, among-behind, among-cons, among-none, first-among, kept-in-set, key-in-set, known-in-set,
     only-key-added
 from Rattle.repository.specs.Lemmas.Keys use order, same
+from Rattle.repository.specs use AreNeeds
 from Rattle.repository.types use index-Pack, pack-Blob
+from Rattle.std.contracts use collections-btree_set-BTreeSet-read-Hidden
 from Rattle.steps.crate.needs use
+    inventory-impl-Inventory-walk-returns-goal,
     impl-Steps-lists_all-loop-key-init-goal, impl-Steps-lists_all-loop-key-preserved-goal,
     impl-Steps-need-returns-goal, list-loop-blob-preserved-goal, list-loop-pack-preserved-goal
 from Rattle.steps.specs use HasBlob, IsAmong, Key, key
@@ -114,3 +117,16 @@ list-loop-pack-preserved known =
       λ other there.
         known.loop-pack.invariant.1 other
           (subst (IsAmong other) (sym head) (among-behind other pack known.borrow-next.new there)))
+
+pub inventory-impl-Inventory-walk-returns {𝓁} :
+    ⦃the-collections-btree_set-BTreeSet-read : collections-btree_set-BTreeSet-read-Hidden {𝓁}⦄
+    → inventory-impl-Inventory-walk-returns-goal {𝓁}
+inventory-impl-Inventory-walk-returns generics known start ok =
+    let idx = known.args.index.now in
+    let keys = known.in_ok-needed.field-0 in
+    let walked = known.needs-needed.ensures.value keys known.in_ok-needed.is in
+    let roots : known.deref.result.now ≡ known.args.self.now.snapshots = grind (known.deref.ensures.value) in
+    let required : keys ≡ start.needed = grind only (ok, known.new.ensures.value) in
+    (subst (AreNeeds idx known.args.self.now.snapshots) required
+      (subst (λ roots. AreNeeds idx roots keys) roots walked),
+      grind only (ok, known.new.ensures.value), grind only (ok, known.new.ensures.value))

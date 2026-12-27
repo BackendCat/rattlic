@@ -26,6 +26,8 @@ from std.Path use ◌≡◌
 from Rattle.steps.crate.given use
     saved-account-given, saved-correspond-given, saved-report_recovery-given, saved-same_nodes-given
 from Rattle.steps.specs.Saved use names_of, nodes_of, missed, skipped
+from Rattle.steps.crate.given use inventory-correspond-given, inventory-inventory-given
+from Rattle.steps.specs.Inventory use opened_ids, snapshots_of
 from std.Logic use ◌↔◌
 from Rattle.steps.specs.Saved use SameNodes, still_missing, reclassified
 
@@ -258,4 +260,16 @@ saved-report_recovery = record {
     (now.other ++ still_missing now.recovery.now now.line-iterator ≡ still_missing now.recovery.now now.args.missing)
     × (now.left_out.old ++ reclassified now.recovery.now now.line-iterator
         ≡ now.args.left_out.old ++ reclassified now.recovery.now now.args.missing);
+}
+
+abbrev pub inventory-correspond {𝓁} : inventory-correspond-given {𝓁, _}
+inventory-correspond = record {
+  loop-pair = λ now.
+    now.left.now ≡ opened_ids now.pair-iterator ↔ now.names.now ≡ opened_ids now.opened.now;
+}
+
+abbrev pub inventory-inventory {𝓁} : inventory-inventory-given {𝓁, _}
+inventory-inventory = record {
+  loop-pair = λ now.
+    now.snapshots ++ snapshots_of now.pair-iterator ≡ snapshots_of now.args.opened;
 }

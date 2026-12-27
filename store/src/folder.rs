@@ -136,9 +136,9 @@ impl Repository {
         });
         faults.extend(listing.others.iter().cloned().map(Error::OddName));
         let ids = listing.ids.iter().map(|name| hex(name)).collect();
-        for name in &listing.ids {
-            match self.named_file("snapshots", name, read_snapshot) {
-                Ok(snapshot) => found.push(Found { id: hex(name), snapshot, from_elsewhere: false }),
+        for id in &listing.ids {
+            match self.open_snapshot(id) {
+                Ok((name, snapshot)) => found.push(Found { id: hex(&name), snapshot, from_elsewhere: false }),
                 Err(fault) => faults.push(fault),
             }
         }
@@ -148,6 +148,11 @@ impl Repository {
         unfinished.extend(listing.left_behind.iter().cloned());
         unfinished.sort();
         (Snapshots { found, ids, unfinished, faults }, listing)
+    }
+
+    /// Keep the name used to open each file beside its answer.
+    pub(crate) fn open_snapshot(&self, name: &Id) -> Result<(Id, Snapshot), Error> {
+        self.named_file("snapshots", name, read_snapshot).map(|snapshot| (*name, snapshot))
     }
 
     pub(crate) fn snapshot_names(&self) -> Result<Names, Error> {
@@ -404,7 +409,7 @@ impl Store for Packs<'_> {
 }
 
 /// What the files in a folder are called.
-#[derive(Default, PartialEq)]
+#[derive(Default)]
 pub(crate) struct Names {
     pub(crate) ids: Vec<Id>,
     /// An id and what stands behind it until the file is whole. A backup or a copy that was cut off leaves them.
@@ -412,6 +417,18 @@ pub(crate) struct Names {
     /// The same from a program of this kind. It has not said "complete" before the file got its name, so it is no snapshot.
     pub(crate) left_behind: Vec<PathBuf>,
     pub(crate) others: Vec<PathBuf>,
+}
+
+impl Names {
+    pub(crate) fn same_other_names(&self, other: &Self) -> bool {
+        self.unfinished == other.unfinished && self.left_behind == other.left_behind && self.others == other.others
+    }
+}
+
+impl PartialEq for Names {
+    fn eq(&self, other: &Self) -> bool {
+        steps::same_snapshots(&self.ids, &other.ids) && self.same_other_names(other)
+    }
 }
 
 /// What restic, its server and rclone put behind an id until a file is whole.
