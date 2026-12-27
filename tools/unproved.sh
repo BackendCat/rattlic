@@ -7,6 +7,7 @@
 # RATTLE_LIBRARY names another folder with the built library.
 set -euo pipefail
 
+unset CDPATH
 cd "$(dirname "$0")/.."
 upstream=.cache/upstream/rattle
 passhash=$(bazel info output_base)/external/passhash+

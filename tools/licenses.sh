@@ -5,6 +5,7 @@
 # that is simpler to keep true than a choice.
 set -euo pipefail
 
+unset CDPATH
 cd "$(dirname "$0")/.."
 upstream=.cache/upstream
 

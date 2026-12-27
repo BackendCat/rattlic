@@ -6,6 +6,7 @@
 # for a release, and this script can't tell the two apart.
 set -euo pipefail
 
+unset CDPATH
 cd "$(dirname "$0")/.."
 version=$1
 if [[ -n $(git status --porcelain) ]]; then

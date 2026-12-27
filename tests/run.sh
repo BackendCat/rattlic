@@ -6,6 +6,7 @@
 # Without it, one is built without proofs. Set RATTLIC_0_4 to the path of rattlic 0.4.0 to include it in histories.
 set -euo pipefail
 
+unset CDPATH
 cd "$(dirname "$0")/.."
 [ $# -gt 0 ] || set -- readings reader find versions damaged deep trouble damage metadata repositories terminal backups history histories interrupted removing retention pruning stopping strange parts short_restore renewal mounts zones commands compare restores fallback settled cuts years nightly
 [ -n "${RATTLIC_PROGRAM:-}" ] || tools/unproved.sh programs/rattlic
