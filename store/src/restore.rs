@@ -912,7 +912,8 @@ impl Finish {
             // would be is unknown. A file system that gave it to somebody else gets no rights for them.
             let ours = file.metadata()?.uid() == linux::geteuid() as u32;
             file.set_permissions(Permissions::from_mode(if ours { self.permissions & 0o700 } else { 0 }))?;
-            let why = format!("{error}. Only the owner's permissions were kept. Extended attributes and modification time were withheld");
+            let time = set_modified(file, self.modified).err().map(|error| format!(". {error}")).unwrap_or_default();
+            let why = format!("{error}. Only the owner's permissions were kept. Extended attributes were withheld{time}");
             return Ok(Some(Missing::Owner(ids, io::Error::other(why))));
         }
         let acl = attributes::apply(file, self.extras.attributes.as_deref());

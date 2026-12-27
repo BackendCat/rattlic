@@ -342,7 +342,7 @@ can include system folders above your home. Select your own folder with `--path`
 If ownership fails, look for `missing:` with the path and both numbers. The old `left out:` count
 now covers failed changes. Restore returns 1 and keeps `TARGET.incomplete`. A file or folder that could not get its
 saved owner or group stays with the account that restores. It keeps the saved permissions of the owner, with none for
-the group or others. Extended attributes, access lists and modification times are withheld.
+the group or others. Its modification time is set. Extended attributes and access lists are withheld.
 For the original owners, retry as root in a fresh private location with a trusted backup.
 
 **Extended attributes.** On files and folders, restore writes Linux `user.*` values and POSIX access

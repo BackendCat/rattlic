@@ -390,7 +390,7 @@ def check_denied_owner(parent):
             for name in ("private", "shortcut", "directory"):
                 expect("name and numbers " + name, any(line.startswith(b"missing: ") and name.encode() in line
                        and b"123400" in line and b"456700" in line for line in run.stdout.splitlines()), True)
-            expect("other metadata withheld", b"Only the owner's permissions were kept. Extended attributes and modification time" in run.stdout,
+            expect("other metadata withheld", b"Only the owner's permissions were kept. Extended attributes were withheld" in run.stdout,
                    True)
             expect("owner count", b"left out: the owner of 3 of the entries" in run.stdout, True)
             for name, rights in (("private", 0o700), ("directory", 0o700)):
@@ -426,6 +426,7 @@ def check_readable_without_root(parent):
            {name: stat.S_IMODE((out / name).lstat().st_mode) for name in wanted}, wanted)
     expect("all can be read", [(out / "home/ada" / name).read_bytes() for name in ("notes", "moved", "sudo", "twice")],
            [b"mine", b"other group", b"made by sudo", b"two names"])
+    expect("saved times", {name: (out / name).lstat().st_mtime for name in wanted}, dict.fromkeys(wanted, 1767323045))
     expect("one file under two names", (out / "home/ada/twice").samefile(out / "home/shared/twin"), True)
     remove(out)
 
