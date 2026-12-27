@@ -16,7 +16,7 @@ from watched import watched
 
 FSYNC, MKDIRAT, RENAMEAT2 = 74, 258, 316
 # A shell command that mounts the image, does the same as on any other mount, and removes the mount with its name space.
-IN_IMAGE = ('mkntfs -q -F "$1" > /dev/null 2>&1 && ntfs-3g -o "$5" "$1" "$2" && python3 "$3" --at "$2" "$4" "$5"; '
+IN_IMAGE = ('mkntfs -q -F "$1" > /dev/null 2>&1 && ntfs-3g -o "$5" "$1" "$2" > /dev/null 2>&1 && python3 "$3" --at "$2" "$5" "$4"; '
             'status=$?; umount "$2"; exit $status')
 # As `ntfs-3g` mounts it by default it keeps no permissions, and with the option it does.
 OPEN, KEEPING = "rw", "permissions"
