@@ -7,6 +7,7 @@
     rattlic versions [--also PATH]... [--read-data] [--save ID|all --to FOLDER] REPOSITORY PATH
     rattlic list [--host HOST] REPOSITORY SNAPSHOT [PATH]
     rattlic check [--read-data] REPOSITORY
+    rattlic damaged [--save DIGEST --to FOLDER] REPOSITORY
     rattlic restore [--host HOST] [--skip-space-check] [--path PATH] REPOSITORY SNAPSHOT TARGET
     rattlic forget [--dry-run] REPOSITORY SNAPSHOT...
     rattlic forget [--dry-run] --keep-last N [--keep-tag NAME]... REPOSITORY
@@ -315,7 +316,47 @@ file, and without it a line says that the data was not read. restic calls a piec
 
 Even `no faults` cannot tell you which files a backup missed. The check can't know of a snapshot that somebody deleted.
 A pack whose header is longer than 16 MiB is a fault, since restic can't
-read it, though this program can.
+read it, though this program can. Use [damaged](#damaged) to find the affected files.
+
+## `damaged`
+
+When `check --read-data` reports a bad pack, run `rattlic damaged REPOSITORY`. It takes no lock
+and changes nothing in the repository. Stop backups, repairs and removals first. It reads the
+snapshots and packs itself. No earlier check or repair is needed.
+
+Each `affected:` line names a regular file with at least one version that failed the check.
+It gives the UTC date, full id and host of the newest snapshot with a verified copy, or `no verified copy`.
+This can be an older or a newer version than the damaged one. The greatest full id breaks a tie in time.
+The same literal path on different hosts counts once. Check the host before using the copy.
+Links are not followed. Use [versions](#versions) to look under other names.
+
+A file passes when the path is unambiguous and each piece in order was read, authenticated and
+hashed, and the byte count matches any given size. A repeated piece counts each time.
+An empty file with no pieces needs no data read. A good duplicate suffices.
+A pack can have a bad hash and still hold good pieces. Both index records and readable pack
+headers supply places to try. A `fault:` can therefore leave every visible file recoverable.
+An empty list of affected files does not mean the repository passes `check`.
+No check can tell whether a document was already broken before backup.
+
+An unreadable snapshot or tree can hide whole directories. An `incomplete:` line gives a directory
+and a snapshot where the scan could go no further or some entries were ambiguous or unreadable.
+Repeated copies of the same directory listing at the same path need only one warning.
+Other entries are still checked. No claim is made about hidden names or deleted snapshots.
+
+If the listing stayed stable and some affected files have verified copies, the last line is
+a command for bash or zsh. Run it from the same directory. Change only the new folder after `--to`
+if necessary. Its parent must already exist outside the repository. Keep it private. The digest identifies the selected paths and full snapshot ids.
+The command repeats the scan and refuses a changed selection before creating anything.
+A change of the snapshot or index listing detected during a scan prevents copying.
+These checks cannot rule out concurrent changes.
+
+The command checks each piece again as it writes. It saves only the selected file contents
+under `FOLDER/SNAPSHOT_ID/`, with private permissions and the path inside the snapshot.
+It does not restore ownership, times, links or other metadata. It needs room for the copies.
+Existing targets are refused. The disk must support renaming a folder without replacing
+an existing name. A write failure or a piece lost during copying can leave
+`FOLDER.incomplete`. Never copy that folder over your files. Read any errors even if the folder
+was renamed. Status 1 still reports damage after a successful save. Look for `saved:`.
 
 ## `restore`
 
@@ -620,8 +661,9 @@ The same goes for copying: don't let `rsync` or a cloud client copy the reposito
 
 | Line starts with | Means | Status |
 |---|---|---|
+| `affected:` | `damaged` found a file with a failed version. The line gives its newest verified copy, if any | 1 |
 | `fault:` | something in the repository is damaged or can't be read. For `backup` also: the clock looks wrong, or `--accept-missing` named no suitable snapshot | 1 |
-| `incomplete:` | a gap found by `backup` or one it could not rule out | 1 |
+| `incomplete:` | a gap found by `backup` or one it could not rule out. For `damaged`, a directory with unreadable or ambiguous entries | 1 |
 | `kept:` | `forget --keep-last` left this snapshot, because of a missing file after an unchecked backup, a loss of at least half its files or bytes, or a future date | 1 |
 | `missing:` | this was in the snapshot, and is not in the target, or not whole. For `backup`: it is not in the snapshot, or not as it was | 1 |
 | `left out:` | restore could not set an owner or skipped a special entry or bit. For `backup`, see the exceptions above, including `lost+found` | 1 for restore |
@@ -632,7 +674,7 @@ The same goes for copying: don't let `rsync` or a cloud client copy the reposito
 | Status | Means |
 |---|---|
 | 0 | all was done, and no fault was found. Also if `find` or `versions` finds nothing |
-| 1 | it was done as far as possible. Lines that start with `fault:`, `missing:`, `incomplete:` or `kept:` say what is wrong. A restore is whole if `TARGET` is there |
+| 1 | it was done as far as possible. Lines that start with `affected:`, `fault:`, `missing:`, `incomplete:` or `kept:` say what is wrong. A restore is whole if `TARGET` is there |
 | 2 | it was not done, or not all of it. The standard error says why. Also for a failed report when the repository did not change |
 | 4 | `init`, `backup`, `forget` or `prune` changed the repository but could not write the report. Check what changed before trying again |
 | 10 | there is no repository, as for restic |

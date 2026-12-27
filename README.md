@@ -12,7 +12,7 @@ A Rattle program can [browse snapshots and stream a file](docs/library.md) witho
 [![Rattle at commit 3237c14](https://img.shields.io/badge/Rattle-3237c14-5cc8b8)](https://github.com/anthropics/rattle/tree/3237c1496bb7566637d2bacf51c67d8c984d4e56)
 [![platform: x86-64 Linux](https://img.shields.io/badge/platform-x86--64%20Linux-e9a93c)](#limits)
 
-[If you lost files](#if-you-have-just-lost-your-files) | [Make a backup](#make-a-backup) |
+[If you lost files](#if-you-have-just-lost-your-files) | [Check damaged files](#which-files-did-a-damaged-pack-affect) | [Make a backup](#make-a-backup) |
 [Remove old ones](#remove-old-backups) | [Commands](#commands) |
 [Speed](#speed) | [Limits](#limits) | [Guarantees](#guarantees) | [Build](#build-it-yourself)
 
@@ -93,6 +93,22 @@ language like Rust whose compiler checks proofs about the code.
 
 If a piece of `trip.jpg` is missing, look for `trip.jpg.damaged`. The `missing:` line gives the actual name.
 The folder stays `TARGET.incomplete`. **Never copy that folder over your files.**
+
+## Which files did a damaged pack affect?
+
+Use a [build](#build-it-yourself) with `damaged` in `rattlic --help`. The 0.9.0 release lacks this command.
+Stop other jobs on the repository. Work on a copy if the disk may be failing.
+From a healthy disk with room for the recovered files, run
+
+    ./rattlic.sh damaged /mnt/backup
+
+This reads all data. Each `affected:` line names one file with a damaged version. It gives the UTC date,
+full id and host of the newest snapshot with a verified copy, or says `no verified copy`. An unreadable
+directory can hide more files. Look for `incomplete:`. Check the hosts if several computers used the same paths.
+
+If a command appears at the end, run it in the same directory. It reads the backup again
+and saves those contents under `recovered/SNAPSHOT_ID/` with their original paths. Keep the backup.
+[What is checked and what can be missing](docs/commands.md#damaged).
 
 ## Get one good file back
 
@@ -305,6 +321,7 @@ cost of opening the repository can change the result.
     rattlic versions [--also PATH]... [--read-data] [--save ID|all --to FOLDER] REPOSITORY PATH
     rattlic list [--host HOST] REPOSITORY SNAPSHOT [PATH]
     rattlic check [--read-data] REPOSITORY
+    rattlic damaged [--save DIGEST --to FOLDER] REPOSITORY
     rattlic restore [--host HOST] [--skip-space-check] [--path PATH] REPOSITORY SNAPSHOT TARGET
     rattlic forget [--dry-run] REPOSITORY SNAPSHOT... | --keep-last N [--keep-tag NAME]... REPOSITORY
     rattlic forget [--dry-run] --keep-last N [--keep-tag NAME]... -- REPOSITORY SNAPSHOT...
@@ -316,7 +333,7 @@ part of a name.
 - `check` finds a changed byte inside a file only with `--read-data`.
 - `restore` leaves zeros for a lost piece of known length. If its length is unknown, the file ends there.
   Read `missing:` for the name on disk. The folder stays `TARGET.incomplete` while something is missing.
-- The status is 0 if all was done, 1 if lines with `fault:`, `missing:`, `incomplete:` or `kept:` say what is wrong, and 2 or
+- The status is 0 if all was done, 1 if lines with `affected:`, `fault:`, `missing:`, `incomplete:` or `kept:` say what is wrong, and 2 or
   10 to 12 if the command failed. Status 4 means the repository changed but the report failed.
   Check what changed before you repeat the command.
 
@@ -324,11 +341,13 @@ part of a name.
 
 ## Guarantees
 
-Rattle's checker accepted these statements for every input. They speak of functions, not of your disk: the crate `store`
-reads, writes and removes, and is only tested, by killing it and cutting it off at each step.
+Rattle's checker accepted these statements about functions for every input. Tests cover the disk operations,
+including interruption during reads, writes and removals.
 
 - **`check`**, if it ends without faults: each folder listing that is reached from the given snapshots has a matching
   text, and each piece of a file has a place in the index.
+- **`damaged`** checks each piece against the next expected id and counts its actual bytes. The final check requires all
+  pieces and agreement with any given size. Tests cover which paths and snapshots the program supplies.
 - **`open_blob`** gives only bytes that have the hash that was asked for.
 - **`--path` and `find`** give only entries that are reached by the printed names.
 - **`backup`** writes a snapshot or says "complete" only if each piece that it named is in a synced index file.

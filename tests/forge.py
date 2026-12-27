@@ -5,7 +5,6 @@ import datetime
 import hashlib
 import json
 import os
-from compression import zstd
 
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 from cryptography.hazmat.primitives.poly1305 import Poly1305
@@ -61,7 +60,7 @@ def node(name, kind, **more):
 
 class Forged:
     def __init__(self, folder, password):
-        self.folder, self.blobs, self.pack, self.packs = folder, [], b"", []
+        self.folder, self.blobs, self.pack, self.packs = folder, [], bytearray(), []
         for name in ("data", "index", "snapshots", "keys", "locks"):
             (folder / name).mkdir(parents=True)
         write_named(folder / "keys", key_file(password))
@@ -70,7 +69,12 @@ class Forged:
 
     def blob(self, kind, content, compressed=False, plain_length=None):
         """Adds a blob to the pack that is written, and gives its name. A compressed one may claim another length."""
-        sealed = seal(zstd.compress(content) if compressed else content)
+        if compressed:
+            from compression import zstd
+            encoded = zstd.compress(content)
+        else:
+            encoded = content
+        sealed = seal(encoded)
         self.blobs.append({"id": name_of(content), "type": kind, "offset": len(self.pack), "length": len(sealed)})
         if compressed:
             self.blobs[-1]["uncompressed_length"] = len(content) if plain_length is None else plain_length
@@ -91,7 +95,7 @@ class Forged:
         content = self.pack + seal(header) + (len(header) + 32).to_bytes(4, "little")
         name = write_named(self.folder / "data" / name_of(content)[:2], content)
         self.packs.append({"id": name, "blobs": self.blobs})
-        self.blobs, self.pack = [], b""
+        self.blobs, self.pack = [], bytearray()
         return self.packs[-1]
 
     def pack_path(self, pack):

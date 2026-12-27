@@ -1,7 +1,7 @@
 # What rattlic promises
 
 *Proof* means that Rattle's checker accepted it for every input, of the values that `store` hands over. The tests in `tests/` cover
-the program and disk operations. In `store`, proofs cover the read answers below and two system call requests for `versions`.
+the program and disk operations. In `store`, proofs cover the read answers below, the piece and selection checks for `damaged`, and two system call requests for `versions`.
 No proof covers the effect of a system call, reading names, sizes and times from disk, or how index files are read.
 These are promises of the program. Who calls its crates gets what their contracts say.
 [How the proofs fit together](architecture.md).
@@ -121,6 +121,9 @@ snapshots can expire under the usual rules.
 
 | Promise | Held by | Where |
 |---|---|---|
+| Evidence made from a checked piece has its id and actual length. Each accepted step consumes the next matching id and adds that length without overflow. A refused step leaves the cursor unchanged. Completion requires exactly an empty remainder and agreement with any stated size. | proof | `Evidence`, `Candidate` in `store/src/verified.rt`, `Named`, `size_matches` |
+| Only a passing candidate can be selected. It is selected exactly when there is no previous choice or its snapshot position is greater. | proof of the decision given the positions and the check result | `replace` in `store/src/verified.rt` |
+| The scan combines index and header locations, distinguishes data from trees, checks complete paths and keeps the newest verified occurrence. Unreadable subtrees leave gaps. The printed command checks the selected paths and snapshot ids again and copies only those files. | tests for the scan, ordering, cache, digest, disk operations, output and command replay | `store/src/damaged.rs`, `tests/damaged.py` |
 | Each readable node handed to the restore planner gives one job, in order, with its parent, name and action. Each folder occurrence adds its tree to the stack once with the next folder number. A link keeps its target. A partial file plan stops before the named unplaced blob | proof | `Prepared`, `Scheduled`, `Before`, `Pending::expand` |
 | A file's parts cover its pieces once in order. Even an empty file has a final part. Given a complete plan and one checked write per piece, including the zeros of holes, the ranges cover exactly the file length and the bytes have the hashes in the tree | proof | `Partition`, `add_parts`, `Part::slice`, `write_of`, `size_of`, `whole-file` in `repository/lemmas/Ranges.antt` |
 | The test for sharing a write accepts exactly equal ordered piece plans with room for another name in the saved link count | proof of the comparison, tests for device, inode, metadata and linking | `share_write`, `metadata.py` and `damage.py` |
@@ -220,7 +223,7 @@ folder. An error at the root can stop the backup.
 
 | Promise | Held by | Where |
 |---|---|---|
-| 0 allows warnings, including unfinished snapshot files and a group held back in full. With 1 the command did what it could and lines with `fault:`, `missing:`, `incomplete:` or `kept:` say what is wrong | tests | `check_changing_files` in `interrupted.py`, `try_damaged` in `damage.py`, `check_stray_files` in `strange.py` |
+| 0 allows warnings, including unfinished snapshot files and a group held back in full. With 1 the command did what it could and lines with `affected:`, `fault:`, `missing:`, `incomplete:` or `kept:` say what is wrong | tests | `damaged.py`, `check_changing_files` in `interrupted.py`, `try_damaged` in `damage.py`, `check_stray_files` in `strange.py` |
 | The command asks Linux to disable core dumps before reading credentials. If refused it warns and continues | test of process memory permissions and source inspection of the warning | `check_shield` in `terminal.py` |
 | 2: the command stopped. Standard error says why. Earlier changes may remain. Also for a failed report if the repository did not change | tests | `check_refusals` in `pruning.py`, `check_closed_output` in `trouble.py` |
 | 4: a repository change succeeded but the report could not be written | tests | `check_reports` in `removing.py` |

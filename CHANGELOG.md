@@ -1,5 +1,12 @@
 # Changes
 
+## Unreleased
+
+- After a pack or index fault, run `rattlic damaged REPOSITORY` to see which files have a
+  damaged version. For each path it gives the newest snapshot with a verified copy, if any.
+  The printed command saves those contents to a new folder. Unreadable directories can hide other files.
+  See [damaged](docs/commands.md#damaged).
+
 ## 0.9.0
 
 - **Update every backup and cleanup job together.** There is no repository conversion. Older programs
