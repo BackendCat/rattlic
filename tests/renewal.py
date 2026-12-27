@@ -11,7 +11,7 @@ import time
 
 from forge import Forged
 from helpers import PASSWORD, PROGRAM, expect, restic
-from watched import text_at, watched, watched_calls
+from watched import path_of, text_at, watched, watched_calls
 
 POLL, UNLINKAT, RENAMEAT2, STATX = 7, 263, 316, 332
 
@@ -21,7 +21,7 @@ def back_up(repository, source, renewals, meanwhile):
     locks = []
 
     def at_rename(process, folder, *_):
-        name = pathlib.Path(os.readlink(f"/proc/{process}/fd/{folder}")).name
+        name = pathlib.Path(path_of(process, folder)).name
         if name == "locks":
             locks.append({path.name for path in (repository / "locks").iterdir() if len(path.name) == 64})
         if name == "snapshots":
@@ -53,7 +53,7 @@ def prune(repository, meanwhile):
 
     def act(number, process, folder, *_):
         if number == UNLINKAT:
-            removals.append((pathlib.Path(os.readlink(f"/proc/{process}/fd/{folder}")).name, files_in(repository / "locks")))
+            removals.append((pathlib.Path(path_of(process, folder)).name, files_in(repository / "locks")))
             if len(removals) == 1:
                 return meanwhile(removals)
     # The thread that watches the lock waits by POLL, so it stands still while something else is done here.

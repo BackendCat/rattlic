@@ -14,7 +14,7 @@ from compression import zstd
 
 from forge import Forged, name_of, node, seal, write_named
 from helpers import PASSWORD, PROGRAM, contents, expect, expect_same, program, remove, restic
-from watched import watched
+from watched import path_of, watched
 
 
 def files_in(folder):
@@ -324,7 +324,7 @@ def check_listings(parent):
 
             def look(process, folder, *_):
                 nonlocal reads
-                if os.readlink(f"/proc/{process}/fd/{folder}") == str(newest.parent):
+                if path_of(process, folder) == str(newest.parent):
                     # The first call gives the names, and the second says that there are no more.
                     reads += 1
                     if reads == 2 * hidden - 1:
@@ -367,7 +367,7 @@ def check_substitution(parent):
             # Skip the link check and any other scans before the lock.
             if not any((place / "locks").iterdir()):
                 return
-            if os.readlink(f"/proc/{process}/fd/{folder}") == str(place / "snapshots"):
+            if path_of(process, folder) == str(place / "snapshots"):
                 reads += 1
                 # One call for the entries and one for the end of this small directory.
                 if reads == 3:

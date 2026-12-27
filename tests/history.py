@@ -11,7 +11,7 @@ import tempfile
 
 from forge import Forged, node, seal, unseal, write_named
 from helpers import PASSWORD, PROGRAM, expect, program, restic
-from watched import watched
+from watched import path_of, watched
 
 GETDENTS64 = 217
 
@@ -33,7 +33,7 @@ def missing_history(parent, hide):
 
     def omit(pid, fd, *_):
         nonlocal reads
-        if os.readlink(f"/proc/{pid}/fd/{fd}") == str(good.parent):
+        if path_of(pid, fd) == str(good.parent):
             reads += 1
             if reads == 2 * hide - 1:
                 good.rename(aside)
@@ -148,7 +148,7 @@ def overlap(parent):
     runs = []
 
     def during_walk(process, descriptor, *_):
-        if not runs and os.readlink(f"/proc/{process}/fd/{descriptor}") == str(source):
+        if not runs and path_of(process, descriptor) == str(source):
             runs.append(program("backup", repository, source).returncode)
 
     run = watched([PROGRAM, "backup", repository, source], GETDENTS64, during_walk, PASSWORD.encode())
@@ -165,7 +165,7 @@ def moves(parent):
     (child / "keep").write_text("never moved")
     for night in range(5):
         def move(process, descriptor, *_):
-            if os.readlink(f"/proc/{process}/fd/{descriptor}") == str(child):
+            if path_of(process, descriptor) == str(child):
                 # Leave the names and mtime alone. Only ctime changes.
                 for folder in (source, child):
                     folder.chmod(0o700 if night % 2 else 0o750)
@@ -187,7 +187,7 @@ def crossing(parent):
         (last / "traveller").write_text("missed")
 
         def move(process, descriptor, *_):
-            if os.readlink(f"/proc/{process}/fd/{descriptor}") == str(middle) and (last / "traveller").exists():
+            if path_of(process, descriptor) == str(middle) and (last / "traveller").exists():
                 (last / "traveller").rename(first / "traveller")
 
         run = watched([PROGRAM, "backup", repository, source], GETDENTS64, move, PASSWORD.encode())

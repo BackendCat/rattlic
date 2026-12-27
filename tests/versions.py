@@ -13,7 +13,7 @@ import time
 
 from forge import Forged, node
 from helpers import PASSWORD, expect, expect_ends_well, program
-from watched import watched
+from watched import path_of, watched
 
 P = str(Path(sys.argv[-1]).resolve(strict=True))
 RESTIC = os.environ.get("RESTIC_PROGRAM") or shutil.which("restic")
@@ -114,7 +114,7 @@ def damage(root):
     temporary.unlink()
     # Remove a snapshot after it has been read but before the last directory listing.
     def vanish(process, descriptor, *_):
-        if snap.exists() and Path(os.readlink(f"/proc/{process}/fd/{descriptor}")) == pack:
+        if snap.exists() and Path(path_of(process, descriptor)) == pack:
             snap.unlink()
     changed = watched([P, "versions", r, path], 17, vanish, PASSWORD.encode())
     expect_ends_well("snapshots changed", changed, [1])
@@ -124,7 +124,7 @@ def damage(root):
     # Even a corrupt tail must not direct a read into an indexed payload.
     boundary = sum(blob["length"] for blob in repo.packs[0]["blobs"])
     def observe(process, descriptor, buffer, count, offset, *_):
-        if Path(os.readlink(f"/proc/{process}/fd/{descriptor}")) == pack:
+        if Path(path_of(process, descriptor)) == pack:
             assert offset >= boundary, (offset, count, boundary)
     for bad in (original[:boundary], original[:-4] + (len(original) - 4).to_bytes(4, "little")):
         pack.write_bytes(bad)
@@ -430,7 +430,7 @@ def large(root):
         print(f"1000 x 200000, 10 versions: {elapsed:.3f}s", flush=True)
     checked = []
     def metadata(process, descriptor, buffer, count, offset, *_):
-        name = Path(os.readlink(f"/proc/{process}/fd/{descriptor}")).name
+        name = Path(path_of(process, descriptor)).name
         if name in payloads:
             checked.append((offset, count))
             assert offset >= payloads[name], (name, offset, count)

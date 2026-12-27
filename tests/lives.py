@@ -22,7 +22,7 @@ import tempfile
 
 from forge import Forged, name_of, seal, unseal, write_named
 from helpers import PASSWORD
-from watched import watched_calls
+from watched import path_of, watched_calls
 
 POLL, NANOSLEEP, FSYNC, SYNCFS, WRITE = 7, 35, 74, 306, 1
 COUNTS = Counter()
@@ -40,7 +40,7 @@ def call(*args, inject=None):
             return 0 if 0 < ms <= 50 else None
         if number == WRITE:
             if fd > 2:
-                return inject(pid, Path(os.readlink(f"/proc/{pid}/fd/{fd}")))
+                return inject(pid, Path(path_of(pid, fd)))
             return None
         return 0
 

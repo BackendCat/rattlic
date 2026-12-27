@@ -18,7 +18,7 @@ import time
 from forge import Forged
 from helpers import PASSWORD, PROGRAM, contents, described, expect, expect_same, program, remove, restic
 from sources import change_source, make_source
-from watched import watched
+from watched import path_of, watched
 
 RENAMEAT2 = 316
 
@@ -226,7 +226,7 @@ def check_many_pieces(parent):
 
     def kill_at_second_index(process, descriptor, *_):
         nonlocal calls
-        calls += os.readlink(f"/proc/{process}/fd/{descriptor}").endswith("/index")
+        calls += path_of(process, descriptor).endswith("/index")
         if calls == 2:
             os.kill(process, signal.SIGKILL)
             time.sleep(0.1)

@@ -1,12 +1,11 @@
 """Expiry on a newly copied disk. Linux x86-64 seccomp, see watched.py."""
 import errno
-import os
 from pathlib import Path
 import tempfile
 
 from forge import Forged
 from helpers import PASSWORD, PROGRAM
-from watched import watched_calls
+from watched import path_of, watched_calls
 
 SYNCFS, UNLINKAT, FSYNC = 306, 263, 74
 
@@ -23,7 +22,7 @@ def check(root):
     # the flush fail. Directory fsync alone does not commit file data.
     events = []
     def fail(n, pid, fd, *_):
-        path = Path(os.readlink(f"/proc/{pid}/fd/{fd}"))
+        path = Path(path_of(pid, fd))
         if n == SYNCFS:
             events.append("flush")
             return errno.EIO

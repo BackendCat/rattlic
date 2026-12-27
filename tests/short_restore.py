@@ -9,7 +9,7 @@ import time
 
 from forge import Forged, node
 from helpers import PASSWORD, PROGRAM, contents, expect, program, remove
-from watched import watched, watched_calls
+from watched import path_of, watched, watched_calls
 
 PREAD64, PWRITE64, LINKAT, SYNCFS, RENAMEAT2 = 17, 18, 265, 306, 316
 
@@ -33,7 +33,7 @@ def check_names(root):
                 if (out / name).exists():
                     observed.append((name, (out / name).stat().st_mode & 0o077))
             return
-        if os.readlink(f"/proc/{pid}/fd/{fd}") == str(path):
+        if path_of(pid, fd) == str(path):
             return errno.EIO
     target, out = root / "T", root / "T.incomplete"
     for options in ([], ["--path", "/six"]):
@@ -144,7 +144,7 @@ def check_retry(root):
         def deny(call, pid, fd, *_):
             if call == LINKAT:
                 return errno.EPERM
-            if os.readlink(f"/proc/{pid}/fd/{fd}") == str(out / "b.damaged-2"):
+            if path_of(pid, fd) == str(out / "b.damaged-2"):
                 return error
         run = watched_calls(command, [LINKAT, PWRITE64], deny, PASSWORD.encode())
         expect("link refused", (run.returncode, target.exists()), (2 if error else 1, False))

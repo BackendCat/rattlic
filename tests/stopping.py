@@ -15,7 +15,7 @@ import tempfile
 
 from forge import Forged, after_restart, node, write_named
 from helpers import PASSWORD, PROGRAM, contents, expect, expect_same, program, remove, restic
-from watched import text_at, watched, watched_calls
+from watched import path_of, watched, watched_calls
 
 # The released program of version 0.3.0, which knew no `prune`. Without it that version is not tried.
 OLDER = os.environ.get("RATTLIC_0_3")
@@ -125,7 +125,7 @@ def check_failing_calls(it, forgotten, parent):
             def fail(kind, process, first, second, third, *_):
                 nonlocal count
                 if count >= wanted and kind == UNLINKAT:
-                    later.append(os.readlink(f"/proc/{process}/fd/{first}"))
+                    later.append(path_of(process, first))
                 if kind == number and is_writing(number, first, third):
                     count += 1
                     if count == wanted:
@@ -151,10 +151,6 @@ class Recorded:
 
     def __init__(self, copy):
         self.copy, self.events, self.lock, begun = copy, [], None, {}
-
-        def path_of(process, descriptor, name=0):
-            folder = os.readlink(f"/proc/{process}/fd/{descriptor}")
-            return os.path.join(folder, os.fsdecode(text_at(process, name))) if name else folder
 
         def record(number, process, first, second, third, fourth, *_):
             # A call has ended for certain when its thread makes the next one.
@@ -374,7 +370,7 @@ def check_stopped_forget(it, parent):
     calls = []
 
     def fail(process, first, *_):
-        if os.readlink(f"/proc/{process}/fd/{first}") == str(copy / "snapshots"):
+        if path_of(process, first) == str(copy / "snapshots"):
             calls.append(first)
             if len(calls) == 2:
                 return errno.EIO
@@ -396,7 +392,7 @@ def check_ignored_lock(it, forgotten, parent):
         def bring(number, process, first, second, third, *_):
             nonlocal is_synced
             is_synced |= number == SYNCFS
-            folder = os.readlink(f"/proc/{process}/fd/{first}")
+            folder = path_of(process, first)
             if is_synced and number == moment and folder == str(copy / "index"):
                 shutil.copy(it.folder / "snapshots" / it.old, copy / "snapshots")
         run = watched_calls([PROGRAM, "prune", copy], [SYNCFS, moment], bring, PASSWORD.encode())
@@ -407,7 +403,7 @@ def check_ignored_lock(it, forgotten, parent):
     shutil.copytree(forgotten, copy)
 
     def unlock(process, first, *_):
-        gone.append(os.readlink(f"/proc/{process}/fd/{first}"))
+        gone.append(path_of(process, first))
         if len(gone) == 1:
             for lock in (copy / "locks").iterdir():
                 lock.unlink()

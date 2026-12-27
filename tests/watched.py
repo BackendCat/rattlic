@@ -41,6 +41,11 @@ def text_at(process, address):
         return memory.read1(4096).split(b"\0")[0]
 
 
+def path_of(process, descriptor, name=0):
+    folder = os.readlink(f"/proc/{process}/fd/{descriptor}")
+    return os.path.join(folder, os.fsdecode(text_at(process, name))) if name else folder
+
+
 def watched(command, number, action, given=b""):
     """`action` gets the process and the call's six arguments. It gives the number of the error that the call shall end with, or
     None if it shall go on, or a function: then the call waits until that is true, and other threads go on. The answer is that of

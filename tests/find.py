@@ -16,7 +16,7 @@ from datetime import UTC, datetime, timedelta
 
 from forge import Forged, key_file, node, write_named
 from helpers import PASSWORD, contents, expect, expect_same, listed, program, remove, restic
-from watched import watched
+from watched import path_of, watched
 
 READ_AT = 17
 FIRST_DAY = datetime(2026, 1, 1, 12, tzinfo=UTC)
@@ -439,7 +439,7 @@ def check_reads(parent):
     offsets = []
 
     def count(process, descriptor, address, length, offset, *_):
-        if os.readlink(f"/proc/{process}/fd/{descriptor}").endswith(pack["id"]):
+        if path_of(process, descriptor).endswith(pack["id"]):
             offsets.append(offset)
 
     run = watched([sys.argv[-1], "find", str(it.folder), "tax"], READ_AT, count, PASSWORD.encode())

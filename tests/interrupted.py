@@ -20,7 +20,7 @@ import time
 
 from forge import MASTER, Forged, after_restart, seal, write_named
 from helpers import PASSWORD, PROGRAM, contents, expect, expect_ends_well, expect_same, program, remove, restic
-from watched import libc, text_at, watched, watched_calls
+from watched import libc, path_of, text_at, watched, watched_calls
 
 READ, WRITE, KILL, FSYNC, OPENAT, MKDIRAT, UNLINKAT, RENAMEAT2, SYNCFS = 0, 1, 62, 74, 257, 258, 263, 316, 306
 AT_FDCWD = -100
@@ -187,7 +187,7 @@ def check_failing_calls(repository, source, parent):
                 if number == OPENAT and third & WRITING == 0 or number == WRITE and first < 3:
                     return None
                 count += 1
-                path = os.readlink(f"/proc/{process}/fd/{first}") if number in (FSYNC, WRITE) else ""
+                path = path_of(process, first) if number in (FSYNC, WRITE) else ""
                 if number == FSYNC and count > wanted:
                     synced.append(path)
                 if count == wanted:
@@ -215,7 +215,7 @@ def index_is_synced_first(repository, source):
         calls = []
 
         def record(number, process, first, second, third, fourth, *_):
-            folder = os.readlink(f"/proc/{process}/fd/{third if number == RENAMEAT2 else first}")
+            folder = path_of(process, third if number == RENAMEAT2 else first)
             calls.append((number, os.path.basename(folder)))
         run = watched_calls([PROGRAM, "backup", repository, source], [RENAMEAT2, FSYNC], record, PASSWORD.encode())
         expect("a backup that finds all", run.returncode, 0)
@@ -231,10 +231,6 @@ def check_power_cuts(repository, source, parent):
     copy = parent / "copy"
     shutil.copytree(repository, copy)
     done, begun, locks = [], {}, []
-
-    def path_of(process, descriptor, name=0):
-        folder = os.readlink(f"/proc/{process}/fd/{descriptor}")
-        return os.path.join(folder, os.fsdecode(text_at(process, name))) if name else folder
 
     def record(number, process, first, second, third, fourth, *_):
         # A call has ended for certain when its thread makes the next one.
@@ -353,7 +349,7 @@ def check_repeated_name(repository, source):
         # The first listing supplies display widths. Replay the one used for expiry.
         if listing != source and not any((listing.parent / "locks").iterdir()):
             return
-        if os.readlink(f"/proc/{process}/fd/{descriptor}") != str(listing):
+        if path_of(process, descriptor) != str(listing):
             return
         calls += 1
         if calls != 2:
@@ -436,7 +432,7 @@ def check_changing_files(repository, source, parent):
 
     def on_read(change):
         reads = itertools.count()
-        return lambda process, descriptor, *_: change() if os.readlink(f"/proc/{process}/fd/{descriptor}") == str(victim) and next(reads) == 0 else None
+        return lambda process, descriptor, *_: change() if path_of(process, descriptor) == str(victim) and next(reads) == 0 else None
 
     def append():
         with open(victim, "ab") as file:
@@ -471,7 +467,7 @@ def check_replaced_requests(repository, parent):
 
     def back_up_while(change, *paths):
         def on_lock(process, folder, *_):
-            if os.readlink(f"/proc/{process}/fd/{folder}").endswith("/locks") and not outside.exists():
+            if path_of(process, folder).endswith("/locks") and not outside.exists():
                 change()
         run = watched([PROGRAM, "backup", repository, *paths], RENAMEAT2, on_lock, PASSWORD.encode())
         return run.returncode, [line for line in run.stdout.splitlines() if line.startswith(b"missing: ")]
@@ -584,7 +580,7 @@ def check_locks(repository, source, parent):
     lock.unlink()
 
     def lock_too(process, folder, name, *_):
-        if b"/locks" in os.fsencode(os.readlink(f"/proc/{process}/fd/{folder}")):
+        if b"/locks" in os.fsencode(path_of(process, folder)):
             write_lock(True)
     run = watched([PROGRAM, "backup", repository, source], RENAMEAT2, lock_too, PASSWORD.encode())
     [lock] = (repository / "locks").iterdir()
@@ -594,7 +590,7 @@ def check_locks(repository, source, parent):
     # Someone removes the lock of a backup that still runs. A prune may have run then.
     for folder, word in (("index", b"there is no new snapshot"), ("snapshots", b"don't rely on that")):
         def unlock(process, descriptor, name, *_):
-            if os.readlink(f"/proc/{process}/fd/{descriptor}").endswith("/" + folder):
+            if path_of(process, descriptor).endswith("/" + folder):
                 for path in (repository / "locks").iterdir():
                     path.unlink()
         (source / "new").write_bytes(random.randbytes(100))
@@ -626,7 +622,7 @@ def check_signals(repository, parent):
     small.write_text("complete")
     sent = []
     def late(process, directory, *_):
-        if os.readlink(f"/proc/{process}/fd/{directory}").endswith("/locks") and not sent:
+        if path_of(process, directory).endswith("/locks") and not sent:
             sent.append(set((repository / "snapshots").iterdir()) - before)
             os.kill(process, signal.SIGINT)
     run = watched([PROGRAM, "backup", repository, small], UNLINKAT, late, PASSWORD.encode())

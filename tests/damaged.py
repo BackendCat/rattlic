@@ -238,7 +238,7 @@ def report_without_empty(root):
 def interrupted(root):
     """Change the repository at the first mkdirat, after the selection was accepted."""
     import errno
-    from watched import watched
+    from watched import path_of, watched
 
     r = Forged(root / "changing", PASSWORD)
     good = r.blob("data", b"verified")
@@ -252,7 +252,7 @@ def interrupted(root):
     original = snap.read_bytes()
 
     def disappear(process, descriptor, *_):
-        if snap.exists() and Path(os.readlink(f"/proc/{process}/fd/{descriptor}")) == r.pack_path(pack):
+        if snap.exists() and Path(path_of(process, descriptor)) == r.pack_path(pack):
             snap.unlink()
 
     changed = watched([PROGRAM, "damaged", r.folder], 17, disappear, PASSWORD.encode())

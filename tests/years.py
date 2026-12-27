@@ -23,7 +23,7 @@ import tempfile
 
 from forge import Forged, name_of, seal, unseal, write_named
 from helpers import PASSWORD, PROGRAM, expect
-from watched import watched, watched_calls
+from watched import path_of, watched, watched_calls
 
 READ, WRITE, POLL, NANOSLEEP, FSYNC, SYNCFS = 0, 1, 7, 35, 74, 306
 SCRIPT = Path(__file__).resolve().parents[1] / "docs/nightly.sh"
@@ -98,7 +98,7 @@ def check_lost_snapshots(root):
                                                                      "SCRIPT": str(SCRIPT)}, timeout=30)
 
     def cut(pid, fd, *_):
-        if fd > 2 and os.readlink(f"/proc/{pid}/fd/{fd}").startswith(str(repo / "index") + "/"):
+        if fd > 2 and path_of(pid, fd).startswith(str(repo / "index") + "/"):
             os.kill(pid, signal.SIGKILL)
 
     expect("cut before the first snapshot", watched(backup, WRITE, cut).returncode, -signal.SIGKILL)
@@ -165,12 +165,12 @@ class TwoYears:
             if fd <= 2:
                 return
             if number == READ and not self.changed:
-                if os.readlink(f"/proc/{pid}/fd/{fd}") == str(self.busy):
+                if path_of(pid, fd) == str(self.busy):
                     with self.busy.open("ab") as f:
                         f.write(b"!")
                     self.changed = True
             if number == WRITE and not self.interrupted:
-                if os.readlink(f"/proc/{pid}/fd/{fd}").startswith(str(self.repo / "data") + "/"):
+                if path_of(pid, fd).startswith(str(self.repo / "data") + "/"):
                     self.interrupted = True
                     if self.day == 360:
                         return errno.ENOSPC

@@ -16,7 +16,7 @@ import tempfile
 
 from helpers import PASSWORD, PROGRAM
 from lives import COUNTS, FSYNC, Life, NANOSLEEP, POLL, SYNCFS, Save, WRITE, audit, call, ids
-from watched import watched_calls
+from watched import path_of, watched_calls
 
 MKDIRAT, UNLINKAT, RENAMEAT2 = 258, 263, 316
 
@@ -58,7 +58,7 @@ class Disk:
             self.pending[pid] = self.sync_all
             return 0
         if number == FSYNC:
-            path = Path(os.readlink(f"/proc/{pid}/fd/{fd}"))
+            path = Path(path_of(pid, fd))
             if path.is_dir():
                 parent = path.relative_to(self.root)
                 new = {k: v for k, v in listing(self.root).items() if k.parent == parent}
