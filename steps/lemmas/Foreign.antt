@@ -8,6 +8,7 @@ from Rattle.repository.specs.Lemmas.Readings use SameContent, SameNode, one_tree
 from Rattle.repository.types use
     File, Folder, Link, Special, index-Index, index-Pack, pack-Blob, snapshot-Snapshot,
     tree-Content, tree-Node
+pub from Rattle.steps.specs.Cleanup use HasReadAnother
 from Rattle.steps.specs.Cleanup use
     Contents, HasRead, Needs, Runs, after, after_one, begun, first_notes, itself, kind_of, of_file,
     of_folder, removed_one, without, world
@@ -28,7 +29,7 @@ from native.Decide use ℕ_discrete
 from native.List use get_elem?
 from std.Bool use Bool, cond, false, true
 from std.List use List, List-discrete, [], ◌++◌, ◌∷◌
-from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Logic use inl, inr, ◌⊎◌
 from std.Option use some, some_inj
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
@@ -72,15 +73,7 @@ node_alike (_ ∷ _) [] node never _ = absurd never
 
 mod _ (contents : Contents) (idx : index-Index) (snapshots : List snapshot-Snapshot)
     (needed : List (Key × Unit {0})) (reads : AreNeeds idx snapshots needed) where
-  -- The program read a text of a tree's name, and another text of that name is the one that is meant. So these two have the same
-  -- SHA-256.
-  abbrev pub HasReadAnother : Type 0
-  HasReadAnother =
-      (tree : Name) × (there : IsAmong ((true, tree), tt) needed) × ((reads.1 tree there).0
-        ≢ contents.text_of tree)
-      × (sha256 (reads.1 tree there).0 ≡ sha256 (contents.text_of tree))
-
-  mod _ (no_clash : ¬ HasReadAnother) where
+  mod _ (no_clash : ¬ HasReadAnother contents idx snapshots needed reads) where
     same_nodes : (tree : Name) (there : IsAmong ((true, tree), tt) needed) (nodes : List tree-Node)
         → sha256 (contents.text_of tree) ≡ tree
         → WritesTree nodes (contents.text_of tree)
@@ -170,7 +163,7 @@ mod _ (contents : Contents) (folders : Folders) (who : ℕ) (files : List prune-
   abbrev pub known_at_start : prune-Cleaning
   known_at_start = record { needed = needed; files = files; is_whole = true }
 
-  needs_are_known : (z : Name) (b : Key)
+  pub needs_are_known : (z : Name) (b : Key)
       → Holds (seen (settled (folders snapshot z)))
       → Needs contents (contents.tree_of z) b
       → IsAmong (b, tt) needed
@@ -185,7 +178,7 @@ mod _ (contents : Contents) (folders : Folders) (who : ℕ) (files : List prune-
   needs_are_listed b there =
       let (place, among, is_b) = reads.2 b there in
       let (one, is_pack, _, in_pack) = (is_index place).0 among in
-      (one.id, place.blob, read.are_merged one place.blob is_pack in_pack, is_b)
+      (one.id, place.blob, read.indexes.are_merged one place.blob is_pack in_pack, is_b)
 
   only_who : (one : ℕ) (alone : Bool) (notes : Notes)
       → (begun folders who).processes one ≡ busy alone notes
@@ -217,11 +210,11 @@ mod _ (contents : Contents) (folders : Folders) (who : ℕ) (files : List prune-
     sound = record {
       indexes = λ x b p may_be (one, blob, among, is_p, in_pack, is_b).
           let is_there = settled_is_seen (folders index x) may_be in
-          let (file, is_file, is_x) = read.each_index x is_there in
+          let (file, is_file, is_x) = read.indexes.each_index x is_there in
           let in_file : IsAmong one file.packs =
             subst (IsAmong one)
-              (ap contents.packs_of (sym is_x) ∙ sym (read.are_index file is_file).1) among in
-          let (pack_there, has) = read.are_packs file one is_file in_file in
+              (ap contents.packs_of (sym is_x) ∙ sym (read.indexes.are_index file is_file).1) among in
+          let (pack_there, has) = read.indexes.are_packs file one is_file in_file in
           (subst (λ it. Holds (sure (settled (folders pack it)))) is_p
               (settled_is_sure (folders pack one.id) pack_there),
             (blob, subst (λ it. IsAmong blob (contents.blobs_of it)) is_p (has blob in_pack),
@@ -230,7 +223,7 @@ mod _ (contents : Contents) (folders : Folders) (who : ℕ) (files : List prune-
           let there = needs_are_known z b (settled_is_seen (folders snapshot z) may_be) need in
           let (p, blob, (file, one, among, in_file, same, in_pack), is_b) =
             needs_are_listed b there in
-          let (is_there, is_said) = read.are_index file among in
+          let (is_there, is_said) = read.indexes.are_index file among in
           (file.id, p, settled_is_sure (folders index file.id) is_there, (one, blob,
             subst (IsAmong one) is_said in_file, same, in_pack, is_b));
       owed_are_sure = λ _ is. absurd (cc only is);
@@ -262,8 +255,8 @@ mod _ (contents : Contents) (folders : Folders) (who : ℕ) (files : List prune-
     all_snapshots = refl;
     needs_known = needs_are_known;
     needs_listed = needs_are_listed;
-    are_files = read.are_index;
-    all_files = λ _. (refl, λ file among. (read.are_index file among).0, read.each_index);
+    are_files = read.indexes.are_index;
+    all_files = λ _. (refl, λ file among. (read.indexes.are_index file among).0, read.indexes.each_index);
   }
 
   -- The same between any two events, also when what the program has listed doesn't let it remove anything.

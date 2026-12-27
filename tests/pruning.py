@@ -407,6 +407,30 @@ def check_last_copy(parent):
     expect("read every blob", program("check", "--read-data", place).returncode, 0)
 
 
+def check_only_good_copy(parent):
+    """Damage the indexed data before pruning. Only the unindexed copy will read back."""
+    place = parent / "extra copy"
+    repo = Forged(place, PASSWORD)
+    piece = repo.blob("data", b"only copy")
+    damaged = repo.close_pack()
+    tree = repo.tree([node("file", "file", content=[piece], size=9)])
+    repo.index([damaged, repo.close_pack()])
+    name = repo.snapshot(tree)
+    repo.blob("data", b"only copy", compressed=True)
+    spare = repo.pack_path(repo.close_pack())
+    repo.blob("data", b"unused")
+    idle = repo.pack_path(repo.close_pack())
+    flip(repo.pack_path(damaged), 16)
+    expect("cannot read indexed data", program("check", "--read-data", place).returncode != 0, True)
+    expect("prune by header", program("prune", place).returncode, 0)
+    expect("only the idle pack goes", (spare.exists(), idle.exists()), (True, False))
+    repo.pack_path(damaged).rename(parent / "damaged")
+    restic(place, "repair", "index", "--read-all-packs")
+    target = parent / "recovered"
+    expect("repaired", program("restore", place, name, target).returncode, 0)
+    expect("spare data", (target / "file").read_bytes(), b"only copy")
+
+
 def main():
     seed = int(sys.argv[1]) if len(sys.argv) > 2 else random.randrange(1 << 32)
     print("seed", seed)
@@ -417,6 +441,7 @@ def main():
         check_listings(parent)
         check_substitution(parent)
         check_last_copy(parent)
+        check_only_good_copy(parent)
         check_random(parent)
         check_growth(parent)
         check_restic_repository(parent)

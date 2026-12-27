@@ -15,7 +15,7 @@ from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
 mod _ (start : prune-Cleaning) where
   -- What is needed is what was needed at the start.
-  same_needs : (events : List CleaningEvent) (now : prune-Cleaning)
+  pub same_needs : (events : List CleaningEvent) (now : prune-Cleaning)
       → Cleaned start events now
       → now.needed ≡ start.needed
   same_needs [] now is = ap (λ (it : prune-Cleaning). it.needed) is

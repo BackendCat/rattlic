@@ -1,0 +1,140 @@
+-- From forget to the last copy.
+--
+-- Start with a durable snapshot. No explicit request names it. Each policy
+-- request for it has at least one reason to keep it (Protects below).
+-- If prune can check the repository, the snapshot remains durable and each
+-- tree and file piece it needs has a durable index entry and a durable pack.
+-- Even an extra copy described to the pack decision is spared by that plan.
+--
+-- This includes any prefix of a batch, process stops and power cuts.
+-- Other programs can act before and after prune under the same lock and
+-- sync rules. While it holds the lock, prune acts alone. Dry runs give
+-- no rights to a later request.
+--
+-- Assumptions at the boundary:
+-- * Forget uses the supplied ids, dates, groups, counts and flags. Only
+--   requests in the list may cause snapshot removals, at any point.
+-- * Together the scans cover the visible snapshots. Named reads give
+--   their real roots. Index reads and pack descriptions are faithful.
+--   Names have fixed contents and tree texts do not clash.
+-- * The program uses the successful inventory and walk and executes
+--   only approved changes. The filesystem implements lock and sync.
+-- A durable name cannot protect the bytes against damage.
+-- Nothing here assumes the snapshot survives until prune or reaches the walk.
+
+from Prim.Native.Nat use ℕ, ◌<◌
+from Rattle.repository.specs use AreNeeds, IsAmong, IsIndexOf, Key, key
+from Rattle.repository.types use index-Index, index-Pack, pack-Blob, snapshot-Snapshot
+from Rattle.steps.specs.Cleanup use
+    Contents, HasReadAnother, IndexReads, Needs, Runs, after, begun, without, world
+from Rattle.steps.specs.Disk use Name, index, pack, seen, settled, snapshot, sure
+from Rattle.steps.specs.Forget use
+    after_review, expire, is_later, is_unclear, later_ones, little_lost, snapshot as unlink, these, unless_held
+from Rattle.steps.specs.Inventory use Accepted, Opened
+from Rattle.steps.specs.Protocol use
+    Reachable, State, Step, World, all_rules, begins, goes_on, idle, remove
+from Rattle.steps.specs.Prune use CleaningEvent, Cleans, GoIfIdle, indexes_gone, packs_gone, removal
+from Rattle.steps.types use
+    Pack, forget-Dates, forget-Loss, forget-Taken, prune-Cleaning, prune-IndexFile, removal-Removal
+from std.Bool use Bool, false, true
+from std.List use List, [], ◌++◌
+from std.Logic use ◌⊎◌
+from std.Option use some
+from std.Path use ◌≡◌
+
+-- The actual inputs of each decision, including the ids the caller
+-- resolved, the proposed survivors and the counts it supplied.
+pub data Request : Type 0 where
+  named : List Name → Request
+  policy : ℕ → forget-Dates → forget-Taken → List forget-Taken → forget-Loss → Bool → Bool → Bool → Request
+
+abbrev pub Protects : Name → Request → Type 0
+Protects z (named ids) = ¬ IsAmong z ids
+Protects z (policy n dates one staying loss checked uncovered held) =
+    one.id ≡ z → (later_ones dates one staying < n)
+      ⊎ (little_lost loss.files loss.lost_files ≡ false)
+      ⊎ (little_lost loss.bytes loss.lost_bytes ≡ false)
+      ⊎ ((checked ≡ false) × (uncovered ≡ true))
+      ⊎ (held ≡ true)
+      ⊎ (is_unclear one ≡ true)
+      ⊎ (is_later one.time dates.now ≡ true)
+
+abbrev pub Orders : Request → Name → Type 0
+Orders (named ids) id = IsAmong (unlink id) (these ids)
+Orders (policy n dates one staying loss checked uncovered held) id =
+    (planned reviewed : removal-Removal)
+    × (expire n dates one staying loss ≡ some planned)
+    × (after_review planned checked uncovered ≡ some reviewed)
+    × (unless_held reviewed held ≡ some (unlink id))
+
+-- A caller may withhold any removal, for example on review or a tag hold.
+-- It may only execute a snapshot removal returned by a request.
+mod _ (w : World) (requests : List Request) where
+  abbrev pub Ordered : {s t : State} → Step w all_rules s t → Type 0
+  Ordered (remove _ _ snapshot id _ _) =
+      (request : Request) × IsAmong request requests × Orders request id
+  Ordered _ = Unit {0}
+
+  abbrev pub FollowsOrders : {s t : State} → Reachable w all_rules s t → Type 0
+  FollowsOrders begins = Unit {0}
+  FollowsOrders (goes_on path step) = FollowsOrders path × Ordered step
+
+-- The two listings may each be incomplete. They must not both miss
+-- the same visible snapshot. Each answer belongs to the name it carries.
+pub record Observed (c : Contents) (before : State) (first again : List Name)
+    (opened : Opened) : Type 0 where
+  pub covered : (id : Name) → seen (settled (before.folders snapshot id)) ≡ true
+      → IsAmong id first ⊎ IsAmong id again
+  pub correct : (pair : Name × snapshot-Snapshot) → IsAmong pair opened
+      → pair.1.tree ≡ c.tree_of pair.0
+
+abbrev pub Durable : Contents → State → Name → Type 0
+Durable c s z =
+    (sure (s.folders snapshot z) ≡ true)
+    × ((b : Key) → Needs c (c.tree_of z) b
+        → (x p : Name) × (sure (s.folders index x) ≡ true)
+          × (world c).lists x b p
+          × (sure (s.folders pack p) ≡ true) × (world c).holds p b)
+
+-- No returned pack plan at this point can take even a second copy,
+-- including one described only by its own header. The caller supplies
+-- the descriptions of the packs it found.
+abbrev pub Spared : Contents → Name → prune-Cleaning → Type 0
+Spared c z now =
+    (present : List index-Pack) (batch : List removal-Removal)
+    → GoIfIdle now present batch
+    → (one : index-Pack) → IsAmong one present
+    → (blob : pack-Blob) → IsAmong blob one.blobs
+    → Needs c (c.tree_of z) (key blob.kind blob.id)
+    → ¬ IsAmong (removal Pack one.id) batch
+
+abbrev pub LastCopy : Type 0
+LastCopy =
+    (c : Contents) (z : Name) (requests : List Request)
+    → ((r : Request) → IsAmong r requests → Protects z r)
+    → (saved before : State) → sure (saved.folders snapshot z) ≡ true
+    → (past : Reachable (world c) all_rules saved before)
+    → FollowsOrders (world c) requests past
+    → ((other : ℕ) → before.processes other ≡ idle)
+    -- Prune takes the lock alone and syncs. These are the IO premises,
+    -- the success contracts of inventory and walk, and the hash condition.
+    → (who : ℕ) (first again : List Name) (opened : Opened)
+    → Observed c before first again opened
+    → (snapshots : List snapshot-Snapshot) → Accepted first again opened snapshots
+    → (files : List prune-IndexFile) (packs : List index-Pack) (idx : index-Index)
+    → IndexReads c before.folders files packs → IsIndexOf packs idx
+    → (start : prune-Cleaning)
+    → (walk : AreNeeds idx snapshots start.needed)
+    → start.files ≡ files → start.is_whole ≡ true
+    → ¬ HasReadAnother c idx snapshots start.needed walk
+    -- Stop between any two events or after any prefix of an approved batch.
+    → (events : List CleaningEvent) (now : prune-Cleaning)
+    → Runs who c (begun before.folders who) start events now
+    → (done rest : List removal-Removal) (next : prune-Cleaning)
+    → (done ≡ []) ⊎ Cleans (packs_gone (done ++ rest)) now next
+      ⊎ Cleans (indexes_gone (done ++ rest)) now next
+    → (later : State)
+    → (future : Reachable (world c) all_rules
+        (without who done (after who events (begun before.folders who))) later)
+    → FollowsOrders (world c) requests future
+    → Durable c later z × Spared c z now

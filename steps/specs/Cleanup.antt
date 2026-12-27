@@ -2,7 +2,7 @@
 -- the rest is what the functions of `prune.rt` promise.
 
 from Prim.Native.Nat use ℕ
-from Rattle.repository.specs use HasBlob, HasFolder, IsAmong, Key, WritesTree, key, sha256
+from Rattle.repository.specs use AreNeeds, HasBlob, HasFolder, IsAmong, Key, WritesTree, key, sha256
 from Rattle.repository.types use index-Index, index-Pack, pack-Blob, snapshot-Snapshot, tree-Node
 from Rattle.steps.specs.Disk use
     Folders, Kind, Name, created, index, pack, put, put_all, removed, same_kind, seen, settled,
@@ -16,7 +16,7 @@ from Rattle.steps.types use
     Index, Pack, Snapshot, prune-Cleaning, prune-IndexFile, removal-Removal, removal-Stored
 from std.Bool use Bool, cond, false, not, true
 from std.List use List, [], ◌∷◌
-from std.Logic use ◌↔◌
+from std.Logic use ◌≢◌, ◌↔◌
 from std.Path use ◌≡◌
 
 -- ---- What the names stand for
@@ -78,8 +78,8 @@ begun folders who = record {
 }
 
 -- What the program reads and compares before it changes anything. If one of these fails, it stops.
-pub record HasRead (contents : Contents) (folders : Folders) (files : List prune-IndexFile)
-    (snapshots : List snapshot-Snapshot) (packs : List index-Pack) : Type 0 where
+pub record IndexReads (contents : Contents) (folders : Folders) (files : List prune-IndexFile)
+    (packs : List index-Pack) : Type 0 where
   -- Each index file that was listed was read, and no other.
   pub each_index : (x : Name)
       → seen (settled (folders index x)) ≡ true
@@ -93,15 +93,29 @@ pub record HasRead (contents : Contents) (folders : Folders) (files : List prune
       → IsAmong one file.packs
       → (seen (settled (folders pack one.id)) ≡ true)
         × ((blob : pack-Blob) → IsAmong blob one.blobs → IsAmong blob (contents.blobs_of one.id))
-  -- Each snapshot that was listed was read.
-  pub each_snapshot : (z : Name)
-      → seen (settled (folders snapshot z)) ≡ true
-      → (one : snapshot-Snapshot) × IsAmong one snapshots × (one.tree ≡ contents.tree_of z)
   -- The trees are looked up in what the index files say.
   pub are_merged : (one : index-Pack) (blob : pack-Blob)
       → IsAmong one packs
       → IsAmong blob one.blobs
       → Lists files one.id blob
+
+pub record HasRead (contents : Contents) (folders : Folders) (files : List prune-IndexFile)
+    (snapshots : List snapshot-Snapshot) (packs : List index-Pack) : Type 0 where
+  pub indexes : IndexReads contents folders files packs
+  -- Each snapshot that was listed was read.
+  pub each_snapshot : (z : Name)
+      → seen (settled (folders snapshot z)) ≡ true
+      → (one : snapshot-Snapshot) × IsAmong one snapshots × (one.tree ≡ contents.tree_of z)
+
+mod _ (contents : Contents) (idx : index-Index) (snapshots : List snapshot-Snapshot)
+    (needed : List (Key × Unit {0})) (reads : AreNeeds idx snapshots needed) where
+  -- The program read a text of a tree's name, and another text of that name is the one that is meant. So these two have the same
+  -- SHA-256.
+  abbrev pub HasReadAnother : Type 0
+  HasReadAnother =
+      (tree : Name) × (there : IsAmong ((true, tree), tt) needed) × ((reads.1 tree there).0
+        ≢ contents.text_of tree)
+      × (sha256 (reads.1 tree there).0 ≡ sha256 (contents.text_of tree))
 
 -- ---- What it does
 

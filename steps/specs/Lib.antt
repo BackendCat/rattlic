@@ -38,6 +38,7 @@ pub from Rattle.steps.specs.Prune use
     packs_gone, written
 -- What a prune does with a disk.
 pub mod Cleanup
+pub mod LastCopy
 
 abbrev pub HasBlob : (packs : List index-Pack) (it : Key) → Type 0
 HasBlob packs it =

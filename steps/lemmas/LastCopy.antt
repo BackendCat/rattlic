@@ -1,0 +1,171 @@
+-- The disk need not start sound. Before the survey only the snapshot
+-- entry must survive. Use the successful reads to establish soundness.
+
+from Prim.Native.Nat use ℕ
+from Rattle.repository.specs use IsAmong, key
+from Rattle.repository.specs.Lemmas.Among use among-behind, among-cons, among-none, first-among
+from Rattle.repository.types use snapshot-Snapshot
+from Rattle.steps.specs.Cleanup use Contents, HasRead, Runs, after, begun, without, world
+from Rattle.steps.specs.Disk use
+    Name, created, firm_settled_if, index, other-name, pack, removed, seen_may, settled, snapshot,
+    sure, sure_created, sure_seen, sure_settled, survives_sure
+from Rattle.steps.specs.Forget use snapshot as unlink
+from Rattle.steps.specs.Inventory use Opened, opened_ids, snapshots_of
+from Rattle.steps.specs.LastCopy use
+    FollowsOrders, LastCopy, Ordered, Orders, Protects, Request, Spared, named, policy
+from Rattle.steps.specs.Lemmas.Cleaned use same_needs
+from Rattle.steps.specs.Lemmas.Foreign use
+    between_is_reachable, foreign_store_is_good, snapshots_stay, snapshots_stay_between,
+    needs_are_known, stopped_is_reachable
+from Rattle.steps.specs.Lemmas.Forgotten use only-named-ones-go, only-old-ones-go
+from Rattle.steps.specs.Lemmas.Model.Invariant use Holds
+from Rattle.steps.specs.Lemmas.Model.Steps use always_good, put_away, put_has
+from Rattle.steps.specs.Protocol use
+    Reachable, State, Step, World, all_rules, begins, create, find, goes_on, power_cut, remove,
+    report, seize, share, stop, survey, sync
+from Rattle.steps.specs.Prune use Cleaned, CleaningEvent
+from Rattle.steps.types use prune-Cleaning, removal-Removal
+from std.Bool use false, true
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr, ◌≢◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- Neither path through forget can order this removal.
+other : (z id : Name) (r : Request) → Protects z r → Orders r id → z ≢ id
+other z id (named ids) kept goes same =
+    kept (subst (λ i. IsAmong i ids) (sym same) (only-named-ones-go ids (unlink id) goes).1)
+other z id (policy n dates one staying loss checked uncovered held) kept
+      (planned, reviewed, goes, review, released) same =
+    let unheld : held ≡ false = grind only released in
+    let was : unlink id ≡ planned = grind only (released, review) in
+    let (is, clear, current, enough, files, bytes) =
+      only-old-ones-go n dates one staying loss planned goes in
+    let target = sym (same ∙ ap (λ (it : removal-Removal). it.id) (was ∙ is)) in
+    elim (kept target) [
+      | inl few ↦ absurd (grind only (few, enough))
+      | inr (inl many) ↦ absurd (cc only (many, files))
+      | inr (inr (inl much)) ↦ absurd (cc only (much, bytes))
+      | inr (inr (inr (inl (unchecked, newest)))) ↦ absurd (grind only (unchecked, newest, review))
+      | inr (inr (inr (inr (inl hold)))) ↦ absurd (cc only (hold, unheld))
+      | inr (inr (inr (inr (inr (inl unclear))))) ↦ absurd (cc only (unclear, clear))
+      | inr (inr (inr (inr (inr (inr future))))) ↦ absurd (cc only (future, current))
+    ]
+
+abbrev Present : State → Name → Type 0
+Present s z = Holds (sure (s.folders snapshot z))
+
+mod _ (w : World) (z : Name) (requests : List Request)
+    (protected : (r : Request) → IsAmong r requests → Protects z r) where
+  step_keeps : {s t : State} (step : Step w all_rules s t)
+      → Ordered w requests step → Present s z → Present t z
+  step_keeps (share _ _ _) _ safe = safe
+  step_keeps (seize _ _ _) _ safe = safe
+  step_keeps (stop _) _ safe = safe
+  step_keeps (find _ _ _ _ _ _ _) _ safe = safe
+  step_keeps (sync _ _ _ pack _ _) _ safe = safe
+  step_keeps (sync _ _ _ index _ _) _ safe = safe
+  step_keeps {s} (sync _ _ _ snapshot part _) _ safe =
+      firm_settled_if (part z) (s.folders snapshot z) safe
+  step_keeps (survey _ _ pack _) _ safe = safe
+  step_keeps (survey _ _ index _) _ safe = safe
+  step_keeps {s} (survey _ _ snapshot _) _ safe = sure_settled (s.folders snapshot z) safe
+  step_keeps {s} (create _ _ _ k i _ _) _ safe =
+      put_has (λ kind id it. Holds (sure (s.folders kind id)) → Holds (sure it))
+        k i (created (s.folders k i)) s.folders (sure_created (s.folders k i))
+        snapshot z (λ _ old. old) safe
+  step_keeps (remove _ _ pack _ _ _) _ safe = safe
+  step_keeps (remove _ _ index _ _ _) _ safe = safe
+  step_keeps {s} (remove _ _ snapshot id _ _) (r, among, order) safe =
+      let different = other z id r (protected r among) order in
+      subst (λ it. Holds (sure it))
+        (sym (put_away snapshot id (removed (s.folders snapshot id)) s.folders snapshot z
+          (other-name z id different))) safe
+  step_keeps (report _ _ _ _ _ _) _ safe = safe
+  step_keeps (power_cut _ cut) _ safe = survives_sure (cut snapshot z) safe
+
+  kept : {s t : State} (path : Reachable w all_rules s t)
+      → FollowsOrders w requests path → Present s z → Present t z
+  kept begins _ safe = safe
+  kept (goes_on path step) (past, ordered) safe = step_keeps step ordered (kept path past safe)
+
+-- Follow the same occurrence through the two projections.
+root : (z : Name) (opened : Opened)
+    → IsAmong z (opened_ids opened)
+    → (one : snapshot-Snapshot) × IsAmong (z, one) opened × IsAmong one (snapshots_of opened)
+root z [] there = absurd (among-none z there)
+root z (pair ∷ more) there =
+    elim (among-cons z pair.0 (opened_ids more) there) [
+      | inl same ↦
+          (pair.1, subst (λ id. IsAmong (id, pair.1) (pair ∷ more)) (sym same)
+            (first-among pair more), first-among pair.1 (snapshots_of more))
+      | inr behind ↦
+          let (one, was, stays) = root z more behind in
+          (one, among-behind (z, one) pair more was,
+            among-behind one pair.1 (snapshots_of more) stays)
+    ]
+
+-- A disk run has all the checked transitions of the in-memory plan.
+planned : (who : ℕ) (c : Contents) (s : State) (start : prune-Cleaning)
+    (events : List CleaningEvent) (now : prune-Cleaning)
+    → Runs who c s start events now → Cleaned start events now
+planned who c s start [] now same = same
+planned who c s start (event ∷ earlier) now (old, past, asked, did, _) =
+    (old, planned who c s start earlier old past, asked, did)
+
+pub forget_to_last_copy : LastCopy
+forget_to_last_copy c z requests protected saved before safe past orders _ who first again opened
+      observed snapshots ((same, names), answers) files packs idx indexes merged start walk
+      listed whole no_clash events now run done rest next allowed later future followed =
+    let at_lock = kept (world c) z requests protected past orders safe in
+    let read : HasRead c before.folders files snapshots packs = record {
+      indexes = indexes;
+      each_snapshot = λ id visible.
+          let in_second : IsAmong id again = elim (observed.covered id visible) [
+            | inl left ↦ subst (IsAmong id) same left
+            | inr right ↦ right
+          ] in
+          let (one, was, stays) = root id opened (subst (IsAmong id) names in_second) in
+          (one, subst (IsAmong one) (sym answers) stays, observed.correct (id, one) was);
+    } in
+    let starts : start ≡ record { needed = start.needed; files = files; is_whole = true } =
+      ap (λ fs. record start { files = fs }) listed
+      ∙ ap (λ yes. record start { files = files; is_whole = yes }) whole in
+    let actual = subst (λ it. Runs who c (begun before.folders who) it events now) starts run in
+    let initial = foreign_store_is_good c before.folders who files snapshots packs idx
+      start.needed merged walk read no_clash in
+    let stop_at = λ (batch : List removal-Removal). without who batch (after who events (begun before.folders who)) in
+    let Result = λ (batch : List removal-Removal).
+      Reachable (world c) all_rules (begun before.folders who) (stop_at batch)
+      × ((stop_at batch).folders snapshot z ≡ settled (before.folders snapshot z)) in
+    let result : Result done = elim allowed [
+      | inl empty ↦ subst Result (sym empty)
+          (between_is_reachable c before.folders who files snapshots packs idx
+            start.needed merged walk read no_clash events now actual,
+          snapshots_stay_between c before.folders who files snapshots packs idx
+            start.needed merged walk read no_clash events now actual z)
+      | inr batch ↦
+          (stopped_is_reachable c before.folders who files snapshots packs idx
+            start.needed merged walk read no_clash events now actual done rest next batch,
+          snapshots_stay c before.folders who files snapshots packs idx
+            start.needed merged walk read no_clash events now actual done rest next batch z)
+    ] in
+    let (through, unchanged) = result in
+    let at_stop = subst (λ it. Holds (sure it)) (sym unchanged)
+      (sure_settled (before.folders snapshot z) at_lock) in
+    let stays = kept (world c) z requests protected future followed at_stop in
+    let disk = (always_good (world c) (always_good (world c) initial through) future).sound in
+    let all_known = needs_are_known c before.folders who files snapshots packs idx
+      start.needed merged walk read no_clash z in
+    let same = same_needs start events now
+      (planned who c (begun before.folders who) start events now run) in
+    let spared : Spared c z now = λ present batch plan one there blob inside need gone.
+      let (_, _, idle) = (plan.1 one.id).0 gone in
+      let needed = all_known (key blob.kind blob.id)
+        (sure_seen (settled (before.folders snapshot z)) (sure_settled (before.folders snapshot z) at_lock)) need in
+      idle one there refl (blob, inside, subst (IsAmong (key blob.kind blob.id, tt)) (sym same) needed) in
+    ((stays, λ b need.
+      let (x, p, stable, lists) = disk.snapshots z b
+        (seen_may (later.folders snapshot z) (sure_seen (later.folders snapshot z) stays)) need in
+      let (present, holds) = disk.indexes x b p
+        (seen_may (later.folders index x) (sure_seen (later.folders index x) stable)) lists in
+      (x, p, stable, lists, present, holds)), spared)

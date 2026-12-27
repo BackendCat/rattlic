@@ -8,3 +8,4 @@ pub mod Cleanup
 pub mod Foreign
 pub mod History
 pub mod Saved
+pub mod LastCopy
