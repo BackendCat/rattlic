@@ -19,6 +19,7 @@
   changing ownership of its parents. A saved special file or privileged mode that restore skips now
   gives status 1 and leaves `TARGET.incomplete`. The old `complete, but for what is said to be left out:`
   line is gone. A live socket left out at backup needs no action on restore.
+  Without root, what cannot get its saved owner or group keeps the owner's permissions only, so you can read it.
 - If a snapshot id disappears between the two listings before a backup compares gaps, the backup stops
   with status 2. Previously an empty source could pass for a first backup. Later expiry could remove
   the only copy. Additions from another backup are allowed.

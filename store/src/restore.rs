@@ -908,8 +908,11 @@ impl Finish {
         if let Some(ids) = self.extras.owner
             && let Err(error) = set_owner(file, ids)
         {
-            file.set_permissions(Permissions::from_mode(0))?;
-            let why = format!("{error}. Permissions, extended attributes and modification time were withheld");
+            // It stays with the account that restores, which gets the saved rights of an owner. Who the group and others
+            // would be is unknown. A file system that gave it to somebody else gets no rights for them.
+            let ours = file.metadata()?.uid() == linux::geteuid() as u32;
+            file.set_permissions(Permissions::from_mode(if ours { self.permissions & 0o700 } else { 0 }))?;
+            let why = format!("{error}. Only the owner's permissions were kept. Extended attributes and modification time were withheld");
             return Ok(Some(Missing::Owner(ids, io::Error::other(why))));
         }
         let acl = attributes::apply(file, self.extras.attributes.as_deref());

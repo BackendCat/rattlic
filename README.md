@@ -66,8 +66,9 @@ language like Rust whose compiler checks proofs about the code.
    `find` or `list`. It goes directly under `/mnt/new/restored`.
    For your own files this also avoids asking for ownership of system folders above them.
    Without root, a whole snapshot usually ends with status 1, since the folders above yours cannot go back
-   to their owner. The files are then under `/mnt/new/restored.incomplete`, behind closed folders. Open them
-   with `chmod -R u+rwX /mnt/new/restored.incomplete`, or restore with `--path /home/ada` to begin with.
+   to their owner. The files are then under `/mnt/new/restored.incomplete`. What could not get its saved owner or
+   group is yours, with the owner's saved permissions and none for the group or others. To leave out the folders
+   above yours, restore with `--path /home/ada`.
 6. **Read the lines** that start with `missing:`, `fault:`, `left out:` and `not finished:`, and look whether your files
    are there. If not, keep what you have, and look in all snapshots for a part of the name:
 

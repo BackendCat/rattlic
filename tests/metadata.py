@@ -6,6 +6,7 @@ import json
 import os
 import pathlib
 import socket
+import stat
 import struct
 import tempfile
 
@@ -389,13 +390,44 @@ def check_denied_owner(parent):
             for name in ("private", "shortcut", "directory"):
                 expect("name and numbers " + name, any(line.startswith(b"missing: ") and name.encode() in line
                        and b"123400" in line and b"456700" in line for line in run.stdout.splitlines()), True)
-            expect("other metadata withheld", b"extended attributes and modification time were withheld" in run.stdout, True)
+            expect("other metadata withheld", b"Only the owner's permissions were kept. Extended attributes and modification time" in run.stdout,
+                   True)
             expect("owner count", b"left out: the owner of 3 of the entries" in run.stdout, True)
-            for name in ("private", "directory"):
-                expect("no grant on wrong owner", (target / name).stat().st_mode & 0o777, 0)
+            for name, rights in (("private", 0o700), ("directory", 0o700)):
+                expect("only the owner's rights on wrong owner", stat.S_IMODE((target / name).stat().st_mode), rights)
         expect("untouched link target", (owner(outside), outside.stat().st_ctime_ns),
                ((original.st_uid, original.st_gid), original.st_ctime_ns))
         remove(target)
+
+
+def check_readable_without_root(parent):
+    """A whole snapshot of a home folder, restored by the person in it. Who owns the folders above stays unknown to this account."""
+    if os.geteuid() == 0:
+        return
+    it = Forged(parent / "whole", PASSWORD)
+    root, mine = dict(uid=0, gid=0), dict(uid=os.getuid(), gid=os.getgid())
+    away = dict(uid=os.getuid(), gid=456700)  # as on a machine with other group numbers
+
+    def file(name, content, **more):
+        return node(name, "file", content=[it.blob("data", content)], **more)
+
+    ada = it.tree([file("notes", b"mine", mode=0o664, **mine), file("moved", b"other group", mode=0o664, **away),
+                   file("sudo", b"made by sudo", mode=0o644, **root), file("twice", b"two names", links=2, device_id=1, inode=7, **root)])
+    home = it.tree([node("ada", "dir", subtree=ada, **mine),
+                    node("shared", "dir", subtree=it.tree([file("twin", b"two names", links=2, device_id=1, inode=7, **root)]), **root)])
+    it.finish(it.tree([node("home", "dir", subtree=home, **root)]))
+    target, out = parent / "whole-out", parent / "whole-out.incomplete"
+    run = program("restore", it.folder, "latest", target)
+    expect("owners that could not be set", (run.returncode, target.exists(), [line.split(b"entries, ")[1] for line in run.stdout.splitlines() if line.startswith(b"left out: the owner")]),
+           (1, False, [b"user 0 and group 0", b"user %d and group 456700" % os.getuid()]))
+    wanted = {"home": 0o700, "home/ada": 0o755, "home/ada/notes": 0o664, "home/ada/moved": 0o600, "home/ada/sudo": 0o600,
+              "home/ada/twice": 0o700, "home/shared": 0o700, "home/shared/twin": 0o700}
+    expect("saved rights where they can be set, else only the owner's",
+           {name: stat.S_IMODE((out / name).lstat().st_mode) for name in wanted}, wanted)
+    expect("all can be read", [(out / "home/ada" / name).read_bytes() for name in ("notes", "moved", "sudo", "twice")],
+           [b"mine", b"other group", b"made by sudo", b"two names"])
+    expect("one file under two names", (out / "home/ada/twice").samefile(out / "home/shared/twin"), True)
+    remove(out)
 
 
 def check_invalid_owner(parent):
@@ -459,7 +491,7 @@ def check_folder_mode(parent):
 with tempfile.TemporaryDirectory() as temp:
     for check in (check_links, check_identity, check_link_failure, check_attributes, check_bad_attributes, check_acl_failure, check_lost_acl,
                   check_owners, check_inherited, check_shared_failure, check_alias_retry, check_readonly_acl, check_list_failure,
-                  check_denied_owner, check_invalid_owner, check_omissions, check_live_socket, check_folder_mode,
+                  check_denied_owner, check_readable_without_root, check_invalid_owner, check_omissions, check_live_socket, check_folder_mode,
                   check_changed_acl, check_swapped_link, check_hidden_default, check_mixed_attributes):
         check(pathlib.Path(temp))
         print(check.__name__, "passed")

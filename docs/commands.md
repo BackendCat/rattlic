@@ -340,9 +340,9 @@ Other users can usually restore their own files and groups they belong to. A ful
 can include system folders above your home. Select your own folder with `--path` to skip them.
 
 If ownership fails, look for `missing:` with the path and both numbers. The old `left out:` count
-now covers failed changes. Restore returns 1 and keeps `TARGET.incomplete`. It withholds permissions, extended attributes
-and modification times on files and folders with the wrong owner. To recover the bytes, the account that owns the copy
-can give itself access with `chmod u+rwX` on the affected paths. Check any links first.
+now covers failed changes. Restore returns 1 and keeps `TARGET.incomplete`. A file or folder that could not get its
+saved owner or group stays with the account that restores. It keeps the saved permissions of the owner, with none for
+the group or others. Extended attributes, access lists and modification times are withheld.
 For the original owners, retry as root in a fresh private location with a trusted backup.
 
 **Extended attributes.** On files and folders, restore writes Linux `user.*` values and POSIX access
