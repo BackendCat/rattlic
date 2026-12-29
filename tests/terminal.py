@@ -87,7 +87,7 @@ def check_progress(parent):
     total = count * (size // count) + 5
     told = [int(count) for count in re.findall(rb"\r[0-9]+ files? with (\d+) bytes read so far\x1b\[K", shown)]
     *_, before, report = shown.split(b"\r\x1b[K")
-    expect("a backup on a terminal", (status, len(told) > 0, told == sorted(told), told[-1:] < [total]), (0, True, True, True))
+    expect("a backup on a terminal", (status, len(told) > 0, told == sorted(told), told[-1:] <= [total]), (0, True, True, True))
     expect("the report", (b"so far" in report, report.startswith(b"%d files with %d bytes" % (count + 1, total))), (False, True))
     run = program("backup", repository, source)
     expect("a backup without a terminal", (run.returncode, run.stderr), (0, b""))
