@@ -262,6 +262,21 @@ def interrupted(root):
     snap.write_bytes(original)
 
     args = [PROGRAM, "damaged", "--save", digest, "--to"]
+    # An index being copied is visible before it has its final name.
+    arriving = r.folder / "index" / ("a" * 64 + ".partial")
+
+    def start_copy(process, descriptor, *_):
+        if not arriving.exists() and Path(path_of(process, descriptor)) == r.pack_path(pack):
+            arriving.write_bytes(b"half")
+
+    copying = root / "copying"
+    changed = watched([*args, copying, r.folder], 17, start_copy, PASSWORD.encode())
+    assert arriving.exists()
+    expect_ends_well("index copy started during recovery", changed, [2])
+    assert b"listing changed" in changed.stdout
+    assert not copying.exists() and not (root / "copying.incomplete").exists()
+    arriving.unlink()
+
     target = root / "late"
     part = root / "late.incomplete"
     with open("/dev/full", "wb") as full:

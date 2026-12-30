@@ -4,7 +4,7 @@ use crate::check::merged;
 use crate::error::{Error, hex};
 use crate::open_folder::{Identity, OpenFolder};
 use crate::transfer::{check_size, transfer};
-use crate::folder::{Found, Packs, Repository, Snapshots};
+use crate::folder::{Found, Packs, Repository, Snapshots, names};
 use crate::verified::{Candidate, Evidence, replace};
 use crate::work::in_parallel;
 use repository::{Blob, Content, Fault, Id, Index, Kind, Pack, readable};
@@ -52,8 +52,11 @@ impl Damaged<'_> {
 impl Repository {
     /// Read all packs, including those omitted from a surviving index. A bad pack can still hold good bytes.
     pub fn damaged(&self) -> Damaged<'_> {
-        let listing = self.listing();
-        let (snapshots, names) = self.listed_snapshots();
+        // An unfinished name counts too, since a copy into the repository may be under way.
+        // Without the folder, pack headers still lead to the files.
+        let index_names = || names(&self.folder.join("index")).ok();
+        let before = index_names();
+        let (snapshots, snapshot_names) = self.listed_snapshots();
         let mut faults = Vec::new();
         self.check_keys(&mut faults);
         let (index, data) = self.checked_pieces(&mut faults);
@@ -101,7 +104,7 @@ impl Repository {
             }
         }
         files.retain(|_, history| history.hurt);
-        let changed = self.listing() != listing || !self.snapshot_names().is_ok_and(|after| after == names);
+        let changed = index_names() != before || !self.snapshot_names().is_ok_and(|after| after == snapshot_names);
         Damaged { repository: self, index, snapshots, files, faults, gaps, changed }
     }
 
