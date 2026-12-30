@@ -304,7 +304,8 @@ cost of opening the repository can change the result.
 - Restore keeps hard links between files or symbolic links in the selection. The space
   check counts each name separately. If a link fails, check for separate copies before editing.
 - Restore checks Linux user attributes and POSIX access lists on files and folders. It reports other
-  attributes as missing, including file capabilities.
+  attributes as missing, including file capabilities. SELinux labels get one `left out:` line and
+  leave the status at 0, since the system labels new files itself.
 - Restore uses numeric owners and groups, including on symbolic links. If it cannot set them,
   it names the entries, keeps `TARGET.incomplete` and returns 1. Restoring another account's
   files usually needs root. [Details](docs/commands.md#restore).

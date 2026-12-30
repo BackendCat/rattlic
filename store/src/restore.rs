@@ -67,6 +67,8 @@ pub struct Restored {
     pub left_out: Vec<(PathBuf, LeftOut)>,
     /// Failures grouped by the requested user and group.
     pub owners: BTreeMap<(u32, u32), usize>,
+    /// How many entries had an SELinux label. A new file gets its own from the system, so nothing is missing.
+    pub labels: usize,
     /// The disk keeps no permissions, so no owner and no permissions were set.
     pub open_disk: bool,
 }
@@ -467,6 +469,11 @@ impl Repository {
                 let name = Path::new(OsStr::from_bytes(&node.name));
                 let place = || Place { parent: node.parent, name: name.to_path_buf() };
                 let mut extras = node.extras;
+                if let Some(attributes) = &mut extras.attributes {
+                    let saved = attributes.len();
+                    attributes.retain(|attribute| attribute.name != attributes::LABEL);
+                    restored.labels += saved - attributes.len();
+                }
                 // The order returned by listxattr can differ between two names of the same inode.
                 if extras.links > 1 && let Some(attributes) = &mut extras.attributes {
                     attributes.sort_by(|a, b| a.name.cmp(&b.name));
@@ -1023,6 +1030,7 @@ impl Restored {
             unlisted_packs,
             left_out: Vec::new(),
             owners: BTreeMap::new(),
+            labels: 0,
             open_disk: false,
         }
     }

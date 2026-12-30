@@ -678,6 +678,10 @@ fn print_restored(restored: &Restored, from: &Path) -> Result<bool, Failure> {
     for ((user, group), count) in &restored.owners {
         lines.push(format!("left out: the owner of {count} of the entries, user {user} and group {group}"));
     }
+    if restored.labels > 0 {
+        let advice = "The system labels new files itself. Run `restorecon -R` on them once they are in place";
+        lines.push(format!("left out: the SELinux label of {} of the entries. {advice}", restored.labels));
+    }
     if restored.open_disk {
         lines.push("left out: the owners and permissions of all entries: this disk keeps none".to_string());
     }

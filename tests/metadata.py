@@ -163,6 +163,27 @@ def check_mixed_attributes(parent):
     expect("ACL after unsupported name", os.getxattr(file, ACCESS), acl())
 
 
+def check_labels(parent):
+    """On Fedora and its kind each file, folder and link has a label."""
+    it = Forged(parent / "labels", PASSWORD)
+    label = attribute("security.selinux", b"unconfined_u:object_r:user_home_t:s0\0")
+    names = {"extended_attributes": [label], "links": 2, "inode": 5, "device_id": 1}
+    it.finish(it.tree([
+        node("folder", "dir", subtree=it.tree([]), extended_attributes=[label]),
+        node("link", "symlink", linktarget="note", extended_attributes=[label]),
+        node("note", "file", content=[], extended_attributes=[label, attribute("user.keep", b"y")]),
+        node("one", "file", content=[], **names), node("two", "file", content=[], **names)]))
+    target = parent / "labels-out"
+
+    run = program("restore", it.folder, "latest", target)
+
+    expect("labels are no loss", (run.returncode, target.exists()), (0, True))
+    told = [line for line in run.stdout.splitlines() if b"SELinux" in line]
+    expect("one line tells", [line.split(b". ")[0] for line in told], [b"left out: the SELinux label of 5 of the entries"])
+    expect("the other attribute", os.getxattr(target / "note", "user.keep"), b"y")
+    expect("one inode", (target / "one").samefile(target / "two"), True)
+
+
 def check_attributes(parent):
     source = parent / "marks"
     source.mkdir()
@@ -584,7 +605,7 @@ def check_folder_mode(parent):
 
 
 with tempfile.TemporaryDirectory() as temp:
-    for check in (check_links, check_identity, check_link_failure, check_attributes, check_attribute_buffer, check_bad_attributes, check_acl_failure, check_lost_acl,
+    for check in (check_links, check_identity, check_link_failure, check_labels, check_attributes, check_attribute_buffer, check_bad_attributes, check_acl_failure, check_lost_acl,
                   check_owners, check_inherited, check_shared_failure, check_alias_retry, check_readonly_acl, check_list_failure,
                   check_denied_owner, check_readable_without_root, check_open_folder, check_invalid_owner, check_omissions, check_live_socket, check_folder_mode,
                   check_changed_acl, check_swapped_link, check_hidden_default, check_mixed_attributes):

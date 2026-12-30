@@ -403,6 +403,9 @@ target, it stops before writing the files, with status 2.
 An unreadable list, a failed write, an attribute on a symbolic link or another namespace
 (including file capabilities) means status 1 and a `missing:` line for the entry.
 The target keeps its `.incomplete` name.
+SELinux labels are the exception. The system gives each new file its own, so one `left out:` line counts the saved
+ones and the status stays. Once the files are in place, `restorecon -R` sets what the system's rules say.
+A label that somebody chose with `chcon` has to be set again.
 
 **Hard links.** Names for the same file or symbolic link share one inode again, even across folders.
 Only names in the selection count. A missing name outside it is fine. The totals and the free space check
@@ -666,7 +669,7 @@ The same goes for copying: don't let `rsync` or a cloud client copy the reposito
 | `incomplete:` | a gap found by `backup` or one it could not rule out. For `damaged`, a directory with unreadable or ambiguous entries | 1 |
 | `kept:` | `forget --keep-last` left this snapshot, because of a missing file after an unchecked backup, a loss of at least half its files or bytes, or a future date | 1 |
 | `missing:` | this was in the snapshot, and is not in the target, or not whole. For `backup`: it is not in the snapshot, or not as it was | 1 |
-| `left out:` | restore could not set an owner or skipped a special entry or bit. For `backup`, see the exceptions above, including `lost+found` | 1 for restore |
+| `left out:` | restore could not set an owner or skipped a special entry or bit. For `backup`, see the exceptions above, including `lost+found` | 1 for restore, unless it is only about SELinux labels |
 | `not finished:` | a file whose copy or backup was cut off. It is not looked at, and may be the last snapshot | |
 
 ## The status

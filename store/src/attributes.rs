@@ -11,6 +11,8 @@ use std::os::linux;
 
 const ACCESS: &[u8] = b"system.posix_acl_access";
 const DEFAULT: &[u8] = b"system.posix_acl_default";
+/// What SELinux may do with a file. The system gives one to each new file.
+pub(crate) const LABEL: &[u8] = b"security.selinux";
 const ENODATA: i32 = 61;
 const ENOTSUP: i32 = 95;
 
