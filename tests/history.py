@@ -88,6 +88,23 @@ def lost_folder(parent):
     print("a lost snapshots folder stays missing until repaired")
 
 
+def emptied(parent):
+    source, repository = parent / "kept", parent / "emptied"
+    source.write_text("first")
+    Forged(repository, PASSWORD)
+    warning = b"there are packs, but no snapshot to restore."
+    expect("nothing saved yet", warning in program("check", repository).stdout, False)
+    save(repository, source)
+    expect("a snapshot", warning in program("check", repository).stdout, False)
+
+    for snapshot in (repository / "snapshots").iterdir():
+        snapshot.unlink()
+
+    check = program("check", repository)
+    expect("told by check", (check.returncode, warning in check.stdout), (0, True))
+    print("check tells of packs that no snapshot uses")
+
+
 def parent_of(repository, name):
     return json.loads(unseal((repository / "snapshots" / name).read_bytes())).get("parent")
 
@@ -793,6 +810,7 @@ if __name__ == "__main__":
             with tempfile.TemporaryDirectory() as trial:
                 missing_history(pathlib.Path(trial), attempt)
         lost_folder(parent)
+        emptied(parent)
         clock(parent)
         rollback(parent)
         overlap(parent)

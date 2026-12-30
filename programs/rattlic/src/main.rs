@@ -641,6 +641,11 @@ fn print_report(report: &Report, is_deep: bool) -> Result<bool, Failure> {
     if !is_deep {
         lines.push("the data of the files was not read: `--read-data` does that".to_string());
     }
+    // A first backup that was cut off leaves the same, so it is no fault.
+    if report.snapshots == 0 && report.packs + report.unlisted_packs > 0 {
+        let advice = "If there was one, run `restic recover` before the next `backup` and `prune`, which can remove its files";
+        lines.push(format!("there are packs, but no snapshot to restore. {advice}"));
+    }
     let is_sound = report.faults.is_empty();
     if is_sound {
         lines.push("This checks what was saved. It cannot tell which files the backup missed.".to_string());

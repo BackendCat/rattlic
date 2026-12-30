@@ -177,6 +177,10 @@ does then, that can't be excluded. After such a loss, run `check`. If index file
 **If the folder `snapshots` is missing** although there are index files or packs, nothing is saved, and the status is 2. A new folder would
 hide the loss, and the next `prune` would remove what the lost snapshots need. Bring the folder back from a copy, or start a new repository.
 
+**If it is there but empty**, that may be a first backup that was cut off. So `backup` goes on, and the next `prune` removes what
+the lost snapshots need. `check` says `there are packs, but no snapshot to restore` and keeps its status. Bring the snapshots back from a copy,
+or run `restic recover -r REPOSITORY` before anything else.
+
 ### Incomplete snapshots
 
     missing: /home/ada/photos/trip.jpg: Permission denied (os error 13)
