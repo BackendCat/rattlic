@@ -34,19 +34,19 @@ language like Rust whose compiler checks proofs about the code.
 
    <!-- script -->
    ```sh
-   curl -fLO --fail-early "https://github.com/BackendCat/rattlic/releases/download/v0.9.0/rattlic-0.9.0-linux-x86_64.tar.gz{,.sha256}" &&
-     sha256sum -c rattlic-0.9.0-linux-x86_64.tar.gz.sha256 &&
-     test ! -e rattlic-0.9.0-linux-x86_64 && tar -xf rattlic-0.9.0-linux-x86_64.tar.gz &&
-     cd rattlic-0.9.0-linux-x86_64
+   curl -fLO --fail-early "https://github.com/BackendCat/rattlic/releases/download/v0.10.0/rattlic-0.10.0-linux-x86_64.tar.gz{,.sha256}" &&
+     sha256sum -c rattlic-0.10.0-linux-x86_64.tar.gz.sha256 &&
+     test ! -e rattlic-0.10.0-linux-x86_64 && tar -xf rattlic-0.10.0-linux-x86_64.tar.gz &&
+     cd rattlic-0.10.0-linux-x86_64
    ```
    <!-- output -->
    ```text
-   rattlic-0.9.0-linux-x86_64.tar.gz: OK
+   rattlic-0.10.0-linux-x86_64.tar.gz: OK
    ```
 
    The checksum checks the download. To check [which workflow built it](.github/workflows/release.yml)
    before unpacking, use [gh](https://cli.github.com) 2.68 or later with `gh auth login` and run
-   `gh attestation verify rattlic-0.9.0-linux-x86_64.tar.gz --repo BackendCat/rattlic --signer-workflow BackendCat/rattlic/.github/workflows/release.yml --source-ref refs/tags/v0.9.0`.
+   `gh attestation verify rattlic-0.10.0-linux-x86_64.tar.gz --repo BackendCat/rattlic --signer-workflow BackendCat/rattlic/.github/workflows/release.yml --source-ref refs/tags/v0.10.0`.
 
 3. **Give the password** without leaving it in the shell's history. This line waits for it and shows nothing:
 
@@ -96,7 +96,7 @@ The folder stays `TARGET.incomplete`. **Never copy that folder over your files.*
 
 ## Which files did a damaged pack affect?
 
-Use a [build](#build-it-yourself) with `damaged` in `rattlic --help`. The 0.9.0 release lacks this command.
+This needs rattlic 0.10 or later.
 Stop other jobs on the repository. Work on a copy if the disk may be failing.
 From a healthy disk with room for the recovered files, run
 
@@ -228,12 +228,12 @@ With ids alone, `forget` skips the rule and that read, and can remove the named 
 **In a synced or network folder, do not run `forget` or `prune` unattended with 0.8.0 or older.** Such storage can show
 an incomplete list of files for a moment. Then a good snapshot, or files that it needs, can go although every command returns 0.
 Run them by hand, and first check that `rattlic snapshots` lists every backup you expect. That lowers the risk but can't rule it out.
-0.9.0 removes nothing if two of its lists of snapshots differ. That makes the loss less likely, but does not rule it out:
-[a snapshot that every list leaves out](docs/guarantees.md#what-we-do-not-promise) can still lose its files. Check the list with 0.9.0 too.
+0.9.0 and later remove nothing if two of their lists of snapshots differ. That makes the loss less likely, but does not rule it out:
+[a snapshot that every list leaves out](docs/guarantees.md#what-we-do-not-promise) can still lose its files. Check the list with these too.
 
 **If you brought snapshots in with `restic copy`, do not use `--keep-last` with 0.8.0 or older on that repository.** A copied
 snapshot counts as checked, although it was compared with another repository. The only copy of a file can then go. Remove by id.
-0.9.0 does not trust such a snapshot. It keeps its group until you back up the same paths into this repository. It cannot
+0.9.0 and later do not trust such a snapshot. They keep its group until you back up the same paths into this repository. They cannot
 recognise one case: a backup that 0.8.0 or older made on top of a copy that was forgotten since.
 
 **Removal cannot be undone.** Try `--dry-run` first. Check the repository with

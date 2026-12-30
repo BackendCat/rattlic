@@ -1,6 +1,6 @@
 # Changes
 
-## Unreleased
+## 0.10.0
 
 - After a pack or index fault, run `rattlic damaged REPOSITORY` to see which files have a
   damaged version. For each path it gives the newest snapshot with a verified copy, if any.
