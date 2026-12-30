@@ -28,6 +28,8 @@ pub struct Backup {
     pub saved: Saved,
     /// A snapshot already there whose time is at least this backup's start.
     pub clock: Option<String>,
+    /// There was no snapshot, though the index lists packs. Older ones may be lost, and `prune` would remove their files.
+    pub lost_history: bool,
     pub mark: Option<Mark>,
     /// How many bytes the repository grew by, without index files.
     pub added: u64,
@@ -92,6 +94,7 @@ impl Repository {
             let clock = history.last.filter(|last| !is_later(&started, &last.snapshot.time)).map(|last| last.id.clone());
 
             let packs = self.usable_packs(&mut faults);
+            let lost_history = before.ids.is_empty() && !packs.is_empty();
             self.sync_found()?;
             let packer = Packer::new(self, watch, &packs);
             let source = Source::new(&packer, watch, Cutter::new(&polynomial), &maker.zone, repository, &requests);
@@ -121,13 +124,13 @@ impl Repository {
             if !steps.may_report() {
                 return Err(Error::Unreadable("the snapshot"));
             }
-            Ok((hex(&id), saved, clock, mark, added, faults))
+            Ok((hex(&id), saved, clock, lost_history, mark, added, faults))
         })?;
         let Ended { done, reason, released } = ended;
         match (done, reason, released) {
             // A signal that came when the snapshot was there already changes nothing.
-            (Ok((id, saved, clock, mark, added, faults)), None | Some(Error::Interrupted), Ok(())) => {
-                Ok(Backup { id, saved, clock, mark, added, faults, zone_fault: maker.zone_fault })
+            (Ok((id, saved, clock, lost_history, mark, added, faults)), None | Some(Error::Interrupted), Ok(())) => {
+                Ok(Backup { id, saved, clock, lost_history, mark, added, faults, zone_fault: maker.zone_fault })
             }
             (Ok(_), _, Err(error)) | (Ok(_), Some(error), Ok(())) => Err(Error::UnsureSnapshot(Box::new(error))),
             (Err(error @ Error::UnsureSnapshot(_)), _, _) => Err(error),

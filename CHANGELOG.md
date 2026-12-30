@@ -6,7 +6,8 @@
   damaged version. For each path it gives the newest snapshot with a verified copy, if any.
   The printed command saves those contents to a new folder. Unreadable directories can hide other files.
   See [damaged](docs/commands.md#damaged).
-- `check` says so if there are packs but no snapshot. After the files in `snapshots` were lost, it only said `no faults`.
+- `check` and `backup` say so if there are packs but no snapshot. After the files in `snapshots` were lost, they
+  only said `no faults` and `complete:`, and the next `prune` removed the rest.
 - Restore ends with 0 on Fedora and other systems with SELinux. Each file has a label there, and each was
   reported as missing, so every restore ended with status 1 and `TARGET.incomplete`. One `left out:` line now counts them.
 - `prune` checks the name on each snapshot read against both listings before walking the trees.

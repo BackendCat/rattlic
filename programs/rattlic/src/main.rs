@@ -316,10 +316,14 @@ fn backup(folder: &Path, paths: &[&Path], accept_missing: Option<&str>) -> Resul
     on_line("");
     let backup = backup?;
     let has_problem = backup.has_problem();
-    let Backup { id, saved, clock, mark, added, faults, zone_fault } = backup;
+    let Backup { id, saved, clock, lost_history, mark, added, faults, zone_fault } = backup;
     let mut lines: Vec<String> = zone_fault.iter().map(Error::to_string).collect();
     if let Some(last) = &clock {
         lines.push(format!("fault: the clock looks wrong: snapshot {last} of this host and paths is as new as this backup or newer"));
+    }
+    if lost_history {
+        let advice = "If there was one, run `restic recover` before the next `prune`, which removes its files";
+        lines.push(format!("there were packs, but no snapshot. {advice}"));
     }
     if saved.changed_folders > 0 {
         let folders = counted(saved.changed_folders, "folder");

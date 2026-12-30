@@ -102,7 +102,10 @@ def emptied(parent):
 
     check = program("check", repository)
     expect("told by check", (check.returncode, warning in check.stdout), (0, True))
-    print("check tells of packs that no snapshot uses")
+    for night, told in enumerate((True, False)):
+        run = program("backup", repository, source)
+        expect(f"told by backup {night}", (run.returncode, b"there were packs, but no snapshot." in run.stdout), (0, told))
+    print("check and backup tell of packs that no snapshot uses")
 
 
 def parent_of(repository, name):
