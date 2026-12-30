@@ -307,6 +307,7 @@ def check_refusals(repository, parent):
     expect("no paths", program("backup", repository).returncode, 2)
     asked = [program("--help"), program("backup", "--help"), program("restore", "--path", "a", "--help", repository)]
     expect("help after a command", [(run.returncode, run.stdout) for run in asked], [(0, asked[0].stdout)] * 3)
+    expect("which folder is a repository", b"\nREPOSITORY is the folder that holds `config`." in asked[0].stdout, True)
     run = program("--version")
     expect("the version", (run.returncode, re.fullmatch(rb"rattlic \d+\.\d+\.\d+\n", run.stdout) is not None), (0, True))
     expect("a wrong password", program("backup", repository, file, password="no").returncode, 12)

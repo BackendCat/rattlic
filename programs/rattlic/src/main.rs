@@ -41,6 +41,7 @@ usage: rattlic init REPOSITORY
        rattlic prune [--dry-run] REPOSITORY
        rattlic --version
 
+REPOSITORY is the folder that holds `config`. Only `init` takes a new one.
 NAME is the name of a file or a folder, or a part of it, in capitals or small letters. All snapshots are searched.
 SNAPSHOT is the start of a snapshot's id, or `latest` for the last of all hosts and paths, or of HOST.
 PATH is a file or a folder of the snapshot, as `list` prints it. Where optional, omitting it means all. What follows `--` is no option.
